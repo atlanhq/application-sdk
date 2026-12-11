@@ -24,8 +24,7 @@ from __future__ import annotations
 import ast
 
 from conformance.suite.checks._ast_common import (
-    UNTRUSTED,
-    NameResolver,
+    ModuleMembers,
     _IgnoreDirective,
     make_finding,
     scoped_calls,
@@ -46,56 +45,8 @@ _MESSAGE = (
 )
 
 
-#: Binding kind of a name that is the ``httpx`` module itself.
-_HTTPX_MODULE = "httpx-module"
-
-
-def _classify_import(node: ast.Import | ast.ImportFrom) -> dict[str, str]:
-    """Map each name *node* binds to ``httpx-module``, a transport ctor, or other."""
-    bound: dict[str, str] = {}
-    if isinstance(node, ast.ImportFrom):
-        from_httpx = node.level == 0 and node.module == "httpx"
-        for alias in node.names:
-            name = alias.asname or alias.name
-            if from_httpx and alias.name in _TRANSPORT_CTORS:
-                bound[name] = f"httpx.{alias.name}"
-            else:
-                bound[name] = UNTRUSTED
-    else:
-        for alias in node.names:
-            if alias.asname is not None:
-                is_httpx = alias.name == "httpx"
-                bound[alias.asname] = _HTTPX_MODULE if is_httpx else UNTRUSTED
-            else:
-                # ``import httpx.x`` binds ``httpx`` to the package itself.
-                root = alias.name.split(".")[0]
-                bound[root] = _HTTPX_MODULE if root == "httpx" else UNTRUSTED
-    return bound
-
-
-def _transport_ctor(call: ast.Call, resolve: NameResolver) -> str | None:
-    """The httpx transport class *call* constructs in its own scope, or ``None``.
-
-    Names resolve the way Python resolves them, so after ``import httpx as h``
-    a function's own ``h`` parameter is not the httpx module.
-    """
-    func = call.func
-    if (
-        isinstance(func, ast.Attribute)
-        and func.attr in _TRANSPORT_CTORS
-        and isinstance(func.value, ast.Name)
-        and resolve(func.value.id) == _HTTPX_MODULE
-    ):
-        return f"httpx.{func.attr}"
-    if isinstance(func, ast.Name):
-        kind = resolve(func.id)
-        if (
-            kind is not None
-            and kind.startswith("httpx.")
-            and kind[6:] in _TRANSPORT_CTORS
-        ):
-            return kind
-    return None
+#: ``httpx`` transport constructions, resolved in the call's own scope.
+_TRANSPORTS = ModuleMembers("httpx", _TRANSPORT_CTORS)
 
 
 def _sets_proxy(call: ast.Call) -> bool:
@@ -108,7 +59,9 @@ def check_p066(
 ) -> list[Finding]:
     """Flag httpx transport constructions that pass no ``proxy=``."""
     findings: list[Finding] = []
-    for node, name in scoped_calls(tree, _classify_import, _transport_ctor):
+    for node, name in scoped_calls(
+        tree, _TRANSPORTS.classify_import, _TRANSPORTS.match
+    ):
         if _sets_proxy(node):
             continue
         findings.append(

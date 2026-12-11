@@ -1,6 +1,6 @@
 [project]
 name = "atlan-application-sdk"
-version = "3.63.1"
+version = "3.64.0"
 description = "Atlan Application SDK is a Python library for developing applications on the Atlan Platform"
 license = "Apache-2.0"
 authors = [
@@ -21,7 +21,7 @@ classifiers = [
 ]
 keywords = ["atlan", "sdk", "platform", "app", "development"]
 dependencies = [
-    "atlan-application-sdk-api==3.63.1",
+    "atlan-application-sdk-api==3.64.0",
     # The OTLP gRPC exporters only, not the opentelemetry-exporter-otlp meta
     # package: that also pulls the HTTP exporter, which nothing imports.
     "opentelemetry-exporter-otlp-proto-grpc>=1.45.0,<2.0.0",
@@ -83,7 +83,7 @@ dependencies = [
     "google-auth>=2.0.0,<3.0.0",
     # Temporal runtime (httpx-retries at L29 is the Dapr HTTP client replacement)
     # >=1.35.0: older wheels bundle the zip crate <9.0.5 (CVE-2026-115905)
-    "temporalio>=1.35.0,<2.0.0",
+    "temporalio>=1.38.0,<2.0.0",
     "orjson>=3.11.6,<4.0.0",
     # Disk-backed SpillableDict. Core (not the [storage] extra) because the
     # upload hook's referential-integrity (orphan) pass needs it: as an extra,
@@ -112,7 +112,7 @@ Documentation = "https://github.com/atlanhq/application-sdk/README.md"
 # Deprecated shim, removed in v4.0.0: temporalio and orjson are core since
 # v3.1. Drop the extra.
 workflows = [
-    "temporalio>=1.35.0,<2.0.0",
+    "temporalio>=1.38.0,<2.0.0",
     "orjson>=3.11.6,<4.0.0",
 ]
 # SQL connectors: SqlMetadataExtractor, SqlQueryExtractor, and any SQL-based connector
@@ -471,7 +471,10 @@ exclude = [
     "application_sdk/handler/routes.py",
     "application_sdk/handler/service_errors.py",
     "application_sdk/preflight/__init__.py",
+    "application_sdk/preflight/outcome.py",
     "application_sdk/preflight/policy.py",
+    "application_sdk/preflight/runner.py",
+    "application_sdk/preflight/transport.py",
     "application_sdk/storage/__init__.py",
     "application_sdk/storage/_budget.py",
     "application_sdk/storage/_classify.py",
@@ -587,6 +590,9 @@ filterwarnings = [
     # The message starts "App <name>: ..."; pytest splits entries on ":", so
     # `.+?` stands in for the name and its colon.
     "default:App .+? 'workflow_type' body field is deprecated:DeprecationWarning:application_sdk(\\.|$)",
+    # The whole /start route is deprecated (FND-6204); the tests of the route
+    # itself, and the dev runner's auto-start, still call it until v4.0.0.
+    "default:POST /workflows/v1/start is deprecated:DeprecationWarning:application_sdk(\\.|$)",
     "default:application_sdk\\.clients\\.redis_errors\\.\\w+ is deprecated:DeprecationWarning:application_sdk(\\.|$)",
     "default:application_sdk\\.execution\\._temporal\\._lock_errors\\.\\w+ is deprecated:DeprecationWarning:application_sdk(\\.|$)",
 ]

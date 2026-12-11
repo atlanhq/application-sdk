@@ -147,6 +147,39 @@ class TestInterceptHandlerStdlibBridge:
         # still forwarded to loguru (emit ran)
         mock_log.opt.return_value.bind.assert_called_once()
 
+    def test_record_is_attributed_to_the_stdlib_caller(self) -> None:
+        """loguru's function/line (exported as OTel code.function/code.lineno)
+        name the code that called the stdlib logger, not ``callHandlers`` in
+        ``logging`` or this module's ``handle``. Covers a plain call and one
+        through a stdlib ``LoggerAdapter``, which adds frames in ``logging``."""
+        import logging
+
+        from loguru import logger as loguru_logger
+
+        from application_sdk.observability.logger_adaptor import InterceptHandler
+
+        stdlib_logger = logging.getLogger("tests.fnd6152.attribution")
+        stdlib_logger.propagate = False
+        stdlib_logger.setLevel(logging.DEBUG)
+        handler = InterceptHandler()
+        stdlib_logger.addHandler(handler)
+        records: list[tuple[str, str]] = []
+        sink_id = loguru_logger.add(
+            lambda m: records.append((m.record["function"], m.record["file"].path)),
+            level=0,
+            filter=lambda r: r["extra"].get("logger_name") == stdlib_logger.name,
+        )
+        try:
+            stdlib_logger.warning("plain")
+            logging.LoggerAdapter(stdlib_logger, {}).info("adapted")
+        finally:
+            loguru_logger.remove(sink_id)
+            stdlib_logger.removeHandler(handler)
+        assert (
+            records
+            == [("test_record_is_attributed_to_the_stdlib_caller", __file__)] * 2
+        )
+
     def test_handle_preserves_the_filter_gate(self) -> None:
         """The reimplemented ``handle`` must still apply handler filters, so a
         record a filter rejects is never forwarded (the 504-noise filter and

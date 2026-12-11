@@ -636,7 +636,12 @@ class TestGetDeploymentSecretRaiseOnError:
             await get_deployment_secret("DB_HOST", raise_on_error=True)
 
         assert not isinstance(ei.value, SecretNotFoundError)
-        assert ei.value.cause is failure
+        # The original is chained; the ``cause`` field holds a copy of it whose
+        # text names only the status, since httpx's text carries the key's URL
+        # (FND-6192).
+        assert ei.value.__cause__ is failure
+        assert ei.value.cause is not None
+        assert ei.value.cause.response is failure.response
         # A store failure never reaches the single-key lookup.
         assert client.get_secret.await_count == 1
 

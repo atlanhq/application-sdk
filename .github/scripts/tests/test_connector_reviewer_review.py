@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import release_gate
 from _connector_reviewer_fixtures import *  # noqa: F403 - pytest collects the shared fixtures from here
 from _connector_reviewer_support import (
     BIG_DIFF,
@@ -40,8 +41,9 @@ from connector_reviewer import agent as agent_mod
 from connector_reviewer import event as event_mod
 from connector_reviewer import findings as findings_mod
 from connector_reviewer import review as review_mod
-from connector_reviewer.config import Config
+from connector_reviewer.config import Config, load_config
 from connector_reviewer.findings import Finding, PRState, merge_new
+from connector_reviewer.github import STATUS_CONTEXT
 from connector_reviewer.identity import IDENTITY
 from connector_reviewer.principles import (
     PrincipleSet,
@@ -1339,8 +1341,9 @@ def _reviewed_with_a_blocking_finding(repo: Path):
 
 def test_the_pr_author_cannot_waive_their_own_pr(repo: Path):
     """A waive turns the status (and the Release Gate) green over open blocking
-    findings; `dismiss` refuses the author on a blocking finding, so `waive`
-    must too, or it is a one-person bypass of that rule."""
+    findings and over an incomplete review, without closing a finding, so a
+    second person must agree. The author closes findings with `dismiss`
+    instead (FND-6150)."""
     gh = _reviewed_with_a_blocking_finding(repo)
     statuses, summary = list(gh.statuses), gh.comments[0]["body"]
     res = review_mod.waive(gh, 1, "ship it", actor=gh.author, actor_id=gh.author_id)
@@ -1384,3 +1387,94 @@ def test_a_waive_is_refused_when_an_id_cannot_be_read(repo: Path, who: str):
     )
     assert res.action == "skipped" and "could not be read" in res.reason
     assert gh.statuses == statuses
+
+
+# ---- dismiss and waive: who may clear a blocking finding (FND-6150) ------------------
+
+
+GATE_APP = "atlan-app-fleet[bot]"  # the reviewer App, as the gate trusts it
+# The policy connector-reviewer runs with: the shipped config.toml's, not a default.
+SHIPPED_DISMISS_POLICY = load_config(
+    Path(__file__).resolve().parents[2] / "connector-reviewer"
+).dismiss_blocking
+
+
+def _release_gate(gh: Any) -> tuple[bool, str]:
+    """What the Release Gate decides about `gh`'s head, read the way it reads a
+    real pull request: the reviewer App's newest status and the state in its
+    summary comment, with the pull request's author as `gh` holds them."""
+    status = gh.statuses[-1]
+    row = {
+        "context": STATUS_CONTEXT,
+        "state": status["state"],
+        "creator": {"login": GATE_APP},
+        "description": status.get("description", ""),
+        "target_url": "",
+    }
+    facts = release_gate.review_facts(
+        rows=[row],
+        reviewer_login=GATE_APP,
+        load_state=lambda: decode_state(gh.comments[0]["body"]),
+        classify=lambda: None,
+        pr_author=gh.author,
+        pr_author_id=gh.author_id,
+    )
+    return release_gate.decide_review(facts, gh.head)
+
+
+def test_the_author_dismisses_blocking_findings_but_cannot_waive_them(repo: Path):
+    """The rule, end to end through the Release Gate: the PR author may close
+    each blocking finding with `dismiss`, its reason on record (FND-5993), and
+    the gate passes; the author's `waive` of the same findings is refused, and
+    the gate keeps failing (FND-5706). The two differ on purpose: a waive sets
+    the whole verdict aside, an incomplete review included (the next test)."""
+    gh = _reviewed_with_a_blocking_finding(repo)
+    blocking = decode_state(gh.comments[0]["body"]).open_findings(review_mod.BLOCKING)
+    assert _release_gate(gh)[0] is False
+    refused = review_mod.waive(
+        gh, 1, "ship it", actor=gh.author, actor_id=gh.author_id, post=False
+    )
+    assert refused.action == "skipped"
+    assert _release_gate(gh)[0] is False
+    res = review_mod.dismiss(
+        gh,
+        1,
+        [f.id for f in blocking],
+        "accepted risk",
+        actor=gh.author,
+        pr_author=gh.author,
+        policy=SHIPPED_DISMISS_POLICY,
+    )
+    assert res.action == "dismissed" and not res.reason
+    assert gh.statuses[-1]["state"] == "success"
+    assert _release_gate(gh) == (True, "The connector review is green on this commit.")
+    # What the gate tells the author says the same.
+    assert "author may dismiss" in release_gate.NEXT_STEPS
+    assert "needs someone other than the author" in release_gate.NEXT_STEPS
+    assert "never turns an incomplete review green" in release_gate.NEXT_STEPS
+
+
+def test_an_author_dismiss_never_turns_an_incomplete_review_green(repo: Path):
+    """What only a waive can do, and so why it needs a second person: with a
+    file left unread, dismissing every finding leaves the review incomplete and
+    the gate red; another person's waive passes it."""
+    gh = _reviewed_with_a_blocking_finding(repo)
+    st = decode_state(gh.comments[0]["body"])
+    st.unread = {"app/huge.py": "over 1500 changed lines"}
+    gh.comments[0]["body"] = SUMMARY_MARKER + st.encode()
+    ids = [f.id for f in st.open_findings()]
+    review_mod.dismiss(
+        gh,
+        1,
+        ids,
+        "accepted risk",
+        actor=gh.author,
+        pr_author=gh.author,
+        policy=SHIPPED_DISMISS_POLICY,
+    )
+    assert not decode_state(gh.comments[0]["body"]).open_findings()
+    assert gh.statuses[-1]["state"] == "error"
+    assert _release_gate(gh)[0] is False
+    ok = review_mod.waive(gh, 1, "read by hand", actor="lead", actor_id=LEAD_ID)
+    assert ok.action == "waived"
+    assert _release_gate(gh)[0] is True

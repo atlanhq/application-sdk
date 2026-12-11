@@ -35,6 +35,14 @@
 @ModuleInfo { minPklVersion = "0.33.0" }
 module com.atlan.app.contract.PyFormat
 
+/// `code` with every one-line string literal emptied (`"..."` and `'...'`
+/// become `""`), so a search for a name in it cannot match text inside a
+/// string, such as a default value. Renderers choose imports by searching
+/// their declaration lines this way. Not for code holding a `"""` docstring,
+/// whose inner quotes would pair with the wrong ones.
+const function blankStrings(code: String): String =
+  code.replaceAll(Regex(#""(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'"#), "\"\"")
+
 /// ruff's default `line-length`.
 const lineLength: Int = 88
 

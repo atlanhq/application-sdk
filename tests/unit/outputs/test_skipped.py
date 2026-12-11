@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 import time
 from decimal import Decimal
@@ -59,6 +60,70 @@ class _Row(BaseModel):
     schema_name: str | None
 
 
+_CAP = skipped._MAX_DETAIL_BYTES
+_MARKER = re.compile(r"…\[truncated (\d+) bytes\]$")
+
+
+class TestCapDetail:
+    """The ``detail`` cap shared by skip_record, RecordSkipped and record_fetch_failure."""
+
+    @pytest.mark.parametrize(
+        "detail",
+        [None, "", "short", "x" * _CAP, "é" * (_CAP // 2), "🙂" * (_CAP // 4)],
+        ids=[
+            "none",
+            "empty",
+            "short",
+            "ascii-at-cap",
+            "2-byte-at-cap",
+            "4-byte-at-cap",
+        ],
+    )
+    def test_within_the_cap_is_unchanged(self, detail):
+        assert skipped._cap_detail(detail) is detail
+
+    @pytest.mark.parametrize(
+        "char", ["x", "é", "€", "🙂"], ids=["1-byte", "2-byte", "3-byte", "4-byte"]
+    )
+    def test_over_the_cap_is_cut_with_a_marker_and_stays_valid_utf8(self, char):
+        detail = char * (_CAP + 1)  # every width overflows the cap
+        capped = skipped._cap_detail(detail)
+
+        assert capped is not None
+        encoded = capped.encode("utf-8")  # strict: raises on a split codepoint
+        assert len(encoded) <= _CAP
+        match = _MARKER.search(capped)
+        assert match, capped[-40:]
+        head = capped[: match.start()]
+        assert detail.startswith(head) and head
+        # N is exactly the bytes that did not make it into the line.
+        assert int(match.group(1)) == len(detail.encode()) - len(head.encode())
+
+    def test_cut_lands_on_a_character_boundary_mid_codepoint(self):
+        # A 4-byte character straddles every possible cut point after the
+        # 1-byte prefix, so a byte slice would split it.
+        detail = "a" + "🙂" * _CAP
+        capped = skipped._cap_detail(detail)
+        head = capped[: _MARKER.search(capped).start()]
+        assert head == "a" + "🙂" * (len(head) - 1)
+        capped.encode("utf-8")
+
+    def test_huge_detail_is_bounded(self):
+        capped = skipped._cap_detail("x" * 10_000_000)
+        assert len(capped.encode()) <= _CAP
+        head = capped[: _MARKER.search(capped).start()]
+        assert capped.endswith(f"…[truncated {10_000_000 - len(head)} bytes]")
+
+    def test_lone_surrogate_never_raises(self):
+        capped = skipped._cap_detail("\ud800" + "x" * _CAP)
+        assert capped is not None and _MARKER.search(capped)
+        capped.encode("utf-8")
+
+    def test_non_str_passes_through(self):
+        # Typed as str, but a caller's int must not start raising here.
+        assert skipped._cap_detail(42) == 42  # type: ignore[arg-type]
+
+
 class TestSkipRecord:
     async def test_writes_record_reason_and_ids(self, collector, sink):
         await skip_record(
@@ -79,6 +144,21 @@ class TestSkipRecord:
                 "record": {"name": "t1", "schema": ""},
             }
         ]
+
+    async def test_long_detail_is_capped_in_the_line(self, collector, sink):
+        await skip_record(
+            {"name": "t1"},
+            SkipReason.MALFORMED_RECORD,
+            record_id="t1",
+            entity_type="Table",
+            detail="x" * (_CAP * 10),
+        )
+        await sink.flush()
+
+        (line,) = _lines(sink.path)
+        assert len(line["detail"].encode()) <= _CAP
+        assert _MARKER.search(line["detail"])
+        assert line["record"] == {"name": "t1"}
 
     async def test_pydantic_and_driver_types_serialise(self, collector, sink):
         await skip_record(

@@ -21,6 +21,8 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from packaging.version import InvalidVersion, Version
+
 from .scan import Finding, Hit, normalize
 
 KILLED = 0
@@ -35,10 +37,17 @@ OTHER_MANIFEST = "manifest"  # Triage.source prefix for a hit from any other man
 UpstreamCheck = Callable[[str], tuple[bool | None, str]]
 
 
-def version_key(v: str) -> tuple[int, ...]:
-    """Numeric version tuple. Coarse (pre-release tags are dropped) but it is only used
-    to choose between Trivy's fixed-version candidates and to confirm a bump moved up."""
-    return tuple(int(x) for x in re.findall(r"\d+", v)) or (0,)
+def version_key(v: str) -> Version:
+    """The PEP 440 ordering of `v`, so `2.0.0rc1` sorts below `2.0.0`.
+
+    A string that is not PEP 440 (a distro suffix such as `1.2.3-r4`) falls back to its
+    digits as a release-only version: coarse, but still comparable with every other key.
+    """
+    try:
+        return Version(v.strip())
+    except InvalidVersion:
+        digits = re.findall(r"\d+", v)
+        return Version(".".join(str(int(d)) for d in digits) or "0")
 
 
 def pick_fixed(installed: str, fixed: str) -> str:
@@ -49,7 +58,7 @@ def pick_fixed(installed: str, fixed: str) -> str:
         return ""
     cur = version_key(installed)
     above = [c for c in candidates if version_key(c) > cur]
-    same_major = [c for c in above if version_key(c)[0] == cur[0]]
+    same_major = [c for c in above if version_key(c).major == cur.major]
     pool = same_major or above or candidates
     return min(pool, key=version_key)
 

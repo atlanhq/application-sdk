@@ -251,6 +251,21 @@ def parse_run_timestamp(raw: object) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
+def run_listing_rows(body: object) -> list[Any] | None:
+    """The rows of a ``GET /automation/api/v1/runs`` answer, or ``None``.
+
+    The listing is AE's ``BulkResponse[WorkflowRun]``: ``{"data": [...]}``. Only
+    a body that carries that ``data`` list has been read. Any other body — a
+    renamed or nested envelope, a bare object, text — returns ``None``, so a
+    caller treats it as no answer. Reading it as an empty listing would report
+    a change of response shape as proof that no run exists.
+    """
+    if not isinstance(body, dict):
+        return None
+    rows = body.get("data")
+    return rows if isinstance(rows, list) else None
+
+
 def newest_run_since(
     body: dict[str, Any],
     floor: datetime,
@@ -264,8 +279,8 @@ def newest_run_since(
     assumed recent — adopting the wrong run would make the harness poll a run
     that is not the one it submitted. So is a row whose id is in *exclude*.
     """
-    rows = body.get("data")
-    if not isinstance(rows, list):
+    rows = run_listing_rows(body)
+    if rows is None:
         return None
     for row in rows:
         if not isinstance(row, dict):

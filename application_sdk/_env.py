@@ -366,11 +366,13 @@ __all__ = [
     "DEFAULT_MAX_NO_PROGRESS_SECONDS",
     "FALSE_VALUES",
     "LOCAL_DEPLOYMENT_NAME",
+    "DEV_LOCAL_VAULT_ENV",
     "MIN_MAX_NO_PROGRESS_SECONDS",
     "Reporter",
     "TRUE_VALUES",
     "dapr_components_path",
     "deployment_name",
+    "dev_local_vault_enabled",
     "env_bool",
     "env_choice",
     "env_duration",
@@ -435,6 +437,23 @@ def deployment_name() -> str:
     unset means "no deployment prefix", not ``"local"``.
     """
     return env_str("ATLAN_DEPLOYMENT_NAME", LOCAL_DEPLOYMENT_NAME)
+
+
+#: Opt-in for the dev-only ``POST /workflows/v1/dev/local-vault`` route.
+DEV_LOCAL_VAULT_ENV = "ATLAN_ENABLE_DEV_LOCAL_VAULT"
+
+
+def dev_local_vault_enabled() -> bool:
+    """Whether this process opted in to the dev-only local-vault route.
+
+    ``ATLAN_ENABLE_DEV_LOCAL_VAULT``, default off. The route writes plaintext
+    secrets to the working directory, so it is served only on an explicit
+    opt-in, never on an identity default: :func:`deployment_name` answers
+    ``"local"`` for an unset or empty ``ATLAN_DEPLOYMENT_NAME``, which a deployed
+    worker can also have. ``application_sdk.dev.run_dev_combined`` sets it.
+    Read when the handler service is built, not at import.
+    """
+    return env_bool(DEV_LOCAL_VAULT_ENV, False)
 
 
 def dapr_components_path() -> str:

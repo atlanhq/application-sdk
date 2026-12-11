@@ -124,6 +124,17 @@ serialising a typed verdict (`message`, `suggested_action`, and recursively thro
 may predate the redaction, and the envelope's denylist rejects secret-named evidence *keys*
 only, never a secret sitting in a value.
 
+A failure that is *raised* rather than returned is redacted the same way, whichever side
+of the activity boundary raised it. An ordinary exception escaping a `@task`, or escaping
+`run()` itself, reaches history as an `ApplicationError` whose wire `type` is the exception's class
+name, whose message is redacted and length-capped, and whose cause chain is a redacted
+mirror of the original. This holds for an untyped exception too (a `ValueError`, a driver
+error): it keeps its class name and stays retryable from a `@task`, but its text is
+redacted. An exception that is already a Temporal failure (an `ApplicationError` you raise
+yourself) is passed through unchanged, so redact its message before you raise it. A
+`concurrent.futures.BrokenExecutor` escaping a `@task` is also re-raised as itself, so
+the worker fails.
+
 If your task returns failure as data, redact before it leaves the task:
 
 ```python
@@ -164,6 +175,20 @@ class MyConnector(App):
 
 There is no `@auto_heartbeater` decorator in v3. Heartbeating is declarative.
 
+`@task` raises `TaskDeclarationError` at decoration (when the app module is imported)
+for timing values that can never work:
+
+- `timeout_seconds` must be greater than 0.
+- `heartbeat_timeout_seconds` must be greater than 0, or `None` to turn heartbeating off.
+- `auto_heartbeat_seconds` must be greater than 0, or `None` to turn auto-heartbeating
+  off. A zero or negative interval makes the beat loop spin on the event loop.
+- `auto_heartbeat_seconds` must be less than `heartbeat_timeout_seconds` when both are
+  set, counting the defaults (10 s and 60 s). A beat that does not land inside the
+  window fails every attempt that runs longer than it. So
+  `@task(heartbeat_timeout_seconds=5)` is rejected: the default 10 s beat is too slow.
+- `retry_max_attempts` must be 0 or more. `0` means unlimited attempts, as in
+  Temporal's `RetryPolicy`.
+
 ### Process-wide timeout defaults via env vars
 
 When no explicit value is passed to `@task`, the framework reads these env vars at
@@ -190,6 +215,12 @@ env:
 ```
 
 Explicit `@task(timeout_seconds=...)` values always take precedence over the env vars.
+
+The env vars have floors, so a typo in a deployment never stops a worker booting. A
+value below the floor logs a warning and the default is used instead.
+`ATLAN_START_TO_CLOSE_TIMEOUT_SECONDS` must be at least 1.
+`ATLAN_HEARTBEAT_TIMEOUT_SECONDS` must be at least 11, one second above the default
+10 s beat, because a window at or below the beat fails every attempt that outlives it.
 
 **Which knob governs `SqlApp`.** The twelve `extract_*` / `transform_*` tasks on
 `SqlApp` declare no timing values, so they take the env vars above:

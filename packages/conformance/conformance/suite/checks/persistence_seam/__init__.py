@@ -29,36 +29,31 @@ Add ``# conformance: ignore[P048] <reason>`` or ``# conformance: ignore[P049]
 
 from __future__ import annotations
 
-import ast
 import sys
 
 from conformance.suite.checks._ast_common import (
-    _parse_directives,
     discover,
     make_cli_main,
     make_scan_path,
+    make_scan_text,
 )
-from conformance.suite.schema.findings import Finding
 
 from ._derived_persistent_prefix import check_p048
 from ._strict_qualified_name_parse import check_p049
 
 SERIES = "P"
 
-__all__ = ["SERIES", "discover", "main", "scan_path", "scan_text"]
+__all__ = [
+    "SERIES",
+    "discover",
+    "main",
+    "scan_path",
+    "scan_text",
+]
 
 
-def scan_text(text: str, file: str) -> list[Finding]:
-    """Scan a single Python source *text* for the persistence-seam findings (P048/P049)."""
-    try:
-        tree = ast.parse(text, filename=file)
-    except SyntaxError:
-        return []
-    directives = _parse_directives(text)
-    return [
-        *check_p048(tree, file, directives),
-        *check_p049(tree, file, directives),
-    ]
+#: Scan a single Python source *text* for the persistence-seam findings (P048/P049).
+scan_text = make_scan_text(check_p048, check_p049)
 
 
 scan_path = make_scan_path(scan_text)

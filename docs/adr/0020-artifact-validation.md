@@ -119,7 +119,9 @@ stronger, so the marker only ever raises the standard of the check.
 The offload follows the source rather than the caller: a field map is pure Python over bytes and
 rides `run_in_thread`, while a model decode enters `msgspec` via `pyatlan_v9` — where a native fault
 took a whole Temporal worker down once (CNCT-85) — and rides `run_best_effort` in an isolated child
-process, bounded by the same timeout `App.upload()`'s scan uses on the same bytes.
+process, bounded by the same timeout `App.upload()`'s scan uses on the same bytes. Another
+activity's cancel or timeout on the same worker does not turn the scan into "validator broken": a
+call whose pool a peer discarded reruns once on a fresh pool (ADR-0017, FND-6144).
 
 Three enforcement layers, because each catches what the others cannot:
 
@@ -270,6 +272,14 @@ The report mirrors `AssetValidationReport`: scalar counts, a bounded failure lis
 unbounded (every record is examined) and only the two *output* surfaces are capped, by one shared
 constant so the human report and the telemetry matrix can never drift. The matrix attribute is always
 present, even empty, so consumers never branch on its presence.
+
+*Amended (FND-5657, FND-6146):* the in-memory failure lists are bounded too. Every report — the
+field-map cells' `ArtifactValidationReport` and both vocabularies of the asset cell's
+`AssetArtifactReport` — keeps the first `ARTIFACT_VALIDATION_MAX_ITEMS_PER_AXIS` failures as samples
+and counts the rest by kind, so every count still covers the whole artifact. The asset report also
+tallies what it drops by `(kind, type_name, rule)`, so the `asset_validation_summary` attribute stays
+complete. A scan where every record fails therefore holds, and pickles back from an isolated child,
+the cap rather than the batch.
 
 Emitting a queryable event is a three-part contract, or the fields silently never reach OTLP: a pinned
 event-name constant (the name is the log message body), an attribute-key constant, and entries in the

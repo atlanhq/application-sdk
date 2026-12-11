@@ -25,7 +25,6 @@ from application_sdk.execution._temporal.preflight_gate import (
     GATE_OUTCOME_ROW_KEYS,
     PreflightClassification,
     PreflightGateInput,
-    gate_decision,
     gate_outcome_row,
 )
 from application_sdk.execution.errors import ApplicationError
@@ -46,10 +45,14 @@ from application_sdk.observability.logger_adaptor import (
     GATE_DECISION_REASON_KEY,
 )
 from application_sdk.preflight.policy import (
+    Attempt,
     GateActionKind,
     GateDecision,
     GateReason,
+    GateVerdict,
+    Posture,
     VerdictKind,
+    gate_action,
 )
 from tests.unit.app.test_preflight_gate import (
     _exec,
@@ -120,10 +123,10 @@ def _row(decision):  # type: ignore[no-untyped-def]
 class TestTheRowBuilder:
     def test_stamps_the_decision_and_the_row_of_the_table_behind_it(self) -> None:
         row = _row(
-            gate_decision(
-                VerdictKind.NOT_READY,
-                mode=PreflightGateMode.SOFT,
-                category=FailureCategory.AUTH,
+            gate_action(
+                GateVerdict(VerdictKind.NOT_READY, FailureCategory.AUTH),
+                Posture(gate_mode=PreflightGateMode.SOFT),
+                Attempt(final=True),
             )
         )
         assert row[GATE_DECISION_KEY] == "proceeded"

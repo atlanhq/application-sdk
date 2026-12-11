@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import pytest
 
+from application_sdk.infrastructure._dapr._dapr_errors import (
+    DaprListKeysUnsupportedError,
+)
 from application_sdk.infrastructure.bindings import BindingResponse
 from application_sdk.testing.mocks import (
     MockBinding,
@@ -34,7 +37,8 @@ class TestMockStateStore:
 
     async def test_list_keys_tracked(self) -> None:
         store = MockStateStore()
-        await store.list_keys("pref")
+        with pytest.raises(DaprListKeysUnsupportedError):
+            await store.list_keys("pref")
         assert store.get_list_keys_calls() == ["pref"]
 
     async def test_reset_calls_preserves_data(self) -> None:

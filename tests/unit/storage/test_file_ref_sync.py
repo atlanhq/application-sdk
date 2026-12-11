@@ -3,23 +3,29 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import os
 import sys
 import tempfile
 import threading
+from collections import deque
+from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 import pytest
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from application_sdk.contracts.base import Input, Output
-from application_sdk.contracts.types import FileReference, Lazy
+from application_sdk.contracts.types import FileReference, Lazy, MaxItems
 from application_sdk.storage.errors import StorageError, UnsafeUploadPathError
 from application_sdk.storage.factory import create_memory_store
 from application_sdk.storage.file_ref_sync import (
+    _map_file_refs,
+    _walk_file_refs,
     has_refs_to_materialize,
     has_refs_to_persist,
+    iter_named_file_refs,
     materialize_file_refs,
     persist_file_refs,
 )
@@ -554,6 +560,137 @@ class TestLazyMaterialization:
         assert result.lazy.local_path is None
 
 
+class _LazyInner(BaseModel):
+    ref: FileReference = Field(default_factory=FileReference)
+
+
+class _LazyContainersInput(Input, allow_unbounded_fields=True):
+    eager: FileReference = Field(default_factory=FileReference)
+    many: Annotated[list[FileReference], Lazy(), MaxItems(5)] = Field(
+        default_factory=list
+    )
+    by_table: Annotated[dict[str, FileReference], Lazy(), MaxItems(5)] = Field(
+        default_factory=dict
+    )
+    nested: Annotated[_LazyInner | None, Lazy()] = None
+
+
+class TestLazyOnContainers:
+    """FND-6195: ``Lazy`` skips the whole field, whatever its shape.
+
+    Before, only a field whose value was itself a ``FileReference`` was
+    skipped, so a ``Lazy`` list or dict of refs was downloaded in full.
+    """
+
+    @staticmethod
+    async def _durable_paths(tmp_path: Path, n: int) -> tuple[object, list[str]]:
+        store = create_memory_store()
+        paths: list[str] = []
+        for i in range(n):
+            local = _make_local_file(tmp_path, f"lazy container {i}".encode())
+            try:
+                persisted = await persist_file_refs(
+                    store,
+                    _TaskOutput(ref=FileReference(local_path=local, is_durable=False)),
+                )
+            finally:
+                os.unlink(local)
+            assert persisted.ref.storage_path is not None
+            paths.append(persisted.ref.storage_path)
+        return store, paths
+
+    @staticmethod
+    def _durable(storage_path: str) -> FileReference:
+        return FileReference(is_durable=True, storage_path=storage_path)
+
+    async def test_lazy_list_dict_and_model_fields_are_not_downloaded(
+        self, tmp_path: Path
+    ) -> None:
+        store, paths = await self._durable_paths(tmp_path, 4)
+        inp = _LazyContainersInput(
+            eager=self._durable(paths[0]),
+            many=[self._durable(paths[1]), self._durable(paths[2])],
+            by_table={"t1": self._durable(paths[2]), "t2": self._durable(paths[3])},
+            nested=_LazyInner(ref=self._durable(paths[3])),
+        )
+
+        result = await materialize_file_refs(store, inp)
+
+        # The eager sibling is still downloaded.
+        assert result.eager.local_path is not None
+        assert open(result.eager.local_path, "rb").read() == b"lazy container 0"
+        # Every ref under a Lazy field is left as the durable ref it was.
+        lazy_refs = [
+            *result.many,
+            *result.by_table.values(),
+            *([result.nested.ref] if result.nested else []),
+        ]
+        assert len(lazy_refs) == 5
+        for ref in lazy_refs:
+            assert ref.is_durable is True
+            assert ref.local_path is None
+        assert result.many == inp.many
+        assert result.by_table == inp.by_table
+        assert result.nested is inp.nested
+
+    async def test_only_lazy_containers_skips_every_download(
+        self, tmp_path: Path
+    ) -> None:
+        store, paths = await self._durable_paths(tmp_path, 2)
+        inp = _LazyContainersInput(
+            many=[self._durable(paths[0])],
+            by_table={"t": self._durable(paths[1])},
+        )
+
+        result = await materialize_file_refs(store, inp)
+
+        # Nothing to materialise: the input comes back as itself.
+        assert result is inp
+
+    async def test_lazy_container_ref_shared_with_eager_field_stays_durable(
+        self, tmp_path: Path
+    ) -> None:
+        """An eager download of the same key does not leak into a Lazy list."""
+        store, paths = await self._durable_paths(tmp_path, 1)
+        inp = _LazyContainersInput(
+            eager=self._durable(paths[0]),
+            many=[self._durable(paths[0])],
+        )
+
+        result = await materialize_file_refs(store, inp)
+
+        assert result.eager.local_path is not None
+        assert result.many[0].local_path is None
+        assert result.many[0].is_durable is True
+
+    async def test_each_skipped_ref_is_logged_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The scatter pass reuses the filter but does not log the skips again."""
+        from application_sdk.storage import file_ref_sync
+
+        events: list[tuple[str, object]] = []
+        real_debug = file_ref_sync.logger.debug
+
+        def _record(msg: str, *args: object, **kwargs: object) -> None:
+            events.append((msg, kwargs.get("storage_path")))
+            real_debug(msg, *args, **kwargs)
+
+        monkeypatch.setattr(file_ref_sync.logger, "debug", _record)
+        store, paths = await self._durable_paths(tmp_path, 3)
+        inp = _LazyContainersInput(
+            # An eager ref that needs a download, so the scatter pass runs.
+            eager=self._durable(paths[0]),
+            many=[self._durable(paths[1]), self._durable(paths[2])],
+        )
+
+        result = await materialize_file_refs(store, inp)
+
+        assert result.eager.local_path is not None
+        skipped = [p for msg, p in events if msg == "file_ref.materialize.lazy_skipped"]
+        assert sorted(skipped) == sorted(paths[1:])
+
+
 class TestPersistRefusesSensitivePaths:
     """FND-3796: the interceptor's persist applies ``App.upload()``'s guard.
 
@@ -1067,3 +1204,145 @@ class TestFailedPersistDiscardsFinishedSiblings:
             await persist_file_refs(create_memory_store(), output)
 
         assert len(attempted) == 1 and attempted[0].startswith("file_refs/")
+
+
+# ---------------------------------------------------------------------------
+# The shared walk (_walk_file_refs / _map_file_refs) — FND-6194
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class _SlotBox:
+    ref: FileReference
+    note: str = "n"
+
+
+@dataclass
+class _PostInitBox:
+    ref: FileReference
+    derived: FileReference | None = dataclasses.field(default=None, init=False)
+    post_init_calls: int = dataclasses.field(default=0, init=False)
+
+    def __post_init__(self) -> None:
+        self.post_init_calls += 1
+
+
+@dataclass
+class _PendingBox:
+    ref: FileReference
+    # No default and not in __init__: unset until app code assigns it.
+    pending: FileReference = dataclasses.field(init=False)
+
+
+class _Pair(NamedTuple):
+    left: FileReference
+    right: int
+
+
+class _ExtrasModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    typed: FileReference
+
+
+def _tag(ref: FileReference) -> FileReference:
+    return ref.model_copy(update={"storage_path": f"tagged/{ref.local_path}"})
+
+
+class TestSharedWalk:
+    def test_an_untouched_tree_is_returned_as_itself(self) -> None:
+        tree = {
+            "a": [frozenset({FileReference(local_path="x")})],
+            "b": _SlotBox(ref=FileReference(local_path="y")),
+            "c": deque([1, 2]),
+        }
+
+        assert _map_file_refs(tree, lambda r: r) is tree
+
+    def test_a_named_tuple_keeps_its_class(self) -> None:
+        out = _map_file_refs(_Pair(FileReference(local_path="a"), 1), _tag)
+
+        assert isinstance(out, _Pair)
+        assert out.left.storage_path == "tagged/a"
+
+    def test_a_deque_keeps_its_maxlen(self) -> None:
+        out = _map_file_refs(deque([FileReference(local_path="a")], maxlen=3), _tag)
+
+        assert isinstance(out, deque) and out.maxlen == 3
+        assert out[0].storage_path == "tagged/a"
+
+    def test_a_frozen_slotted_dataclass_is_copied_not_mutated(self) -> None:
+        box = _SlotBox(ref=FileReference(local_path="a"))
+
+        out = _map_file_refs(box, _tag)
+
+        assert isinstance(out, _SlotBox) and out is not box
+        assert out.ref.storage_path == "tagged/a" and out.note == "n"
+        assert box.ref.storage_path is None
+
+    def test_a_dataclass_rebuild_skips_post_init_and_reaches_init_false_fields(
+        self,
+    ) -> None:
+        box = _PostInitBox(ref=FileReference(local_path="a"))
+        box.derived = FileReference(local_path="b")
+
+        out = _map_file_refs(box, _tag)
+
+        assert out.ref.storage_path == "tagged/a"
+        assert out.derived.storage_path == "tagged/b"
+        assert out.post_init_calls == 1
+
+    async def test_an_unset_init_false_field_is_skipped_not_raised(
+        self, tmp_path: Path
+    ) -> None:
+        """An unassigned ``init=False`` field holds nothing; its sibling still moves."""
+        box = _PendingBox(ref=FileReference(local_path=_make_local_file(tmp_path)))
+        assert not hasattr(box, "pending")
+
+        assert [n.field for n in iter_named_file_refs(box)] == ["ref"]
+        assert has_refs_to_persist(box)
+        persisted = await persist_file_refs(create_memory_store(), box)
+
+        assert isinstance(persisted, _PendingBox)
+        assert persisted.ref.is_durable
+        assert not hasattr(persisted, "pending")
+
+    def test_model_extras_are_walked_and_rebuilt(self) -> None:
+        model = _ExtrasModel(typed=FileReference(local_path="a"))
+        model = model.model_copy(update={"state": [FileReference(local_path="b")]})
+
+        named = list(iter_named_file_refs(model))
+        out = _map_file_refs(model, _tag)
+
+        assert [(n.field, n.owner, n.ref.local_path) for n in named] == [
+            ("typed", _ExtrasModel, "a"),
+            ("state", _ExtrasModel, "b"),
+        ]
+        assert out.typed.storage_path == "tagged/a"
+        assert (out.model_extra or {})["state"][0].storage_path == "tagged/b"
+
+    def test_a_dataclass_is_the_owner_of_its_fields(self) -> None:
+        (named,) = iter_named_file_refs([_SlotBox(ref=FileReference())])
+
+        assert (named.field, named.owner) == ("ref", _SlotBox)
+
+    def test_descend_skips_a_field_in_both_forms(self) -> None:
+        box = _SlotBox(ref=FileReference(local_path="a"))
+
+        def skip_ref(parent: object, name: str, value: object) -> bool:
+            return name != "ref"
+
+        assert list(_walk_file_refs(box, descend=skip_ref)) == []
+        assert _map_file_refs(box, _tag, descend=skip_ref) is box
+
+    def test_on_dict_sees_the_mapped_copy(self) -> None:
+        raw = {"store": "upstream", "n": 1}
+
+        def rewrite(mapped: dict) -> dict:
+            if "store" in mapped:
+                mapped["store"] = "deployment"
+            return mapped
+
+        out = _map_file_refs({"inner": raw}, lambda r: r, on_dict=rewrite)
+
+        assert out == {"inner": {"store": "deployment", "n": 1}}
+        assert raw["store"] == "upstream"

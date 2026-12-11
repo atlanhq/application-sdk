@@ -72,6 +72,33 @@ class TestClassExtractor:
         )
         assert classes[0].role == "app"
 
+    def test_app_role_v2_sql_application(self) -> None:
+        classes = self._extract(
+            """\
+            class MyApplication(BaseSQLMetadataExtractionApplication):
+                pass
+            """
+        )
+        assert classes[0].role == "app"
+
+    def test_app_role_v2_base_application(self) -> None:
+        classes = self._extract(
+            """\
+            class MyApplication(BaseApplication):
+                pass
+            """
+        )
+        assert classes[0].role == "app"
+
+    def test_app_role_local_application_subclass(self) -> None:
+        classes = self._extract(
+            """\
+            class ChildApplication(ParentApplication):
+                pass
+            """
+        )
+        assert classes[0].role == "app"
+
     def test_unknown_role(self) -> None:
         classes = self._extract(
             """\
@@ -415,6 +442,111 @@ class TestExtractContext:
         )
         ctx = extract_context(root)
         assert ctx.has_complex_entry_point is False
+
+    def test_entry_point_in_file_defining_v2_application(self, tmp_path: Path) -> None:
+        root = tmp_path / "atlan-test-app"
+        _write(
+            tmp_path,
+            "atlan-test-app/main.py",
+            """\
+            class MyApplication(BaseSQLMetadataExtractionApplication):
+                pass
+
+            async def main():
+                await start_worker()
+            """,
+        )
+        ctx = extract_context(root)
+        assert ctx.has_complex_entry_point is True
+
+    def test_entry_point_in_file_defining_app_on_v2_base(self, tmp_path: Path) -> None:
+        """The class name does not end in ``Application``; its base does."""
+        root = tmp_path / "atlan-test-app"
+        _write(
+            tmp_path,
+            "atlan-test-app/main.py",
+            """\
+            class MyApp(
+                BaseApplication,
+            ):
+                pass
+
+            async def main():
+                await start_worker()
+            """,
+        )
+        ctx = extract_context(root)
+        assert ctx.has_complex_entry_point is True
+
+    def test_entry_point_call_without_application_not_flagged(
+        self, tmp_path: Path
+    ) -> None:
+        root = tmp_path / "atlan-test-app"
+        _write(
+            tmp_path,
+            "atlan-test-app/app/server.py",
+            """\
+            def wire(router):
+                app.include_router(router)
+            """,
+        )
+        ctx = extract_context(root)
+        assert ctx.has_complex_entry_point is False
+
+    def test_v2_sql_app_with_query_extraction(self, tmp_path: Path) -> None:
+        """A v2 SQL app: its Application subclass is an app, its
+        start_worker/start_server entry point is flagged, and both the
+        metadata and the query connector types are reported (FND-6168)."""
+        root = tmp_path / "atlan-test-app"
+        _write(
+            tmp_path,
+            "atlan-test-app/main.py",
+            """\
+            from application_sdk.application.metadata_extraction.sql import (
+                BaseSQLMetadataExtractionApplication,
+            )
+
+            class MyApplication(BaseSQLMetadataExtractionApplication):
+                pass
+
+            async def main():
+                app = MyApplication(name="x")
+                await app.start_worker()
+                await app.start_server()
+            """,
+        )
+        _write(
+            tmp_path,
+            "atlan-test-app/app/activities/query.py",
+            """\
+            from application_sdk.activities.query_extraction.sql import (
+                SQLQueryExtractionActivities,
+            )
+
+            class MyQueryActivities(SQLQueryExtractionActivities):
+                pass
+            """,
+        )
+        ctx = extract_context(root)
+        roles = {c.name: c.role for c in ctx.classes}
+        assert roles["MyApplication"] == "app"
+        assert roles["MyQueryActivities"] == "activities"
+        assert ctx.has_complex_entry_point is True
+        assert ctx.connector_types == ["sql_metadata", "sql_query"]
+        summary = context_summary(ctx)
+        assert "All Connector Types: sql_metadata, sql_query" in summary
+        assert "Complex entry point" in summary
+
+    def test_single_connector_type_listed(self, tmp_path: Path) -> None:
+        root = tmp_path / "atlan-test-app"
+        _write(
+            tmp_path,
+            "atlan-test-app/app/activities.py",
+            "class MyActivities(BaseSQLMetadataExtractionActivities): pass\n",
+        )
+        ctx = extract_context(root)
+        assert ctx.connector_types == ["sql_metadata"]
+        assert "All Connector Types" not in context_summary(ctx)
 
     def test_loc_counted(self, tmp_path: Path) -> None:
         root = tmp_path / "atlan-test-app"

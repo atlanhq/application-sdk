@@ -508,6 +508,22 @@ def test_the_release_bump_is_exempt_and_still_needs_gate_check():
     assert _kind(**(BUMP_PR | {"paths": ["CHANGELOG.md"]})) == exempt_mod.VERSION_BUMP
 
 
+def test_a_release_bump_the_train_brought_up_to_date_is_still_exempt():
+    """FND-6216: the release train refreshes a bump branch that is behind main
+    with GitHub's update-branch, a merge commit by its App. That commit cost
+    the bump its exemption, and the Release Gate asked for a connector review
+    (tableau, teradata, cassandra-dse in W50)."""
+    train = "atlan-connectivity-release-train[bot]"
+    refreshed = BUMP_PR | {"commit_authors": ["atlan-ci", train]}
+    assert _kind(**refreshed) == exempt_mod.VERSION_BUMP
+    # The files rule still covers the whole diff, merge commit included.
+    assert _kind(**(refreshed | {"paths": [*BUMP_FILES, "app/handler.py"]})) is None
+    # The train alone is not the release bump: a bump bot's commit must be there.
+    assert _kind(**(BUMP_PR | {"commit_authors": [train]})) is None
+    # Nor may it open one.
+    assert _kind(**(refreshed | {"author": train})) is None
+
+
 def test_a_hand_made_bump_version_branch_with_code_is_reviewed():
     """FND-5648: the branch name alone exempted any pull request, and the release
     gate passed it without a review."""
@@ -586,6 +602,9 @@ def test_the_exempt_lists_come_from_the_config(tmp_path: Path):
     assert shipped.exempt.resync_bots == [RESYNC]
     assert shipped.exempt.version_bump_bots == [FLEET, "atlan-ci"]
     assert shipped.exempt.version_bump_files == BUMP_FILES
+    assert shipped.exempt.version_bump_updaters == [
+        "atlan-connectivity-release-train[bot]"
+    ]
     (tmp_path / "config.toml").write_text(
         '[exempt]\ndependency_bots = ["my-bot[bot]"]\ndependency_branches = ["deps/"]\n'
         'resync_bots = []\nbootstrap_managed = ["managed/**"]\nversion_bump_branches = ["release/"]\n'

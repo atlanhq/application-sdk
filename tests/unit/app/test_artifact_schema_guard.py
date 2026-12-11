@@ -134,6 +134,10 @@ def _boundary_warnings(recorded: list[warnings.WarningMessage]) -> list[str]:
     ]
 
 
+class NoArtifactInput(Input, allow_unbounded_fields=True):
+    connection_qualified_name: str = ""
+
+
 class TestBoundaryDeclarationRequired:
     def test_undeclared_boundary_field_warns_naming_field_ep_and_version(
         self, tmp_path: Path
@@ -175,9 +179,6 @@ class TestBoundaryDeclarationRequired:
         assert _boundary_warnings(recorded) == []
 
     def test_contract_without_artifacts_is_silent(self, tmp_path: Path) -> None:
-        class NoArtifactInput(Input, allow_unbounded_fields=True):
-            connection_qualified_name: str = ""
-
         with warnings.catch_warnings(record=True) as recorded:
             warnings.simplefilter("always")
 
@@ -642,6 +643,10 @@ class MixedOutput(Output, allow_unbounded_fields=True):
     residual_failures: FileReference | None = None
 
 
+class ConnectorOutput(ModelDeclaredOutput):
+    extra_count: int = 0
+
+
 class TestModelDeclaredFieldsAreExempt:
     """FND-1863: a marked field is already declared, by the model itself.
 
@@ -699,9 +704,6 @@ class TestModelDeclaredFieldsAreExempt:
         line of connector change — the whole point of fixing this in the SDK.
         """
         _write_manifest(tmp_path / "app" / "generated")
-
-        class ConnectorOutput(ModelDeclaredOutput):
-            extra_count: int = 0
 
         with warnings.catch_warnings(record=True) as recorded:
             warnings.simplefilter("always")

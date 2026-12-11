@@ -44,12 +44,12 @@ read `CLAUDE.md` itself.
   `.agents/skills/make-contract` is a symlink to it, so edit only the
   `.claude` copy. Do not add nested `make-contract` copies under
   `contract-toolkit/` or app repos.
-- **`App.pkl` is the only base for a contract.** The legacy modules
-  (`NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`, `Credential.pkl`,
-  `Renderers.pkl`) and the `emitEntrypoints` property are removed in toolkit
-  1.0.0; a contract that still uses one fails `pkl eval` on 1.0.0 or later.
-  Never choose one for a new contract. Only touch them when reading an app that
-  still uses them, to migrate it onto `App.pkl`.
+- **`App.pkl` is the only base for a contract.** Toolkit 1.0.0 removed the
+  legacy modules (`NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`,
+  `Credential.pkl`, `Renderers.pkl`) and the `emitEntrypoints` property; a
+  contract that still uses one fails `pkl eval` on 1.0.0 or later. They exist
+  only in an app still pinned to a 0.x toolkit — read them there solely to move
+  the app onto `App.pkl` (see `contract-toolkit/README.md` § Removed in 1.0.0).
 - Author, validate, and generate with `pkl` from the app repo root — this repo
   guarantees the pkl toolchain, not any external CLI. See Contract Commands.
 - Do not hand-edit generated files under `app/generated/` except to inspect or
@@ -118,8 +118,8 @@ your-app/
   `app/generated/{entrypoint-name}/`; the root `atlan.yaml` / `app.yaml` own the
   bundle. See the `bundle` and `card-split` examples.
 - An extra credential config is declared with `additionalCredentialConfigs`,
-  not in a second contract amending `Credential.pkl` (legacy, removed in
-  toolkit 1.0.0): in `contract/app.pkl` for a single-entrypoint app; for a
+  not in a second contract amending `Credential.pkl` (removed in toolkit
+  1.0.0): in `contract/app.pkl` for a single-entrypoint app; for a
   multi-entrypoint bundle, on the `contract` of each entrypoint whose form
   selects it (declaring it on the bundle root fails `pkl eval`). Agent-mode apps also get
   e2e codegen files (`_e2e_*.py`). `app/generated/frontend/static/` (playground dist) is gitignored.
@@ -252,11 +252,15 @@ Route the app by what Discovery found:
 
 - **Fresh** — no contract yet, or already amends `App.pkl` on a current toolkit
   and clears the version floor. Author/edit directly; no migration.
-- **Legacy primitive** — a contract file amends `NativeApp.pkl` or
-  `NativeAppBundle.pkl` (directly, or via `import … as X` then `(X) { … }`), or
-  imports `Config.pkl`, `Credential.pkl` or `Renderers.pkl`. These modules are
-  removed in toolkit 1.0.0. Propose migration to `App.pkl` (see Migrations).
-- **Sets `emitEntrypoints`** — deprecated and removed in toolkit 1.0.0.
+- **On a removed module** — a contract file is built on, or imports, any of
+  the five modules toolkit 1.0.0 removed (`NativeApp.pkl`,
+  `NativeAppBundle.pkl`, `Config.pkl`, `Credential.pkl`, `Renderers.pkl`).
+  That covers every form conformance flags (K001 / K002): `amends` or
+  `extends` any of the five directly; `import` one (bare, or `as X`) and then
+  amend it with `(X) { … }` or instantiate it with `new X { … }`; or just
+  `import` one. The app is stuck on a 0.x pin until it moves to `App.pkl`
+  (see Migrations).
+- **Sets `emitEntrypoints`** — the property was removed in toolkit 1.0.0.
   Propose deleting the line and accepting the generated `entrypoints:` block
   (see Primitive Model).
 - **Archived toolkit source** — `PklProject` points at the old standalone
@@ -354,11 +358,15 @@ rewrites `PklProject.deps.json`. Get the bare-semver `<LATEST>` (from the SDK
 checkout) with
 `git tag --list 'contract-toolkit-v*' | sort -V | tail -1 | sed 's/^contract-toolkit-v//'`.
 
-### `NativeApp.pkl` / `NativeAppBundle.pkl` -> `App.pkl`
+### Moving off a removed module (`NativeApp.pkl` / `NativeAppBundle.pkl` -> `App.pkl`)
 
-Required before toolkit 1.0.0, which removes both modules (and `Config.pkl`,
-`Credential.pkl`, `Renderers.pkl`). An app still on them cannot take a 1.0.0
-bump.
+Toolkit 1.0.0 removed `NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`,
+`Credential.pkl` and `Renderers.pkl`; `contract-toolkit/README.md` § Removed in
+1.0.0 is the reference. An app still on one of them is pinned to a 0.x toolkit
+and cannot take a 1.0.0 bump until it moves to `App.pkl`. Render the
+pre-migration artifacts on that current 0.x pin first — on 1.0.0 the old
+contract no longer evaluates, so that render is the only baseline to diff the
+migrated output against. Migrate on the 0.x pin, then bump.
 
 - Change the amend line to `amends "@app-contract-toolkit/App.pkl"`.
 - Credential field primitives (`FieldSpec`, `AuthOption`, `ConditionalFieldSpec`,
@@ -395,8 +403,8 @@ invariant checks.
   only to keep a legacy package ID. Never use entrypoint `metadata` or
   `atlanYamlOverrides["entrypoints"]` for either; both are refused. See
   "Marketplace Tiles" in `contract-toolkit/docs/reference.md`.
-- `emitEntrypoints` is **deprecated** and removed in toolkit 1.0.0 — never adopt
-  it. To migrate an existing `emitEntrypoints = false`: delete the line. On a
+- `emitEntrypoints` was removed in toolkit 1.0.0 — setting it fails `pkl eval`.
+  An app on a 0.x pin that still sets `emitEntrypoints = false`: delete the line. On a
   non-system app, or a system bundle with trigger-bearing entrypoints, the
   toolkit generates the `entrypoints:` block; set `packageId` /
   `marketplaceCard` only to keep the tile's current ID / visibility (see
@@ -407,9 +415,6 @@ invariant checks.
   the line changes nothing there and there is no tile to preserve. Do not suppress the
   block with `atlanYamlOverrides { ["entrypoints"] = null }`: it is refused at
   `pkl eval` since toolkit 0.40.0.
-- Keep `flatManifestArgs = true` unless an existing app intentionally reads
-  metadata-wrapped args; changing it changes the runtime payload shape — call it
-  out.
 
 Prefer typed toolkit APIs over raw JSON: typed widgets from `Widgets.*`, typed
 credential primitives from `App.pkl`, `Connectors.pkl` constants, SQL/JDBC
@@ -478,13 +483,10 @@ version written here:
 
 - **`atlanhq/atlan-mysql-app`** — canonical SQL/JDBC single-entrypoint with
   multi-mode auth (basic + IAM user + IAM role) and a full lineage-publish DAG.
-  Caveat: it still sets the deprecated `emitEntrypoints = false`; do not copy
-  that line (delete it and accept the generated block; see Primitive Model).
 - **`atlanhq/atlan-metabase-app`** — REST auth, a rich multi-node DAG, and the
   "two code `@entrypoint`s, one marketplace card" shape via single-entrypoint
   contract mode (no `entrypoints` listing, so the `marketplaceCard` default
-  applies). It already dropped `emitEntrypoints = false` and accepted the
-  generated `entrypoints:` block — the migration every such app follows.
+  applies), with the toolkit-generated `entrypoints:` block.
 - **`atlanhq/atlan-openapi-app`** — URL-vs-cloud import modes, an app-owned
   object-store credential declared in `contract/app.pkl` (credential auth
   options, not a separate `Credential.pkl` contract), and a replaced `publish`

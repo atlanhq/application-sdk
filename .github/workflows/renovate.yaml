@@ -308,9 +308,13 @@ jobs:
         # Positional arg = the single repository this job handles. The consumer's
         # own renovate.json (extending renovate-config/default.json) is read as usual.
         #
-        # Tee'd so the guard below can read it. GitHub runs `run:` under
-        # `bash -e -o pipefail`, so Renovate's own non-zero exit still fails this
-        # step through the pipe — the guard covers the exit-0 failures only.
+        # Tee'd so the guard below can read it. `shell: bash` is what makes
+        # GitHub run this under `bash -eo pipefail`; a step with no `shell:` runs
+        # `bash -e` with no pipefail, and the step would take tee's exit 0. With
+        # it, Renovate's own non-zero exit fails this step through the pipe, and
+        # the guard covers the exit-0 failures only. Enforced by
+        # .github/scripts/tests/test_workflow_pipe_shell.py (FND-6157).
+        shell: bash
         run: renovate "$TARGET_REPO" 2>&1 | tee "$RENOVATE_LOG"
 
       # Renovate exits 0 after failing to enable auto-merge, so a sweep that
