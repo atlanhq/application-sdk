@@ -32,24 +32,28 @@ line (or the comment-only line directly above it).
 
 from __future__ import annotations
 
-import ast
 import sys
 from pathlib import Path
 
 from conformance.suite.checks._ast_common import (
-    _parse_directives,
     discover_with_tests,
     make_cli_main,
     make_scan_path,
+    make_scan_text,
 )
-from conformance.suite.schema.findings import Finding
 
 from ._server_bootstrap import check_p018
 from ._worker_bootstrap import check_p017
 
 SERIES = "P"
 
-__all__ = ["SERIES", "discover", "main", "scan_path", "scan_text"]
+__all__ = [
+    "SERIES",
+    "discover",
+    "main",
+    "scan_path",
+    "scan_text",
+]
 
 
 def discover(root: Path) -> list[Path]:
@@ -62,17 +66,8 @@ def discover(root: Path) -> list[Path]:
     return discover_with_tests(root)
 
 
-def scan_text(text: str, file: str) -> list[Finding]:
-    """Scan a single Python source *text* for P017 and P018 findings."""
-    try:
-        tree = ast.parse(text, filename=file)
-    except SyntaxError:
-        return []
-    directives = _parse_directives(text)
-    return [
-        *check_p017(tree, file, directives),
-        *check_p018(tree, file, directives),
-    ]
+#: Scan a single Python source *text* for P017 and P018 findings.
+scan_text = make_scan_text(check_p017, check_p018)
 
 
 scan_path = make_scan_path(scan_text)

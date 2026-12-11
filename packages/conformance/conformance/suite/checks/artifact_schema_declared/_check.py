@@ -24,32 +24,15 @@ both rules reuse the same class-registry and contract-field primitives.
 
 from __future__ import annotations
 
-import ast
 import re
 from pathlib import Path
 
-from conformance.suite.checks._ast_common import (
-    _IgnoreDirective,
-    _parse_directives,
-    load_source,
-    make_finding,
-)
-from conformance.suite.checks._entrypoint_contract_classes import (
-    CodeContractScan,
-    EntrypointContract,
-    scan_file_for_entrypoint_contracts,
-)
+from conformance.suite.checks._ast_common import make_finding
+from conformance.suite.checks._ast_common._class_registry import build_class_registry
+from conformance.suite.checks._entrypoint_contract_classes import EntrypointContract
 from conformance.suite.checks._entrypoint_contract_fields import resolve_contract_fields
 from conformance.suite.checks.entrypoint_alignment._contract_entrypoints import (
     scan_contract as scan_contract_entrypoints,
-)
-from conformance.suite.checks.prescriptions._decorator_provenance import (
-    collect_import_provenance,
-)
-from conformance.suite.checks.prescriptions._error_code_prefix import (
-    ClassRecord,
-    collect_classes,
-    collect_import_aliases,
 )
 from conformance.suite.schema.findings import Finding
 
@@ -134,42 +117,9 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     if contract.mode == "absent":
         return []
 
-    # Pass 1: parse every file; build the cross-file class registry (`by_name`)
-    # and per-file directives/aliases, keyed by repo-relative path so a class's
-    # *own* file's aliases can be looked up regardless of which file is being
-    # iterated. Mirrors K006's pass 1 exactly.
-    file_trees: dict[str, ast.AST] = {}
-    file_directives: dict[str, dict[int, _IgnoreDirective]] = {}
-    file_aliases: dict[str, dict[str, str]] = {}
-    by_name: dict[str, ClassRecord] = {}
-
-    for path in paths:
-        source = load_source(path)
-        if source is None:
-            continue
-        text, tree = source.text, source.tree
-        try:
-            rel = str(path.relative_to(root))
-        except ValueError:
-            rel = str(path)
-
-        file_trees[rel] = tree
-        file_directives[rel] = _parse_directives(text)
-        aliases = collect_import_aliases(tree) if isinstance(tree, ast.Module) else {}
-        file_aliases[rel] = aliases
-        for rec in collect_classes(tree, rel, aliases):
-            by_name.setdefault(rec.name, rec)
-
-    # Pass 2: collect the per-entrypoint boundary-contract map.
-    code = CodeContractScan()
-    app_cache: dict[str, bool | None] = {}
-    for rel, tree in file_trees.items():
-        if not isinstance(tree, ast.Module):
-            continue
-        prov = collect_import_provenance(tree)
-        scan_file_for_entrypoint_contracts(
-            tree, rel, file_aliases.get(rel, {}), prov, by_name, app_cache, code
-        )
+    # Passes 1 and 2: the class registry and entrypoint-contract scan K006 uses.
+    registry = build_class_registry(paths, root)
+    by_name, code = registry.by_name, registry.code
 
     if not code.entrypoints:
         return []
@@ -201,8 +151,8 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
             if rec is None:
                 continue  # Contract class not resolvable in scanned source — skip.
 
-            aliases = file_aliases.get(rec.file, {})
-            directives = file_directives.get(rec.file, {})
+            aliases = registry.aliases.get(rec.file, {})
+            directives = registry.directives.get(rec.file, {})
             fields = resolve_contract_fields(rec.node, aliases, by_name)
 
             for field in fields:

@@ -9,17 +9,20 @@ behaviour and keep the copies from coming back.
 from __future__ import annotations
 
 import ast
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
 
 from conformance.suite.checks._ast_common import (
+    ModuleMembers,
     is_sdr_app,
     iter_strings,
     make_scan_path,
+    make_scan_text,
     read_source,
     relative_uri,
+    scoped_calls,
     sdk_app_import_aliases,
 )
 from conformance.suite.schema.findings import Finding
@@ -149,6 +152,63 @@ def test_sdk_app_import_aliases_collects_sdk_imports_only() -> None:
 def test_iter_strings_walks_every_string_leaf() -> None:
     value = {"a": "x", "b": [1, "y", {"c": "z", "d": None}], "e": 2.0}
     assert list(iter_strings(value)) == ["x", "y", "z"]
+
+
+# ── make_scan_text ───────────────────────────────────────────────────────────
+
+
+def _named_check(rule: str) -> Callable[..., list[Finding]]:
+    def check(
+        tree: ast.AST, uri: str, directives: Mapping[int, object]
+    ) -> list[Finding]:
+        return [
+            Finding(
+                rule_id=rule, file=uri, line=1, column=1, message=str(len(directives))
+            )
+        ]
+
+    return check
+
+
+def test_scan_text_runs_every_check_in_order_with_one_directive_parse() -> None:
+    scan_text = make_scan_text(_named_check("A"), _named_check("B"))
+
+    findings = scan_text("x = 1  # conformance: ignore[A] r\n", "m.py")
+
+    assert [(f.rule_id, f.file, f.message) for f in findings] == [
+        ("A", "m.py", "1"),
+        ("B", "m.py", "1"),
+    ]
+    assert scan_text.__qualname__ == "scan_text"
+
+
+def test_scan_text_yields_nothing_for_a_file_that_does_not_parse() -> None:
+    assert make_scan_text(_named_check("A"))("def (:\n", "m.py") == []
+
+
+# ── ModuleMembers ────────────────────────────────────────────────────────────
+
+_MEMBERS = ModuleMembers("tempfile", frozenset({"mkdtemp"}))
+
+
+@pytest.mark.parametrize(
+    ("src", "expected"),
+    [
+        ("import tempfile\ntempfile.mkdtemp()", ["tempfile.mkdtemp"]),
+        ("import tempfile as t\nt.mkdtemp()", ["tempfile.mkdtemp"]),
+        ("import tempfile.x\ntempfile.mkdtemp()", ["tempfile.mkdtemp"]),
+        ("from tempfile import mkdtemp as m\nm()", ["tempfile.mkdtemp"]),
+        ("from tempfile import mkstemp\nmkstemp()", []),
+        ("import tempfile\ntempfile.mkstemp()", []),
+        ("from .tempfile import mkdtemp\nmkdtemp()", []),
+        ("import os as tempfile\ntempfile.mkdtemp()", []),
+        ("import tempfile\ndef f(tempfile):\n    tempfile.mkdtemp()", []),
+    ],
+)
+def test_module_members_match_by_scope(src: str, expected: list[str]) -> None:
+    tree = ast.parse(src)
+    found = scoped_calls(tree, _MEMBERS.classify_import, _MEMBERS.match)
+    assert [name for _, name in found] == expected
 
 
 # ── the copies stay folded ───────────────────────────────────────────────────
