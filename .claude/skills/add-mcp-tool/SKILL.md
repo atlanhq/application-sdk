@@ -38,8 +38,9 @@ A tool call runs the task in the handler process with an app and task context bo
 as a Temporal activity does, so `self.logger`, `self.context`, `self.run_id` and
 `self.task_context` work. Each call gets its own `run_id`, under the workflow ID
 `mcp-<tool name>`; heartbeats are not sent to Temporal;
-`@task` timeouts and retries do not apply; the call's `run_scratch_dir` is deleted
-when the call ends. See `docs/concepts/mcp.md`.
+each call is bounded by the task's `timeout_seconds` (capped by
+`schedule_to_close_seconds`) and answered with a timeout error past it; retries
+do not apply; the call's `run_scratch_dir` is deleted when the call ends. See `docs/concepts/mcp.md`.
 
 ## Steps
 
@@ -78,7 +79,8 @@ class MyConnector(App):
 - `name` (optional): Tool name shown to AI clients. Defaults to the function name.
 - `description` (optional): Tool description. Defaults to the docstring.
 - `visible` (bool, default `True`): Set `False` to skip MCP registration. The task stays a normal `@task`, but AI clients cannot see or call it.
-- Any other keyword (e.g. `tags`, `title`, `annotations`, `timeout`) is passed to `FastMCP.tool()`. An unknown keyword raises `TypeError` when the decorator is applied. Do not pass extra positional arguments: they are deprecated, ignored, and warn.
+- Any other keyword (e.g. `tags`, `title`, `annotations`) is passed to `FastMCP.tool()`. An unknown keyword raises `TypeError` when the decorator is applied.
+- `timeout` (seconds, optional) is enforced by the SDK, not FastMCP, and only tightens the task's bound for MCP calls; it never loosens or removes it. Do not pass extra positional arguments: they are deprecated, ignored, and warn.
 
 ### 3. Set `ENABLE_MCP=true`
 

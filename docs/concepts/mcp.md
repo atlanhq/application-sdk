@@ -106,7 +106,8 @@ A tool call runs the task in the handler process, not on a Temporal worker. Each
 - Each call gets its own `run_id`, under the workflow ID `mcp-<tool name>` (for example `mcp-fetch_data`). No workflow owns the call; records a task writes through `self.logger` carry this `workflow_id`, so filter logs on the `mcp-` prefix to find MCP calls.
 - The correlation ID is the request's, when one is set, else the call's `run_id`.
 - Heartbeats are not sent to Temporal. The local controller keeps the most recent details, so `get_last_heartbeat_details()` returns what this call last sent. No earlier attempt's details exist, because a call is never retried.
-- `@task` timeouts and retry policies do not apply.
+- Each call is bounded by the task's own timeout: `timeout_seconds`, capped by `schedule_to_close_seconds` when that is lower, as the Temporal dispatch resolves it. A call that runs longer is cancelled, its context is unbound and its scratch directory removed, and the client gets the error `Tool '<name>' timed out after <N>s`. A tool's own `TimeoutError` (a driver's, say) is a failure, not this bound.
+- Retry policies do not apply: a call is one attempt and is never retried.
 - The call's `run_scratch_dir` is deleted when the call returns or fails. Do not keep a file there across calls.
 
 ## AI Client Configuration
@@ -161,7 +162,9 @@ class MyApp(App):
 
 ### Passing options to FastMCP
 
-Any other keyword argument to `@mcp_tool` is passed to FastMCP's `tool()` when the tool is registered, for example `tags`, `title`, `annotations` or `timeout`. The decorator checks each keyword against `FastMCP.tool()`'s signature when it is applied, so a misspelt keyword raises `TypeError` at import, naming the tool and the task, instead of stopping the handler at startup. `name` and `description` are `@mcp_tool`'s own parameters.
+Any other keyword argument to `@mcp_tool` is passed to FastMCP's `tool()` when the tool is registered, for example `tags`, `title` or `annotations`. The decorator checks each keyword against `FastMCP.tool()`'s signature when it is applied, so a misspelt keyword raises `TypeError` at import, naming the tool and the task, instead of stopping the handler at startup. `name` and `description` are `@mcp_tool`'s own parameters.
+
+`timeout` is not passed to FastMCP: the SDK enforces it. It can only tighten the task's bound for MCP calls, never loosen or remove it, so the lower of `timeout` and the task's bound applies, and `timeout=None` leaves the task's bound in place. It must be `None` or a positive number of seconds, else the decorator raises `TypeError` at import.
 
 Extra positional arguments (`@mcp_tool("name", "desc", True, "extra")`) are deprecated and ignored: `FastMCP.tool()` takes none, so they used to stop the handler at startup. They warn now and will be removed in v4.0.0; pass keywords instead.
 

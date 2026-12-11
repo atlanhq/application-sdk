@@ -145,6 +145,30 @@ class TestMCPToolDecorator:
         with pytest.raises(TypeError, match=repr(reserved)):
             mcp_tool(**{reserved: "x"})(lambda: None)
 
+    @pytest.mark.parametrize(
+        "timeout",
+        [0, -1, float("inf"), float("nan"), True, "30"],
+        ids=["zero", "negative", "inf", "nan", "bool", "str"],
+    )
+    def test_timeout_that_cannot_bound_a_call_raises_at_decoration(
+        self, timeout: object
+    ):
+        """A timeout the server could not fold into the task's bound fails at import."""
+
+        with pytest.raises(TypeError, match=r"bad_timeout \(tool 'slow'\).*timeout="):
+
+            @mcp_tool(name="slow", timeout=timeout)
+            def bad_timeout() -> str:
+                return "test"
+
+    @pytest.mark.parametrize("timeout", [None, 5, 2.5])
+    def test_timeout_none_or_positive_is_accepted(self, timeout: object):
+        @mcp_tool(name="ok", timeout=timeout)
+        def ok_timeout() -> str:
+            return "test"
+
+        assert getattr(ok_timeout, MCP_METADATA_KEY).kwargs == {"timeout": timeout}
+
     def test_decorator_with_additional_kwargs(self):
         """Test decorator with additional keyword arguments."""
 

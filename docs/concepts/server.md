@@ -201,7 +201,7 @@ does not fit the entry point's input type, before it touches Temporal.
 
 ## MCP Server Integration
 
-If your application exposes an MCP (Model Context Protocol) server, the handler service can integrate it. MCP endpoints are wired alongside the standard handler routes. A tool call runs its task in the handler process, with an app and task context bound for the call; see [MCP](mcp.md#how-a-tool-call-runs).
+If your application exposes an MCP (Model Context Protocol) server, the handler service can integrate it. MCP endpoints are wired alongside the standard handler routes. A tool call runs its task in the handler process, with an app and task context bound for the call, and is cancelled once it outlives the task's timeout; see [MCP](mcp.md#how-a-tool-call-runs).
 
 ## CLI Usage
 
