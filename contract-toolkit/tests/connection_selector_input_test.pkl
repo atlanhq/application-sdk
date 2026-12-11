@@ -1,5 +1,6 @@
-/// A multi-select `ConnectionSelector` types its `_input.py` field as a bounded
-/// `list[str]`: the widget submits a list of connection qualified names.
+/// A multi-select `ConnectionSelector` types its `_input.py` field as
+/// `str | Annotated[list[str], MaxItems(1000)]`: the widget submits a list of
+/// connection qualified names, and a single string stays accepted.
 amends "pkl:test"
 
 import "../src/App.pkl" as App
@@ -28,9 +29,9 @@ local function selectorApp(withMulti: Boolean, withMode: Boolean) = (App) {
 local function inputPy(m: App): String = m.output.files["app/generated/_input.py"].text
 
 facts {
-  ["multi-select ConnectionSelector is a bounded list[str] in _input.py"] {
+  ["multi-select ConnectionSelector accepts a string or a bounded list[str] in _input.py"] {
     inputPy(selectorApp(true, true)).contains(
-      "    conns: Annotated[list[str], MaxItems(1000)] = Field(default_factory=list)\n")
+      "    conns: str | Annotated[list[str], MaxItems(1000)] = \"\"\n")
     inputPy(selectorApp(true, true)).contains("from application_sdk.contracts.types import MaxItems\n")
   }
 
@@ -47,6 +48,6 @@ facts {
 
   ["connection-ref example types both ConnectionSelector fields"] {
     inputPy(connectionRefApp).contains("    source_connection: str = \"\"\n")
-    inputPy(connectionRefApp).contains("    source_connections: Annotated[list[str], MaxItems(1000)] = Field(\n")
+    inputPy(connectionRefApp).contains("    source_connections: str | Annotated[list[str], MaxItems(1000)] = \"\"\n")
   }
 }

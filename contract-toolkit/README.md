@@ -124,7 +124,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/system-triggers/`](examples/system-triggers/) — `type = "system"` bundle whose entrypoints declare `schedules` and streaming `events`. `atlan.yaml` renders an `entrypoints` block listing those entrypoints (`type: utility`, `marketplace_card: false`), so Local Marketplace reconciles the triggers and no card appears.
 - [`examples/deploy/`](examples/deploy/) — single-pool deployment: KEDA, resources, env, and per-pool `overrides` under `deploy.pools["default"]`.
 - [`examples/pools/`](examples/pools/) — `pools` map (preferred): named hot/cold worker pools with per-pool KEDA `cooldownPeriod` and resources.
-- [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget next to the qualified-name `ConnectionSelector` (single-select `str`, multi-select `list[str]`), `pipeline.publish = null`.
+- [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget next to the qualified-name `ConnectionSelector` (single-select `str`, multi-select `str | list[str]`), `pipeline.publish = null`.
 - [`examples/connection-tree/`](examples/connection-tree/) — `ConnectionTreeSelector` widget: connections picked from a tree grouped by connector, with and without its optional settings.
 - [`examples/asset-selection/`](examples/asset-selection/) — composer widgets: an `AssetSelection` with per-strategy nested inputs and `fieldMappings`, a `CriteriaBuilder` with typed criteria, and a `CustomWidget` section header. The nested keys are also hidden top-level inputs, which own the values.
 - [`examples/hide-when/`](examples/hide-when/) — `UIElement.conditions`: a field revealed per condition, and the `hideWhen` shorthand hiding fields per extraction strategy (`property` / `value`, and a `$and` filter); the `_input.py` types and manifest args are unchanged.
@@ -692,7 +692,7 @@ placeholders when migrating it. See `docs/reference.md`.
 | Class | Widget | Python Type |
 |---|---|---|
 | `Widgets.ConnectionCreator` | `connection` | `Connection \| None` |
-| `Widgets.ConnectionSelector` | `connectionSelector` | `str`; `Annotated[list[str], MaxItems(1000)]` with `multiSelect` |
+| `Widgets.ConnectionSelector` | `connectionSelector` | `str`; `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` |
 | `Widgets.ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` |
 | `Widgets.ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` |
 | `Widgets.CredentialInput` | `credential` | `str` |
@@ -700,12 +700,11 @@ placeholders when migrating it. See `docs/reference.md`.
 
 A multi-select `ConnectionSelector` (`multiSelect = true`, `ui.mode =
 "multiple"`) submits a list of connection qualified names, so its `_input.py`
-field is a bounded `list[str]` defaulting to `[]`. Earlier versions typed it
-`str`, which rejected every multi-select value. An app that subclasses the
-generated `AppInputContract` and coerces this field back to a string (a
-`field_validator` or `model_validator` that joins or JSON-dumps the list) must
-drop that coercion or redeclare the field itself; otherwise its input fails
-validation with "Input should be a valid list". See `docs/reference.md`.
+field is `str | Annotated[list[str], MaxItems(1000)]`, default `""`. Earlier
+versions typed it `str`, which rejected every multi-select value. A single
+string is still accepted, so an app that subclasses the generated
+`AppInputContract` and coerces the list back to a string keeps validating. See
+`docs/reference.md`.
 
 `ConnectionTreeSelector` picks existing connections from a tree with one parent
 node per connector. It takes optional `connectorNames` (which connectors the
