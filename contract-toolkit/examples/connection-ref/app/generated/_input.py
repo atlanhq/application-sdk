@@ -14,6 +14,4 @@ class AppInputContract(ExtractionInput):
         default_factory=list
     )
     source_connection: str = ""
-    source_connections: Annotated[list[str], MaxItems(1000)] = Field(
-        default_factory=list
-    )
+    source_connections: str | Annotated[list[str], MaxItems(1000)] = ""

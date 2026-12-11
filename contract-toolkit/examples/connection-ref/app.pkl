@@ -35,7 +35,7 @@ uiConfig = new UIConfig {
           multiSelect = true
         }
         // ConnectionSelector submits qualified-name strings, not connection
-        // objects: `str` single-select, `list[str]` with `multiSelect`.
+        // objects: `str` single-select, `str | list[str]` with `multiSelect`.
         ["source-connection"] = new ConnectionSelector {
           title = "Source connection"
           connectorFilter = "trino"

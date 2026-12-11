@@ -685,8 +685,9 @@ class ConnectionSelector extends UIElement {
 
   /// Let the user pick several connections (`ui.mode = "multiple"`). The
   /// widget then submits a list of connection qualified names, and the field
-  /// in `_input.py` is `Annotated[list[str], MaxItems(1000)]` with an empty
-  /// list default. Single-select (the default) keeps `str = ""`, as does
+  /// in `_input.py` is `str | Annotated[list[str], MaxItems(1000)] = ""`, so
+  /// a single string is still accepted. Single-select (the default) keeps
+  /// `str = ""`, as does
   /// `emitMode = false`, which renders no `ui.mode` and so a single-select picker.
   hidden multiSelect: Boolean = false
 

@@ -4172,11 +4172,16 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
              && (u as Widgets.ConnectionSelector).emitMode)
       // Rendered `ui.mode = "multiple"`: the widget submits a LIST of
       // connection qualified names, so a `str` field rejected every
-      // multi-select value under the SDK's strict input validation. Typed like
-      // a multiSelect DropDown. Without the rendered mode (`emitMode = false`)
-      // the frontend draws a single-select picker, so that case and the
+      // multi-select value under the SDK's strict input validation. The field
+      // accepts both shapes, `str | Annotated[list[str], MaxItems(1000)]` with
+      // the `""` default unchanged, so a single string accepted today is
+      // still accepted. Without the rendered mode (`emitMode = false`) the
+      // frontend draws a single-select picker, so that case and the
       // single-select one keep the `str` fallback below.
-      new InputsPkg.ListField { items = new InputsPkg.StringField {} }
+      new InputsPkg.StringField {
+        default = ""
+        pyType = "str | \(new InputsPkg.ListField { items = new InputsPkg.StringField {} }.pyType)"
+      }
     else if (u is Widgets.DropDown)
       (if ((u as Widgets.DropDown).multiSelect)
         new InputsPkg.ListField { items = new InputsPkg.StringField {} }
