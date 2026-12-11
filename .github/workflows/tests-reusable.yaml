@@ -113,7 +113,12 @@ on:
         required: false
         type: string
         default: ""
-        description: GHCR image name for the e2e job (e.g. atlan-mysql-app). Empty disables image build.
+        description: >-
+          Deprecated and ignored (FND-6109): the e2e image is always named after
+          the calling repo, ghcr.io/<github.repository>, so it cannot disagree
+          with the repo the install step publishes for. A value that differs from
+          the repo name draws a warning. Still accepted so existing callers parse.
+          Will be removed in v3.76.0 (FND-6156).
       test-paths:
         required: false
         type: string
@@ -252,7 +257,7 @@ on:
         required: false
         type: string
         default: ""
-        description: "Deprecated, ignored (FND-5743): nothing has read it since 2026-07-14; the e2e job always uses agent-name ci-<run_id>. Still declared so a caller that passes it keeps validating (a reusable rejects an undeclared input at startup). The bootstrap template no longer forwards it."
+        description: "Deprecated, ignored (FND-5743): nothing has read it since 2026-07-14; the e2e job always uses agent-name ci-<run_id>. Still declared so a caller that passes it keeps validating (a reusable rejects an undeclared input at startup). The bootstrap template no longer forwards it. Will be removed in v3.72.0 (FND-6156)."
       distinct-id:
         required: false
         type: string
@@ -560,7 +565,8 @@ on:
           external daprd + Temporal steps even when the installed SDK reports
           embedded-runtime support.  Set only while the connector's main.py
           still expects external daprd at :3500 / Temporal at :7233; the
-          embedded runtime is the preferred end state.
+          embedded runtime is the preferred end state.  The action installs a
+          pinned, checksum-verified Temporal CLI release on this path.
       health-check-timeout-seconds:
         required: false
         type: string
@@ -1012,8 +1018,23 @@ jobs:
     # (FND-3839). Either stands down when the branch moved past the commit the
     # comment was made on: that commit is no longer the PR's head, and the
     # commit that IS was not the one asked about.
+    #
+    # Reference-repo exemption (FND-6094): atlanhq/atlan-app-template (repo ID
+    # 1171587589) is a reference repo, not a deployable app, so it never runs
+    # e2e. (Its e2e image is no longer the reason: since FND-6109 every e2e
+    # image is named after its repo, so Prepare tenant's image-vs-repo check
+    # holds for it too.) Matched on the repository
+    # ID, which in a reusable workflow is always the caller's and is set by
+    # GitHub: a rename, recreate, fork or generated repo gets a new ID, and no
+    # input, variable or file lets an app opt in. A skipped discovery is a pass
+    # to the Tests Gate. The other sites, all pinned by
+    # .github/scripts/tests/test_reference_repo_exemption.py:
+    #   tests-reusable.yaml: discover-e2e (here), the scorecard's two
+    #     configured-clouds steps, the e2e-verdict hold
+    #   build-and-publish-app.yaml: app-deployment-dispatcher, publish
     if: |
       !(inputs.skip-on-bump-pr && github.event_name == 'pull_request' && startsWith(github.head_ref, 'bump-version')) &&
+      github.repository_id != '1171587589' &&
       (inputs.enable-e2e && (
         (
           github.event_name == 'workflow_dispatch' &&
@@ -1416,7 +1437,7 @@ jobs:
         id: twingate
         if: env.DATAFORGE_RESOURCE_ID != '' && env.E2E_SOURCE_ENV_JSON == '' && env.HAS_TWINGATE_KEY == 'true'
         continue-on-error: true
-        timeout-minutes: 8
+        timeout-minutes: 12
         uses: ./application-sdk-scripts/.github/actions/twingate-connect
         with:
           service-key: ${{ secrets.TWINGATE_SHARED_KEY }}
@@ -1561,7 +1582,7 @@ jobs:
         id: twingate
         if: env.DATAFORGE_RESOURCE_ID != '' && env.E2E_SOURCE_ENV_JSON == '' && env.HAS_TWINGATE_KEY == 'true'
         continue-on-error: true
-        timeout-minutes: 8
+        timeout-minutes: 12
         uses: ./application-sdk-scripts/.github/actions/twingate-connect
         with:
           service-key: ${{ secrets.TWINGATE_SHARED_KEY }}
@@ -1971,7 +1992,10 @@ jobs:
       # buried in one app repo's Actions log.
       - name: Read the tenant matrix's cloud keys
         id: matrix-clouds
-        if: inputs.enable-e2e && env.HAS_TENANT_MATRIX != ''
+        # Reference-repo exemption (FND-6094; sites listed at discover-e2e):
+        # atlan-app-template is a reference repo, not a deployable app, so it
+        # reports no cross-cloud field rather than clouds it will never run.
+        if: inputs.enable-e2e && env.HAS_TENANT_MATRIX != '' && github.repository_id != '1171587589'
         env:
           E2E_TENANT_MATRIX_JSON: ${{ secrets.E2E_TENANT_MATRIX_JSON }}
           E2E_SYSTEM_TENANT_MATRIX_JSON: ${{ secrets.E2E_SYSTEM_TENANT_MATRIX_JSON }}
@@ -1994,7 +2018,10 @@ jobs:
       # the field entirely.
       - name: Resolve the clouds this repo is configured for
         id: configured-clouds
-        if: inputs.enable-e2e
+        # Reference-repo exemption (FND-6094; sites listed at discover-e2e):
+        # atlan-app-template is a reference repo, not a deployable app, so it
+        # reports no cross-cloud field rather than clouds it will never run.
+        if: inputs.enable-e2e && github.repository_id != '1171587589'
         continue-on-error: true
         env:
           CLOUDS: ${{ (secrets.E2E_TENANT_MATRIX_JSON == '' && secrets.E2E_SYSTEM_TENANT_MATRIX_JSON == '') && 'none' || inputs.e2e-clouds }}
@@ -2247,10 +2274,14 @@ jobs:
       # already fails.
       - name: Hold the gate to the e2e verdict on this commit
         id: e2e-verdict
+        # Reference-repo exemption (FND-6094; sites listed at discover-e2e):
+        # atlan-app-template's discovery is skipped by design, so there is no
+        # e2e verdict to wait for even on a `gate-check` bump PR.
         if: >-
           always() && github.event_name == 'pull_request' &&
           inputs.enable-e2e && needs.discover-e2e.result == 'skipped' &&
-          steps.gate.outputs.passed == 'true'
+          steps.gate.outputs.passed == 'true' &&
+          github.repository_id != '1171587589'
         timeout-minutes: 12
         shell: bash
         env:

@@ -73,7 +73,11 @@ from application_sdk.handler.context import (
     SecretStore,
     bind_handler_context,
 )
-from application_sdk.handler.contracts import ManifestInput, normalize_credentials
+from application_sdk.handler.contracts import (
+    ManifestInput,
+    _pop_inline_credentials,
+    normalize_credentials,
+)
 from application_sdk.handler.request_contract import (
     RequestContractError,
     read_json_object,
@@ -563,6 +567,37 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
             )
         return target
 
+    def _direct_configmap(
+        generated_dir: Path, config_map_id: str, entrypoint: str | None
+    ) -> tuple[list[str], Path | None]:
+        """The generated file whose stem is *config_map_id*, and every stem seen.
+
+        A stem can exist under several entry-point directories, so the one
+        under the entry point the caller named wins, then the flat root, then
+        the first in sorted path order: never directory-listing order, which
+        can differ between the worker image and the API host. *entrypoint* is
+        only joined onto the path when the tree has it, so a query value never
+        names a directory outside ``generated_dir``.
+        """
+        if not generated_dir.exists():
+            return [], None
+        files = sorted(
+            p for p in generated_dir.rglob("*.json") if p.stem != MANIFEST_STEM
+        )
+        available = sorted({p.stem for p in files})
+        name = f"{config_map_id}.json"
+        preferred: list[Path] = []
+        if entrypoint and entrypoint in tree_entrypoints(generated_dir):
+            preferred.append(generated_dir / entrypoint / name)
+        preferred.append(generated_dir / name)
+        for candidate in preferred:
+            if candidate in files:
+                return available, candidate
+        for json_file in files:
+            if json_file.stem == config_map_id:
+                return available, json_file
+        return available, None
+
     def _explicit_entrypoints() -> list[str]:
         if source.explicit_entrypoints is not None:
             return source.explicit_entrypoints()
@@ -616,16 +651,29 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
                 )
             )
 
-        # 1. Direct match against any generated configmap file stem. The setup
+        # The DAG manifest is not a configmap: `/workflows/v1/manifest` owns it
+        # and stamps its task queue, and the list route never offers it. Served
+        # here it would be the raw, unstamped file, and on the fallbacks below
+        # an entry point's form under the name "manifest".
+        if config_map_id == MANIFEST_STEM:
+            log.warning(
+                "ConfigMap %s requested; the manifest is served by "
+                "/workflows/v1/manifest",
+                config_map_id,
+            )
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    f"ConfigMap '{config_map_id}' not found; "
+                    "the manifest is served at /workflows/v1/manifest"
+                ),
+            )
+
+        # 1. Direct match against a generated configmap file stem. The setup
         #    form normally requests the form file by its stem.
-        available_configmaps: list[str] = []
-        target: Path | None = None
-        if generated_dir.exists():
-            for json_file in generated_dir.rglob("*.json"):
-                available_configmaps.append(json_file.stem)
-                if json_file.stem == config_map_id:
-                    target = json_file
-                    break
+        available_configmaps, target = _direct_configmap(
+            generated_dir, config_map_id, entrypoint
+        )
 
         # 2. The entry point the caller named: Heracles forwards the card's own,
         #    whose id may not match its form stem (FND-5759).
@@ -1021,17 +1069,11 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
         contract = _resolve_input_contract(entrypoint)
         raw_body = await read_json_object(request)
         body = source.normalize_body(raw_body)
-        inline_credentials = body.pop("credentials", None)
-        if "credentials" not in raw_body and isinstance(inline_credentials, list):
-            # A flat v2 credential: the normaliser lifted these top-level keys
-            # into ``credentials`` but leaves them in the body. Take them out
-            # of the configuration too, so no credential value reaches the
-            # contract's verdict. The pair keys are the normaliser's own
-            # choice, so connector-extended credential keys go as well.
-            for pair in inline_credentials:
-                key = pair.get("key") if isinstance(pair, dict) else None
-                if isinstance(key, str):
-                    body.pop(key.split(".", 1)[0], None)
+        # No credential value reaches the contract's verdict, including the
+        # flat v2 keys the normaliser lifted but left in the body.
+        inline_credentials = _pop_inline_credentials(
+            body, sent_flat=raw_body.get("credentials") is None
+        )
         for key in ("workflow_id", "workflow_type"):
             body.pop(key, None)
         resolved = entrypoint or _default_entrypoint(

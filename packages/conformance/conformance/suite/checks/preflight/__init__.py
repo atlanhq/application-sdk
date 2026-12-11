@@ -28,7 +28,8 @@ from . import (
     _untyped_failure,
     _warning_log,
 )
-from ._common import SCENARIO_COVERAGE, build_registry, coverage_findings
+from ._behaviours import is_cleared, with_remaining
+from ._common import build_registry, coverage_findings
 
 SERIES = "F"
 
@@ -69,18 +70,19 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     findings.extend(_lifetime.scan(reg))
     findings.extend(_retired_suppression.scan(reg))
     findings.extend(coverage_findings(reg))
-    scenario_findings = _scenarios.scan(reg, build_registry(test_paths, root))
-    findings.extend(scenario_findings)
-    # A value-level F019 gap names a property every registered F016 scenario
-    # asserts through assert_preflight_result. With the matrix fully defined,
-    # the test gate is what proves those assertions hold, so the gap is closed
-    # here. Suppressed F016 findings still count as gaps: a suppression cannot
-    # manufacture a complete matrix.
-    if _scenarios.declares_preflight(reg) and not scenario_findings:
+    grade = _scenarios.grade(reg, build_registry(test_paths, root), root)
+    findings.extend(grade.findings)
+    # A value-level F019 gap names one property assert_preflight_result
+    # asserts. Once the F016 scenarios that exercise that property are defined
+    # for every input contract, the test gate is what proves it holds, so the
+    # gap is closed here — each one on its own scenarios, not on the whole
+    # matrix. A suppressed F016 finding still leaves its scenario undefined.
+    # A gap that stands says which of its scenarios are still undefined.
+    if _scenarios.declares_preflight(reg):
         findings = [
-            f
+            with_remaining(f, grade.undefined)
             for f in findings
-            if not (f.cleared_by and f.cleared_by <= SCENARIO_COVERAGE)
+            if not is_cleared(f, grade.undefined)
         ]
     return findings
 

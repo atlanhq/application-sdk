@@ -185,3 +185,44 @@ class TestImportsToAdd:
         names = [n for _, n in codemod.imports_to_add]
         assert "FetchSchemasInput" in names
         assert "FetchSchemasOutput" in names
+
+
+class TestIncrementalSqlMethods:
+    """incremental_sql has its own rows for the methods whose v3 contract
+    differs, and falls back to sql_metadata's rows for the rest."""
+
+    def test_fetch_tables_takes_incremental_input(self) -> None:
+        source = """
+            class MyConnector:
+                async def fetch_tables(self, workflow_args):
+                    pass
+        """
+        code, _ = transform(
+            source, RewriteSignaturesCodemod, connector_type="incremental_sql"
+        )
+        assert "input: FetchTablesIncrementalInput" in code
+        assert "-> FetchTablesOutput" in code
+
+    def test_fetch_columns_takes_incremental_input(self) -> None:
+        source = """
+            class MyConnector:
+                async def fetch_columns(self, workflow_args):
+                    pass
+        """
+        code, _ = transform(
+            source, RewriteSignaturesCodemod, connector_type="incremental_sql"
+        )
+        assert "input: FetchColumnsIncrementalInput" in code
+        assert "-> FetchColumnsOutput" in code
+
+    def test_fetch_databases_falls_back_to_sql_metadata(self) -> None:
+        source = """
+            class MyConnector:
+                async def fetch_databases(self, workflow_args):
+                    pass
+        """
+        code, _ = transform(
+            source, RewriteSignaturesCodemod, connector_type="incremental_sql"
+        )
+        assert "input: FetchDatabasesInput" in code
+        assert "-> FetchDatabasesOutput" in code

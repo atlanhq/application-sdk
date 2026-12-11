@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import re
 import threading
 from pathlib import Path
 from unittest import mock
@@ -30,7 +31,11 @@ from application_sdk.outputs.fetch_failures import (
     persist_activity_fetch_failures,
     reason_metric_name,
 )
-from application_sdk.outputs.skipped import activity_part_stem, merge_run_log
+from application_sdk.outputs.skipped import (
+    _MAX_DETAIL_BYTES,
+    activity_part_stem,
+    merge_run_log,
+)
 
 _RUN_PREFIX = "artifacts/apps/a/workflows/wf/run"
 
@@ -118,6 +123,31 @@ class TestRecordFetchFailure:
                 "detail": "gone",
             }
         ]
+
+    async def test_long_detail_is_capped_in_the_line(self, collector, sink, store):
+        body = "<html>" + "é" * 100_000 + "</html>"
+        record_fetch_failure(
+            FetchFailureReason.SOURCE_UNAVAILABLE,
+            entity_type="Report",
+            record_id="r1",
+            http_status=502,
+            detail=body,
+        )
+        await persist_activity_fetch_failures(sink)
+
+        (line,) = _lines(store[_PART_KEY])
+        assert len(line["detail"].encode()) <= _MAX_DETAIL_BYTES
+        assert line["detail"].startswith("<html>é")
+        assert re.search(r"…\[truncated \d+ bytes\]$", line["detail"])
+        assert line["record_id"] == "r1" and line["http_status"] == 502
+        assert collector.to_dict()["metrics"][FETCH_FAILURES_METRIC] == 1
+
+    async def test_none_detail_stays_null(self, collector, sink, store):
+        record_fetch_failure(
+            FetchFailureReason.NOT_FOUND, entity_type="Report", record_id="r1"
+        )
+        await persist_activity_fetch_failures(sink)
+        assert _lines(store[_PART_KEY])[0]["detail"] is None
 
     async def test_metrics_land_when_the_activity_returns(self, collector, sink, store):
         _record(1)

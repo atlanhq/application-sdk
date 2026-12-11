@@ -118,6 +118,10 @@ jobs:
           git config user.name "atlan-app-fleet[bot]"
           git config user.email "atlan-app-fleet[bot]@users.noreply.github.com"
 
+      # `--with packaging`, pinned (as in renovate-branch-fixup.yaml): version_key orders
+      # versions by PEP 440, and the runner image shipping `packaging` for the system
+      # interpreter is not a promise GitHub makes. `--no-project` keeps the triage off
+      # the repo's own environment.
       - name: Triage
         working-directory: .github/scripts
         env:
@@ -137,7 +141,8 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           SELFTEST: ${{ inputs.selftest }}
         run: >-
-          python3 -m vuln_triage
+          uv run --no-project --with 'packaging==26.3'
+          python -m vuln_triage
           --repo "$REPO"
           --root "$ROOT"
           --ticket "$TICKET"

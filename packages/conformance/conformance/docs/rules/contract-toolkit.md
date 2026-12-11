@@ -5,7 +5,7 @@
 
 # Contract-Toolkit Conformance Rules (K-series)
 
-**28 rules** · Checker: `suite.checks.legacy_contract` (K001–K002, pkl-source regex, scans ``contract/**/*.pkl`` and every directory whose ``PklProject`` depends on the toolkit), `suite.checks.generated_freshness` (K003–K005, scans ``contract/PklProject``, ``contract/PklProject.deps.json``, ``atlan.yaml``, ``app.yaml``, and ``app/generated/**``), `suite.checks.manifest_contract` (K006/K015, cross-references ``app/generated/**/manifest.json`` against Python ``Output`` contracts and the SDK ``App``'s ``legacy_workflow_types`` declaration)
+**29 rules** · Checker: `suite.checks.legacy_contract` (K001–K002, pkl-source regex, scans ``contract/**/*.pkl`` and every directory whose ``PklProject`` depends on the toolkit), `suite.checks.generated_freshness` (K003–K005, scans ``contract/PklProject``, ``contract/PklProject.deps.json``, ``atlan.yaml``, ``app.yaml``, and ``app/generated/**``), `suite.checks.manifest_contract` (K006/K015, cross-references ``app/generated/**/manifest.json`` against Python ``Output`` contracts and the SDK ``App``'s ``legacy_workflow_types`` declaration)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -43,6 +43,7 @@ Suppress a finding on the violating line or the line directly above it:
 | [K032](#k032) | `TaskPoolNotDeployed` | `block` | `app` | `contract-toolkit` | — | 0.62.0 |
 | [K033](#k033) | `UnusedWorkerPool` | `warn` | `app` | `contract-toolkit` | — | 0.62.0 |
 | [K034](#k034) | `WorkerScalingOverride` | `block` | `app` | `contract-toolkit` | — | 0.63.0 |
+| [K035](#k035) | `ToolkitBelowFloor` | `block` | `app` | `contract-toolkit` | — | 0.67.0 |
 
 ---
 
@@ -50,23 +51,23 @@ Suppress a finding on the violating line or the line directly above it:
 
 **Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.9.0
 
-> Contract is built on a legacy toolkit module (NativeApp.pkl, NativeAppBundle.pkl, Config.pkl, Credential.pkl, Renderers.pkl) — migrate to App.pkl
+> Contract is built on a toolkit module that no longer exists in toolkit >=1.0.0 (NativeApp.pkl, NativeAppBundle.pkl, Config.pkl, Credential.pkl, Renderers.pkl) — move the contract to App.pkl
 
 **Rationale:** App.pkl (contract-toolkit v0.10.0+) is the canonical single entry point that supersedes
 NativeApp.pkl (single-entrypoint) and NativeAppBundle.pkl (multi-entrypoint bundle).
-Legacy modules are frozen and slated for hard removal at toolkit v1.0.  Renovate version
-bumps + regeneration break contracts that still amend the legacy base, and the generated
-artifacts (atlan.yaml, manifest.json) may silently carry stale or incorrectly structured
-fields.  Migrating to App.pkl before v1.0 removes the blast radius of the hard cutover
-and aligns every app with the one supported workflow for contract evolution (BLDX-1479).
-BLOCK, because contract-toolkit 1.0.0 deletes these modules (FND-5561): a contract still
-built on one stops evaluating, so the app can no longer regenerate its artifacts or
-release. Promoted once the fleet census showed every active app on App.pkl or with a
-migration in flight; a pull-request or merge-queue run compares with its base and
-excuses inherited findings, so the block is aimed at a change that adds a legacy
-contract back. A justified inline suppression still clears a finding. Customer impact:
-an app whose contract no longer evaluates cannot ship a fix or a release, so the
-customer waits on a toolkit migration before any change reaches the tenant.
+These modules no longer exist in toolkit >=1.0.0 (FND-5564): a contract built on one
+fails pkl eval with a cannot-find-module error, so it cannot regenerate atlan.yaml or
+manifest.json at all.  On a 0.x toolkit the contract still evaluates, but it is cut off
+from every toolkit release after 1.0.0 and the K035 floor fails it.  Moving the contract
+to App.pkl is the only fix (BLDX-1479, FND-5567). BLOCK, because contract-toolkit 1.0.0
+deleted these modules (FND-5561): a contract still built on one stops evaluating, so the
+app can no longer regenerate its artifacts or release. Promoted once the fleet census
+showed every active app on App.pkl or with a migration in flight; a pull-request or
+merge-queue run compares with its base and excuses inherited findings, so the block is
+aimed at a change that adds a legacy contract back. A justified inline suppression still
+clears a finding. Customer impact: an app whose contract no longer evaluates cannot ship
+a fix or a release, so the customer waits on a toolkit migration before any change
+reaches the tenant.
 
 ### What correct looks like
 
@@ -93,7 +94,9 @@ directories are skipped.  A `Credential.pkl` base is replaced by App.pkl's
 
 `App.pkl` (contract-toolkit v0.10.0+) is the single entry point for all Atlan native
 apps — both single-entrypoint and multi-entrypoint (bundle) contracts.  The legacy
-modules are frozen (no new features) and are scheduled for hard removal at v1.0.
+modules no longer exist in toolkit >=1.0.0: on 1.0.0 or later a contract built on one
+fails `pkl eval` with a cannot-find-module error, and a repo still on 0.x is below the
+K035 floor.  Move the contract to `App.pkl`.
 
 **Migration steps:**
 
@@ -129,30 +132,28 @@ The `import` line itself is a K002 finding and takes a `K002` directive.
 
 **Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.9.0
 
-> Contract uses NativeApp-only APIs (flatManifestArgs, workflowTypeOverride, or legacy imports) removed in App.pkl
+> Contract imports a toolkit module that no longer exists in toolkit >=1.0.0 (Config.pkl, Credential.pkl, Renderers.pkl, NativeApp.pkl, NativeAppBundle.pkl) — remove the import and use App.pkl
 
-**Rationale:** Several properties and imports that exist in NativeApp.pkl were intentionally dropped
-when App.pkl was designed: flatManifestArgs and manifestMetadataArgs (App.pkl always
-emits flat top-level args), workflowTypeOverride (App.pkl takes a verbatim
-workflowType), and explicit imports of Config.pkl/Credential.pkl/Renderers.pkl (Argo-era
-modules App.pkl no longer uses) or of the NativeApp.pkl/NativeAppBundle.pkl bases.
-Their presence in a contract that claims to amend App.pkl (or that will be migrated to
-App.pkl) indicates that the migration is incomplete.  When any of these knobs remain
-after the amends line is changed, pkl eval fails, blocking CI (BLDX-1479). BLOCK,
-because contract-toolkit 1.0.0 deletes these modules (FND-5561): a contract still built
-on one stops evaluating, so the app can no longer regenerate its artifacts or release.
-Promoted once the fleet census showed every active app on App.pkl or with a migration in
-flight; a pull-request or merge-queue run compares with its base and excuses inherited
-findings, so the block is aimed at a change that adds a legacy contract back. A
-justified inline suppression still clears a finding. Customer impact: an app whose
-contract no longer evaluates cannot ship a fix or a release, so the customer waits on a
-toolkit migration before any change reaches the tenant.
+**Rationale:** An import of Config.pkl/Credential.pkl/Renderers.pkl (Argo-era modules App.pkl does not
+use) or of the NativeApp.pkl/NativeAppBundle.pkl bases names a module that no longer
+exists in toolkit >=1.0.0 (FND-5564): on 1.0.0 or later the import fails pkl eval with a
+cannot-find-module error, and on a 0.x toolkit it marks a migration to App.pkl that is
+not finished (BLDX-1479).  The NativeApp-only properties (flatManifestArgs,
+manifestMetadataArgs, workflowTypeOverride) are no longer reported: on App.pkl they fail
+pkl eval on their own, and on a legacy base K001 already reports the base (FND-5567).
+BLOCK, because contract-toolkit 1.0.0 deleted these modules (FND-5561): a contract still
+built on one stops evaluating, so the app can no longer regenerate its artifacts or
+release. Promoted once the fleet census showed every active app on App.pkl or with a
+migration in flight; a pull-request or merge-queue run compares with its base and
+excuses inherited findings, so the block is aimed at a change that adds a legacy
+contract back. A justified inline suppression still clears a finding. Customer impact:
+an app whose contract no longer evaluates cannot ship a fix or a release, so the
+customer waits on a toolkit migration before any change reaches the tenant.
 
 ### What correct looks like
 
 - **Compliant example:** atlan-openapi-app contract/app.pkl — the whole pkl surface the scanner reads, and it
-  emits nothing: no `Config.pkl`, `Credential.pkl` or `Renderers.pkl` import, and none
-  of flatManifestArgs, manifestMetadataArgs or workflowTypeOverride. The
+  emits nothing: no `Config.pkl`, `Credential.pkl` or `Renderers.pkl` import. The
   `Connectors.pkl` import it does keep carries no suppression and needs none — the
   scanner excludes that module by design (App.pkl imports it internally and types
   `connector` as `Connectors.Type` without re-exporting the constants, so every current
@@ -161,24 +162,18 @@ toolkit migration before any change reaches the tenant.
 - **Already correct when:** `Connectors.pkl` is a detector-level exemption — no directive is needed or licensed. A
   justified inline `// conformance: ignore[K002] <reason>` IS the correct end state only
   for a match the scanner actually emits: an import of `Config.pkl`, `Credential.pkl`,
-  `Renderers.pkl`, `NativeApp.pkl` or `NativeAppBundle.pkl`, or a NativeApp-only
-  property (`flatManifestArgs`, `manifestMetadataArgs`, `workflowTypeOverride`) — where
-  the reason records the `pkl eval` that PROVED the replacement does not supply those
-  symbols, or the match is a scanner false positive (the name appears only inside a
-  string). A directive that only states the import is still needed is unremediated — run
-  the eval and record what it said, or migrate the import.
+  `Renderers.pkl`, `NativeApp.pkl` or `NativeAppBundle.pkl` in a repo still on a 0.x
+  toolkit under a tracked migration, where the reason records the `pkl eval` that PROVED
+  App.pkl does not supply those symbols, or a scanner false positive. On toolkit >=1.0.0
+  no directive is a terminal state: the module no longer exists, so `pkl eval` fails
+  whatever the directive says. A directive that only states the import is still needed
+  is unremediated — migrate the import.
 
 A contract file (`contract/**/*.pkl`, or any `.pkl` file in a directory whose
-`PklProject` depends on the toolkit) contains one or more NativeApp-only properties or
-imports that do not exist in `App.pkl`:
-
-* `flatManifestArgs` / `manifestMetadataArgs` — control how workflow params are nested
-  in the manifest `args` object.  App.pkl always emits flat top-level args; these flags
-  have no counterpart and must be removed.
-
-* `workflowTypeOverride` — companion to NativeApp.pkl's PascalCase `workflowType` field.
-  App.pkl takes a verbatim string; resolve the final kebab-cased value and set it as
-  App.pkl's `workflowType`, then remove `workflowTypeOverride`.
+`PklProject` depends on the toolkit) imports a toolkit module that no longer exists in
+toolkit >=1.0.0.  On 1.0.0 or later the import fails `pkl eval` with a
+cannot-find-module error; on a 0.x toolkit (below the K035 floor) it marks an unfinished
+move to `App.pkl`:
 
 * `import "…Config.pkl"` — Config.pkl provides widget types for NativeApp.pkl.  App.pkl
   re-exports all widget types as typealiases (`TextInput`, `UIConfig`, etc.) — remove
@@ -207,20 +202,21 @@ it would be a false positive.  The exemption covers `Config.pkl` only: a credent
 contract carrying `import "…Renderers.pkl"` or `import "…Credential.pkl"` is still
 legacy and still fires.
 
+NativeApp-only properties (`flatManifestArgs`, `manifestMetadataArgs`,
+`workflowTypeOverride`) are no longer reported (FND-5567): on `App.pkl` they fail `pkl
+eval` themselves, and on a legacy base K001 reports the base.  The K001 migration steps
+say how to resolve them.
+
 **Note:** if the contract also has a K001 finding (still amending a legacy module),
-address K001 first — many K002 knobs disappear automatically when the module changes,
-because App.pkl simply lacks those properties.
+address K001 first — the import usually goes with the base.
 
 After editing, run `pkl eval -m . contract/app.pkl` (or `uv run poe generate`) to
 regenerate `app/generated/**` and `atlan.yaml`.  Never hand-edit generated artifacts —
 K004/K005 and the generated-artifact freshness gate catch staleness.
 
 **Scanner limitation:** comment stripping is string-aware (a `//` inside a `package://`
-URI is code), but property matching is not.  A property name that appears only inside a
-string literal (e.g. `description = "flatManifestArgs is removed in App.pkl"` on a
-single line) may be flagged.  Use `// conformance: ignore[K002] <reason>` to suppress
-false positives; that directive is the intended workaround for any case where the
-pattern matches non-code content.
+URI is code), but import matching is line-based.  Use `// conformance: ignore[K002]
+<reason>` to suppress a false positive.
 
 **Suppress** with `// conformance: ignore[K002] <reason>` on the violating line or the
 comment-only line directly above it.
@@ -1847,5 +1843,66 @@ contract line (or the comment-only line above it), or `# conformance: ignore[K03
 <reason>` on its line of `atlan.yaml`. In `atlan.yaml` a suppression can name one
 setting: `ignore[K034:keda-disabled]`, `ignore[K034:min-replicas]`,
 `ignore[K034:cooldown]` or `ignore[K034:vpa-disabled]`.
+
+---
+
+## K035 — `ToolkitBelowFloor` {#k035}
+
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.67.0
+
+> app-contract-toolkit resolves to a version below the 1.0.0 floor — move the contract to App.pkl and bump
+
+**Rationale:** contract-toolkit 1.0.0 removed NativeApp.pkl, NativeAppBundle.pkl, Config.pkl,
+Credential.pkl, Renderers.pkl and emitEntrypoints (FND-5564). A repo that stays on, or
+drops back to, a 0.x toolkit can keep a contract built on those modules, which K001/K002
+only report and which no 1.0.0 consumer can evaluate. The floor makes 1.0.0 the minimum,
+so the legacy surface cannot come back through the pin (FND-5567). The floor is a fixed
+version, independent of the latest toolkit K007 compares against, so a later toolkit
+release does not move it. BLOCK from the start, unlike K007: it is meant to merge only
+after the 1.0.0 fleet rollout (FND-5568) has moved every active app to 1.0.0, which is
+the condition the ticket set for raising it to BLOCK. A pull-request or merge-queue run
+compares with its base and excuses inherited findings, so an app with tracked baseline
+work still on 0.x keeps green PRs, and a soft-mode run reports without failing; the
+block is aimed at a change that lowers the pin. An enforced-mode repo's push to its
+default branch is a whole-repo run, so an app there still on 0.x bumps or suppresses
+before it takes this release. Customer impact: a contract on a 0.x toolkit cannot take
+any toolkit fix released after 1.0.0, so a contract or manifest bug fixed in the toolkit
+stays in front of the customer until the app migrates.
+
+### What correct looks like
+
+- **Compliant example:** atlan-metabase-app contract/PklProject.deps.json — once the 1.0.0 fleet rollout lands,
+  the lock resolves the `app-contract-toolkit` pin in contract/PklProject to 1.0.0 or
+  later, and its contract/app.pkl amends "@app-contract-toolkit/App.pkl", the only base
+  the 1.0.0 toolkit still ships.
+- **Migrate with:** [`programs/areas/contract-toolkit.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/contract-toolkit.prose.md)
+- **Interacts with:** K001/K002 list the legacy modules a 0.x contract still uses; on toolkit 1.0.0 those
+  modules are gone and `pkl eval` fails on them, so clear K001/K002 (move the contract
+  to App.pkl) before the bump. While K035 fires, K007 (version lag) is not reported for
+  the same pin: the floor already names the bump. A missing or unparseable lock is
+  K003's finding, not K035's.
+
+The `app-contract-toolkit` dependency in `contract/PklProject` resolves (per
+`contract/PklProject.deps.json`) to a version below 1.0.0.
+
+Toolkit 1.0.0 removed `NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`,
+`Credential.pkl`, `Renderers.pkl` and `emitEntrypoints`; `App.pkl` is the only contract
+base.  The floor is fixed at 1.0.0 and does not follow the latest published version
+(that lag is K007, WARN).
+
+The resolved lock is the ground truth for the version in use, as for K007.  When the
+lock is missing, unparseable, or does not carry the toolkit, the version cannot be
+resolved and K035 stays quiet: K003 reports the lock.  The floor applies whatever the
+dependency's source; a non-canonical source is also K008.
+
+**Fix:** clear any K001/K002 finding first (move the contract to `amends
+"@app-contract-toolkit/App.pkl"`), then bump the `@<version>` in `contract/PklProject`
+to 1.0.0 or later, run `pkl project resolve` to refresh the lock, and regenerate with
+the repo's own generate task (`uv run poe generate`).  The Renovate toolkit-bump PR does
+the bump and regeneration; it cannot do the App.pkl move.
+
+**Suppress** with `// conformance: ignore[K035] <reason>` on the `uri` line (or the
+comment-only line directly above it) only while a tracked migration keeps the app on
+0.x.
 
 ---

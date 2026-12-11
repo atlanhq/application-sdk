@@ -38,8 +38,13 @@ jobs:
   # Nightly: every rule's canonical_reference still names a path and symbol
   # that exist on the three reference apps' main (FND-4665).
   canonical-references:
+    # pull-requests: read is for the reusable's `changes` job, which runs only
+    # on a PR. GitHub checks a called job's permissions against this grant
+    # even when the job is skipped, and fails the whole nightly at startup if
+    # one asks for more (test_reusable_workflow_permissions.py).
     permissions:
       contents: read
+      pull-requests: read
     uses: ./.github/workflows/canonical-reference-check.yaml
 
   # Nightly smoke of the opt-in storage load suite (tests/load). Same

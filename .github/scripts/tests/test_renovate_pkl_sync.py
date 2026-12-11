@@ -6,7 +6,8 @@ in renovate-pkl-sync.yaml:
   * --regenerate false  -> lock-only, generated artifacts untouched
   * --regenerate true, eval OK   -> artifacts regenerated + committed
   * --regenerate true, eval fails -> lock-only, artifacts untouched, exit 1 (held)
-  * no contract/app.pkl -> skip regeneration (re-resolve only)
+  * no contract/app.pkl -> error, lock-only, exit 1 (held)
+  * legacy (unprefixed) eval output -> refused, lock-only, exit 1 (held)
   * no contract/PklProject -> whole run is a safe no-op (no pkl, no commit)
   * --no-commit         -> regenerate in-tree but leave staging/commit to caller
   * nothing changed     -> no commit
@@ -33,6 +34,12 @@ FRESH_MANIFEST = '{"app_name": "metabase"}\n'
 # A connector config in two versions: what the toolkit emits, and what an app
 # with a post-generate step installs over it (a construct the toolkit cannot yet
 # express). Used to prove the post-generate hook survives the swap.
+# The toolkit's checked-in App.pkl bundle example and its real `pkl eval -m .`
+# output: what a bundle regeneration actually emits, so the bundle fixtures
+# below are anchored to it rather than to an imitation.
+EXAMPLE_BUNDLE = (
+    Path(__file__).resolve().parents[3] / "contract-toolkit/examples/bundle"
+)
 TOOLKIT_CONNECTOR_CONFIG = '{"credential": "toolkit-default"}\n'
 CANONICAL_CONNECTOR_CONFIG = '{"credential": "hand-maintained"}\n'
 
@@ -114,26 +121,36 @@ def _write_eval_output(
     manifest: str = FRESH_MANIFEST,
     connector: str = TOOLKIT_CONNECTOR_CONFIG,
 ) -> None:
-    """Write what `pkl eval -m out_dir` emits for each contract family.
+    """Write what `pkl eval -m out_dir` emits.
 
-    The families differ in whether output keys carry the `app/generated/` prefix
-    — see pkl_contract_layout.py. Reproducing both here is the point: the driver
-    used to recognise only `prefixed` and silently no-op'd on everything else.
+    `prefixed` is a single-entrypoint App.pkl contract, `prefixed-bundle` an
+    App.pkl bundle (`app/generated/<entrypoint>/...`; its shape is pinned to
+    the real bundle example by test_prefixed_bundle_fixture_has_the_real_shape)
+    and `example-bundle` that example's checked-in output itself. `legacy` is the
+    unprefixed output of a removed NativeApp.pkl / NativeAppBundle.pkl
+    contract, which the sync refuses (see pkl_contract_layout.py).
     """
     if layout == "prefixed":  # App.pkl
         gen = out_dir / "app" / "generated"
         gen.mkdir(parents=True, exist_ok=True)
         (gen / "manifest.json").write_text(manifest)
         (gen / "_input.py").write_text("import os\n")
-    elif layout == "native":  # NativeApp.pkl — bare keys
-        (out_dir / "manifest.json").write_text(manifest)
-        (out_dir / "_input.py").write_text("import os\n")
-    elif layout == "native-bundle":  # NativeAppBundle.pkl — <entrypoint>/<file>
-        crawler = out_dir / "crawler"
+    elif layout == "prefixed-bundle":  # App.pkl `entrypoints`
+        gen = out_dir / "app" / "generated"
+        crawler = gen / "crawler"
         crawler.mkdir(parents=True, exist_ok=True)
         (crawler / "manifest.json").write_text(manifest)
         (crawler / "_input.py").write_text("import os\n")
-        (out_dir / "atlan-connectors-x.json").write_text(connector)
+        (gen / "atlan-connectors-x.json").write_text(connector)
+    elif layout == "example-bundle":  # the toolkit's real bundle output
+        shutil.copytree(
+            EXAMPLE_BUNDLE / "app" / "generated", out_dir / "app" / "generated"
+        )
+        shutil.copy(EXAMPLE_BUNDLE / "atlan.yaml", out_dir / "atlan.yaml")
+        return
+    elif layout == "legacy":  # removed NativeApp.pkl — bare keys
+        (out_dir / "manifest.json").write_text(manifest)
+        (out_dir / "_input.py").write_text("import os\n")
     elif layout != "root-only":
         raise AssertionError(f"unknown layout {layout!r}")
     if layout != "empty":
@@ -181,7 +198,7 @@ def _make_fake_run(
 
 def _reshape_generated(repo: Path, files: dict[str, str]) -> None:
     """Replace the fixture's committed app/generated with `files` (relative path
-    -> content) and commit, so a test can start from a native-family tree."""
+    -> content) and commit, so a test can start from a bundle's tree."""
     shutil.rmtree(repo / "app" / "generated")
     for rel, content in files.items():
         path = repo / "app" / "generated" / rel
@@ -364,8 +381,7 @@ def test_regenerate_root_only_output_is_a_regeneration(
     FND-4736 reversed the outcome: this used to degrade to the lock-only
     message, which made certify report two active root-only apps as "does not
     regenerate". pkl -m writes every output or fails, so rc=0 with only root
-    files is a complete eval, not a partial one. The native family that used to
-    fall in here is handled separately (see test_native_* below)."""
+    files is a complete eval, not a partial one."""
     _reshape_generated(repo, {})
     monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="root-only"))
     before = _commit_count(repo)
@@ -396,74 +412,84 @@ def test_regenerate_root_only_with_a_stale_generated_dir_is_lock_only(
     assert "does not emit" in capsys.readouterr().out
 
 
-def test_native_bundle_layout_regenerates_and_commits(repo, monkeypatch):
-    """NativeAppBundle.pkl (hive's family): output keys are `<entrypoint>/<file>`
-    plus a root atlan.yaml, with NO `app/generated/` prefix. These must land under
-    app/generated/ and be committed.
+def _tree(root: Path) -> dict[str, str]:
+    """Every file under *root*, as relative path -> content."""
+    return {
+        p.relative_to(root).as_posix(): p.read_text()
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
 
-    Regression guard for the bug that shipped a toolkit bump with stale artifacts
-    and a green check: the driver saw no `app/generated` in the eval output and
-    silently regenerated nothing."""
+
+def test_prefixed_bundle_layout_regenerates_and_commits(repo, monkeypatch):
+    """An App.pkl bundle, using the toolkit's real checked-in bundle output:
+    keys are `app/generated/<entrypoint>/<file>` plus a root atlan.yaml. The
+    generated dir is replaced wholesale with exactly what the eval emitted."""
     _reshape_generated(
         repo,
         {
             "crawler/manifest.json": STALE_MANIFEST,
             "crawler/_input.py": "import os\n",
-            "atlan-connectors-x.json": TOOLKIT_CONNECTOR_CONFIG,
-            "__init__.py": "",
+            "atlan-connectors-bundle.json": TOOLKIT_CONNECTOR_CONFIG,
+            "orphan.json": "{}\n",
         },
     )
-    monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="native-bundle"))
+    monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="example-bundle"))
     before = _commit_count(repo)
 
     assert mod.main(["--regenerate", "true"]) == 0
 
     gen = repo / "app" / "generated"
-    assert (gen / "crawler" / "manifest.json").read_text() == FRESH_MANIFEST
-    assert (repo / "atlan.yaml").read_text() == "deploy: true\n"
-    # app-owned file this eval does not emit survives the swap.
-    assert (gen / "__init__.py").exists()
+    assert _tree(gen) == _tree(EXAMPLE_BUNDLE / "app" / "generated")
+    assert (repo / "atlan.yaml").read_text() == (
+        EXAMPLE_BUNDLE / "atlan.yaml"
+    ).read_text()
+    assert not (gen / "orphan.json").exists()
     assert _commit_count(repo) == before + 1
     assert mod.COMMIT_MESSAGE_REGEN in _last_commit_subject(repo)
 
 
-def test_native_layout_regenerates(repo, monkeypatch):
-    """NativeApp.pkl: bare output keys (`manifest.json`, `_input.py`) relative to
-    the generated dir."""
-    monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="native"))
+def test_prefixed_bundle_fixture_has_the_real_shape(tmp_path: Path) -> None:
+    """The hand-written `prefixed-bundle` output (used where a test needs a
+    chosen manifest or connector config) must keep the shape a real App.pkl
+    bundle eval emits: every path it writes exists in the toolkit's bundle
+    example, up to the connector name in `atlan-connectors-<name>.json`."""
 
-    assert mod.main(["--regenerate", "true"]) == 0
+    def shape(paths: set[str]) -> set[str]:
+        return {
+            "app/generated/atlan-connectors-*.json"
+            if p.startswith("app/generated/atlan-connectors-")
+            else p
+            for p in paths
+        }
 
-    assert (repo / "app" / "generated" / "manifest.json").read_text() == FRESH_MANIFEST
-    assert mod.COMMIT_MESSAGE_REGEN in _last_commit_subject(repo)
+    _write_eval_output(tmp_path / "fake", "prefixed-bundle")
+    _write_eval_output(tmp_path / "real", "example-bundle")
+
+    fake = shape(set(_tree(tmp_path / "fake")))
+    real = shape(set(_tree(tmp_path / "real")))
+    assert fake <= real, sorted(fake - real)
 
 
-def test_native_swap_refused_when_generated_dir_does_not_match(
-    repo, monkeypatch, capsys
-):
-    """A multi-variant app generating into `app/generated/<variant>` emits the
-    same bare keys, but placing them at `app/generated/` would create a set of
-    wrong files beside the real ones. Nothing overlaps, so the swap must refuse
-    loudly and degrade to lock-only rather than write to the wrong base."""
-    _reshape_generated(
-        repo,
-        {
-            "apache/manifest.json": STALE_MANIFEST,
-            "confluent/manifest.json": STALE_MANIFEST,
-        },
-    )
-    monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="native"))
+def test_legacy_unprefixed_output_holds_the_bump(repo, monkeypatch, capsys):
+    """A contract still on a removed NativeApp.pkl / NativeAppBundle.pkl
+    template (pinned to a 0.x toolkit) evaluates to bare keys. Since FND-5565
+    that output is no longer placed: the committed artifacts and root files are
+    left exactly as they were, the bump degrades to lock-only, and the sync
+    exits 1 so it is held, with a warning that names the migration."""
+    monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="legacy"))
 
     assert (
         mod.main(["--regenerate", "true"]) == 1
     )  # held: regeneration did not complete
 
     gen = repo / "app" / "generated"
-    assert (gen / "apache" / "manifest.json").read_text() == STALE_MANIFEST
-    assert not (gen / "manifest.json").exists()  # nothing written to the wrong base
+    assert (gen / "manifest.json").read_text() == STALE_MANIFEST
+    assert not (repo / "atlan.yaml").exists()
     assert mod.COMMIT_MESSAGE_LOCK_ONLY in _last_commit_subject(repo)
     out = capsys.readouterr().out
-    assert "::warning::pkl eval emitted unprefixed contract artifacts" in out
+    assert "legacy NativeApp.pkl / NativeAppBundle.pkl contract" in out
+    assert "::error::Contract regeneration did not complete (swap-refused)" in out
 
 
 def test_prefixed_swap_clears_orphans(repo, monkeypatch):
@@ -525,7 +551,7 @@ def test_post_generate_script_runs_after_swap(repo, monkeypatch):
     (repo / "contract" / "post-generate.sh").write_text(
         "cp canonical.json app/generated/atlan-connectors-x.json\n"
     )
-    monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="native-bundle"))
+    monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="prefixed-bundle"))
 
     assert mod.main(["--regenerate", "true"]) == 0
 
@@ -535,7 +561,7 @@ def test_post_generate_script_runs_after_swap(repo, monkeypatch):
     assert (gen / "atlan-connectors-x.json").read_text() == CANONICAL_CONNECTOR_CONFIG
 
 
-@pytest.mark.parametrize("layout", ["native", "prefixed"])
+@pytest.mark.parametrize("layout", ["prefixed", "prefixed-bundle"])
 def test_post_generate_failure_rolls_back_to_a_lock_only_sync(
     repo: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -670,7 +696,7 @@ def test_a_bump_overwrites_a_hand_edited_generated_file(repo, monkeypatch):
         },
     )
     _bump_pin(repo)
-    monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="native-bundle"))
+    monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="prefixed-bundle"))
 
     assert mod.main(["--regenerate", "true"]) == 0
 
@@ -696,7 +722,7 @@ def test_a_post_generate_override_survives_a_bump(repo, monkeypatch):
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "post-generate")
     _bump_pin(repo)
-    monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="native-bundle"))
+    monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="prefixed-bundle"))
 
     assert mod.main(["--regenerate", "true"]) == 0
 
@@ -707,22 +733,35 @@ def test_a_post_generate_override_survives_a_bump(repo, monkeypatch):
 
 def test_no_post_generate_script_is_a_noop(repo, monkeypatch, capsys):
     """Almost every app ships no such script; regeneration must not mention it."""
-    monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="native"))
+    monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="prefixed"))
 
     assert mod.main(["--regenerate", "true"]) == 0
 
     assert "post-generate" not in capsys.readouterr().out
 
 
-def test_missing_app_pkl_skips_regeneration(repo, monkeypatch):
+def test_missing_app_pkl_holds_the_bump(repo, monkeypatch, capsys):
+    """A Pkl project with no contract/app.pkl is an error, not a skip
+    (FND-5565): the lock is still re-resolved and committed, nothing is
+    evaluated, and the sync exits 1 so the bump is held."""
     (repo / "contract" / "app.pkl").unlink()
-    monkeypatch.setattr(mod, "run", _make_fake_run(repo))
+    fake = _make_fake_run(repo)
+
+    def no_eval(cmd, *, check=False):
+        if cmd[:2] == ["pkl", "eval"]:
+            pytest.fail(f"nothing must be evaluated without app.pkl: {cmd}")
+        return fake(cmd, check=check)
+
+    monkeypatch.setattr(mod, "run", no_eval)
     before = _commit_count(repo)
 
-    assert mod.main(["--regenerate", "true"]) == 0
+    assert mod.main(["--regenerate", "true"]) == 1
 
     assert (repo / "app" / "generated" / "manifest.json").read_text() == STALE_MANIFEST
     assert _commit_count(repo) == before + 1  # lock-only commit
+    out = capsys.readouterr().out
+    assert "::error::contract/ is a Pkl project but has no app.pkl" in out
+    assert "(no-app-pkl)" in out
 
 
 def test_no_changes_makes_no_commit(repo, monkeypatch):
@@ -908,178 +947,66 @@ def test_resolve_failure_is_fatal(repo, monkeypatch):
         mod.main(["--regenerate", "false"])
 
 
-# ── multi-root contracts: one pkl root per entrypoint ────────────────────────
+# ── contract/app.pkl is the only root (FND-5565) ─────────────────────────────
 
 
-def _multi_root_contract(repo: Path) -> None:
-    """synapse's shape: no app.pkl, one amending root per entrypoint, plus an
-    imported (non-root) module."""
+def _per_entrypoint_roots(repo: Path) -> None:
+    """The retired shape: no app.pkl, one amending root per entrypoint."""
     (repo / "contract" / "app.pkl").unlink(missing_ok=True)
     (repo / "contract" / "crawler.pkl").write_text(
-        'amends "@app-contract-toolkit/NativeApp.pkl"\nimport "./credentials.pkl"\n'
+        'amends "@app-contract-toolkit/NativeApp.pkl"\n'
     )
     (repo / "contract" / "miner.pkl").write_text(
         'amends "@app-contract-toolkit/NativeApp.pkl"\n'
     )
-    # imported, never evaluated on its own
-    (repo / "contract" / "credentials.pkl").write_text('name = "creds"\n')
 
 
-def test_eval_roots_finds_amending_roots_not_imported_modules(repo):
-    _multi_root_contract(repo)
-    assert [r.name for r in mod.eval_roots("contract")] == [
-        "crawler.pkl",
-        "miner.pkl",
-    ]  # credentials.pkl imports nothing and amends nothing — not a root
+def test_eval_roots_is_app_pkl(repo):
+    assert mod.eval_roots("contract") == [Path("contract/app.pkl")]
 
 
-def test_eval_roots_prefers_app_pkl_alone(repo):
-    """The single-root convention wins outright: app.pkl's outputs land at the
-    generated dir itself, never in a per-root subdir."""
-    (repo / "contract" / "extra.pkl").write_text(
-        'amends "@app-contract-toolkit/NativeApp.pkl"\n'
-    )
-    assert [r.name for r in mod.eval_roots("contract")] == ["app.pkl"]
+def test_eval_roots_names_app_pkl_for_a_project_without_it(repo):
+    """A Pkl project without app.pkl still reports app.pkl as its root, so the
+    freshness gate and certify reach regenerate() and fail, rather than reading
+    the missing root as "nothing to check"."""
+    _per_entrypoint_roots(repo)
+    assert mod.eval_roots("contract") == [Path("contract/app.pkl")]
 
 
-def test_multi_root_gives_each_root_its_own_eval_base(repo, monkeypatch):
-    """Every root emits the SAME unprefixed key names, so a shared `pkl eval
-    -m` base lets the last root clobber the others (measured on synapse: 4 of
-    5 filenames collide). Each root must get its own base and its own target.
-    """
-    _multi_root_contract(repo)
-    bases: list[str] = []
-
-    def fake_run(cmd, *, check=False):
-        if cmd[0] == "pkl" and cmd[1] == "eval":
-            out = Path(cmd[cmd.index("-m") + 1])
-            bases.append(str(out))
-            root = Path(cmd[-1]).stem
-            out.mkdir(parents=True, exist_ok=True)
-            # identical key names from both roots — the collision under test
-            (out / "_input.py").write_text(f"# {root}\n")
-            (out / "manifest.json").write_text(f'{{"entrypoint": "{root}"}}\n')
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr(mod, "run", fake_run)
-    assert mod.regenerate("contract") is True
-    assert len(bases) == 2 and len(set(bases)) == 2  # never a shared base
-
-    crawler = repo / "app" / "generated" / "crawler"
-    miner = repo / "app" / "generated" / "miner"
-    assert "crawler" in (crawler / "_input.py").read_text()
-    assert "miner" in (miner / "_input.py").read_text()  # not clobbered
-
-
-def test_multi_root_never_writes_repo_root_files(repo, monkeypatch):
-    """No per-entrypoint root emits atlan.yaml/app.yaml, so anything at the
-    repo root is hand-authored and must survive (a prior incident clobbered
-    exactly that)."""
-    _multi_root_contract(repo)
-    (repo / "atlan.yaml").write_text("hand: authored\n")
-
-    def fake_run(cmd, *, check=False):
-        if cmd[0] == "pkl" and cmd[1] == "eval":
-            out = Path(cmd[cmd.index("-m") + 1])
-            out.mkdir(parents=True, exist_ok=True)
-            (out / "_input.py").write_text("x = 1\n")
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr(mod, "run", fake_run)
-    assert mod.regenerate("contract") is True
-    assert (repo / "atlan.yaml").read_text() == "hand: authored\n"
-
-
-def test_multi_root_one_bad_root_does_not_sink_the_others(repo, monkeypatch):
-    """A partial regeneration still places the good root's output, but it is
-    not a complete regeneration: regenerate() is False (FND-5661, reversed from
-    True) so the freshness gate cannot diff the stale root as clean."""
-    _multi_root_contract(repo)
-
-    def fake_run(cmd, *, check=False):
-        if cmd[0] == "pkl" and cmd[1] == "eval":
-            if Path(cmd[-1]).stem == "miner":
-                return subprocess.CompletedProcess(cmd, 1, "", "boom")
-            out = Path(cmd[cmd.index("-m") + 1])
-            out.mkdir(parents=True, exist_ok=True)
-            (out / "_input.py").write_text("ok = 1\n")
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr(mod, "run", fake_run)
-    monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
-    assert mod.regenerate("contract") is False
-    assert (repo / "app" / "generated" / "crawler" / "_input.py").exists()
-    assert not (repo / "app" / "generated" / "miner").exists()
-
-
-def test_multi_root_partial_failure_holds_the_renovate_bump(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """One root regenerates and another fails: the good root's output is kept
-    for the PR, but the sync exits 1 and names the stale root, so the bump is
-    held (FND-5661 review). Exiting 0 here left renovate/artifacts green with
-    miner's artifacts stale."""
-    _multi_root_contract(repo)
-
-    def fake_run(
-        cmd: list[str], *, check: bool = False
-    ) -> subprocess.CompletedProcess[str]:
-        if cmd[0] == "pkl" and cmd[1] == "eval":
-            if Path(cmd[-1]).stem == "miner":
-                return subprocess.CompletedProcess(cmd, 1, "", "boom")
-            out = Path(cmd[cmd.index("-m") + 1])
-            out.mkdir(parents=True, exist_ok=True)
-            (out / "_input.py").write_text("ok = 1\n")
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-        if cmd[0] == "pkl":
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-        if cmd[0] == "uvx":
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-        return subprocess.run(cmd, check=check, text=True, capture_output=True)
-
-    monkeypatch.setattr(mod, "run", fake_run)
-    monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
-
-    assert mod.main(["--regenerate", "true", "--no-commit"]) == 1
-
-    assert (repo / "app" / "generated" / "crawler" / "_input.py").exists()
-    out = capsys.readouterr().out
-    assert "::error::Contract regeneration did not complete" in out
-    assert "not regenerated: miner.pkl" in out
-
-
-def test_no_roots_at_all_is_still_a_skip(repo):
-    """An app with a PklProject but no evaluable root regenerates nothing."""
-    (repo / "contract" / "app.pkl").unlink(missing_ok=True)
-    (repo / "contract" / "credentials.pkl").write_text('name = "creds"\n')
+def test_eval_roots_is_empty_without_a_pkl_contract(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     assert mod.eval_roots("contract") == []
+    (tmp_path / "contract").mkdir()
+    (tmp_path / "contract" / "notes.pkl").write_text("x = 1\n")
+    assert mod.eval_roots("contract") == []
+
+
+def test_per_entrypoint_roots_are_not_regenerated(repo, monkeypatch, capsys):
+    """One root per entrypoint was regenerated by a second code path until
+    FND-5565. Now nothing is evaluated or placed and the error lists the roots
+    it found."""
+    _per_entrypoint_roots(repo)
+
+    def no_eval(cmd, *, check=False):
+        if cmd[:2] == ["pkl", "eval"]:
+            pytest.fail(f"per-entrypoint roots must not be evaluated: {cmd}")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(mod, "run", no_eval)
+
+    result = mod.regenerate_tree("contract")
+
+    assert result.status == "no-app-pkl"
     assert mod.regenerate("contract") is False
+    assert (repo / "app" / "generated" / "manifest.json").read_text() == STALE_MANIFEST
+    assert not (repo / "app" / "generated" / "crawler").exists()
+    assert "(found: crawler.pkl, miner.pkl)" in capsys.readouterr().out
 
 
-def test_multi_root_swaps_each_root_into_its_own_target(repo, monkeypatch):
-    """Each root's output lands under <generated>/<root stem>, never a shared
-    base."""
-    _multi_root_contract(repo)
-    seen: list[str] = []
-
-    def fake_swap(out_dir, generated_dir=mod.GENERATED_DIR):
-        seen.append(generated_dir)
-        return True
-
-    monkeypatch.setattr(mod, "swap_outputs", fake_swap)
-    monkeypatch.setattr(
-        mod,
-        "run",
-        lambda cmd, *, check=False: subprocess.CompletedProcess(cmd, 0, "", ""),
-    )
-    monkeypatch.setattr(mod, "run_post_generate", lambda d: True)
-    monkeypatch.setattr(mod, "_format_generated", lambda run_cmd=None: True)
-
-    assert mod.regenerate("contract") is True
-    assert seen == ["app/generated/crawler", "app/generated/miner"]
+def test_no_pkl_contract_is_still_a_skip(tmp_path, monkeypatch):
+    """A dir with neither PklProject nor app.pkl has nothing to regenerate."""
+    monkeypatch.chdir(tmp_path)
+    assert mod.regenerate_tree("contract").status == "no-contract"
 
 
 # --- FND-4736: the bump commits everything regeneration changes ---------------

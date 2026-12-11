@@ -19,6 +19,8 @@ import json
 from pathlib import Path
 from textwrap import dedent
 
+import pytest
+
 from conformance.suite.checks.legacy_contract import discover, scan_path
 from conformance.suite.rules import get_rule
 from conformance.suite.runner import main
@@ -236,41 +238,62 @@ def test_k001_multiple_entrypoint_files(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_k002_flat_manifest_args(tmp_path: Path) -> None:
-    """K002 fires for ``flatManifestArgs``."""
+@pytest.mark.parametrize(
+    "line",
+    [
+        "flatManifestArgs = true",
+        "manifestMetadataArgs = false",
+        'workflowTypeOverride = "my-custom-type"',
+    ],
+)
+def test_k002_no_longer_reports_nativeapp_only_properties(
+    tmp_path: Path, line: str
+) -> None:
+    """The NativeApp-only properties are no longer K002 findings (FND-5567).
+
+    On App.pkl they fail ``pkl eval`` on their own, and on a legacy base K001
+    already reports the base, so a property finding only repeated one of those.
+    """
+    content = f'amends "@app-contract-toolkit/App.pkl"\n{line}\n'
+    findings = _scan_all(tmp_path, {"contract/app.pkl": content})
+    assert [f for f in findings if f.rule_id == "K002"] == []
+
+
+def test_k001_message_names_the_eval_failure(tmp_path: Path) -> None:
+    """On toolkit >=1.0.0 the legacy base is gone; the finding says pkl eval fails."""
+    content = 'amends "@app-contract-toolkit/NativeApp.pkl"\n'
+    findings = _scan_all(tmp_path, {"contract/app.pkl": content})
+    k001 = [f for f in findings if f.rule_id == "K001"]
+    assert len(k001) == 1
+    message = k001[0].message
+    assert "no longer exists in toolkit >=1.0.0" in message
+    assert "pkl eval fails" in message
+    assert "cannot-find-module" in message
+    assert "App.pkl" in message
+
+
+def test_k001_alias_message_names_the_eval_failure(tmp_path: Path) -> None:
+    """The ``(X) { … }`` form of K001 names the eval failure too."""
     content = dedent("""\
-        amends "@app-contract-toolkit/App.pkl"
-        flatManifestArgs = true
+        import "@app-contract-toolkit/NativeApp.pkl" as NA
+        x = (NA) {
+        }
     """)
+    findings = _scan_all(tmp_path, {"contract/app.pkl": content})
+    k001 = [f for f in findings if f.rule_id == "K001"]
+    assert len(k001) == 1
+    assert "no longer exists in toolkit >=1.0.0" in k001[0].message
+    assert "pkl eval fails" in k001[0].message
+
+
+def test_k002_message_names_the_eval_failure(tmp_path: Path) -> None:
+    """A legacy import's finding says the module is gone and pkl eval fails."""
+    content = 'amends "@app-contract-toolkit/App.pkl"\nimport "@app-contract-toolkit/Renderers.pkl"\n'
     findings = _scan_all(tmp_path, {"contract/app.pkl": content})
     k002 = [f for f in findings if f.rule_id == "K002"]
     assert len(k002) == 1
-    assert "flatManifestArgs" in k002[0].message
-    assert "always emits flat" in k002[0].message
-
-
-def test_k002_manifest_metadata_args(tmp_path: Path) -> None:
-    """K002 fires for ``manifestMetadataArgs``."""
-    content = dedent("""\
-        amends "@app-contract-toolkit/App.pkl"
-        manifestMetadataArgs = false
-    """)
-    findings = _scan_all(tmp_path, {"contract/app.pkl": content})
-    k002 = [f for f in findings if f.rule_id == "K002"]
-    assert len(k002) == 1
-    assert "manifestMetadataArgs" in k002[0].message
-
-
-def test_k002_workflow_type_override(tmp_path: Path) -> None:
-    """K002 fires for ``workflowTypeOverride``."""
-    content = dedent("""\
-        amends "@app-contract-toolkit/App.pkl"
-        workflowTypeOverride = "my-custom-type"
-    """)
-    findings = _scan_all(tmp_path, {"contract/app.pkl": content})
-    k002 = [f for f in findings if f.rule_id == "K002"]
-    assert len(k002) == 1
-    assert "workflowTypeOverride" in k002[0].message
+    assert "no longer exists in toolkit >=1.0.0" in k002[0].message
+    assert "cannot-find-module" in k002[0].message
 
 
 def test_k002_config_import(tmp_path: Path) -> None:
@@ -444,8 +467,8 @@ def test_k002_suppressed(tmp_path: Path) -> None:
     """A ``// conformance: ignore[K002] reason`` directive suppresses K002."""
     content = dedent("""\
         amends "@app-contract-toolkit/App.pkl"
-        // conformance: ignore[K002] flatManifestArgs intentionally kept during migration
-        flatManifestArgs = true
+        // conformance: ignore[K002] Renderers import kept during a tracked migration
+        import "@app-contract-toolkit/Renderers.pkl"
     """)
     findings = _scan_all(tmp_path, {"contract/app.pkl": content})
     k002 = [f for f in findings if f.rule_id == "K002"]
@@ -697,7 +720,7 @@ def test_legacy_reference_inside_single_line_string_not_flagged(
 
 
 def test_k001_and_k002_together(tmp_path: Path) -> None:
-    """A typical legacy NativeApp.pkl contract fires K001 + multiple K002."""
+    """A typical legacy NativeApp.pkl contract fires K001 + a K002 per import."""
     content = dedent("""\
         amends "@app-contract-toolkit/NativeApp.pkl"
 
@@ -713,9 +736,9 @@ def test_k001_and_k002_together(tmp_path: Path) -> None:
     k001 = [f for f in findings if f.rule_id == "K001"]
     k002 = [f for f in findings if f.rule_id == "K002"]
     assert len(k001) == 1
-    # flatManifestArgs + workflowTypeOverride + Config.pkl import (Connectors.pkl
-    # is a legitimate import and must NOT fire).
-    assert len(k002) == 3
+    # Only the Config.pkl import: Connectors.pkl is a legitimate import, and the
+    # NativeApp-only properties are no longer reported (FND-5567).
+    assert len(k002) == 1
     # All unsuppressed
     assert all(not f.suppressed for f in k001 + k002)
 

@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from application_sdk.handler.contracts import HandlerCredential
 
 __all__ = [
+    "AppIdentity",
     "bind_handler_context",
     "bind_invocation_context",
     "get_handler_context",
@@ -86,6 +87,30 @@ def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+@dataclass(frozen=True)
+class AppIdentity:
+    """Which app a handler invocation runs for.
+
+    A surface passes this per invocation rather than letting anything read the
+    process's own ``APPLICATION_NAME``, ``APP_ID`` or ``APPLICATION_VERSION``:
+    on the consolidated API host one process serves many apps, so its own
+    values name the host, not the app a request is for.
+
+    ``app_id`` and ``app_version`` are ``None`` where the surface does not know
+    them (the API host today).
+    """
+
+    name: str
+    """The app's name, as ``HandlerContext.app_name``."""
+
+    app_id: str | None = None
+    """The deployed app's marketplace id (``ATLAN_APP_ID`` on its worker)."""
+
+    version: str | None = None
+    """The deployed app's release (the image's ``APPLICATION_VERSION``), shared
+    by every ``App`` class one image registers. Not ``App.version``."""
+
+
 @dataclass
 class HandlerContext:
     """Execution context passed to Handlers during request processing.
@@ -123,6 +148,14 @@ class HandlerContext:
     """Private credential directories made during this invocation, each with
     the callback to run once it is removed; removed when
     :func:`bind_handler_context` exits."""
+
+    app_id: str | None = None
+    """The app's marketplace id, when the surface knows it (see
+    :class:`AppIdentity`). ``None`` on the API host."""
+
+    app_version: str | None = None
+    """The app's release version, when the surface knows it (see
+    :class:`AppIdentity`). ``None`` on the API host."""
 
     @property
     def request_id_str(self) -> str:
@@ -261,14 +294,18 @@ def bind_handler_context(ctx: HandlerContext) -> Iterator[HandlerContext]:
 
 @contextmanager
 def bind_invocation_context(
-    app_name: str, credentials: list[Any]
+    app_name: str | AppIdentity, credentials: list[Any]
 ) -> Iterator[HandlerContext]:
     """Build and bind a per-invocation :class:`HandlerContext` for the block.
 
     Shared by the SDR activities and the injected preflight gate so each handler
     invocation runs with the same ContextVar-backed context the HTTP path builds
     (app name, credentials, and the worker's secret store when present).
+
+    *app_name* may be an :class:`AppIdentity`, which also stamps the app's id
+    and version on the context; a bare name leaves both ``None``.
     """
+    identity = app_name if isinstance(app_name, AppIdentity) else AppIdentity(app_name)
     try:
         from application_sdk.infrastructure.context import (  # noqa: PLC0415 — lazy: avoid import cycle; absent on an api-only install
             get_infrastructure,
@@ -281,11 +318,13 @@ def bind_invocation_context(
         infra = get_infrastructure()
     secret_store = infra.secret_store if infra is not None else None
     context = HandlerContext(
-        app_name=app_name,
+        app_name=identity.name,
         request_id=uuid4(),
         started_at=datetime.now(UTC),
         _credentials=list(credentials),
         _secret_store=secret_store,
+        app_id=identity.app_id,
+        app_version=identity.version,
     )
     with bind_handler_context(context):
         yield context
