@@ -94,6 +94,10 @@ class _WorkflowSafeLogger:
             "run_id": run_id,
             "correlation_id": correlation_id,
         }
+        # Fields a caller chose with ``bind()``, kept apart from the
+        # constructor defaults in ``_context`` so a bound value is never
+        # replaced by a live context value outside a workflow.
+        self._bound: dict[str, object] = {}
 
     def _log(self, level: str, message: str, *args: object, **kwargs: object) -> None:
         """Log a message at the specified level.
@@ -153,8 +157,8 @@ class _WorkflowSafeLogger:
 
         ``AtlanLoggerAdapter.process`` stamps the workflow and activity identity,
         ``deployment_name`` and ``source`` from the live ``ExecutionContext``;
-        this context's own fields ride along as kwargs, with two exceptions
-        that read the live value instead of the one frozen at construction:
+        this context's own fields ride along as kwargs. Two of the
+        constructor defaults give way to the live value when there is one:
 
         - ``correlation_id``: the v3 correlation ContextVar, which the
           ``CorrelationContextInterceptor`` may have set after this logger was
@@ -163,7 +167,8 @@ class _WorkflowSafeLogger:
           multi-entrypoint bundle runs under (``<connector>-crawler``), not the
           connector name this context was built with.
 
-        An explicit kwarg wins over both.
+        A field the caller chose wins over both: one bound with ``bind()``, one
+        in a stdlib-style ``extra={...}``, or a keyword argument (highest).
         """
         # Imported here, not at module scope: this module runs inside the
         # Temporal workflow sandbox, and the adapter pulls in OTel.
@@ -171,15 +176,26 @@ class _WorkflowSafeLogger:
             get_logger,
         )
 
-        fields: dict[str, object] = {**self._context, **kwargs}
-        if "correlation_id" not in kwargs:
-            v3_ctx = _get_correlation_context()
-            if v3_ctx and v3_ctx.correlation_id:
-                fields["correlation_id"] = v3_ctx.correlation_id
-        if "app_name" not in kwargs:
-            entrypoint_app_name = _get_execution_context().app_name
-            if entrypoint_app_name:
-                fields["app_name"] = entrypoint_app_name
+        defaults = {k: v for k, v in self._context.items() if k not in self._bound}
+        v3_ctx = _get_correlation_context()
+        if v3_ctx and v3_ctx.correlation_id:
+            defaults["correlation_id"] = v3_ctx.correlation_id
+        entrypoint_app_name = _get_execution_context().app_name
+        if entrypoint_app_name:
+            defaults["app_name"] = entrypoint_app_name
+
+        extra = kwargs.get("extra")
+        per_call = {k: v for k, v in kwargs.items() if k != "extra"}
+        chosen: dict[str, object] = {
+            **self._bound,
+            **(extra if isinstance(extra, dict) else {}),
+            **per_call,
+        }
+        if extra is not None and not isinstance(extra, dict):
+            # Not a mapping: leave it for the adapter's export allowlist, as
+            # ``get_logger`` would.
+            chosen["extra"] = extra
+        fields = {**defaults, **chosen}
         getattr(get_logger(self._name), level)(message, *args, **fields)
 
     def debug(self, message: str, *args: object, **kwargs: object) -> None:
@@ -207,6 +223,7 @@ class _WorkflowSafeLogger:
             self._context["correlation_id"],
         )
         new_logger._context = {**self._context, **kwargs}
+        new_logger._bound = {**self._bound, **kwargs}
         return new_logger
 
 

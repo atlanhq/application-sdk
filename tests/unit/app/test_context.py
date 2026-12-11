@@ -498,6 +498,46 @@ class TestWorkflowSafeLoggerActivityPath:
         _WorkflowSafeLogger("n", "app", "run", "corr").info("hi", app_name="mine")
         assert loguru_records[-1]["extra"]["app_name"] == "mine"
 
+    def test_bound_app_name_wins_over_the_entrypoint_name(
+        self, reset_execution_context, loguru_records
+    ) -> None:
+        """F-706422: a value chosen with ``bind()`` is the caller's, not a default."""
+        set_execution_context(_activity_execution_context())
+        ctx = AppContext(app_name="app", app_version="1")
+        ctx.logger.bind(app_name="manual").info("hi")
+        assert loguru_records[-1]["extra"]["app_name"] == "manual"
+
+    def test_extra_app_name_wins_over_the_entrypoint_and_context_names(
+        self, reset_execution_context, loguru_records
+    ) -> None:
+        set_execution_context(_activity_execution_context())
+        log = _WorkflowSafeLogger("n", "app", "run", "corr")
+        log.info("hi", extra={"app_name": "manual", "table": "t"})
+        extra = loguru_records[-1]["extra"]
+        assert extra["app_name"] == "manual"
+        assert extra["table"] == "t"
+        assert "extra" not in extra
+
+    def test_keyword_wins_over_extra_and_bound(
+        self, reset_execution_context, loguru_records
+    ) -> None:
+        set_execution_context(_activity_execution_context())
+        log = _WorkflowSafeLogger("n", "app", "run", "corr").bind(app_name="bound")
+        log.info("hi", app_name="kw", extra={"app_name": "extra"})
+        assert loguru_records[-1]["extra"]["app_name"] == "kw"
+
+    def test_bound_correlation_id_wins_over_contextvar(
+        self, reset_execution_context, loguru_records
+    ) -> None:
+        set_correlation_context(CorrelationContext(correlation_id="ctxvar-corr"))
+        try:
+            _WorkflowSafeLogger("n", "app", "run", "frozen").bind(
+                correlation_id="bound"
+            ).info("hi")
+        finally:
+            set_correlation_context(CorrelationContext(correlation_id=""))
+        assert loguru_records[-1]["extra"]["correlation_id"] == "bound"
+
     def test_record_is_attributed_to_the_task_code(
         self, reset_execution_context, loguru_records
     ) -> None:
