@@ -3,7 +3,9 @@
 # Reusable workflow: full conformance suite gate.
 #
 # ONE job runs every rule series (C, E, P, F, O, L, T, I, B, K, S, D) in
-# sequence, plus the contract-ledger guard, and reports as the required check:
+# sequence, plus the contract-ledger guard and, on a pull request that touches
+# the contract, the generated-artifact freshness check (FND-5574), and reports
+# as the required check:
 #   Conformance / suite / Conformance Gate
 # (ruleset context `suite / Conformance Gate`: the caller's job id `suite`, then
 # this job's name).
@@ -281,6 +283,20 @@ on:
         required: false
         default: false
         type: boolean
+      check-freshness:
+        description: >
+          Run the generated-artifact freshness check inside this gate (FND-5574).
+          Default true.  On a pull request that touches the contract or its
+          generated outputs (`contract/**`, `atlan.yaml`, `app.yaml`,
+          `app/generated/**`), the PR head is regenerated from the committed
+          contract and the job fails if the committed artifacts differ or the
+          contract does not evaluate.  Not softened by `exit-zero`.  Set false
+          only for an app that deliberately hand-maintains its generated
+          artifacts; it mirrors the opt-out of the same name on
+          generated-freshness.yaml.
+        required: false
+        default: true
+        type: boolean
       with-tests:
         description: >
           Deprecated no-op.  Kept so a caller that still passes it keeps
@@ -489,6 +505,13 @@ jobs:
             # caught on push to main.  Acceptable at WARN tier.
             dependency:
               - "**/pyproject.toml"
+            # Not a rule series: the generated-artifact freshness check at the
+            # end of this job (FND-5574).  Exactly the `paths:` of the
+            # bootstrap generated-freshness.yaml shim, so the check here fires
+            # on the same PRs the standalone check does.
+            # test_freshness_filter_matches_the_shim holds them equal.
+            freshness:
+              - "{contract/**,atlan.yaml,app.yaml,app/generated/**}"
 
       # Unconditional: the ledger guard needs uv on every non-push event, and
       # a run where every series is skipped is a few seconds either way.
@@ -1137,6 +1160,74 @@ jobs:
           && (steps.ledger-published.outcome == 'failure' || steps.ledger-ref.outcome == 'failure')
         run: echo "::error title=Contract ledger guard::An entry was removed from, a recorded type changed in, an entry moved straight from active to sunset in, or a field became required on an existing contract in, the contract ledger. Not merge-blocking; see the guard step's log."
 
+      # ── Generated-artifact freshness (FND-5574) ─────────────────────────────
+      # Regenerate the PR head's contract artifacts and fail this gate if the
+      # committed ones differ, or if the contract does not evaluate at all.
+      #
+      # Why it lives here: the standalone generated-freshness.yaml check runs
+      # only on PRs matching its `paths:`, so requiring it in a ruleset would
+      # leave every other PR waiting on a check that never reports.  This job
+      # runs on every PR and `suite / Conformance Gate` is already required
+      # fleet-wide, so a red freshness result blocks merge with no ruleset
+      # change.  A PR that touches none of the `freshness` paths skips these
+      # steps, and a repo with no evaluable pkl root passes (the driver's `na`).
+      # The standalone check keeps running alongside: it owns the sticky PR
+      # comment, which this job cannot post (`pull-requests: read`).
+      #
+      # Same verdict as the standalone check, by construction:
+      #   - the PR HEAD is checked out, not the merge commit, into its own
+      #     directory.  The driver writes the regenerated files into its
+      #     working tree, so nothing a series or the ledger guard reads is
+      #     touched, and these steps run after all of them anyway;
+      #   - the same driver (check_generated_freshness.py, from this
+      #     workflow's own commit) and the same pkl pin (install-pkl's
+      #     default, application_sdk/pkl_version.py).  The driver needs only
+      #     HEAD, so a depth-1 checkout is enough.
+      #
+      # Gated on the real event, not `inputs.event_name`: a caller may declare
+      # push semantics (sdk-gate.yaml), and only a pull request has a head to
+      # check.  A merge-queue entry does not re-run it; the PR head already
+      # passed it to get there.  Deliberately not softened by `exit-zero` and
+      # not `continue-on-error`: a failure here is a failed gate.
+      - name: "Freshness · check out the PR head"
+        if: >-
+          !cancelled() && github.event_name == 'pull_request'
+          && steps.changes.outputs.freshness == 'true' && inputs.check-freshness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: .freshness-head
+          persist-credentials: false
+
+      - name: "Freshness · fetch the driver"
+        if: >-
+          !cancelled() && github.event_name == 'pull_request'
+          && steps.changes.outputs.freshness == 'true' && inputs.check-freshness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: atlanhq/application-sdk
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+          path: .freshness-driver
+          persist-credentials: false
+
+      # Absolute ref: a relative action path resolves against the caller's
+      # workspace, which has no copy of the SDK's actions.
+      - name: "Freshness · install pkl"
+        if: >-
+          !cancelled() && github.event_name == 'pull_request'
+          && steps.changes.outputs.freshness == 'true' && inputs.check-freshness
+        uses: atlanhq/application-sdk/.github/actions/install-pkl@main
+
+      - name: "Freshness · generated artifacts match the contract"
+        id: freshness
+        if: >-
+          !cancelled() && github.event_name == 'pull_request'
+          && steps.changes.outputs.freshness == 'true' && inputs.check-freshness
+        working-directory: .freshness-head
+        run: python3 "$GITHUB_WORKSPACE/.freshness-driver/.github/scripts/check_generated_freshness.py" --contract-dir contract
+
       # Per-series visibility in one place.  Straight-line by design
       # (docs/standards/ci.md): an outcome is `success`, `failure` or `skipped`
       # (nothing relevant changed), passed through env and printed as-is.
@@ -1157,6 +1248,7 @@ jobs:
           D_OUTCOME: ${{ steps.detect-dependency.outcome }}
           # A skipped step's outcome is the truthy 'skipped', so pick the one that ran.
           LEDGER_OUTCOME: ${{ inputs.conformance-ref == '' && steps.ledger-published.outcome || steps.ledger-ref.outcome }}
+          FRESHNESS_OUTCOME: ${{ steps.freshness.outcome }}
         run: |
           set -euo pipefail
           printf '### Conformance series\n\n| Series | Name | Result |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
@@ -1173,3 +1265,4 @@ jobs:
           printf '| %s | %s | %s |\n' S "Security" "${S_OUTCOME:-skipped}" >> "$GITHUB_STEP_SUMMARY"
           printf '| %s | %s | %s |\n' D "Dependencies" "${D_OUTCOME:-skipped}" >> "$GITHUB_STEP_SUMMARY"
           printf '| — | Contract ledger | %s |\n' "${LEDGER_OUTCOME:-skipped}" >> "$GITHUB_STEP_SUMMARY"
+          printf '| — | Generated-artifact freshness | %s |\n' "${FRESHNESS_OUTCOME:-skipped}" >> "$GITHUB_STEP_SUMMARY"

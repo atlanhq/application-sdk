@@ -323,6 +323,13 @@ Changes per version are in the toolkit
 
 ## Verification
 
+The freshness check blocks merge. On a pull request that touches `contract/**`,
+`atlan.yaml`, `app.yaml` or `app/generated/**`, the required
+`suite / Conformance Gate` regenerates the PR head and fails if the committed
+artifacts differ or the contract does not evaluate. The standalone
+`Generated Artifact Freshness` check runs the same driver and posts the PR
+comment that explains the failure.
+
 Before pushing, reproduce what the freshness gate checks:
 
 ```bash

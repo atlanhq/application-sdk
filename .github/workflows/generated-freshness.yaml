@@ -8,14 +8,21 @@ name: Generated Artifact Freshness (reusable)
 # or a stripped provenance banner, but a hand-edit that keeps the banner is
 # invisible to a static scanner; only regenerate-and-diff catches it.
 #
-# NON-BLOCKING by design: this workflow is intended to run as an *informational*
-# check (not a required status check). On drift it fails the job and posts a
-# sticky comment telling the contributor to regenerate. Promote it to a required
-# check once fleet drift has dropped and stopped growing (tier discipline).
+# This workflow's own check is not a required status, and should not become
+# one: its `paths:` filter means it never reports on a PR that does not touch
+# the contract, so requiring it would stall every other PR. Freshness BLOCKS
+# merge through `suite / Conformance Gate` instead (FND-5574):
+# conformance-reusable.yaml runs the same driver on the PR head, under the same
+# paths, and fails the gate on drift or a contract that does not evaluate.
+# This workflow stays as the PR-facing surface: on failure it posts the sticky
+# comment telling the contributor how to regenerate, which the conformance job
+# cannot (it holds only `pull-requests: read`).
 #
 # Opt-out: an app that deliberately hand-maintains its generated artifacts sets
 # `check-freshness: false` on the caller (mirrors renovate-pkl-sync's
-# `regenerate-contract: false`), and the check no-ops.
+# `regenerate-contract: false`), and the check no-ops. Set the same
+# `check-freshness: false` on the conformance.yaml caller too, or the
+# Conformance Gate still enforces it.
 #
 # Consumer repos call this from their own
 # .github/workflows/generated-freshness.yaml:
@@ -167,9 +174,9 @@ jobs:
             - If this app **intentionally** hand-maintains its generated config, opt out by
               setting `check-freshness: false` on the caller workflow.
 
-            This check is not a required status by default, so it flags the problem without
-            hard-blocking merge — but a red check here means the generated diff in
-            **Files changed** is missing or stale, so reviewers should not approve on it.
+            The same check runs inside **Conformance Gate**, so wherever that gate is a
+            required check (the fleet default) this PR cannot merge until the generated
+            artifacts are fresh.
 
       - name: Clear sticky comment when fresh
         if: success() && github.event.pull_request.head.repo.fork == false
