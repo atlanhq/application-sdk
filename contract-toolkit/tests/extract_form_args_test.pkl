@@ -1,142 +1,78 @@
+/// `extractFormArgs`: the built-in extract node's form args, reusable by a
+/// `DAGNode` in `extraNodes`.
 amends "pkl:test"
 
 import "pkl:json"
 import "../src/App.pkl" as App
-import "../src/Connectors.pkl"
-import "../examples/argless-extract/app.pkl" as example
+import "../examples/extract-form-args/app.pkl" as exampleApp
 
-// Renders every output file, as `pkl eval -m` does, and returns the refusal message.
-local function err(m: Module): String =
-  module.catch(() -> m.output.files.toMap().mapValues((_, f) -> f.text))
+local parser = new json.Parser { useMapping = true }
 
-local function placeholderUi(inManifest: Boolean) = new App.UIConfig {
-  tasks {
-    ["Configuration"] {
-      inputs {
-        ["placeholder"] = new App.TextInput {
-          title = "Placeholder"
-          hide = true
-          defaultValue = ""
-          includeInManifest = inManifest
-        }
-      }
-    }
-  }
-}
+local function dag(m: App): Mapping =
+  parser.parse(m.output.files["app/generated/manifest.json"].text)["dag"]
 
-local base = (App) {
-  name = "drain"
-  displayName = "Drain"
-  workflowType = "drain:apply"
+local function outputText(m: App): Map<String, String> =
+  m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local exampleDag = dag(exampleApp)
+
+local streamingApp = (App) {
+  name = "stream-args"
+  displayName = "Stream Args"
   icon = "https://example.com/icon.svg"
   hasCredentialConfig = false
-  pipeline {
-    extract { formArgs = false }
-    publish = null
+  streamingWorkflowType = "stream-args:stream"
+  pipeline { publish = null }
+  uiConfig = new App.UIConfig {
+    tasks { ["Configuration"] { inputs { ["target"] = new App.TextInput { title = "Target" } } } }
   }
-  uiConfig = placeholderUi(false)
-}
-
-// Control: the same contract with the default formArgs = true.
-local withFormArgs = (base) {
-  pipeline { extract { formArgs = true } }
-}
-
-local function files(m: App): Map<String, String> = m.output.files.toMap().mapValues((_, f) -> f.text)
-local function extractNode(m: App): Dynamic =
-  (new json.Parser {}.parse(m.output.files["app/generated/manifest.json"].text) as Dynamic).dag.extract
-
-local streaming = (base) {
-  streamingWorkflowType = "drain:stream"
   events {
     new App.EventTriggerSpec {
-      name = "t"
-      source = new App.EventSource { name = "atlan-kafka"; topic = "ATLAS_ENTITIES" }
+      name = "changes"
+      source = new App.EventSource { name = "atlan-kafka"; topic = "example.topic" }
       triggerConfig = new App.EventTriggerConfig { streaming { enabled = true } }
     }
   }
 }
 
-local streamingControl = (streaming) {
-  pipeline { extract { formArgs = true } }
-}
-
-local manifestField = (base) {
-  uiConfig = placeholderUi(true)
-}
-
-local credential = (base) {
-  connector = new Connectors.Type { value = "drain"; category = "database" }
-  hasCredentialConfig = true
-  credentialAuthOptions {
-    ["basic"] = new App.AuthOption {
-      label = "Basic"
-      fields { new App.FieldSpec { name = "username" } }
-    }
-  }
-}
-
-local credentialControl = (credential) {
-  pipeline { extract { formArgs = true } }
-}
+local overridden = (exampleApp) { extractFormArgs { ["extra"] = "x" } }
 
 facts {
-  ["formArgs = false renders empty extract args"] {
-    files(base)["app/generated/manifest.json"].contains("\"args\": {}")
-    (extractNode(base).inputs.args as Dynamic).toMap().isEmpty
+  ["a DAGNode spreading extractFormArgs gets the extract node's args, in order"] {
+    exampleDag["history-extract"]["inputs"]["args"].toMap().keys.toList()
+      == exampleDag["extract"]["inputs"]["args"].toMap().keys.toList()
+    exampleDag["history-extract"]["inputs"]["args"] == exampleDag["extract"]["inputs"]["args"]
+    exampleDag["history-extract"]["inputs"]["args"]["lookback_days"] == "{{lookback-days}}"
+    exampleDag["history-extract"]["inputs"]["args"]["credential"] == "{{credential}}"
   }
 
-  ["formArgs = false keeps every other extract field"] {
-    let (a = extractNode(base).toMap())
-    let (b = extractNode(withFormArgs).toMap())
-      a.remove("inputs") == b.remove("inputs")
-        && (a["inputs"] as Dynamic).toMap().remove("args") == (b["inputs"] as Dynamic).toMap().remove("args")
+  ["extractFormArgs keeps the contract name as the log identity"] {
+    exampleApp.extractFormArgs["app_name"] == "extract-form-args"
+    exampleDag["history-extract"]["inputs"]["args"]["app_name"] == "extract-form-args"
+    exampleDag["history-extract"]["inputs"]["workflow_type"] == "extract-form-args:history"
+    exampleDag["history-extract"]["inputs"]["task_queue"] == "atlan-extract-form-args-{deployment_name}"
   }
 
-  ["control: formArgs = true renders the usual args"] {
-    let (args = (extractNode(withFormArgs).inputs.args as Dynamic).toMap())
-      args["app_name"] == "drain" && args["credential"] == "{{credential}}"
-        && args["agent_json"] == "{{agent-json}}" && args["extraction_method"] == "{{extraction-method}}"
+  // Control: the extract node is rendered exactly as without the DAGNode.
+  ["the extract node is unchanged by a DAGNode that reuses its args"] {
+    dag((exampleApp) {
+      extraNodes = new Mapping { ["transform"] = exampleApp.extraNodes["transform"] }
+    })["extract"] == exampleDag["extract"]
   }
 
-  ["formArgs changes only manifest.json"] {
-    files(base).keys == files(withFormArgs).keys
-    files(base).keys.filter((k) -> k != "app/generated/manifest.json")
-      .every((k) -> files(base)[k] == files(withFormArgs)[k])
+  ["extractFormArgs leaves out a streaming entrypoint's batch args"] {
+    !streamingApp.extractFormArgs.toMap().containsKey("batch")
+    !streamingApp.extractFormArgs.toMap().containsKey("batch_key")
+    dag(streamingApp)["extract"]["inputs"]["args"]["batch_key"] == "$.event.batch_key"
+    streamingApp.extractFormArgs["target"] == "{{target}}"
   }
 
-  ["includeInManifest = false on the placeholder changes neither the form nor _input.py"] {
-    let (inManifest = (withFormArgs) { uiConfig = placeholderUi(true) })
-      files(base)["app/generated/drain.json"] == files(inManifest)["app/generated/drain.json"]
-        && files(base)["app/generated/_input.py"] == files(inManifest)["app/generated/_input.py"]
+  ["extractFormArgs is read-only"] {
+    module.catch(() -> outputText(overridden)).contains("fixed property `extractFormArgs`")
   }
 
-  ["the default is formArgs = true"] {
-    new App.ExtractStep {}.formArgs
-  }
-
-  ["refused with a streaming trigger"] {
-    err(streaming).contains("pipeline.extract.formArgs = false is set on an entrypoint with a streaming event trigger")
-  }
-
-  ["control: the streaming contract generates with formArgs = true"] {
-    files(streamingControl).containsKey("app/generated/manifest.json")
-  }
-
-  ["refused with a form field that reaches the manifest"] {
-    err(manifestField).contains("uiConfig property placeholder has includeInManifest = true")
-  }
-
-  ["refused with a credential config"] {
-    err(credential).contains("hasCredentialConfig = true, so the credential form would be collected and never passed")
-  }
-
-  ["control: the credential contract generates with formArgs = true"] {
-    files(credentialControl).containsKey("app/generated/atlan-connectors-drain.json")
-  }
-
-  ["the argless-extract example renders empty args"] {
-    example.output.files["app/generated/manifest.json"].text.contains("\"args\": {}")
-    !example.output.files["app/generated/manifest.json"].text.contains("node_type")
+  // Control for the refusal: the same example without the override generates.
+  ["the example generates without overriding extractFormArgs"] {
+    outputText(exampleApp).containsKey("app/generated/manifest.json")
   }
 }

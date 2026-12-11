@@ -1,6 +1,6 @@
 {
-  "id": "extract-clones",
-  "name": "Extract Clones Example",
+  "id": "extract-form-args",
+  "name": "Extract Form Args Example",
   "logo": "https://assets.atlan.com/assets/fullscreen-exit.svg",
   "config": {
     "properties": {
