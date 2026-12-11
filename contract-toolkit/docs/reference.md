@@ -197,6 +197,52 @@ entrypoint renders its own manifest.
 
 See [`examples/scheduled/`](../examples/scheduled/) for a full worked example.
 
+### Trigger-only contracts (no setup form)
+
+A contract that declares `schedules` or `events` and **no `uiConfig`** is a
+trigger-only job, for example an event-triggered reverse sync or a nightly
+roll-up that takes no form input. It renders `app/generated/manifest.json`,
+because the triggers live there, and its extract node's args are
+`{"app_name": name}`: the log identity the SDK reads per entrypoint
+(`interceptors/log.py` takes it from `args.app_name`).
+
+```pkl
+hasCredentialConfig = false
+pipeline { publish = null }
+events {
+  new EventTriggerSpec {
+    name = "glossary-changes"
+    source = new EventSource { name = "atlan-kafka"; topic = "example.glossary.changes" }
+  }
+}
+// no uiConfig: no placeholder field is needed for the manifest to render
+```
+
+**What it renders:** `manifest.json` (triggers, the extract node with its usual
+`activity_name`, display name, `app_name`, `workflow_type`, `task_queue` and
+`error_handling`, and any other declared node), `_input.py` (an input class
+with no form fields, so conformance K004 is satisfied), `__init__.py`, the e2e
+base and `atlan.yaml`.
+
+**What it does not render:** a workflow config or credential config (there is
+no form), `credential`, the SDR routing pair (`agent_json`,
+`extraction_method`) or any `{{placeholder}}` in the extract args. A streaming
+trigger still gets `batch` / `batch_key`, which the streaming run reads.
+`inputs` (a system sub-contract's caller args) are not added to the args.
+
+**What does not change:** a contract with a `uiConfig` renders exactly as
+before, and a contract with neither a `uiConfig` nor triggers still renders no
+manifest. In a system bundle, a trigger-only entrypoint keeps its kebab-case
+directory (the SDK and Local Marketplace read its manifest under the wire name),
+unlike a UI-less entrypoint with no triggers.
+
+Before this, such a job needed a hidden placeholder field (and a `uiConfig`)
+only so the manifest rendered, which also put `credential`, the routing pair and
+`{{placeholder}}` in its args. Contracts that do that keep working; dropping the
+placeholder and the `uiConfig` moves them to this shape.
+
+See [`examples/trigger-only/`](../examples/trigger-only/).
+
 ### Streaming Dispatch on Event Triggers
 
 By default an event trigger fires a **fresh top-level workflow run** per ingest batch,
@@ -796,7 +842,7 @@ The typed `pipeline` block replaces per-flag properties. Each step is nullable t
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `pipeline.extract` | ExtractStep? | `new ExtractStep {}` | Extract node. `name` and `displayName` overridable; `formArgs = false` renders empty args for a job that takes no form input. Null to omit (rare). |
+| `pipeline.extract` | ExtractStep? | `new ExtractStep {}` | Extract node. `name` and `displayName` overridable. Null to omit (rare). |
 | `pipeline.parseQueries` | ParseQueriesStep? | null | Query Intelligence node (default-off). |
 | `pipeline.popularity` | PopularityStep? | null | Popularity node (default-off). |
 | `pipeline.lineage` | LineageStep? | null | Lineage app node (default-off). |
@@ -807,32 +853,6 @@ The typed `pipeline` block replaces per-flag properties. Each step is nullable t
 
 **Pipeline step classes:**
 
-**`ExtractStep.formArgs`** (default `true`) controls whether the built-in extract node passes the setup form to the workflow in `inputs.args`. With `true` the args are the usual set: `app_name`, `credential`, the SDR routing pair (`agent_json`, `extraction_method`) and one `{{field}}` per `uiConfig` property with `includeInManifest`.
-
-Set `formArgs = false` for an entrypoint whose workflow takes no form input, such as an event- or schedule-triggered job whose form exists only because App.pkl renders a manifest alongside a `uiConfig`. The node then renders `"args": {}`. This replaces hand-writing the extract node as an `extraNodes["extract"]` `ActivityNode` with empty args, or a `post-generate.sh` step that blanks the args.
-
-```pkl
-pipeline {
-  extract { formArgs = false }
-  publish = null
-}
-uiConfig = new UIConfig {
-  tasks { ["Configuration"] { inputs {
-    ["placeholder"] = new TextInput { hide = true; defaultValue = ""; includeInManifest = false }
-  } } }
-}
-```
-
-- **What changes:** only the extract node's `args`, in `manifest.json`.
-- **What doesn't change:** the node id (`extract`), `activity_name`, display name, `app_name` and `inputs.app_name`, `workflow_type`, `task_queue` and `error_handling`; the workflow config JSON, `_input.py`, the e2e files and every other node. `app_name` is no longer repeated inside `args`; the node's own `app_name` still carries the log identity.
-- **Refused at generation** (each would drop a value silently):
-  - an event trigger with `streaming.enabled`, because the streaming run reads its batch from the args;
-  - a `uiConfig` property with `includeInManifest = true`, because its value would be collected and passed nowhere. A placeholder field sets `includeInManifest = false`. An `AgentSelector` always reaches the manifest, so it can't be combined with `formArgs = false`;
-  - `hasCredentialConfig = true`, because `credential` is one of the dropped args.
-- **Caveat:** an `extraNodes` node that copies extract's args (for example an `ExtractCloneNode`, where available) inherits the empty args.
-
-See [`examples/argless-extract/`](../examples/argless-extract/).
-
 ```pkl
 class ExtractStep {
   name: String = "extract"               // override for non-extract apps (e.g. "apply")
@@ -840,7 +860,6 @@ class ExtractStep {
   errorHandling: ErrorHandlingConfig? = new ErrorHandlingConfig {
     startToCloseTimeoutSeconds = 86400   // 1-day default (base DAGNode default)
   }
-  formArgs: Boolean = true               // false: "args": {} (no form input)
 }
 
 class ParseQueriesStep {                 // wraps QueryIntelligenceNode
@@ -1310,7 +1329,7 @@ A system app runs only inside a tenant and is started by other apps' DAG nodes (
 
 What does **not** change:
 
-- `manifest.json` and the workflow configmap still follow `uiConfig`. A system app with a setup form keeps it; one without renders no manifest.
+- `manifest.json` and the workflow configmap still follow `uiConfig`. A system app with a setup form keeps it; one without renders no manifest (a system bundle's trigger-only entrypoint renders one; see [Trigger-only contracts](#trigger-only-contracts-no-setup-form)).
 - `_input.py` is rendered from `uiConfig`, from `inputs` (below), or both. A system app's input class extends the SDK's `Input` rather than `ExtractionInput`.
 - `_e2e_base.py` extends `SystemAppE2ETest` and omits the `argo_*` names and `app_service_url`; see [E2E Test Harness](#e2e-test-harness).
 - Hiding the app's own listing is the Global Marketplace App row's `is_system_app` flag. Only a GM admin sets it, so the toolkit does not emit it.
@@ -1361,7 +1380,7 @@ A scalar that reaches step 4 fails at `pkl eval`. It has no natural empty value,
 
 **What changes:** `_input.py` and `app/generated/__init__.py` are emitted when `inputs` is non-empty, even with no `uiConfig`.
 
-**What does not:** `manifest.json` and the workflow configmap follow `uiConfig` only, so declaring inputs never creates a manifest. The publish-step scaffold fields (`output_dir`, ...) are added only for an app that renders a manifest.
+**What does not:** `manifest.json` and the workflow configmap follow `uiConfig` (or `schedules` / `events`, for a [trigger-only contract](#trigger-only-contracts-no-setup-form)), so declaring inputs never creates a manifest. The publish-step scaffold fields (`output_dir`, ...) are added only for an app that renders a manifest.
 
 **Refused at `pkl eval`:**
 
@@ -1546,7 +1565,7 @@ See [`examples/system-bundle/`](examples/system-bundle/).
 **System app triggers:** a system bundle whose entrypoint contracts declare `schedules` or `events` renders an `entrypoints` block in `atlan.yaml`. Local Marketplace learns an app's entrypoints only from that block, and reconciles a trigger only for an entrypoint it knows, so without the block those triggers would never be created. The block lists only the trigger-bearing entrypoints: the others are started by callers' DAG nodes (`?entrypoint=`) and may have no manifest for the reconciler to fetch. Each listed entrypoint renders `marketplace_card: false` and no `package_id`, so no card appears. Every entrypoint's `manifest.json` is rendered against the bundle's `taskQueuePrefix`, replacing the sub-contract's own: one worker on the bundle's queue serves every entrypoint, and the served-manifest stamp rewrites only the app's own `atlan-<name>-{deployment_name}` queue. A system app with no trigger-bearing entrypoint still renders no block, so existing system apps are unchanged. Refused at `pkl eval`:
 
 - `schedules` / `events` on the system app's own root contract (single-entrypoint or bundle root): its `atlan.yaml` carries no root entrypoint, so they would never be reconciled. Declare them on an entrypoint's `contract`. Checked when `atlan.yaml` renders (or from `output` when `emitAtlanYaml = false`), so the same system sub-contract is accepted inside a bundle. A sub-contract that itself sets `emitAtlanYaml = false` and declares triggers is refused too.
-- Triggers on an entrypoint whose contract renders no `manifest.json` (no `uiConfig`): triggers render only into the manifest, so they would be dropped.
+- Triggers on an entrypoint whose contract renders no `manifest.json`: triggers render only into the manifest, so they would be dropped. A trigger-only contract (no `uiConfig`) renders one, so it is accepted.
 - A trigger-bearing entrypoint whose `type` is `system` (GM and CI publish reject it) or `connector` (the default): set `type = "utility"` or another allowed non-connector type (`miner`, `orchestrator`, `custom`).
 - `emitAtlanYaml = false` with trigger-bearing entrypoints: the block that carries them would be suppressed.
 - `emitGeneratedArtifacts = false` with trigger-bearing entrypoints: their `manifest.json` files would not be emitted, so Local Marketplace could not fetch them.

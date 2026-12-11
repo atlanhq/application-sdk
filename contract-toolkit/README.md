@@ -121,10 +121,10 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/extract-form-args/`](examples/extract-form-args/) — a `DAGNode` that runs a second workflow of the app with the extract node's form args (`extractFormArgs`), next to a narrow hand-off `DAGNode`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
-- [`examples/argless-extract/`](examples/argless-extract/) — `pipeline.extract.formArgs = false`: an event-triggered job whose extract node renders `"args": {}`, with a placeholder field kept out of the manifest.
 - [`examples/own-extract-node/`](examples/own-extract-node/) — a bundle entrypoint that declares its own `extraNodes["extract"]` (`pipeline { extract = null }`); its `_e2e_base.py` still requires `extract`.
 - [`examples/legacy-form-keys/`](examples/legacy-form-keys/) — legacy configmap parity without a post-generate hook: `FieldSpec.byocDisabledAtRoot`, a hidden single-mode `extraction-method` radio via `hiddenExtractionMethod`, and `anyOf: []` via `UIConfig.emitEmptyAnyOf`.
 - [`examples/agent-e2e/`](examples/agent-e2e/) — agent/SDR e2e codegen: `_e2e_credential.py` emits both `<Name>CredentialBody` (direct) and `<Name>AgentCredentialBody` (lightweight), plus an `extraction-method` ConditionalInput whose `overrideEnum` widens the substitutions `Literal` to `["direct", "agent"]`.
+- [`examples/trigger-only/`](examples/trigger-only/) — an event-triggered job with no `uiConfig`: `manifest.json` still renders (the triggers live there) and the extract args are only `app_name`; no setup form, workflow or credential config, and no placeholder field. See [Trigger-only contracts](docs/reference.md#trigger-only-contracts-no-setup-form).
 - [`examples/scheduled/`](examples/scheduled/) — cron background job via `schedules`; renders `triggers.schedules` into `manifest.json` (multiple schedules, non-UTC timezone, a `PAUSED` one). See [Schedules](docs/reference.md#schedules-background-jobs).
 - [`examples/streaming/`](examples/streaming/) — streaming dispatch via `streaming.enabled`: AE starts one short run per Kafka micro-batch and hands it the batch (the generated input model reads it from `batch_key`), instead of a per-batch run that reads the Iceberg events table. Two streaming triggers and `streamingWorkflowType` on the entrypoint. Its own app because a streaming entrypoint cannot also carry schedules or batch triggers — one extract node cannot serve both shells. See [Streaming Dispatch](docs/reference.md#streaming-dispatch-on-event-triggers).
 - [`examples/artifact-schemas/`](examples/artifact-schemas/) — data hand-off declarations via `artifactSchemas`; renders `app/generated/artifact_schemas.json` (parquet + NDJSON, nested paths, arrays of structs via the `[]` element step, an input artifact). See [Artifact Schemas](docs/reference.md#artifact-schemas-data-hand-off-declarations).
@@ -331,8 +331,6 @@ pipeline {
   extract = new ExtractStep {
     displayName = "Discover"
     errorHandling = new ErrorHandlingConfig { startToCloseTimeoutSeconds = 14400 }
-    // formArgs: default true. false renders "args": {} for a job that takes
-    // no form input (see below).
   }
 
   // default-off steps — set to opt in:
@@ -601,7 +599,7 @@ See [`examples/system-bundle/`](examples/system-bundle/).
 **System app triggers:** a system bundle whose entrypoint contracts declare `schedules` or `events` renders an `entrypoints` block in `atlan.yaml`. Local Marketplace learns an app's entrypoints only from that block, and reconciles a trigger only for an entrypoint it knows, so without the block those triggers would never be created. The block lists only the trigger-bearing entrypoints: the others are started by callers' DAG nodes (`?entrypoint=`) and may have no manifest for the reconciler to fetch. Each listed entrypoint renders `marketplace_card: false` and no `package_id`, so no card appears. Every entrypoint's `manifest.json` is rendered against the bundle's `taskQueuePrefix`, replacing the sub-contract's own: one worker on the bundle's queue serves every entrypoint, and the served-manifest stamp rewrites only the app's own `atlan-<name>-{deployment_name}` queue. A system app with no trigger-bearing entrypoint still renders no block, so existing system apps are unchanged. Refused at `pkl eval`:
 
 - `schedules` / `events` on the system app's own root contract (single-entrypoint or bundle root): its `atlan.yaml` carries no root entrypoint, so they would never be reconciled. Declare them on an entrypoint's `contract`. Checked when `atlan.yaml` renders (or from `output` when `emitAtlanYaml = false`), so the same system sub-contract is accepted inside a bundle. A sub-contract that itself sets `emitAtlanYaml = false` and declares triggers is refused too.
-- Triggers on an entrypoint whose contract renders no `manifest.json` (no `uiConfig`): triggers render only into the manifest, so they would be dropped.
+- Triggers on an entrypoint whose contract renders no `manifest.json`: triggers render only into the manifest, so they would be dropped. A trigger-only contract (no `uiConfig`) renders one, so it is accepted.
 - A trigger-bearing entrypoint whose `type` is `system` (GM and CI publish reject it) or `connector` (the default): set `type = "utility"` or another allowed non-connector type (`miner`, `orchestrator`, `custom`).
 - `emitAtlanYaml = false` with trigger-bearing entrypoints: the block that carries them would be suppressed.
 - `emitGeneratedArtifacts = false` with trigger-bearing entrypoints: their `manifest.json` files would not be emitted, so Local Marketplace could not fetch them.

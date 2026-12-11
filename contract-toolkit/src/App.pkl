@@ -187,8 +187,9 @@ creatorOrg: String?
 ///   - refuses `marketplaceCard = true`, an app-level `packageId`, and any
 ///     `Entrypoint.packageId` or `Entrypoint.marketplaceCard = true`, all of
 ///     which would otherwise be dropped without a word;
-///   - refuses `schedules` / `events` on the system app's own root or on an
-///     entrypoint whose contract has no `uiConfig` (no manifest to carry them);
+///   - refuses `schedules` / `events` on the system app's own root (a
+///     trigger-only entrypoint contract, with no `uiConfig`, still emits the
+///     manifest that carries them);
 ///     and a trigger-bearing entrypoint whose `type` is `system` or `connector`
 ///     (set `utility` or similar);
 ///   - renders each bundle entrypoint's `manifest.json` against the bundle's
@@ -822,6 +823,18 @@ class HiddenExtractionMethod {
 /// collides with a field the generated class already declares, and two
 /// different `ObjectField`s sharing a `className`.
 inputs: Mapping<InputsPkg.FieldName, InputsPkg.InputField> = new Mapping {}
+
+/// (Derived) A trigger-only contract: it declares `schedules` or `events` and
+/// no `uiConfig`, such as an event- or schedule-triggered job that takes no
+/// form input.
+///
+/// It still emits `app/generated/manifest.json`, because the triggers render
+/// only there. Its extract node's args are `{"app_name": name}` (the log
+/// identity the SDK reads per entrypoint), plus a streaming trigger's `batch` /
+/// `batch_key`: no `credential`, no SDR routing pair and no form placeholders,
+/// since there is no form. It emits no workflow config and no credential
+/// config, exactly as any contract without a `uiConfig`.
+local isTriggerOnly: Boolean = uiConfig == null && (!schedules.isEmpty || !events.isEmpty)
 
 /// (Derived) An extraction app's `include-filter` / `exclude-filter` widgets.
 /// `ExtractionInput` declares both fields, so they generate no field of their own.
@@ -2710,36 +2723,6 @@ class ExtractStep {
   errorHandling: ErrorHandlingConfig? = new ErrorHandlingConfig {
     startToCloseTimeoutSeconds = 86400
   }
-
-  /// Whether the extract node passes the setup form to the workflow in
-  /// `inputs.args`. Default `true`.
-  ///
-  /// `true` renders the usual args: `app_name`, `credential`, the SDR routing
-  /// pair (`agent_json`, `extraction_method`) and one `{{field}}` per form field
-  /// with `includeInManifest`.
-  ///
-  /// `false` renders `"args": {}`. Use it for an entrypoint whose workflow takes
-  /// no form input, such as an event- or schedule-triggered job whose form exists
-  /// only because App.pkl renders a manifest alongside a `uiConfig`. It replaces
-  /// hand-writing the extract node as an `extraNodes["extract"]` `ActivityNode`
-  /// with empty args, or a hook that blanks the args after generation.
-  ///
-  /// Only the extract node's `args` change. The node id, `activity_name`,
-  /// display name, `app_name`, `workflow_type`, `task_queue` and `error_handling`
-  /// are the same, and so are the form JSON, `_input.py` and every other node.
-  /// `app_name` is still the node's own `app_name` and `inputs.app_name`; it is
-  /// just not repeated in `args`.
-  ///
-  /// Refused at generation when the args would drop something a user or the
-  /// platform supplies:
-  /// - an event trigger with `streaming.enabled` (the streaming run reads its
-  ///   batch from the args);
-  /// - a `uiConfig` property with `includeInManifest = true` (its value would
-  ///   reach nothing). A placeholder field declares `includeInManifest = false`;
-  ///   an `AgentSelector` can't, so it can't be combined with `false`;
-  /// - `hasCredentialConfig = true` (the credential form would be collected and
-  ///   never passed).
-  formArgs: Boolean = true
 }
 
 /// Query Intelligence step — opt-in. Extends `QueryIntelligenceNode` with no
@@ -3850,7 +3833,7 @@ class EventTriggerConfig {
   /// on `StreamingDispatch`.
   /// Forced from the manifest renderer only, unlike `_streamingEntrypointCheck` which
   /// is also forced from `output`. That asymmetry is deliberate: the skip here is
-  /// `uiConfig == null`, and a contract on that path emits no manifest at all, so an
+  /// a contract that emits no manifest at all (no uiConfig and no triggers), so an
   /// unrefused value never reaches AE. `_streamingEntrypointCheck` needed the extra
   /// force because `pipeline { extract = null }` still emits a manifest, with the
   /// trigger config in it.
@@ -4352,31 +4335,6 @@ local workflowTypeResolved: String =
     .replaceAll(Regex("([a-z0-9])([A-Z])"), "$1-$2")
     .toLowerCase()
 
-/// Refuses `pipeline.extract.formArgs = false` where empty args would silently
-/// drop a value: a streaming trigger's batch, a form field that is meant for the
-/// manifest, or a credential form. Read from `generateExtractNode`, so it applies
-/// exactly when the built-in extract node renders.
-local _extractFormArgsCheck: Any =
-  if (pipeline.extract == null || pipeline.extract!!.formArgs) null
-  else
-    let (manifestFields = (uiConfig?.properties ?? Map()).filter((_, p) -> p.includeInManifest).keys.toList())
-    if (events.toList().any((e) -> e.triggerConfig.streaming.enabled))
-      throw("pipeline.extract.formArgs = false is set on an entrypoint with a streaming event trigger. "
-        + "The streaming run reads its batch from the extract node's args (`batch` / `batch_key`), "
-        + "so empty args would start a run that applies nothing. Keep formArgs = true, or move the "
-        + "argless job to its own entrypoint.")
-    else if (!manifestFields.isEmpty)
-      throw("pipeline.extract.formArgs = false renders the extract node with empty args, but uiConfig "
-        + "property \(manifestFields.join(", ")) has includeInManifest = true, so its value would be "
-        + "collected on the setup form and reach nothing. Set includeInManifest = false on each "
-        + "(a placeholder field that exists only so a manifest renders), or keep formArgs = true. "
-        + "An AgentSelector always reaches the manifest, so it can't be combined with formArgs = false.")
-    else if (hasCredentialConfig)
-      throw("pipeline.extract.formArgs = false renders the extract node with empty args, but "
-        + "hasCredentialConfig = true, so the credential form would be collected and never passed "
-        + "(`credential` is one of the args). Set hasCredentialConfig = false, or keep formArgs = true.")
-    else null
-
 /// The extract node's form args: the `inputs.args` the built-in `extract` node
 /// renders from the form, in the same order. Read-only.
 ///
@@ -4406,7 +4364,9 @@ local _extractFormArgsCheck: Any =
 /// `credential`, the SDR routing pair (`agent_json`, `extraction_method`) unless
 /// the form models them itself, the `manifestTopLevelArgs`, and every uiConfig
 /// property with `includeInManifest`. It does not hold a streaming entrypoint's
-/// `batch` / `batch_key`, which only the extract node reads.
+/// `batch` / `batch_key`, which only the extract node reads. A trigger-only
+/// contract (`schedules` or `events` and no `uiConfig`) has no form, so it holds
+/// `app_name` alone.
 ///
 /// What does not change: the `extract` node renders exactly as before. A
 /// `DAGNode` that spreads these args still renders its own `app_name`,
@@ -4431,6 +4391,9 @@ hidden fixed extractFormArgs: Mapping<String, Any> =
     // duplicate-key crash, and `reservedUiFieldInvariant` fails generation up
     // front so the skip can never silently drop a live form field.
     ["app_name"] = name
+    // A trigger-only contract has no form, so nothing below applies: no
+    // credential to pass, no SDR routing to wire, no form field to forward.
+    when (!isTriggerOnly) {
     ["credential"] = "{{credential}}"
     // SDR / agent-mode credential slot. Emitted whenever the app does not
     // model `agent-json` — the gap that silently broke MSSQL's SDR rollout
@@ -4463,6 +4426,7 @@ hidden fixed extractFormArgs: Mapping<String, Any> =
         [toPyName(paramKey)] = "{{" + paramKey + "}}"
       }
     }
+    }
   }
 
 local function generateExtractNode(): Mapping<String, Any> =
@@ -4470,7 +4434,6 @@ local function generateExtractNode(): Mapping<String, Any> =
   let (_extractEhCheck = validateWorkflowNodeErrorHandling(step.errorHandling, "pipeline.extract.errorHandling"))
   let (_streamingEpCheck = _streamingEntrypointCheck)
   let (_isStreaming = events.toList().any((e) -> e.triggerConfig.streaming.enabled))
-  let (_formArgsCheck = _extractFormArgsCheck)
   new Mapping {
     ["activity_name"] = "execute_workflow"
     ["activity_display_name"] = step.displayName ?? "Extract \(displayName) Metadata"
@@ -4485,10 +4448,7 @@ local function generateExtractNode(): Mapping<String, Any> =
       ["app_id"] = ""
       ["argo_workflow_slug"] = ""
       ["task_queue"] = "\(taskQueuePrefix)-{deployment_name}"
-      // `formArgs = false`: the workflow takes no form input, so no args at all.
-      // `_extractFormArgsCheck` (above) has refused every contract where that
-      // would drop a value a user or the platform supplies.
-      ["args"] = if (!step.formArgs) new Mapping {} else new Mapping {
+      ["args"] = new Mapping {
         // The streaming run carries its batch in these args; nothing else does.
         // Without this the streaming workflow starts with no events to apply.
         // Reserved while streaming, like app_name/agent_json/extraction_method above:
@@ -5919,7 +5879,7 @@ local _systemAppCheck: Any =
     else if (!emitGeneratedArtifacts && !systemTriggerEntrypoints.isEmpty)
       throw("App.pkl: type = \"system\" with emitGeneratedArtifacts = false, but entrypoint(s) \(systemTriggerEntrypoints.map((ep) -> ep.name)) declare schedules or events. atlan.yaml lists them, but their app/generated/<entrypoint>/manifest.json, which carries the triggers and the bundle's task queue, would not be emitted, so Local Marketplace could not reconcile them. Remove emitGeneratedArtifacts = false.")
     else if (!_noManifest.isEmpty)
-      throw("App.pkl: type = \"system\" entrypoint(s) \(_noManifest.map((ep) -> ep.name)) declare schedules or events, but their contract generates no manifest.json (it has no uiConfig). Triggers render only into manifest.json, so they would be dropped. Give the entrypoint's contract a uiConfig, or remove its schedules and events.")
+      throw("App.pkl: type = \"system\" entrypoint(s) \(_noManifest.map((ep) -> ep.name)) declare schedules or events, but their contract generates no manifest.json. Triggers render only into manifest.json, so they would be dropped. Check that the entrypoint's contract renders its manifest (a trigger-only contract with no uiConfig does), or remove its schedules and events.")
     else if (!_badType.isEmpty)
       throw("App.pkl: type = \"system\" entrypoint(s) \(_badType.map((ep) -> "\(ep.name) (type = \"\(ep.type)\")")) declare schedules or events, so they are listed in atlan.yaml's `entrypoints` block. GM and CI publish reject `system` as an entrypoint type, and a system app's entrypoint is not a `connector` (the default). Set `type = \"utility\"` or another non-connector type (miner, orchestrator, custom); the app-level `type = \"system\"` already marks the app.")
     else null
@@ -5935,7 +5895,7 @@ local _systemAppCheck: Any =
 /// declares triggers is refused too, since it cannot tell it is a sub-contract.
 local _systemRootTriggersCheck: Any =
   if (isSystemApp && (!schedules.isEmpty || !events.isEmpty))
-    throw("App.pkl: type = \"system\" app declares schedules or events on its root contract. A system app's atlan.yaml carries no root entrypoint, so Local Marketplace would never reconcile them. Declare them on the `contract` of an entry in `entrypoints` (a system bundle) whose contract has a uiConfig; that entrypoint is then rendered with marketplace_card: false.")
+    throw("App.pkl: type = \"system\" app declares schedules or events on its root contract. A system app's atlan.yaml carries no root entrypoint, so Local Marketplace would never reconcile them. Declare them on the `contract` of an entry in `entrypoints` (a system bundle); that entrypoint is then rendered with marketplace_card: false.")
   else null
 
 local generatedAtlanYamlData: Mapping<String, Any> = new Mapping {
@@ -6284,9 +6244,13 @@ local function isSystemSubContract(ep: Entrypoint): Boolean =
 // sub-contract that declares only `inputs`. It has no manifest or form, so its
 // directory is snake_case and its e2e base names no manifest. Whether a
 // contract is a system one is `isSystemSubContract`'s question, not this one's.
+// A trigger-only entrypoint (`schedules` / `events`, no uiConfig) is not one:
+// it emits a manifest, which the SDK and Local Marketplace read under its
+// kebab-case wire name.
 local function isUiLessSystemEntrypoint(ep: Entrypoint): Boolean =
   (isSystemApp || isSystemSubContract(ep))
     && ep.contract!!.getPropertyOrNull("uiConfig") == null
+    && !entrypointHasTriggers(ep)
 
 // Directory under `app/generated/` that holds an entrypoint's files. A UI-less
 // system entrypoint's is snake_case, so `app.generated.<ep_snake>._input` imports
@@ -6424,8 +6388,8 @@ local credentialConflictNames: List<String> =
 // vanish and surface later as conformance drift pointing at the wrong file.
 // Refuse a declaration that would reach no manifest. Two contracts generate none: a
 // multi-entrypoint bundle root (which re-exports each entry point's already-generated
-// files) and a single-entrypoint contract with no uiConfig (manifest.json is emitted
-// only `when (uiConfig != null)`). `local`, not `hidden`, so an amending contract cannot
+// files) and a single-entrypoint contract with no uiConfig and no triggers (manifest.json
+// is emitted only with a uiConfig, or for a trigger-only contract). `local`, not `hidden`, so an amending contract cannot
 // assign the guard away and generate silently.
 // treeSelection types a field as the SDK's TreeSelection, which only fits an
 // apitree value. Checked over every uiConfig property, not inside field
@@ -6479,7 +6443,7 @@ local _legacyWorkflowTypesPlacementCheck: Any =
       + "the root emits no manifest.json, so the aliases would never be generated. "
       + "The block is app-level — declare the same block on the contract of every "
       + "entrypoint, so each generated manifest carries an identical copy.")
-  else if (uiConfig == null)
+  else if (uiConfig == null && !isTriggerOnly)
     throw("legacyWorkflowTypes requires a contract that generates a manifest.json, "
       + "but this one declares no uiConfig, so no manifest is emitted and the aliases "
       + "would never be generated. Declare a uiConfig, or drop legacyWorkflowTypes and "
@@ -6803,9 +6767,15 @@ local toolkitOutputFiles: Mapping<String, FileOutput> =
         }
         ["app/generated/manifest.json"] = manifestOutput
       }
+      // A trigger-only contract: the triggers render only into manifest.json,
+      // so it is emitted with no form, workflow config or credential config.
+      when (isTriggerOnly) {
+        ["app/generated/manifest.json"] = manifestOutput
+      }
       // The input model: from uiConfig, `inputs`, or both. `inputs` alone
-      // (a system app) renders it with no manifest or configmap.
-      when (uiConfig != null || !inputs.isEmpty) {
+      // (a system app) renders it with no manifest or configmap. A
+      // trigger-only contract gets one too, so the generated tree is complete.
+      when (uiConfig != null || !inputs.isEmpty || isTriggerOnly) {
         ["app/generated/_input.py"] = generateInputClassPy()
         ["app/generated/__init__.py"] = new FileOutput { text = "" }
       }

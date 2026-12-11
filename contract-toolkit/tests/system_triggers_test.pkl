@@ -133,11 +133,21 @@ facts {
     }.output.files["atlan.yaml"].text != ""
   }
 
-  ["Refuses triggers on an entrypoint whose contract renders no manifest"] {
-    module.catch(() -> bundleOf(new Listing {
+  // A trigger-only entrypoint (schedules, no uiConfig) renders the manifest that
+  // carries its triggers, under its kebab-case wire name, instead of being refused.
+  ["A trigger-only system entrypoint renders its manifest with app_name-only args"] {
+    let (files = bundleOf(new Listing {
       nightlyEp
-      new App.Entrypoint { name = "digest"; contract = uiLessWithSchedule }
-    }).output.files).contains("entrypoint(s) List(\"digest\") declare schedules or events, but their contract generates no manifest.json")
+      new App.Entrypoint { name = "digest-job"; type = "utility"; contract = uiLessWithSchedule }
+    }).output.files)
+    files.containsKey("app/generated/digest-job/manifest.json")
+      && files["app/generated/digest-job/manifest.json"].text.contains("\"cron_expression\": \"0 2 * * *\"")
+      && files["app/generated/digest-job/manifest.json"].text.contains("""
+        "args": {
+          "app_name": "digest"
+        }
+""")
+      && !files.containsKey("app/generated/digest_job/manifest.json")
   }
 
   ["Refuses schedules or events on a single-entrypoint system app root"] {
