@@ -323,7 +323,9 @@ async def _warn_on_invalid_transformed_assets(
     ``ARTIFACT_VALIDATION_EVENT``: one hand-off, one row.
 
     **Only a bounded outcome comes back from the scan** (FND-4088). The full
-    report is unbounded — every failure, twice — so the event's attribute map and
+    report keeps a capped sample of failures on each of its two vocabularies
+    (FND-6146), but the hook needs no per-failure objects at all, so the event's
+    attribute map and
     the capped ``format_report()`` text are built inside the isolated child by
     :func:`~application_sdk.validation.assets.summarize_asset_validation`, and only
     that :class:`~application_sdk.validation.assets.AssetValidationOutcome` is

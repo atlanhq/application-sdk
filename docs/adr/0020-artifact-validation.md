@@ -271,6 +271,14 @@ unbounded (every record is examined) and only the two *output* surfaces are capp
 constant so the human report and the telemetry matrix can never drift. The matrix attribute is always
 present, even empty, so consumers never branch on its presence.
 
+*Amended (FND-5657, FND-6146):* the in-memory failure lists are bounded too. Every report — the
+field-map cells' `ArtifactValidationReport` and both vocabularies of the asset cell's
+`AssetArtifactReport` — keeps the first `ARTIFACT_VALIDATION_MAX_ITEMS_PER_AXIS` failures as samples
+and counts the rest by kind, so every count still covers the whole artifact. The asset report also
+tallies what it drops by `(kind, type_name, rule)`, so the `asset_validation_summary` attribute stays
+complete. A scan where every record fails therefore holds, and pickles back from an isolated child,
+the cap rather than the batch.
+
 Emitting a queryable event is a three-part contract, or the fields silently never reach OTLP: a pinned
 event-name constant (the name is the log message body), an attribute-key constant, and entries in the
 known-extra-keys allowlist.
