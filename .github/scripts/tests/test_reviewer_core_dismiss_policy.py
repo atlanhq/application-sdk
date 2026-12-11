@@ -132,7 +132,7 @@ def test_a_config_may_declare_any_policy(
 
 
 @pytest.mark.parametrize("reviewer", sorted(REVIEWERS))
-@pytest.mark.parametrize("raw", ['"author"', "true", '""'])
+@pytest.mark.parametrize("raw", ['"author"', "true", '""', "[]", "{}", "1"])
 def test_an_undeclared_value_refuses_to_run(reviewer: str, raw: str, tmp_path: Path):
     """A typo must not quietly fall back to a policy nobody declared."""
     config = REVIEWERS[reviewer][3]

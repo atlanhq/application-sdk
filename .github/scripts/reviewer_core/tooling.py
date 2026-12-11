@@ -21,6 +21,7 @@ from typing import Any, Protocol
 
 from .diff import FileDiff
 from .index import SKIP_DIRS, Index
+from .inert import file_block, inert_attr
 
 SECRET_GLOBS = (
     "*.pem",
@@ -134,18 +135,26 @@ def workspace_files(root: Path, head_text: dict[str, str]) -> list[str]:
 
 
 def read_diff(ws: Workspace, path_array: list[str]) -> str:
-    """The `read_diff` tool: the diff of up to five other changed files."""
+    """The `read_diff` tool: the diff of up to five other changed files. The
+    path and diff come from the PR, so they go through `inert` like the line
+    review's own `<file>` blocks: a diff line spelling `</file>` cannot close
+    the block and open a forged one in the tool reply."""
     out: list[str] = []
     for p in path_array[:5]:
         fd = ws.diffs.get(p)
         # `ws.diffs` holds every changed file, including ones selection
         # skipped, so the guard is applied here too, to both sides of a rename.
         if secret_path(p) or (fd is not None and secret_diff(fd)):
-            out.append(f'<file path="{p}">\nnot available: may hold secrets\n</file>')
+            out.append(
+                f'<file path="{inert_attr(p)}">\nnot available: may hold secrets\n</file>'
+            )
             continue
-        out.append(
-            f'<file path="{p}">\n{fd.render(max_lines=200) if fd else "not changed in this PR"}\n</file>'
-        )
+        if fd is None:
+            out.append(
+                f'<file path="{inert_attr(p)}">\nnot changed in this PR\n</file>'
+            )
+            continue
+        out.append(file_block(p, fd.render(max_lines=200)))
     return "\n".join(out)
 
 

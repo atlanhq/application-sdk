@@ -78,6 +78,10 @@ def _functions(path: Path) -> dict[str, tuple[int, int, str]]:
                 walk(n, f"{prefix}{n.name}.")
             elif isinstance(n, ast.ClassDef):
                 walk(n, f"{prefix}{n.name}.")
+            else:
+                # A definition inside a module-level `if` or `try` (a
+                # version-gated implementation) is still one of the module's.
+                walk(n, prefix)
 
     walk(ast.parse(path.read_text(encoding="utf-8")), "")
     return out
@@ -134,7 +138,7 @@ def test_no_function_is_kept_in_both_reviewers():
 def test_the_function_pairing_sees_a_copy(tmp_path: Path):
     """The check above compares the functions it finds; this proves it finds
     them. A copied function is a twin whatever its docstring, comments or
-    layout, nested and method ones included; a short one, or one whose code
+    layout, nested, method and `if`/`try`-gated ones included; a short one, or one whose code
     differs, is not."""
     lens_dir, cr_dir = tmp_path / "lens", tmp_path / "connector_reviewer"
     lens_dir.mkdir()
@@ -159,6 +163,9 @@ def short(x):
 
 def differs(xs):
     return sorted(xs)[0] + 1 + len(xs) + max(xs) + min(xs)
+
+if True:
+    def gated(xs: list[int]) -> int:{body.replace(chr(10) + "    ", chr(10) + "        ")}
 '''
     )
     (cr_dir / "m.py").write_text(
@@ -175,10 +182,16 @@ def short(x):
 
 def differs(xs):
     return sorted(xs)[0] + 2 + len(xs) + max(xs) + min(xs)
+
+try:
+    def gated(xs: list[int]) -> int:{body.replace(chr(10) + "    ", chr(10) + "        ")}
+except ImportError:
+    pass
 '''
     )
     assert [t.split(" ")[0] for t in _twins(lens_dir, cr_dir)] == [
         "m.py:C.method",
+        "m.py:gated",
         "m.py:summed",
     ]
 

@@ -20,7 +20,7 @@ answered with a pointer to `/lens`; other comments get no reply.
 
 | What | Where |
 |---|---|
-| Model, cost cap, round limits, who may dismiss a blocking finding (`[dismiss] blocking`) | `.github/lens/config.toml` |
+| Model, cost cap, round limits, who may dismiss a blocking finding (`[dismiss] blocking`: `"not-author"`, so the PR author cannot dismiss a critical or high finding; maintainers change it in the base-branch config) | `.github/lens/config.toml` |
 | Which review cards apply to which paths | `.github/lens/rules.toml` |
 | Review cards (what to check per area) | `.github/lens/cards/` |
 | Reviewer code | `.github/scripts/lens/`, on the engine it shares with connector-reviewer: `.github/scripts/reviewer_core/` |

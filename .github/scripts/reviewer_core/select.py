@@ -118,11 +118,27 @@ def select_files(
             skipped.append(
                 (fd.path, f"deleted, {fd.deletions} lines: too large to line-review")
                 if gone
-                else (fd.path, f"over {max_changed_lines_per_file} changed lines")
+                else (
+                    fd.path,
+                    f"over {_size_limit(fd, max_changed_lines_per_file)} changed lines",
+                )
             )
         else:
             reviewed.append(fd)
     return Selection(reviewed=reviewed, skipped=skipped)
+
+
+def _size_limit(fd: FileDiff, limit: int) -> int:
+    """The limit a file too large to review is named as being over: the
+    `large-files` ceiling once it is past that too, so its reason is not
+    `LARGE_FILES_REASON` and the summary does not offer an opt-in that would
+    skip it again."""
+    n = fd.additions + fd.deletions
+    return (
+        LARGE_FILES_MAX_CHANGED_LINES
+        if n > LARGE_FILES_MAX_CHANGED_LINES > limit
+        else limit
+    )
 
 
 # Why a changed file the line review skipped for size was skipped, as the run

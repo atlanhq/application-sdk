@@ -27,7 +27,9 @@ class DismissPolicy(StrEnum):
 
 def policy_error(raw: object) -> str:
     """Why `raw` is not a dismiss policy, or "" when it is one."""
-    if raw in {p.value for p in DismissPolicy}:
+    # TOML can give any type here (`blocking = []`): only a string can be a
+    # policy, and a list must not reach the set lookup, which would raise.
+    if isinstance(raw, str) and raw in {p.value for p in DismissPolicy}:
         return ""
     allowed = ", ".join(f'"{p.value}"' for p in DismissPolicy)
     return f"dismiss.blocking must be one of {allowed}, not {raw!r}."
