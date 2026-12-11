@@ -367,6 +367,32 @@
       "why": "FND-5673: the direct Event Ingress fallback carries an OAuth bearer token, so its client must verify TLS with the SDK SSL context"
     },
     {
+      "id": "event-segment-count-before-publish",
+      "file": "application_sdk/execution/_temporal/interceptors/events.py",
+      "old": "    event = _enrich_event_metadata(event)\n",
+      "new": "    event = _enrich_event_metadata(event)\n    _send_lifecycle_event_to_segment(event)\n",
+      "tests": [
+        "tests/unit/execution/_temporal/interceptors/test_events_segment.py"
+      ],
+      "killed_by": [
+        "tests/unit/execution/_temporal/interceptors/test_events_segment.py::TestSegmentCountsOnlyPublishedEvents::test_three_failed_attempts_send_nothing_to_segment"
+      ],
+      "why": "FND-6153: a lifecycle Segment count is sent only after the event is published, so a retried or failed publish is not counted"
+    },
+    {
+      "id": "event-segment-reserved-labels",
+      "file": "application_sdk/execution/_temporal/interceptors/events.py",
+      "old": "if str(key) in _RESERVED_SEGMENT_LABELS:",
+      "new": "if False:",
+      "tests": [
+        "tests/unit/execution/_temporal/interceptors/test_events_segment.py"
+      ],
+      "killed_by": [
+        "tests/unit/execution/_temporal/interceptors/test_events_segment.py::TestSegmentCountsOnlyPublishedEvents::test_data_keys_cannot_override_reserved_labels"
+      ],
+      "why": "FND-6153: an event.data key must not override the tenant, workflow or event_id label a Segment count is attributed to"
+    },
+    {
       "id": "lock-retry-interval",
       "file": "application_sdk/execution/_temporal/interceptors/lock.py",
       "old": "seconds=int(LOCK_RETRY_INTERVAL_SECONDS)",

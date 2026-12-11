@@ -861,6 +861,8 @@ An unhandled asyncio exception schedules a flush too, but only one at a time and
 
 Segment metrics are bounded twice: at most 10,000 events (`max_queue_size`) wait to be handed to the client's worker loop, and at most 10,000 sit in its queue. Past either cap, new events are dropped and counted (`SegmentClient.dropped_count`), with one warning per overflow episode. A negative `max_queue_size` raises `ValueError`. A flush sends the backlog in `ATLAN_SEGMENT_BATCH_SIZE` chunks. After `close()`, further metrics are dropped.
 
+The workflow and activity start/end counts (`workflow_started`, `workflow_completed`, `activity_started`, `activity_ended`) are sent only after the lifecycle event is published, through the event binding or its direct-HTTPS fallback. A failed publish attempt sends no count, so the `publish_event` activity's retries do not inflate them, and an event Atlan never received is not counted. Each count carries the event's `event_id` label, the same `metadata.event_id` the event itself carries, so a consumer can dedupe the rare re-send of an event that was delivered but not acknowledged. A field in the event's `data` becomes a label too, unless its name is one the SDK sets (`tenant_id`, `workflow_id`, `event_id` and the other workflow, activity and application labels): those are dropped, so a payload field cannot change which tenant or run a count is attributed to.
+
 ---
 
 ## Per-Activity CPU and Memory

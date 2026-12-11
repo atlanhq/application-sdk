@@ -28,7 +28,6 @@ from application_sdk.execution._temporal.interceptors.events import (
     _get_event_auth_headers,
     _get_event_token_service,
     _publish_event_via_binding,
-    _send_lifecycle_event_to_segment,
     publish_event,
 )
 
@@ -600,85 +599,6 @@ class TestEnrichEventMetadata:
         assert enriched.metadata.sdk_version == sdk_version
 
 
-class TestSendLifecycleEventToSegment:
-    """Tests for _send_lifecycle_event_to_segment."""
-
-    def test_skips_non_lifecycle_events(self) -> None:
-        event = Event(
-            event_type=EventTypes.APPLICATION_EVENT.value,
-            event_name="some_other_event",
-            data={},
-        )
-        with mock.patch(
-            "application_sdk.observability.metrics_adaptor.get_metrics"
-        ) as get_metrics:
-            _send_lifecycle_event_to_segment(event)
-        get_metrics.assert_not_called()
-
-    def test_emits_metric_for_lifecycle_event(self) -> None:
-        event = Event(
-            event_type=EventTypes.APPLICATION_EVENT.value,
-            event_name=ApplicationEventNames.WORKFLOW_START.value,
-            data={"foo": "bar", "drop": [1, 2]},
-        )
-        event.metadata.workflow_id = "wf-1"
-        event.metadata.workflow_run_id = "run-1"
-        event.metadata.workflow_type = "my-wf"
-        event.metadata.workflow_state = WorkflowStates.RUNNING.value
-        event.metadata.activity_id = "a-1"
-        event.metadata.activity_type = "my-act"
-        event.metadata.attempt = 3
-        event.metadata.created_timestamp = 1700000000
-
-        metrics = mock.MagicMock()
-        with (
-            mock.patch(
-                "application_sdk.observability.metrics_adaptor.get_metrics",
-                return_value=metrics,
-            ),
-            mock.patch(
-                "application_sdk.constants.APP_TENANT_ID", "tenant-x", create=True
-            ),
-            mock.patch(
-                "application_sdk.constants.ATLAN_BASE_URL",
-                "https://atlan.example",
-                create=True,
-            ),
-        ):
-            _send_lifecycle_event_to_segment(event)
-
-        metrics.segment_client.send_metric.assert_called_once()
-        record = metrics.segment_client.send_metric.call_args[0][0]
-        assert record.name == "workflow_started"
-        assert record.value == 1.0
-        # Scalar data values become string labels; lists are filtered out.
-        assert record.labels["foo"] == "bar"
-        assert "drop" not in record.labels
-        assert record.labels["workflow_id"] == "wf-1"
-        assert record.labels["attempt"] == "3"
-
-    def test_swallows_metric_emit_failure(self) -> None:
-        event = Event(
-            event_type=EventTypes.APPLICATION_EVENT.value,
-            event_name=ApplicationEventNames.WORKFLOW_END.value,
-            data={},
-        )
-        with (
-            mock.patch(
-                "application_sdk.observability.metrics_adaptor.get_metrics",
-                side_effect=RuntimeError("metrics unavailable"),
-            ) as get_metrics,
-            mock.patch.object(events_module, "logger") as logger,
-        ):
-            # Must not raise — best-effort side-channel.
-            _send_lifecycle_event_to_segment(event)
-
-        get_metrics.assert_called_once_with()
-        logger.debug.assert_called_once_with(
-            "Failed to send lifecycle event to Segment", exc_info=True
-        )
-
-
 class TestPublishEventViaBinding:
     """Tests for _publish_event_via_binding."""
 
@@ -945,37 +865,13 @@ class TestEventWorkflowInboundInterceptor:
 from application_sdk.infrastructure.bindings import (  # noqa: E402 — test-section import
     BindingUnavailableError,
 )
+from tests.unit.execution._temporal.interceptors._events_support import (  # noqa: E402 — test-section import
+    _NON_DELIVERY,
+    _component,
+    _http_client,
+)
 
-_NON_DELIVERY = 'Failed to invoke binding: 500 (dapr errorCode=ERR_INVOKE_OUTPUT_BINDING: Post "https://t/api/eventingress/": EOF)'
 _AMBIGUOUS = "Failed to invoke binding: 500 (dapr errorCode=ERR_INVOKE_OUTPUT_BINDING: received status code 502)"
-
-
-def _component(
-    tmp_path,
-    *,
-    name="eventstore",
-    type_="bindings.http",
-    url="https://tenant.example/api/eventingress/",
-):
-    meta = (
-        f"  - name: url\n    value: {url}\n"
-        if url
-        else "  - name: rootPath\n    value: /tmp/x\n"
-    )
-    (tmp_path / f"{name}.yaml").write_text(
-        f"apiVersion: dapr.io/v1alpha1\nkind: Component\nmetadata:\n  name: {name}\n"
-        f"spec:\n  type: {type_}\n  version: v1\n  metadata:\n{meta}"
-    )
-    return tmp_path
-
-
-def _http_client(post_side_effect=None):
-    client = mock.AsyncMock()
-    client.__aenter__.return_value = client
-    response = mock.MagicMock()
-    response.raise_for_status = mock.MagicMock()
-    client.post = mock.AsyncMock(return_value=response, side_effect=post_side_effect)
-    return client
 
 
 class TestDirectHttpFallback:

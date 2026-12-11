@@ -337,7 +337,9 @@ def _enrich_event_metadata(event: Event) -> Event:
     except Exception:  # noqa: BLE001 — probe to detect activity context; exception is expected when called outside an activity
         logger.debug("Not in activity context, cannot enrich event metadata")
 
-    if event.metadata.event_id is None:
+    # An empty id is as useless for dedupe as a missing one: replace both, so
+    # the payload and its Segment count always carry the same usable id.
+    if not event.metadata.event_id:
         event.metadata.event_id = _event_id(event)
 
     return event
@@ -379,10 +381,34 @@ def _event_id(event: Event) -> str:
     return str(uuid.uuid5(_EVENT_ID_NAMESPACE, "\x1f".join(parts)))
 
 
+#: Labels the SDK sets on a lifecycle Segment metric. An ``event.data`` key with
+#: one of these names is dropped, so a payload field cannot re-attribute the
+#: count to another tenant, workflow or event.
+_RESERVED_SEGMENT_LABELS = frozenset(
+    {
+        "send_to_segment",
+        "event_id",
+        "workflow_id",
+        "workflow_run_id",
+        "workflow_type",
+        "workflow_state",
+        "activity_id",
+        "activity_type",
+        "attempt",
+        "application_name",
+        "tenant_id",
+        "atlan_base_url",
+    }
+)
+
+
 def _send_lifecycle_event_to_segment(event: Event) -> None:
     """Send lifecycle event to Segment (best-effort side-channel).
 
-    Never raises — failures are logged at DEBUG level.
+    Called only after the event was published (binding or direct fallback),
+    so a failed attempt is not counted and a retried publish is counted once.
+    The metric carries ``event_id`` so a consumer can dedupe the rare
+    at-least-once re-send. Never raises — failures are logged at DEBUG level.
     """
     if event.event_name not in LIFECYCLE_EVENTS:
         return
@@ -415,8 +441,19 @@ def _send_lifecycle_event_to_segment(event: Event) -> None:
             event.event_name, event.event_name
         )
 
-        labels: dict[str, str] = {"send_to_segment": "true"}
+        labels: dict[str, str] = {}
+        # Payload fields first, minus the reserved names, so a data key such as
+        # ``tenant_id`` cannot change who or what the count is attributed to.
+        if event.data:
+            for key, value in event.data.items():
+                if str(key) in _RESERVED_SEGMENT_LABELS:
+                    continue
+                if isinstance(value, (str, int, float, bool)):
+                    labels[str(key)] = str(value)
 
+        labels["send_to_segment"] = "true"
+        if event.metadata.event_id:
+            labels["event_id"] = event.metadata.event_id
         if event.metadata.workflow_id:
             labels["workflow_id"] = event.metadata.workflow_id
         if event.metadata.workflow_run_id:
@@ -437,11 +474,6 @@ def _send_lifecycle_event_to_segment(event: Event) -> None:
         labels["tenant_id"] = APP_TENANT_ID
         if ATLAN_BASE_URL:
             labels["atlan_base_url"] = ATLAN_BASE_URL
-
-        if event.data:
-            for key, value in event.data.items():
-                if isinstance(value, (str, int, float, bool)):
-                    labels[str(key)] = str(value)
 
         timestamp = (
             event.metadata.created_timestamp / 1000.0
@@ -504,8 +536,8 @@ async def _publish_event_via_binding(
     Returns ``True`` when the event was published (through the binding or the
     direct-HTTPS fallback) and ``False`` when it was skipped: no infrastructure,
     or no event binding configured, which logs one WARNING per process on the
-    first skip. Enriches event metadata and sends Segment metrics as a
-    side-channel.
+    first skip. Enriches event metadata and, once the event is published,
+    sends its Segment metric as a side-channel: a failed attempt sends none.
 
     If the binding call fails in a way that proves the event never reached
     Event Ingress, re-sends it directly over HTTPS (see
@@ -527,7 +559,6 @@ async def _publish_event_via_binding(
         return False
 
     event = _enrich_event_metadata(event)
-    _send_lifecycle_event_to_segment(event)
 
     import orjson  # lazy import: avoid top-level for interceptor module load time  # noqa: PLC0415 — cold path: only on auth refresh
 
@@ -553,6 +584,7 @@ async def _publish_event_via_binding(
             event.event_type,
             event.get_topic_name(),
         )
+        _send_lifecycle_event_to_segment(event)
         return True
 
     # ---- direct-HTTPS fallback (decided outside the except block so the
@@ -646,6 +678,7 @@ async def _publish_event_via_binding(
         event.get_topic_name(),
         url,
     )
+    _send_lifecycle_event_to_segment(event)
     return True
 
 
