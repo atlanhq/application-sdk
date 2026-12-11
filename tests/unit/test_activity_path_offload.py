@@ -26,6 +26,7 @@ from unittest import mock
 from pydantic import BaseModel
 
 from application_sdk._runtime.offload import run_in_thread
+from application_sdk.contracts.base import Input, Output
 from application_sdk.contracts.types import FileReference
 from tests.unit.loop_probe import LoopProbe
 from tests.unit.private_stdlib import private_stdlib
@@ -109,6 +110,14 @@ class _SlowListStream:
             yield batch
 
 
+class _LagInput(Input):
+    value: str = ""
+
+
+class _LagOutput(Output):
+    result: str = ""
+
+
 class TestCleanupStorageListing:
     async def test_listing_pages_do_not_block_the_loop(
         self, clean_app_registry: object, clean_task_registry: object
@@ -117,18 +126,11 @@ class TestCleanupStorageListing:
         from application_sdk.app.base import App, TaskStateAccessor
         from application_sdk.app.context import AppContext
         from application_sdk.constants import TRACKED_FILE_REFS_KEY
-        from application_sdk.contracts.base import Input, Output
         from application_sdk.contracts.cleanup import StorageCleanupInput
 
-        class _In(Input):
-            value: str = ""
-
-        class _Out(Output):
-            result: str = ""
-
         class _LagApp(App):
-            async def run(self, input: _In) -> _Out:
-                return _Out()
+            async def run(self, input: _LagInput) -> _LagOutput:
+                return _LagOutput()
 
         app = _LagApp()
         store = mock.MagicMock()

@@ -64,6 +64,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from reviewer_core.diff import locate_in_text, snippet_lines
+from reviewer_core.inert import SKEPTIC, inert, inert_attr, real_path, restore
 from reviewer_core.llm import BudgetExhausted, Client, LLMError, assistant_turn
 from reviewer_core.select import model_visible
 from reviewer_core.tooling import parse_args
@@ -313,40 +314,56 @@ def chain_steps(f: Finding) -> list[dict[str, Any]]:
     return objects((f.chain or EMPTY).get("steps"))
 
 
+def _inert(text: object) -> str:
+    """`text` with every tag of the skeptic's request made literal: `</code>`
+    in a PR's source reads as `‹/code>`, so it cannot end the block it sits in
+    or forge one. `restore` undoes it on a quote the skeptic copies back."""
+    return inert(str(text), SKEPTIC)
+
+
+def _inert_attr(text: object) -> str:
+    return inert_attr(str(text), SKEPTIC)
+
+
 def build_input(ws: Workspace, f: Finding, principle: str, base: str = "") -> str:
+    """The skeptic's request for one finding. Everything taken from the PR, or
+    written by the reviewer that read it (the finding's prose and quote, its
+    chain, the file diff, the code at the head and at the base), goes through
+    `inert` with the `SKEPTIC` tag set (FND-6147). The principle is the
+    repository's own text, not the PR's."""
     line = f.line or f.head_line
     where = f"{f.path}:{line}" if line else f.path
     if line and f.end_line and f.end_line > line:
         where += f"-{f.end_line}"
     parts = [
         "<finding>",
-        f"<where>{where}</where>",
-        f"<severity>{f.severity}</severity>",
-        f"<category>{f.category}</category>",
-        f"<title>{f.title}</title>",
-        f"<body>{f.body}</body>",
-        f"<quoted_code>\n{f.evidence}\n</quoted_code>",
+        f"<where>{_inert(where)}</where>",
+        f"<severity>{_inert(f.severity)}</severity>",
+        f"<category>{_inert(f.category)}</category>",
+        f"<title>{_inert(f.title)}</title>",
+        f"<body>{_inert(f.body)}</body>",
+        f"<quoted_code>\n{_inert(f.evidence)}\n</quoted_code>",
     ]
     steps = chain_steps(f)
     if steps:
         parts.append("<causal_chain>")
-        parts.append(f"<trigger>{f.chain.get('trigger') or ''}</trigger>")
+        parts.append(f"<trigger>{_inert(f.chain.get('trigger') or '')}</trigger>")
         for n, s in enumerate(steps, 1):
             parts.append(
-                f'<step n="{n}" at="{s.get("at") or ""}">\n'
-                f"<code>\n{s.get('code') or ''}\n</code>\n"
-                f"<effect>{s.get('effect') or ''}</effect>\n</step>"
+                f'<step n="{n}" at="{_inert_attr(s.get("at") or "")}">\n'
+                f"<code>\n{_inert(s.get('code') or '')}\n</code>\n"
+                f"<effect>{_inert(s.get('effect') or '')}</effect>\n</step>"
             )
-        parts.append(f"<outcome>{f.chain.get('outcome') or ''}</outcome>")
+        parts.append(f"<outcome>{_inert(f.chain.get('outcome') or '')}</outcome>")
         # The reviewer's own claims, which grading read (agent.bound_by_outcome):
         # what kind of harm the outcome is, and whether the trigger is normal.
-        parts.append(f"<harm>{f.chain.get('harm') or 'not given'}</harm>")
+        parts.append(f"<harm>{_inert(f.chain.get('harm') or 'not given')}</harm>")
         parts.append(
             f"<normal_path>{'true' if f.chain.get('normal_path') is True else 'false'}</normal_path>"
         )
         parts.append("</causal_chain>")
     elif f.scenario.strip():
-        parts.append(f"<when_it_fails>{f.scenario}</when_it_fails>")
+        parts.append(f"<when_it_fails>{_inert(f.scenario)}</when_it_fails>")
     parts.append("</finding>")
     if principle:
         parts.append(f"<cited_principle>\n{principle}\n</cited_principle>")
@@ -355,7 +372,8 @@ def build_input(ws: Workspace, f: Finding, principle: str, base: str = "") -> st
     # finding is only ever on a reviewed file, but this path must not rely on it.
     if fd is not None and model_visible([fd]):
         parts.append(
-            f'<file_diff path="{f.path}">\n{fd.render(max_lines=DIFF_LINES)}\n</file_diff>'
+            f'<file_diff path="{_inert_attr(f.path)}">\n'
+            f"{_inert(fd.render(max_lines=DIFF_LINES))}\n</file_diff>"
         )
     text = ws.text(f.path) or ""
     if text and line:
@@ -364,10 +382,11 @@ def build_input(ws: Workspace, f: Finding, principle: str, base: str = "") -> st
         hi = min(max(f.end_line, line) + CONTEXT_LINES // 2, len(lines))
         window = "\n".join(f"{n:>5} {lines[n - 1]}" for n in range(lo, hi + 1))
         parts.append(
-            f'<code_at_head path="{f.path}" lines="{lo}-{hi}">\n{window}\n</code_at_head>'
+            f'<code_at_head path="{_inert_attr(f.path)}" lines="{lo}-{hi}">\n'
+            f"{_inert(window)}\n</code_at_head>"
         )
     if base:
-        parts.append(f"<code_at_base>\n{base}\n</code_at_base>")
+        parts.append(f"<code_at_base>\n{_inert(base)}\n</code_at_base>")
     return "\n".join(parts)
 
 
@@ -449,7 +468,7 @@ def judge_base(
     model's word alone."""
     if not base or out.outcome not in JUDGED or args.get("on_base") != SAME_ON_BASE:
         return
-    quote = str(args.get("base_evidence") or "")[:QUOTE_MAX]
+    quote = as_code(base_source(base), str(args.get("base_evidence") or "")[:QUOTE_MAX])
     problem = base_evidence_problem(ws, f, quote, base)
     if problem:
         note = f"same_on_base taken as introduced: {problem}"
@@ -531,16 +550,38 @@ def _parse_verdict(
         )
 
 
+def as_code(text: str, quote: str) -> str:
+    """`quote` as the code in `text` has it. The skeptic copies a quote either
+    from its request, where `inert` rewrote it, or raw from a lookup reply
+    (`read_file`, `read_diff`). The quote as given is taken when `text` holds
+    it, so a raw line that itself holds `‹/code>` is not changed; otherwise
+    it is `restore`d (FND-6147)."""
+    if not text or locate_in_text(text, quote):
+        return quote
+    return restore(quote, SKEPTIC)
+
+
+def as_path(ws: Workspace, named: str) -> str:
+    """The repository path the skeptic meant by `named`: as given when it names
+    a readable file (a path from a lookup reply is raw), otherwise the
+    changed file whose path its request showed rewritten by `inert_attr` or
+    `inert` (`real_path`), otherwise `named` restored."""
+    if not named or ws.text(named) is not None:
+        return named
+    hit = real_path(named, ws.diffs, SKEPTIC)
+    return hit if hit != named else restore(named, SKEPTIC)
+
+
 def _parse_refutation(
     ws: Workspace, out: Outcome, args: dict[str, Any], reason: str
 ) -> None:
     found: list[str] = []
     for ev in objects(args.get("evidence")):
-        path = str(ev.get("path") or "")
-        quote = str(ev.get("quote") or "")[:QUOTE_MAX]
+        path = as_path(ws, str(ev.get("path") or ""))
+        text = ws.text(path) if path else None
+        quote = as_code(text or "", str(ev.get("quote") or "")[:QUOTE_MAX])
         if not path or len("".join(quote.split())) < QUOTE_MIN:
             continue
-        text = ws.text(path)
         line = locate_in_text(text, quote) if text else 0
         if line:
             found.append(f"{path}:{line}")

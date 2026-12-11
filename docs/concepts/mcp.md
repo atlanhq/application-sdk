@@ -9,7 +9,7 @@ MCP integration allows you to expose your application's tasks as AI tools that c
 ## Key Features
 
 - **Zero-code AI integration**: Simply add the `@mcp_tool` decorator to existing tasks
-- **Automatic parameter flattening**: Pydantic models are automatically expanded into individual parameters for better AI experience
+- **Typed input**: each tool takes one `input` argument whose JSON Schema is generated from the task's `Input` model
 - **FastMCP 4.x compatibility**: Uses the latest MCP server implementation with streamable HTTP transport
 - **Hot-pluggable**: Enable/disable MCP without changing your core application logic
 
@@ -57,7 +57,9 @@ class MyApp(App):
     @task
     @mcp_tool(description="Fetch data from external API")
     async def fetch_data(self, input: FetchInput) -> FetchOutput:
-        # Your existing task code unchanged
+        # Task code runs as it does on Temporal: self.logger, self.context and
+        # self.task_context are bound for the call
+        self.logger.info("Fetching %s", input.query)
         return FetchOutput(result=f"Data for {input.query}")
 
     @task
@@ -87,11 +89,26 @@ When MCP is enabled, your application will automatically:
 python main.py
 ```
 
-You should see logs like:
+When the server starts it logs each tool it registers, then the full list:
 
 ```
-Mounted MCP at root - MCP endpoint: http://localhost:8000/mcp | Transport: streamable_http | Debug with MCP Inspector using the above URL
+Registering MCP tool fetch_data: Fetch data from external API
+Registering MCP tool send_notification: Send notification with custom message
+Registered 2 MCP tools from registry: ['fetch_data', 'send_notification']
 ```
+
+The MCP endpoint is `http://localhost:8000/mcp`, served over streamable HTTP.
+
+## How a Tool Call Runs
+
+A tool call runs the task in the handler process, not on a Temporal worker. Each call gets a fresh App instance with an app and task context bound, as a Temporal activity does, so task code that uses `self.logger`, `self.context`, `self.run_id`, `self.task_context` or the state, secret and object stores works unchanged. What differs from a Temporal run:
+
+- Each call gets its own `run_id`, under the workflow ID `mcp-<tool name>` (for example `mcp-fetch_data`). No workflow owns the call; records a task writes through `self.logger` carry this `workflow_id`, so filter logs on the `mcp-` prefix to find MCP calls.
+- The correlation ID is the request's, when one is set, else the call's `run_id`.
+- Heartbeats are not sent to Temporal. The local controller keeps the most recent details, so `get_last_heartbeat_details()` returns what this call last sent. No earlier attempt's details exist, because a call is never retried.
+- Each call is bounded by the task's own timeout: `timeout_seconds`, capped by `schedule_to_close_seconds` when that is lower, as the Temporal dispatch resolves it. A call that runs longer is cancelled, its context is unbound and its scratch directory removed, and the client gets the error `Tool '<name>' timed out after <N>s`. A tool's own `TimeoutError` (a driver's, say) is a failure, not this bound.
+- Retry policies do not apply: a call is one attempt and is never retried.
+- The call's `run_scratch_dir` is deleted when the call returns or fails. Do not keep a file there across calls.
 
 ## AI Client Configuration
 
@@ -142,6 +159,14 @@ class MyApp(App):
     async def fetch_data(self, input: FetchInput) -> FetchOutput:
         return FetchOutput(result=f"Data for {input.query}")
 ```
+
+### Passing options to FastMCP
+
+Any other keyword argument to `@mcp_tool` is passed to FastMCP's `tool()` when the tool is registered, for example `tags`, `title` or `annotations`. The decorator checks each keyword against `FastMCP.tool()`'s signature when it is applied, so a misspelt keyword raises `TypeError` at import, naming the tool and the task, instead of stopping the handler at startup. `name` and `description` are `@mcp_tool`'s own parameters.
+
+`timeout` is not passed to FastMCP: the SDK enforces it. It can only tighten the task's bound for MCP calls, never loosen or remove it, so the lower of `timeout` and the task's bound applies, and `timeout=None` leaves the task's bound in place. It must be `None` or a positive number of seconds, else the decorator raises `TypeError` at import.
+
+Extra positional arguments (`@mcp_tool("name", "desc", True, "extra")`) are deprecated and ignored: `FastMCP.tool()` takes none, so they used to stop the handler at startup. They warn now and will be removed in v4.0.0; pass keywords instead.
 
 ### Conditional Tool Exposure
 
@@ -197,7 +222,19 @@ ENABLE_MCP=true
 
 ### Error Handling
 
+Let a failing tool raise; do not put the exception text into the tool's output. The caller is an AI client outside your pod, and anything a tool returns lands in its transcript. The SDK wraps every tool in an error boundary:
+
+| The tool raises | The MCP client receives |
+|---|---|
+| a typed `AppError` (e.g. `AuthError`) | its `CATEGORY.CODE` and its `message`, with credentials redacted. The `cause` is not sent. |
+| a `fastmcp.exceptions.ToolError` | its text, with credentials redacted |
+| anything else | a fixed `Tool '<name>' failed with an internal error`. None of the exception's text is sent. |
+
+The SDK logger records what the caller was answered, plus the type and frames (`file:line in function`) of each exception in the chain. It never records an exception's message, because a secret in free text cannot always be recognised and redacted. To give the caller an actionable message, raise a typed `AppError` with a message that holds no secrets:
+
 ```python
+from application_sdk.errors import AuthError
+
 class ProcessInput(Input):
     data_id: str
 
@@ -205,13 +242,13 @@ class ProcessOutput(Output):
     message: str
 
 @task
-@mcp_tool(description="Safe data processing with error handling")
+@mcp_tool(description="Process a data item")
 async def process_data(self, input: ProcessInput) -> ProcessOutput:
     try:
         result = await process_data_safely(input.data_id)
-        return ProcessOutput(message=f"Processed successfully: {result}")
-    except Exception as e:
-        return ProcessOutput(message=f"Processing failed: {e}")
+    except PermissionError as e:
+        raise AuthError(message="The source rejected the credentials", cause=e) from e
+    return ProcessOutput(message=f"Processed successfully: {result}")
 ```
 
 ### Performance Considerations

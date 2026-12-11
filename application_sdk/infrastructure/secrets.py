@@ -14,6 +14,7 @@ from application_sdk.errors._legacy_codes import ErrorCode
 from application_sdk.errors.base import _LegacyErrorCodeMixin
 from application_sdk.errors.categories import Audience, FailureCategory
 from application_sdk.errors.leaves import (  # PreconditionError re-exported for existing importers
+    AppPermissionDeniedError,
     ColdStartRaceError,
     DaprSidecarUnreachableError,
     DependencyUnavailableError,
@@ -259,7 +260,8 @@ class SecretStoreTransientError(SecretStoreError):
     code: ClassVar[str] = "DEPENDENCY_UNAVAILABLE_SECRET_STORE_TRANSIENT"
 
 
-class SecretStoreAccessDeniedError(SecretStoreError):
+@dataclass(kw_only=True)
+class SecretStoreAccessDeniedError(AppPermissionDeniedError, SecretStoreError):
     """The secret store answered with a permission denial for this identity
     (an IAM or KMS denial, a 403), so the same request fails the same way on
     every attempt.
@@ -267,10 +269,42 @@ class SecretStoreAccessDeniedError(SecretStoreError):
     Distinct from :class:`SecretNotFoundError` (the key is absent) and from
     :class:`SecretStoreTransientError` (a later attempt may succeed). Not
     retryable: only a change to the store's policy fixes it.
+
+    The categorical parent is ``AppPermissionDeniedError`` (category
+    PERMISSION): the store is up and answered, so this is not a dependency
+    outage. ``SecretStoreError`` stays a parent so ``except SecretStoreError``
+    still catches it. The audience is PLATFORM because outside SDR mode the
+    secret store and the worker's identity in it are Atlan's, so the grant is
+    an Atlan deployment change. On an SDR agent the store is the customer's,
+    and :class:`SdrSecretStoreAccessDeniedError` is raised instead.
     """
 
-    code: ClassVar[str] = "DEPENDENCY_UNAVAILABLE_SECRET_STORE_ACCESS_DENIED"
+    code: ClassVar[str] = "PERMISSION_SECRET_STORE_ACCESS_DENIED"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
+    category: ClassVar[FailureCategory] = FailureCategory.PERMISSION
+    audience: ClassVar[Audience] = Audience.PLATFORM
     default_retryable: ClassVar[bool] = False
+
+    # Restated so the positional message of ``SecretStoreError`` keeps
+    # working: ``AppPermissionDeniedError`` is first in the MRO and would
+    # otherwise supply a generated keyword-only ``__init__``.
+    def __init__(
+        self,
+        message: str,
+        *,
+        secret_name: str | None = None,
+        cause: Exception | None = None,
+        error_code: ErrorCode | None = None,
+        retryable: bool | None = None,
+    ) -> None:
+        SecretStoreError.__init__(
+            self,
+            message,
+            secret_name=secret_name,
+            cause=cause,
+            error_code=error_code,
+            retryable=retryable,
+        )
 
 
 SDR_SECRET_ACCESS_DENIED_ACTION = (

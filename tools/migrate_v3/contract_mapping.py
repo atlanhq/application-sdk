@@ -62,6 +62,27 @@ _CONTRACT_TABLE: dict[tuple[str, str], MethodContract] = {
         import_module="application_sdk.templates.contracts.sql_metadata",
         timeout_seconds=None,
     ),
+    # ── incremental_sql ──────────────────────────────────────────────────────
+    # Only the methods whose v3 contract differs from sql_metadata's. Every
+    # other incremental method resolves through _FALLBACK_CONNECTOR_TYPE.
+    ("incremental_sql", "fetch_tables"): MethodContract(
+        input_type="FetchTablesIncrementalInput",
+        output_type="FetchTablesOutput",
+        import_module="application_sdk.templates.contracts",
+        timeout_seconds=1800,
+    ),
+    ("incremental_sql", "fetch_columns"): MethodContract(
+        input_type="FetchColumnsIncrementalInput",
+        output_type="FetchColumnsOutput",
+        import_module="application_sdk.templates.contracts",
+        timeout_seconds=1800,
+    ),
+    ("incremental_sql", "run"): MethodContract(
+        input_type="IncrementalExtractionInput",
+        output_type="IncrementalExtractionOutput",
+        import_module="application_sdk.templates.contracts",
+        timeout_seconds=None,
+    ),
     # ── sql_query ─────────────────────────────────────────────────────────────
     ("sql_query", "get_query_batches"): MethodContract(
         input_type="QueryBatchInput",
@@ -102,11 +123,15 @@ _CONTRACT_TABLE: dict[tuple[str, str], MethodContract] = {
     ),
 }
 
-CONNECTOR_TYPES: frozenset[str] = frozenset(
-    {"sql_metadata", "sql_query", "handler", "incremental_sql"}
-)
+# A connector type whose v3 template extends another's: a method with no row of
+# its own resolves to the parent type's row (IncrementalSqlMetadataExtractor
+# subclasses SqlMetadataExtractor, so fetch_databases, transform_data, etc.
+# keep the sql_metadata contracts).
+_FALLBACK_CONNECTOR_TYPE: dict[str, str] = {"incremental_sql": "sql_metadata"}
 
-# V2 class name → connector type (used by F3 fingerprinter)
+# v2 template class → the connector type a class extending it is. The single
+# source for this mapping: fingerprint.py resolves each local class through it
+# and builds its v2 detection patterns from it.
 V2_CLASS_TO_CONNECTOR_TYPE: dict[str, str] = {
     "BaseSQLMetadataExtractionWorkflow": "sql_metadata",
     "BaseSQLMetadataExtractionActivities": "sql_metadata",
@@ -114,13 +139,7 @@ V2_CLASS_TO_CONNECTOR_TYPE: dict[str, str] = {
     "SQLQueryExtractionWorkflow": "sql_query",
     "SQLQueryExtractionActivities": "sql_query",
     "IncrementalSQLMetadataExtractionWorkflow": "incremental_sql",
-}
-
-# V3 class name → connector type (for "already migrated" detection)
-V3_CLASS_TO_CONNECTOR_TYPE: dict[str, str] = {
-    "SqlMetadataExtractor": "sql_metadata",
-    "IncrementalSqlMetadataExtractor": "incremental_sql",
-    "SqlQueryExtractor": "sql_query",
+    "IncrementalSQLMetadataExtractionActivities": "incremental_sql",
 }
 
 
@@ -130,11 +149,17 @@ def resolve_method_contract(
 ) -> MethodContract | None:
     """Resolve a method name to its typed contract.
 
-    When *connector_type* is None, scans all connector types and returns
-    the first match found (sql_metadata → sql_query → handler priority).
+    When *connector_type* is given, looks up that type's row, then the row of
+    the type it extends (``incremental_sql`` → ``sql_metadata``).  When it is
+    None, scans all connector types and returns the first match found
+    (sql_metadata → sql_query → handler priority).
     """
     if connector_type is not None:
-        return _CONTRACT_TABLE.get((connector_type, method_name))
+        contract = _CONTRACT_TABLE.get((connector_type, method_name))
+        parent = _FALLBACK_CONNECTOR_TYPE.get(connector_type)
+        if contract is None and parent is not None:
+            contract = _CONTRACT_TABLE.get((parent, method_name))
+        return contract
 
     for ct in ("sql_metadata", "sql_query", "handler"):
         result = _CONTRACT_TABLE.get((ct, method_name))

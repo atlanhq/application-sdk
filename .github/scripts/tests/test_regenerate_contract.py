@@ -3,7 +3,9 @@
 Covers the driver's conditional logic — the part that would otherwise be
 inlined shell in the regenerate-contract composite action:
 
-  * no contract/app.pkl                 -> self-skip, exit 0, no pkl
+  * no Pkl contract in contract/        -> self-skip, exit 0, no pkl
+  * PklProject but no app.pkl           -> error annotation; app-level
+                                            exit 0, SDK-level exit 1
   * app-level, eval OK                   -> regenerate in place, no resolve
   * app-level, eval fails                -> warn, exit 0, artifacts untouched
   * app-level, committed artifacts stale -> warn-only drift annotation
@@ -167,7 +169,26 @@ def _sdk_toolkit(tmp_path: Path) -> Path:
     return toolkit
 
 
-def test_missing_app_pkl_self_skips(repo, monkeypatch):
+def test_no_pkl_contract_self_skips(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / "contract" / "app.pkl").unlink()
+    (repo / "contract" / "PklProject").unlink()
+    calls: list = []
+    monkeypatch.setattr(mod, "run", _make_fake_run(repo, calls=calls))
+
+    assert mod.main([]) == 0
+
+    assert calls == []  # no pkl invoked
+    assert (repo / "app" / "generated" / "manifest.json").read_text() == STALE_MANIFEST
+
+
+def test_pkl_project_without_app_pkl_is_reported_not_skipped(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A Pkl project with no app.pkl is reported as an error (FND-5565), but
+    app-level pre-test regeneration still never fails the job: tests run
+    against the committed manifest, as before."""
     (repo / "contract" / "app.pkl").unlink()
     calls: list = []
     monkeypatch.setattr(mod, "run", _make_fake_run(repo, calls=calls))
@@ -176,6 +197,23 @@ def test_missing_app_pkl_self_skips(repo, monkeypatch):
 
     assert calls == []  # no pkl invoked
     assert (repo / "app" / "generated" / "manifest.json").read_text() == STALE_MANIFEST
+    out = capsys.readouterr().out
+    assert "::error::contract/ is a Pkl project but has no app.pkl" in out
+    assert "Committed contract artifacts left unchanged" in out
+
+
+def test_pkl_project_without_app_pkl_fails_sdk_level(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    (repo / "contract" / "app.pkl").unlink()
+    toolkit = _sdk_toolkit(tmp_path)
+    monkeypatch.setattr(mod, "run", _make_fake_run(repo))
+
+    assert mod.main(["--sdk-toolkit-src", str(toolkit)]) == 1
+    assert "produced no usable contract artifacts" in capsys.readouterr().out
 
 
 def test_app_level_regenerates_in_place_without_resolve(repo, monkeypatch):
@@ -371,8 +409,11 @@ def test_sdk_level_missing_root_yaml_is_fatal(repo, monkeypatch, tmp_path, capsy
 
 
 def test_sdk_level_opted_out_root_yamls_are_not_findings(
-    repo, monkeypatch, tmp_path, capsys
-):
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """FND-1723: an app that sets `emitAtlanYaml`/`emitAppYaml` to false is
     using documented toolkit surface, so a committed copy of either file is
     hand-maintained — not an artifact the toolkit under test lost. Before the
@@ -394,8 +435,11 @@ def test_sdk_level_opted_out_root_yamls_are_not_findings(
 
 
 def test_emit_flag_probe_uses_the_contract_project_dir(
-    repo, monkeypatch, tmp_path, capsys
-):
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """The probe must read the flag off the same project — hence, in SDK-level
     mode, the same *overridden* toolkit — that produced the output being
     judged. A probe against anything else could answer for a different toolkit
@@ -415,8 +459,11 @@ def test_emit_flag_probe_uses_the_contract_project_dir(
 
 
 def test_sdk_level_opted_in_root_yaml_still_fatal_beside_an_opted_out_one(
-    repo, monkeypatch, tmp_path, capsys
-):
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """One flag each way: atlan.yaml is opted out, app.yaml is opted in and not
     emitted. The regression the check exists for is still caught, and only the
     opted-in file is named in the error."""
@@ -455,8 +502,7 @@ def test_app_level_opted_out_root_yaml_drops_the_warning(repo, monkeypatch, caps
 
 
 def test_emit_flag_probe_failure_keeps_the_finding(repo, monkeypatch, tmp_path, capsys):
-    """A contract family without the property — `NativeApp.pkl` has neither
-    flag, `NativeAppBundle.pkl` only `emitAtlanYaml` — makes `pkl eval -x` exit
+    """A toolkit without the property makes `pkl eval -x` exit
     non-zero. That must read as "not opted out" so the probe can only ever
     withdraw a finding an app explicitly asked for, never manufacture a green."""
     _commit_root_yamls(repo)

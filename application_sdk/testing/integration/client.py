@@ -319,10 +319,11 @@ class IntegrationTestClient:
         local secret store, non-sensitive ones in object storage, and the
         caller gets back a guid to pass to ``/start``.
 
-        When ``/dev/local-vault`` is gated off (HTTP 403 ``Dev-only endpoint``,
-        e.g. on SDR testcontainer or any non-LOCAL deployment), returns
-        ``None`` so the caller can fall back to inline credentials. Any other
-        failure raises.
+        When ``/dev/local-vault`` is gated off, returns ``None`` so the caller
+        can fall back to inline credentials: HTTP 404 when the server did not
+        register the route (``ATLAN_ENABLE_DEV_LOCAL_VAULT`` off or a non-local
+        deployment name), or HTTP 403 ``Dev-only endpoint`` from a server that
+        registers it unconditionally. Any other failure raises.
 
         Args:
             credentials: Flat ``{key: value}`` dict or v3 ``[{key, value}]``
@@ -339,7 +340,7 @@ class IntegrationTestClient:
         flat = _from_v3_credentials(credentials)
         response = self._post("/dev/local-vault", data=flat)
 
-        if response.get("_http_status") == 403:
+        if response.get("_http_status") in (403, 404):
             logger.info(
                 "local-vault gated off (%s); falling back to inline credentials. "
                 "If your workflow expects a credential_guid, set one explicitly "

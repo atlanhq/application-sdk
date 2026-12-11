@@ -15,14 +15,17 @@ import pytest
 import yaml
 
 from application_sdk.storage.binding import (
+    BindingSecretRefs,
     _coerce_bool,
     _create_store_from_binding_optional_with_put_attrs,
     _find_broken_metadata_fields,
+    _find_component,
     _nonempty,
     _resolve_metadata_value,
     create_store_from_binding,
     create_store_from_binding_optional,
     is_binding_configured,
+    read_binding_secret_refs,
 )
 from application_sdk.storage.errors import (
     StorageBindingBrokenError,
@@ -483,3 +486,131 @@ class TestIsBindingConfigured:
         assert (
             is_binding_configured("localstore", components_dir=components_dir) is True
         )
+
+
+# ---------------------------------------------------------------------------
+# _find_component reads the components directory the way Dapr does
+# ---------------------------------------------------------------------------
+
+
+def _component_doc(name: str, binding_type: str = "bindings.aws.s3") -> dict:
+    return {
+        "apiVersion": "dapr.io/v1alpha1",
+        "kind": "Component",
+        "metadata": {"name": name},
+        "spec": {
+            "type": binding_type,
+            "metadata": [{"name": "bucket", "value": f"{name}-bucket"}],
+        },
+    }
+
+
+class TestFindComponentReadsWhatDaprReads:
+    """The resolver must see the components the sidecar registered."""
+
+    def test_finds_a_component_in_a_multi_document_file(self, tmp_path: Path):
+        (tmp_path / "components.yaml").write_text(
+            yaml.safe_dump_all(
+                [
+                    _component_doc("statestore", "state.redis"),
+                    _component_doc("objectstore"),
+                ]
+            )
+        )
+        found = _find_component("objectstore", tmp_path)
+        assert found is not None
+        assert found["spec"]["type"] == "bindings.aws.s3"
+
+    def test_finds_a_component_in_a_yml_file(self, tmp_path: Path):
+        (tmp_path / "objectstore.yml").write_text(
+            yaml.safe_dump(_component_doc("objectstore"))
+        )
+        found = _find_component("objectstore", tmp_path)
+        assert found is not None
+        assert found["metadata"]["name"] == "objectstore"
+
+    def test_skips_a_malformed_sibling_with_a_warning(self, tmp_path: Path):
+        bad = tmp_path / "aaa-unrelated.yaml"  # sorts before objectstore.yaml
+        bad.write_text("this: [is: not: yaml")
+        (tmp_path / "objectstore.yaml").write_text(
+            yaml.safe_dump(_component_doc("objectstore"))
+        )
+        with patch("application_sdk.infrastructure._components._log") as log:
+            found = _find_component("objectstore", tmp_path)
+        assert found is not None
+        warning = log.return_value.warning
+        assert warning.call_count == 1
+        assert warning.call_args.args[1] == bad
+
+    def test_malformed_sibling_warning_does_not_quote_file_content(
+        self, tmp_path: Path
+    ):
+        """A YAML error message quotes the bad line; the warning must not."""
+        (tmp_path / "aaa-bad.yaml").write_text("password: [hunter2: : :\n")
+        with patch("application_sdk.infrastructure._components._log") as log:
+            assert _find_component("objectstore", tmp_path) is None
+        rendered = " ".join(str(a) for a in log.return_value.warning.call_args.args)
+        assert "hunter2" not in rendered
+
+    def test_later_parse_error_skips_the_whole_file(self, tmp_path: Path):
+        """A file whose second document is broken does not half-register."""
+        (tmp_path / "mixed.yaml").write_text(
+            yaml.safe_dump(_component_doc("objectstore"))
+            + "---\nthis: [is: not: yaml\n"
+        )
+        with patch("application_sdk.infrastructure._components._log"):
+            assert _find_component("objectstore", tmp_path) is None
+
+    def test_is_binding_configured_sees_a_yml_component(self, tmp_path: Path):
+        (tmp_path / "objectstore.yml").write_text(
+            yaml.safe_dump(_component_doc("objectstore", "bindings.localstorage"))
+        )
+        assert is_binding_configured("objectstore", components_dir=tmp_path)
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("spec", "bindings.aws.s3"),
+            ("spec", None),
+            ("spec.metadata", "bucket=b"),
+            ("spec.metadata", ["bucket"]),
+            ("auth", "secretstore"),
+        ],
+        ids=[
+            "scalar-spec",
+            "null-spec",
+            "scalar-metadata",
+            "metadata-of-scalars",
+            "scalar-auth",
+        ],
+    )
+    def test_misshapen_component_is_skipped_with_a_warning(
+        self, tmp_path: Path, field: str, value: object
+    ):
+        """Every consumer ``.get``s these fields; a wrong shape must not crash them."""
+        doc = _component_doc("objectstore")
+        if field == "spec.metadata":
+            doc["spec"]["metadata"] = value
+        else:
+            doc[field] = value
+        (tmp_path / "objectstore.yml").write_text(yaml.safe_dump(doc))
+        with patch("application_sdk.infrastructure._components._log") as log:
+            assert _find_component("objectstore", tmp_path) is None
+            assert not is_binding_configured("objectstore", components_dir=tmp_path)
+            assert (
+                read_binding_secret_refs("objectstore", components_dir=tmp_path)
+                == BindingSecretRefs()
+            )
+        warning = log.return_value.warning
+        assert warning.called
+        assert warning.call_args.args[1] == "objectstore"
+
+    def test_component_without_metadata_or_auth_is_still_found(self, tmp_path: Path):
+        """Absent optional sections are not a wrong shape."""
+        doc = _component_doc("objectstore")
+        del doc["spec"]["metadata"]
+        (tmp_path / "objectstore.yaml").write_text(yaml.safe_dump(doc))
+        assert _find_component("objectstore", tmp_path) is not None
+
+    def test_missing_directory_finds_nothing(self, tmp_path: Path):
+        assert _find_component("objectstore", tmp_path / "absent") is None

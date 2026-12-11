@@ -517,40 +517,100 @@ def test_cli_mask_mode_fails_closed_on_a_bad_payload():
 
 
 # ── Composite-action wiring ──────────────────────────────────────────────────
-# Both composites invoke this script through a path relative to
-# `github.action_path`. tests-reusable.yaml currently exports the same payload
-# inline instead of passing `extra-env` (every action it calls is pinned @main,
-# so a new input is invisible until this merges), which leaves the composites'
-# own wiring with no live CI caller. Assert it here so the relative path and the
-# input declaration are covered by *something*, and so moving either the script
-# or an action directory fails loudly.
-#
-# TODO(follow-up): once these actions can be pinned past this merge, collapse
-# the duplication — drop the inline sparse-checkout + export steps from
-# tests-reusable.yaml and pass `extra-env: ${{ secrets.E2E_SOURCE_ENV_JSON }}`
-# to each composite instead.
+# One composite, export-extra-env (FND-6176), invokes this script through a
+# path relative to `github.action_path`. The connector-integration-tests and
+# sdr-e2e actions, and the integration and e2e tiers' source-credential export,
+# call it rather than each carrying its own copy of the two-pass invocation.
+# Assert the relative path resolves, so moving the script or the action
+# directory fails loudly, and that each of those callers goes through it.
 _REPO_ROOT = Path(__file__).resolve().parents[3]
+_EXPORT_ACTION = "atlanhq/application-sdk/.github/actions/export-extra-env@main"
 
 
-@pytest.mark.parametrize("action", ["connector-integration-tests", "sdr-e2e"])
-def test_composite_action_invokes_this_script_at_a_real_path(action: str):
-    action_dir = _REPO_ROOT / ".github" / "actions" / action
+def test_composite_action_invokes_this_script_at_a_real_path():
+    action_dir = _REPO_ROOT / ".github" / "actions" / "export-extra-env"
     action_yaml = (action_dir / "action.yaml").read_text()
 
-    assert re.search(r"^  extra-env:", action_yaml, re.MULTILINE), (
-        f"{action}/action.yaml no longer declares the extra-env input"
+    assert re.search(r"^  json:", action_yaml, re.MULTILINE), (
+        "export-extra-env/action.yaml no longer declares the json input"
     )
 
-    match = re.search(
+    matches = re.findall(
         r"\$\{\{ github\.action_path \}\}/(\S+?export_extra_env\.py)", action_yaml
     )
-    assert match, f"{action}/action.yaml no longer invokes export_extra_env.py"
+    assert len(matches) == 2, "expected the mask pass and the write pass"
+    for relative in matches:
+        resolved = (action_dir / relative).resolve()
+        assert resolved == _MODULE_PATH, (
+            f"export-extra-env resolves export_extra_env.py to {resolved}, "
+            f"not {_MODULE_PATH}"
+        )
+        assert resolved.is_file()
 
-    resolved = (action_dir / match.group(1)).resolve()
-    assert resolved == _MODULE_PATH, (
-        f"{action} resolves export_extra_env.py to {resolved}, not {_MODULE_PATH}"
+
+def test_composite_hands_the_json_input_to_the_variable_it_exports():
+    """The audit above pins the two passes' order and that both read one shell
+    variable; this pins where that variable comes from. A step whose env maps
+    another input, or none, fails under `set -u` or exports the wrong payload,
+    with every caller still passing `json`."""
+    action = yaml.safe_load(
+        (
+            _REPO_ROOT / ".github" / "actions" / "export-extra-env" / "action.yaml"
+        ).read_text()
     )
-    assert resolved.is_file()
+    (step,) = action["runs"]["steps"]
+    assert step["env"] == {"EXTRA_ENV": "${{ inputs.json }}"}
+    assert step["shell"] == "bash"
+    run = step["run"]
+    assert "inputs." not in run, "the payload must reach the shell through env"
+    variables = re.findall(r'--json "(\$[A-Za-z_][A-Za-z0-9_]*)"', run)
+    assert variables == ["$EXTRA_ENV", "$EXTRA_ENV"]
+    assert run.splitlines()[0].strip() == "set -euo pipefail"
+
+
+def _steps(path: Path) -> list[dict]:
+    doc = yaml.safe_load(path.read_text())
+    if "runs" in doc:
+        return doc["runs"]["steps"]
+    return [s for body in doc["jobs"].values() for s in body.get("steps") or []]
+
+
+@pytest.mark.parametrize(
+    ("relative", "payload", "gate"),
+    [
+        (
+            ".github/actions/connector-integration-tests/action.yaml",
+            "${{ inputs.extra-env }}",
+            "inputs.extra-env != ''",
+        ),
+        (
+            ".github/actions/sdr-e2e/action.yaml",
+            "${{ inputs.extra-env }}",
+            "inputs.extra-env != ''",
+        ),
+        (
+            ".github/workflows/integration-tests-reusable.yaml",
+            "${{ secrets.E2E_SOURCE_ENV_JSON }}",
+            "env.E2E_SOURCE_ENV_JSON != ''",
+        ),
+        (
+            ".github/workflows/e2e-tests-reusable.yaml",
+            "${{ secrets.E2E_SOURCE_ENV_JSON }}",
+            "env.E2E_SOURCE_ENV_JSON != ''",
+        ),
+    ],
+)
+def test_whole_payload_exports_go_through_the_composite(
+    relative: str, payload: str, gate: str
+):
+    calls = [
+        s
+        for s in _steps(_REPO_ROOT / relative)
+        if "uses" in s and s["uses"] == _EXPORT_ACTION
+    ]
+    assert len(calls) == 1, f"{relative}: expected one export-extra-env call"
+    assert calls[0]["with"] == {"json": payload}
+    assert calls[0]["if"] == gate
 
 
 # ── Every call site masks before it writes ───────────────────────────────────
@@ -609,8 +669,8 @@ _PROSE_ONLY_FILES = {
 # read as unmasked writes.
 #
 # fetch_dataforge_source.py is the fourth and fifth (with its tests): it never
-# invokes this script — its call sites do, and those are YAML files this guard
-# audits — but its module docstring documents the required call-site shape with
+# invokes this script — its one call site does, the fetch-dataforge-source
+# composite, which this guard audits — but its module docstring documents the required call-site shape with
 # a literal `--json … --mask-only` / `>> "$GITHUB_ENV"` pair, and its test file
 # pins the same shape in regex fixtures. Both would otherwise be audited as
 # call sites. The capture-side property those call sites add (fetch stdout into
@@ -715,11 +775,12 @@ def test_call_sites_are_the_expected_files():
     """Fails loudly if a call site appears somewhere this PR did not audit."""
     relative = {p.relative_to(_REPO_ROOT).as_posix() for p in _call_site_files()}
     assert relative == {
-        ".github/actions/connector-integration-tests/action.yaml",
-        ".github/actions/sdr-e2e/action.yaml",
-        # The integration and e2e tiers tests-reusable.yaml calls (FND-4676).
-        ".github/workflows/e2e-tests-reusable.yaml",
-        ".github/workflows/integration-tests-reusable.yaml",
+        # Every whole-payload export (FND-6176).
+        ".github/actions/export-extra-env/action.yaml",
+        # The integration and e2e tiers' dataforge fetch (FND-6239): its payload
+        # exists only in that step's shell, so the composite captures it and
+        # exports it itself.
+        ".github/actions/fetch-dataforge-source/action.yaml",
     }
 
 

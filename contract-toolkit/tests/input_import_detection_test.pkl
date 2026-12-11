@@ -1,0 +1,90 @@
+/// A generated module imports a name only when a field's code uses it.
+///
+/// Imports used to be picked by searching the rendered class, docstrings and
+/// string defaults included, so help text such as "Pick one of Literal[a, b]"
+/// added `from typing import Literal`, which ruff's F401 then deleted: every
+/// regenerate showed drift against the committed file. Imports are now chosen
+/// from the field declaration lines with string literals emptied.
+amends "pkl:test"
+
+import "../examples/minimal/app.pkl" as minimalApp
+import "../examples/system-app/app.pkl" as systemApp
+import "../src/Inputs.pkl"
+import "../src/PyFormat.pkl"
+import "../src/Widgets.pkl"
+
+local proseHelp = "Pick one of Literal[a, b]; see field: ConnectionRef docs"
+local proseDefault = "Literal[a] or dict[str, Any] = Field(x), see: ConnectionRef"
+
+// A setup-form field whose help text and default name types it does not use.
+local widgetProse = (minimalApp) {
+  uiConfig {
+    tasks {
+      ["Configuration"] {
+        inputs {
+          ["note"] = new Widgets.TextInput {
+            title = "Note"
+            helpText = proseHelp
+            default = proseDefault
+          }
+        }
+      }
+    }
+  }
+}
+
+// The same prose on typed `inputs`, top-level and in a nested class.
+local inputsProse = (systemApp) {
+  inputs = new Mapping {
+    ["note"] = new Inputs.StringField { doc = proseHelp; default = proseDefault }
+    ["nested"] = new Inputs.ObjectField {
+      className = "Nested"
+      doc = proseHelp
+      fields {
+        ["inner"] = new Inputs.StringField { doc = proseHelp; default = proseDefault }
+      }
+    }
+  }
+}
+
+// Control: types that do use the names, in a nested class too.
+local inputsTyped = (inputsProse) {
+  inputs {
+    ["mode"] = new Inputs.EnumField { values { "a"; "b" }; default = "a" }
+    ["nested"] {
+      fields {
+        ["source"] = new Inputs.ConnectionRefField { nullable = true }
+      }
+    }
+  }
+}
+
+local widgetInput: String = widgetProse.output.files["app/generated/_input.py"].text
+local widgetSubs: String = widgetProse.output.files["app/generated/_e2e_substitutions.py"].text
+local proseInput: String = inputsProse.output.files["app/generated/_input.py"].text
+local typedInput: String = inputsTyped.output.files["app/generated/_input.py"].text
+
+facts {
+  ["widget help text and default naming types add no import to _input.py"] {
+    widgetInput.contains(proseHelp)
+    !widgetInput.contains("from typing import")
+    !widgetInput.contains("from application_sdk.contracts.types import")
+  }
+  ["a widget default naming types adds no import to _e2e_substitutions.py"] {
+    widgetSubs.contains("Literal[a]")
+    !widgetSubs.contains("from typing import")
+  }
+  ["inputs docs and defaults naming types add no import to _input.py"] {
+    proseInput.contains(proseHelp)
+    !proseInput.contains("from typing import")
+    !proseInput.contains("from application_sdk.contracts.types import")
+  }
+  ["fields whose types use the names still import them"] {
+    typedInput.contains("from typing import Literal\n")
+    typedInput.contains("from application_sdk.contracts.types import ConnectionRef\n")
+  }
+  ["blankStrings empties string literals and keeps the code around them"] {
+    PyFormat.blankStrings(#"x: Literal["a", 'b'] = Field(default="Literal[\"q\"]")"#)
+      == #"x: Literal["", ""] = Field(default="")"#
+  }
+}

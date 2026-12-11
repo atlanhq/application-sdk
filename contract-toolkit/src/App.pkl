@@ -127,7 +127,6 @@ typealias ObjectField = InputsPkg.ObjectField
 typealias ConnectionRefField = InputsPkg.ConnectionRefField
 typealias FileReferenceField = InputsPkg.FileReferenceField
 typealias TreeSelectionField = InputsPkg.TreeSelectionField
-typealias ListOrMapField = InputsPkg.ListOrMapField
 typealias JsonObjectField = InputsPkg.JsonObjectField
 
 // ── CONSTRAINED TYPES ────────────────────────────────────────────────────────
@@ -2567,6 +2566,38 @@ class E2EOverrides {
   /// entrypoint's `sourceCategory` on a bundle entrypoint, else the contract's
   /// `connector.category`.
   connectionCategory: ConnectorsPkg.AtlanConnectionCategory?
+
+  /// `required_dag_nodes` — the DAG nodes that must genuinely succeed for an e2e
+  /// run to pass. The harness's DAG gate tolerates a Skipped node everywhere
+  /// else, and refuses an empty tuple at setup.
+  ///
+  /// Default: `null`, which keeps the derived value. On a bundle entrypoint that
+  /// is `extract` and/or `publish` when the pipeline has them; with neither, the
+  /// one node of a single-node DAG (the toolkit's own `notifications` node counts
+  /// as a node); otherwise `()` plus a comment asking for this field (no rule can
+  /// tell which of several custom nodes must succeed). A single-entrypoint root
+  /// emits no `required_dag_nodes` at all unless this is set, so the harness
+  /// default `("extract", "publish")` applies; set it there when the DAG lacks
+  /// `extract` or `publish`.
+  ///
+  /// Set it when the entrypoint's DAG is built from `extraNodes` with more than
+  /// one node, or to require a different subset than the derived one. Every name
+  /// must be a node of the DAG this contract generates (a key in `manifest.json`'s
+  /// `dag`), listed once; the listing may not be empty. Otherwise eval fails.
+  /// Refused on a contract with no `uiConfig`: it generates no manifest, so there
+  /// is no DAG to check the names against; its suite sets `manifest_path` and
+  /// `required_dag_nodes` itself (for a system app, to a caller's fixture DAG).
+  ///
+  /// Caveat: the harness reads `required_dag_nodes` only when `expect_lineage` is
+  /// False. With lineage expected it requires every node to succeed, so this
+  /// field cannot narrow a lineage-producing entrypoint's gate. The empty-tuple
+  /// refusal is in the SDK's e2e harness from the release that ships FND-6185;
+  /// on an older SDK `()` passes the gate without checking any node.
+  ///
+  /// Changes only the `required_dag_nodes` line of that entrypoint's
+  /// `_e2e_base.py`, never the DAG itself, `expect_connection`,
+  /// `require_nonempty_assets` or `expect_lineage`.
+  requiredDagNodes: Listing<String>?
 }
 
 // ── Entrypoint class ──────────────────────────────────────────────────────────
@@ -3176,6 +3207,23 @@ local reservedUiFieldInvariant: Any =
     + "log identity set `name`, or `appName` on the specific node. "
     + "See contract-toolkit/docs/reference.md → Per-node `app_name` in `inputs.args`.")
 
+/// A setup-form widget that reaches `_input.py` becomes a class attribute named
+/// `toPyFieldName(key)`. The widget key type (`[a-z0-9_-]*`) admits a Python
+/// keyword (`class`) or a leading digit (`2fa`), which would render a module
+/// that does not parse. Hold the attribute to the rule `inputs` fields follow
+/// (`InputsPkg.FieldName`), and name the key, instead of failing at import.
+local widgetFieldNameInvariant: Any =
+  let (offenders = (uiConfig?.properties ?? Map()).toMap()
+    .filter((k, u) -> u.includeInInput && !InputsPkg.isFieldName(toPyFieldName(k)))
+    .keys.toList())
+  if (offenders.isEmpty) null
+  else throw("uiConfig property \(offenders.map((k) -> "`\(k)`").join(", ")) is not a valid "
+    + "Python field name. Each widget with `includeInInput = true` becomes an "
+    + "`_input.py` attribute (dashes become underscores, leading underscores are "
+    + "dropped), which must start with a letter, hold only lowercase letters, digits "
+    + "and underscores, and not be a Python keyword. Rename the key, or set "
+    + "`includeInInput = false` if the app does not read it.")
+
 /// The streaming half of `reservedUiFieldInvariant`. The arg-rendering loops skip a
 /// uiConfig property named `batch` / `batch_key` while streaming so the event
 /// jsonpath can own that key; without this the skip is silent, and the author gets a
@@ -3663,6 +3711,15 @@ local function generateDAG(): Mapping<String, Any> = new Mapping {
   }
 }
 
+/// Node ids of the DAG this contract generates, in `manifest.json` order.
+/// Internal; not a stable API.
+///
+/// Derived, not settable: read by a bundle to check an entrypoint's
+/// `e2eOverrides.requiredDagNodes` and to pick a single-node DAG's required
+/// node. It is the same `generateDAG()` the manifest renders, so the two cannot
+/// disagree.
+hidden fixed _dagNodeIds: List<String> = generateDAG().keys.toList()
+
 local function validateWorkflowNodeErrorHandling(errorHandling: ErrorHandlingConfig?, propertyName: String): Any =
   if (errorHandling != null && errorHandling.heartbeatTimeoutSeconds != null)
     throw("\(propertyName).heartbeatTimeoutSeconds is not valid for toolkit-managed workflow nodes. "
@@ -4098,7 +4155,7 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
         default = if ((u as Widgets.NumericInput).default != null) (u as Widgets.NumericInput).default!!.toInt() else 0
       }
     else if (u is Widgets.DateInput)
-      new InputsPkg.IntField { default = (u as Widgets.DateInput).default ?? 0 }
+      new InputsPkg.IntField { default = 0 }
     else if (u is Widgets.FileUploader)
       new InputsPkg.FileReferenceField { nullable = true }
     else if (u is Widgets.ConnectionCreator)
@@ -4133,11 +4190,7 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
       (let (ci = u as Widgets.ConditionalInput)
         // A non-apitree base with treeSelection is refused by
         // _treeSelectionWidgetCheck, which also covers fields not emitted here.
-        // listOrMap with treeSelection or a non-apitree base is refused by
-        // _listOrMapWidgetCheck. Coerced by `_coerce_list_or_map`.
-        if (ci.listOrMap && ci.baseWidgetType == "apitree")
-          new InputsPkg.ListOrMapField {}
-        else if (ci.treeSelection && ci.baseWidgetType == "apitree")
+        if (ci.treeSelection && ci.baseWidgetType == "apitree")
           new InputsPkg.TreeSelectionField { coerceJsonString = ci.outputValueType == "object" }
         else if (ci.stringMap && ci.outputValueType == "object")
           // Flat string map (e.g. dsnTreeMap). Coerced by the lenient
@@ -4153,8 +4206,6 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
       // the SDK's AAF-CTR-002 rejection of `Any`.  Pydantic's lax mode coerces non-string
       // leaf values (e.g. booleans) to str during model construction.
       new InputsPkg.MapField { values = new InputsPkg.StringField {}; coerceJsonString = true }
-    else if (u is Widgets.APITree && (u as Widgets.APITree).listOrMap)
-      new InputsPkg.ListOrMapField {}
     else if (u is Widgets.APITree && (u as Widgets.APITree).treeSelection)
       new InputsPkg.TreeSelectionField { coerceJsonString = true }
     else if (u is Widgets.NestedInput || u is Widgets.APITree || u is Widgets.ApiTreeSelect || u is Widgets.DsnTreeMap || u is Widgets.AgentSelector)
@@ -4220,8 +4271,14 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     "    raise ImportError(\"This input contract requires atlan-application-sdk>=\(sdkFloorVersion!!)\")\n\n\n"
   local nestedClassText: String =
     inputNestedClasses.fold("", (acc: String, o: InputsPkg.ObjectField) -> acc + InputsPkg.renderClass(o) + "\n\n")
-  // Everything the module declares, for import detection.
-  local fieldText: String = fieldLines + nestedClassText
+  // The declaration line of every field the module renders, top-level and
+  // nested, with string literals emptied: the code imports are chosen from.
+  // Docstrings (help text) and string defaults are left out, so prose that
+  // mentions `Literal[` or `: ConnectionRef` adds no import ruff would delete.
+  local fieldText: String = PyFormatPkg.blankStrings(
+    (classFields + inputNestedClasses.flatMap((o) -> o.fields.toMap().entries.toList()))
+      .map((e) -> InputsPkg.renderFieldLine(e.first, e.second))
+      .join("\n"))
   local stringMapCoercionFields: List<String> = (new Listing {
     for (k, u in props) {
       when (u.includeInInput && !skipFields.contains(toPyFieldName(k))
@@ -4259,47 +4316,8 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     "        logger.debug(\"String-map input was not a JSON object; using an empty map.\")\n" +
     "        return {}\n\n"
   else ""
-  // Widget-derived list-or-map fields: a setup form may post them as a JSON
-  // string, a tree map or a hand-typed list. An `inputs` ListOrMapField is
-  // passed real JSON by its callers and needs no coercion.
-  local listOrMapCoercionFields: List<String> = (new Listing {
-    for (k, u in props) {
-      when (u.includeInInput && !skipFields.contains(toPyFieldName(k))
-        && widgetInputField(u) is InputsPkg.ListOrMapField) {
-        toPyFieldName(k)
-      }
-    }
-  }).toList()
-  local listOrMapCoercionBlock: String = if (!listOrMapCoercionFields.isEmpty)
-    "    @field_validator(\(pyQuotedCsv(listOrMapCoercionFields)), mode=\"before\")\n" +
-    "    @classmethod\n" +
-    "    def _coerce_list_or_map(cls, value: Any) -> Any:\n" +
-    "        if value is None:\n" +
-    "            return {}\n" +
-    "        if not isinstance(value, str):\n" +
-    "            return value\n" +
-    "        stripped = value.strip()\n" +
-    "        if not stripped:\n" +
-    "            return {}\n" +
-    "        try:\n" +
-    "            parsed = orjson.loads(stripped)\n" +
-    "        except orjson.JSONDecodeError:\n" +
-    // Passed through so validation fails: a typo must not widen the selection.
-    // The value is never logged; it may hold source object names.
-    "            logger.debug(\n" +
-    "                \"List-or-map input was not valid JSON; passing the raw \"\n" +
-    "                \"string through for downstream validation.\"\n" +
-    "            )\n" +
-    "            return value\n" +
-    // Any other JSON (a number, `true`) is passed through as the raw string
-    // too, so a subclass validator still sees what the form posted.
-    "        if isinstance(parsed, (dict, list)):\n" +
-    "            return parsed\n" +
-    "        return value\n\n"
-  else ""
   local coercionFieldsPresent: Boolean =
     !objectStringCoercionFields.isEmpty || !stringMapCoercionFields.isEmpty
-      || !listOrMapCoercionFields.isEmpty
   local objectStringCoercionSeparator: String =
     if (!fieldLines.isEmpty && coercionFieldsPresent) "\n" else ""
   local credFieldLine: String = if (credentialFieldName != null && !skipFields.contains(credentialFieldName!!))
@@ -4369,7 +4387,6 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     objectStringCoercionSeparator +
     objectStringCoercionBlock +
     stringMapCoercionBlock +
-    listOrMapCoercionBlock +
     credFieldLine +
     publishFieldBlock +
     streamingFieldBlock
@@ -4422,7 +4439,7 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     when (fieldText.contains("MaxItems(")) {
       "MaxItems"
     }
-    when (fieldText.contains(": TreeSelection") || fieldText.contains("| TreeSelection]")) {
+    when (fieldText.contains(": TreeSelection")) {
       "TreeSelection"
     }
   }).toList()
@@ -4464,10 +4481,6 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
 
 // ── e2e code generation ───────────────────────────────────────────────────────
 
-// Escape a string for use inside a Python double-quoted literal.
-local function escapePyStr(s: String): String =
-  s.replaceAll("\\", "\\\\").replaceAll("\"", "\\\"").replaceAll("\n", "\\n").replaceAll("\r", "\\r")
-
 // Strip one layer of matching JSON/Python string quotes from a token.
 local function unquoteToken(tok: String): String =
   let (t = tok.trim())
@@ -4500,7 +4513,7 @@ local function multiSelectDefaultValues(raw: String?): List<String> =
 
 // Render a list of strings as a Python list literal, escaping each element.
 local function pyStrListLiteral(values: List<String>): String =
-  "[" + values.map((v) -> "\"\(escapePyStr(v))\"").join(", ") + "]"
+  "[" + values.map((v) -> InputsPkg.pyStr(v)).join(", ") + "]"
 
 local function capitalizeFirst(s: String): String =
   if (s.isEmpty) s else s.take(1).toUpperCase() + s.drop(1)
@@ -4571,7 +4584,7 @@ local function getSubsFieldLine(k: String, u: Widgets.UIElement): String? =
   // `_input.py` then validates. The `str` fallback below would submit `""`,
   // which neither `int` nor `FileReference | None` accepts.
   else if (u is Widgets.DateInput)
-    fmtSubsField(pyName, "int", "default=\((u as Widgets.DateInput).default ?? 0)", k)
+    fmtSubsField(pyName, "int", "default=0", k)
   else if (u is Widgets.FileUploader)
     fmtSubsField(pyName, "dict[str, Any] | None", "default=None", k)
   else if (u is Widgets.TagsInput || u is Widgets.InputRepeater)
@@ -4580,11 +4593,11 @@ local function getSubsFieldLine(k: String, u: Widgets.UIElement): String? =
     let (radio = u as Widgets.Radio)
     let (vals = radio.possibleValues.keys.toList())
     if (!vals.isEmpty)
-      let (litStr = (new Listing { for (v in vals) { "\"\(escapePyStr(v))\"" } }).toList().join(", "))
+      let (litStr = (new Listing { for (v in vals) { InputsPkg.pyStr(v) } }).toList().join(", "))
       let (defVal = if (radio.default != null) radio.default!! else vals.first)
-      fmtSubsField(pyName, "Literal[\(litStr)]", "default=\"\(escapePyStr(defVal))\"", k)
+      fmtSubsField(pyName, "Literal[\(litStr)]", "default=\(InputsPkg.pyStr(defVal))", k)
     else
-      fmtSubsField(pyName, "str", "default=\"\(escapePyStr(if (radio.default != null) radio.default!! else ""))\"", k)
+      fmtSubsField(pyName, "str", "default=\(InputsPkg.pyStr(if (radio.default != null) radio.default!! else ""))", k)
   else if (u is Widgets.DropDown)
     let (dd = u as Widgets.DropDown)
     let (vals = dd.possibleValues.keys.toList())
@@ -4602,11 +4615,11 @@ local function getSubsFieldLine(k: String, u: Widgets.UIElement): String? =
       else
         fmtSubsField(pyName, "list[str]", "default_factory=lambda: \(pyStrListLiteral(defVals))", k)
     else if (!vals.isEmpty)
-      let (litStr = (new Listing { for (v in vals) { "\"\(escapePyStr(v))\"" } }).toList().join(", "))
+      let (litStr = (new Listing { for (v in vals) { InputsPkg.pyStr(v) } }).toList().join(", "))
       let (defVal = if (dd.default != null) dd.default!! else vals.first)
-      fmtSubsField(pyName, "Literal[\(litStr)]", "default=\"\(escapePyStr(defVal))\"", k)
+      fmtSubsField(pyName, "Literal[\(litStr)]", "default=\(InputsPkg.pyStr(defVal))", k)
     else
-      fmtSubsField(pyName, "str", "default=\"\(escapePyStr(if (dd.default != null) dd.default!! else ""))\"", k)
+      fmtSubsField(pyName, "str", "default=\(InputsPkg.pyStr(if (dd.default != null) dd.default!! else ""))", k)
   else if (u is Widgets.ConditionalInput)
     let (ci = u as Widgets.ConditionalInput)
     if (ci.outputValueType == "object" && ci.stringMap)
@@ -4631,11 +4644,11 @@ local function getSubsFieldLine(k: String, u: Widgets.UIElement): String? =
           }).toList())
       let (allVals = (baseVals + overrideVals)
             .fold(List(), (acc: List<String>, v: String) -> if (acc.contains(v)) acc else acc.add(v)))
-      let (litStr = (new Listing { for (v in allVals) { "\"\(escapePyStr(v))\"" } }).toList().join(", "))
+      let (litStr = (new Listing { for (v in allVals) { InputsPkg.pyStr(v) } }).toList().join(", "))
       let (defVal = if (ci.default != null) ci.default!!.toString() else baseVals.first)
-      fmtSubsField(pyName, "Literal[\(litStr)]", "default=\"\(escapePyStr(defVal))\"", k)
+      fmtSubsField(pyName, "Literal[\(litStr)]", "default=\(InputsPkg.pyStr(defVal))", k)
     else
-      fmtSubsField(pyName, "str", "default=\"\(escapePyStr(if (ci.default != null) ci.default!!.toString() else ""))\"", k)
+      fmtSubsField(pyName, "str", "default=\(InputsPkg.pyStr(if (ci.default != null) ci.default!!.toString() else ""))", k)
   else if (u is Widgets.SqlTree || u is Widgets.NestedInput || u is Widgets.APITree ||
       u is Widgets.ApiTreeSelect || u is Widgets.DsnTreeMap || u is Widgets.AgentSelector)
     fmtSubsField(pyName, "dict[str, Any] | None", "default=None", k)
@@ -4645,7 +4658,7 @@ local function getSubsFieldLine(k: String, u: Widgets.UIElement): String? =
       if (u is Widgets.TextInput && (u as Widgets.TextInput).default != null)
         (u as Widgets.TextInput).default!!
       else "")
-    fmtSubsField(pyName, "str", "default=\"\(escapePyStr(defVal))\"", k)
+    fmtSubsField(pyName, "str", "default=\(InputsPkg.pyStr(defVal))", k)
 
 local primaryConfigmapWritten: Boolean =
   uiConfig != null && hasCredentialConfig && credentialAuthOptions != null
@@ -4653,9 +4666,9 @@ local primaryConfigmapWritten: Boolean =
 local function e2eConnectionLines(o: E2EOverrides, fallbackType: String?, fallbackCategory: String?): String =
   let (connType = o.connectionType ?? fallbackType)
   let (connCat = o.connectionCategory ?? fallbackCategory)
-    (if (connType != null) e2eAttr("connection_type") + "\"\(escapePyStr(connType))\"\n" else "")
+    (if (connType != null) e2eAttr("connection_type") + "\(InputsPkg.pyStr(connType))\n" else "")
       + (if (connCat != null && connCat != SdkNamesPkg.e2eConnectionCategoryDefault)
-          e2eAttr("connection_category") + "\"\(escapePyStr(connCat))\"\n" else "")
+          e2eAttr("connection_category") + "\(InputsPkg.pyStr(connCat))\n" else "")
 
 local function generateE2EBasePy(): FileOutput = new FileOutput {
   local baseClass = e2eBaseClass()
@@ -4672,16 +4685,16 @@ local function generateE2EBasePy(): FileOutput = new FileOutput {
     "# Regenerate with: pkl eval -m . contract/app.pkl\n" +
     "from application_sdk.testing.e2e import \(baseClass)\n\n\n" +
     "class \(cname)GeneratedE2EBase(\(baseClass)):\n" +
-    e2eAttr("connector_short_name") + "\"\(escapePyStr(e2eOverrides.connectorShortName ?? name))\"\n" +
+    e2eAttr("connector_short_name") + "\(InputsPkg.pyStr(e2eOverrides.connectorShortName ?? name))\n" +
     // SystemAppE2ETest submits straight to AE and never sends the Heracles
     // envelope these name, so a system app's base leaves them out.
     (if (isSystemApp) "" else
-      e2eAttr("argo_package_name") + "\"\(escapePyStr(resolvedArgoPackageName))\"\n" +
-      e2eAttr("argo_template_name") + "\"\(escapePyStr(argoTemplateName))\"\n" +
-      e2eAttr("app_service_url") + "\"\(escapePyStr(appServiceUrl))\"\n") +
+      e2eAttr("argo_package_name") + "\(InputsPkg.pyStr(resolvedArgoPackageName))\n" +
+      e2eAttr("argo_template_name") + "\(InputsPkg.pyStr(argoTemplateName))\n" +
+      e2eAttr("app_service_url") + "\(InputsPkg.pyStr(appServiceUrl))\n") +
     e2eConnectionLines(e2eOverrides, connector?.value, connector?.category) +
     (if (!isSystemApp && primaryConfigmapWritten && e2eOverrides.connectorShortName != null)
-      e2eAttr("connector_config_name") + "\"\(escapePyStr(connectorConfigName))\"\n"
+      e2eAttr("connector_config_name") + "\(InputsPkg.pyStr(connectorConfigName))\n"
     else "") +
     // No manifest.json is generated without a uiConfig, so the harness's
     // default manifest_path names a file that does not exist.
@@ -4689,6 +4702,11 @@ local function generateE2EBasePy(): FileOutput = new FileOutput {
       "    # This app generates no manifest.json: its callers declare its DAG node.\n" +
       "    # Set manifest_path in the suite to a fixture DAG copied from a calling\n" +
       "    # connector's manifest, and required_dag_nodes to the nodes it runs.\n"
+    // Only when declared: without it the base names no required nodes and the
+    // harness default applies, exactly as before the field existed.
+    else if (e2eOverrides.requiredDagNodes != null)
+      "    # Declared in contract/app.pkl (e2eOverrides.requiredDagNodes).\n" +
+      e2eAttr("required_dag_nodes") + pyStrTuple(e2eOverrides.requiredDagNodes!!.toList()) + "\n"
     else ""))
 }
 
@@ -4742,13 +4760,45 @@ local function epProducesLineage(c: Typed): Boolean =
 // are legitimately Skipped by AE, and the harness's skip-tolerant gate is built
 // for exactly that. This reproduces the SDK's own ("extract", "publish") default
 // on a full crawler pipeline, and narrows it to ("extract",) on a miner.
-local function epRequiredDagNodes(c: Typed): String =
-  let (parts = (new Listing {
-    when (c.pipeline.extract != null) { "\"extract\"" }
-    when (epPublishes(c)) { "\"publish\"" }
-  }).toList())
+local function epPipelineRequiredDagNodes(c: Typed): List<String> =
+  (new Listing {
+    when (c.pipeline.extract != null) { "extract" }
+    when (epPublishes(c)) { "publish" }
+  }).toList()
+
+// `names` as a Python tuple of string literals.
+local function pyStrTuple(names: List<String>): String =
+  let (parts = names.map((n) -> InputsPkg.pyStr(n)))
   // A 1-tuple needs its trailing comma or Python reads it as a parenthesised string.
   if (parts.length == 1) "(\(parts.first),)" else "(\(parts.join(", ")))"
+
+// Refuses an `e2eOverrides.requiredDagNodes` that cannot be asserted: empty,
+// repeating a node, naming a node the generated DAG does not have, or on a
+// contract that generates no manifest at all. Forced from `_e2eOverridesCheck`
+// before any file is written, so the renderers only format the value. `label`
+// names the declaring property; `dagNodeIds` is read only when a manifest exists.
+local function requiredDagNodesCheck(declared: Listing<String>, hasManifest: Boolean, dagNodeIds: () -> List<String>, label: String): Any =
+  let (names = declared.toList())
+  let (repeated = names.filter((n) -> names.filter((m) -> m == n).length > 1).distinct)
+  if (!hasManifest)
+    throw("App.pkl: \(label) is set on a contract with no `uiConfig`. It generates no "
+      + "manifest.json, so there is no DAG to check the names against. Set "
+      + "`required_dag_nodes` in the suite instead, next to its `manifest_path`.")
+  else if (names.isEmpty)
+    throw("App.pkl: \(label) is empty. The e2e harness refuses an empty "
+      + "`required_dag_nodes`, because a run whose nodes never started would pass. "
+      + "Name at least one node that must succeed, or drop the field to keep the derived value.")
+  else if (!repeated.isEmpty)
+    throw("App.pkl: \(label) lists \(repeated.join(", ")) more than once.")
+  else
+    let (ids = dagNodeIds.apply())
+    let (missing = names.filter((n) -> !ids.contains(n)))
+    if (!missing.isEmpty)
+      throw("App.pkl: \(label) names \(missing.join(", ")), which "
+        + (if (missing.length == 1) "is not a node" else "are not nodes")
+        + " of the generated DAG. Its nodes are: "
+        + (if (ids.isEmpty) "(none)" else ids.join(", ")) + ".")
+    else null
 
 local function pyBool(b: Boolean): String = if (b) "True" else "False"
 
@@ -4815,6 +4865,31 @@ local function generateBundleE2EBasePy(ep: Entrypoint): FileOutput = new FileOut
   local configName = ep.e2eOverrides.connectorConfigName ?? connectorConfigName
   local publishes = epPublishes(c)
   local expectsLineage = epProducesLineage(c)
+  // Precedence: the contract's declaration, then extract/publish from the
+  // pipeline, then a single-node DAG's one node. With several custom nodes and
+  // nothing declared no rule picks the right subset, so `()` is kept and the
+  // author is told where to state it (the harness refuses `()` at setup).
+  local declaredNodes = ep.e2eOverrides.requiredDagNodes
+  local pipelineNodes = epPipelineRequiredDagNodes(c)
+  local requiredDagNodesLines: String =
+    if (declaredNodes != null)
+      "    # Declared on this entrypoint in contract/app.pkl\n" +
+      "    # (e2eOverrides.requiredDagNodes).\n" +
+      e2eAttr("required_dag_nodes") + pyStrTuple(declaredNodes.toList()) + "\n"
+    else if (!pipelineNodes.isEmpty)
+      "    # Derived from this entrypoint's pipeline, so the assertions match the\n" +
+      "    # DAG that was generated rather than the crawler-shaped SDK defaults.\n" +
+      e2eAttr("required_dag_nodes") + pyStrTuple(pipelineNodes) + "\n"
+    else if (c._dagNodeIds.length == 1)
+      "    # This entrypoint's DAG has no extract or publish step and one node,\n" +
+      "    # which must succeed for the run to pass.\n" +
+      e2eAttr("required_dag_nodes") + pyStrTuple(c._dagNodeIds) + "\n"
+    else
+      "    # This entrypoint's DAG has no extract or publish step and is not a single\n" +
+      "    # node, so no required node can be derived, and the harness refuses an\n" +
+      "    # empty tuple. Set e2eOverrides.requiredDagNodes on this entrypoint in\n" +
+      "    # contract/app.pkl, or override required_dag_nodes in the suite.\n" +
+      e2eAttr("required_dag_nodes") + "()\n"
   // `connection_type` is always emitted (never gated on `value != name`): the SDK
   // falls back to `connector_short_name`, which is now the BUNDLE name and so is
   // wrong for every bundle whose source differs from it.
@@ -4823,12 +4898,12 @@ local function generateBundleE2EBasePy(ep: Entrypoint): FileOutput = new FileOut
     "# Regenerate with: pkl eval -m . contract/app.pkl\n" +
     "from application_sdk.testing.e2e import \(baseClass)\n\n\n" +
     "class \(cname)GeneratedE2EBase(\(baseClass)):\n" +
-    e2eAttr("connector_short_name") + "\"\(escapePyStr(shortName))\"\n" +
+    e2eAttr("connector_short_name") + "\(InputsPkg.pyStr(shortName))\n" +
     // As for a single-entrypoint system app: no Heracles envelope is sent.
     (if (isSystemEp) "" else
-      e2eAttr("argo_package_name") + "\"\(escapePyStr(pkgName))\"\n" +
-      e2eAttr("argo_template_name") + "\"\(escapePyStr(tmplName))\"\n" +
-      e2eAttr("app_service_url") + "\"\(escapePyStr(appServiceUrl))\"\n") +
+      e2eAttr("argo_package_name") + "\(InputsPkg.pyStr(pkgName))\n" +
+      e2eAttr("argo_template_name") + "\(InputsPkg.pyStr(tmplName))\n" +
+      e2eAttr("app_service_url") + "\(InputsPkg.pyStr(appServiceUrl))\n") +
     e2eConnectionLines(ep.e2eOverrides, ep.source ?? c.connector?.value, ep.sourceCategory ?? c.connector?.category) +
     // FND-3563: a UI-less system entrypoint has no manifest.json, credential or
     // extract/publish DAG of its own. As for a single-entrypoint system app, the
@@ -4837,22 +4912,20 @@ local function generateBundleE2EBasePy(ep: Entrypoint): FileOutput = new FileOut
       "    # This entrypoint generates no manifest.json: its callers declare its DAG node.\n" +
       "    # Set manifest_path in the suite to a fixture DAG copied from a calling\n" +
       "    # connector's manifest, and required_dag_nodes to the nodes it runs.\n" +
-      e2eAttr("entrypoint") + "\"\(escapePyStr(ep.name))\"\n"
+      e2eAttr("entrypoint") + "\(InputsPkg.pyStr(ep.name))\n"
     else
       // A system entrypoint has no credential config of its own and submits
       // straight to AE, so no connector config is named.
-      (if (isSystemEp) "" else e2eAttr("connector_config_name") + "\"\(escapePyStr(configName))\"\n") +
+      (if (isSystemEp) "" else e2eAttr("connector_config_name") + "\(InputsPkg.pyStr(configName))\n") +
       "    # This entrypoint's own manifest. Without it the harness reads the\n" +
       "    # single-entrypoint default (app/generated/manifest.json), which a bundle\n" +
       "    # does not have, and fails with ManifestFileNotFoundError.\n" +
-      e2eAttr("manifest_path") + "\"app/generated/\(escapePyStr(ep.name))/manifest.json\"\n" +
+      e2eAttr("manifest_path") + InputsPkg.pyStr("app/generated/\(ep.name)/manifest.json") + "\n" +
       "    # Sent as metadata.entrypoint on the AE submit so Automation Engine\n" +
       "    # fetches THIS entrypoint's manifest from the deployed pod. A bare fetch\n" +
       "    # 404s \"No manifest available\" on a multi-entrypoint app.\n" +
-      e2eAttr("entrypoint") + "\"\(escapePyStr(ep.name))\"\n" +
-      "    # Derived from this entrypoint's pipeline, so the assertions match the\n" +
-      "    # DAG that was generated rather than the crawler-shaped SDK defaults.\n" +
-      e2eAttr("required_dag_nodes") + "\(epRequiredDagNodes(c))\n" +
+      e2eAttr("entrypoint") + "\(InputsPkg.pyStr(ep.name))\n" +
+      requiredDagNodesLines +
       e2eAttr("expect_connection") + "\(pyBool(publishes))\n" +
       e2eAttr("require_nonempty_assets") + "\(pyBool(publishes))\n" +
       e2eAttr("expect_lineage") + "\(pyBool(expectsLineage))\n"))
@@ -4872,8 +4945,10 @@ local function generateE2ESubstitutionsPy(): FileOutput? =
   else new FileOutput {
     local parentClass = e2eSubsParent()
     local cname = pascalCase(name)
-    local usesLiteral = fieldLines.contains("Literal[")
-    local usesAny = fieldLines.contains("dict[str, Any]")
+    // String defaults emptied: a default that mentions `Literal[` needs no import.
+    local codeText = PyFormatPkg.blankStrings(fieldLines)
+    local usesLiteral = codeText.contains("Literal[")
+    local usesAny = codeText.contains("dict[str, Any]")
     local typingLine =
       if (usesLiteral && usesAny) "from typing import Any, Literal\n"
       else if (usesLiteral) "from typing import Literal\n"
@@ -4902,7 +4977,7 @@ local function credFieldLine(f: FieldSpec, authSpecific: Boolean): String =
   let (pyType = if (f.fieldType == "number") "int" else "str")
   let (defExpr =
     if (f.defaultValue != null)
-      if (f.fieldType == "number") f.defaultValue!! else "\"" + escapePyStr(f.defaultValue!!) + "\""
+      if (f.fieldType == "number") f.defaultValue!! else InputsPkg.pyStr(f.defaultValue!!)
     else if (authSpecific || !f.required)
       if (f.fieldType == "number") "0" else "\"\""
     else "")
@@ -5705,7 +5780,17 @@ hidden _e2eOverridesCheck: Any =
       + "configs are `additionalCredentialConfigs`, so _e2e_base.py has no primary config to "
       + "pin and the harness would look for `atlan-connectors-<alias>`, which is never "
       + "generated. Drop the alias, or declare the primary credential config.")
-  else null
+  else if (entrypoints.isEmpty && e2eOverrides.requiredDagNodes != null)
+    requiredDagNodesCheck(e2eOverrides.requiredDagNodes!!, uiConfig != null,
+      () -> _dagNodeIds, "`e2eOverrides.requiredDagNodes`")
+  else
+    let (_ = entrypoints.toList().map((ep) ->
+      if (ep.contract == null || ep.e2eOverrides.requiredDagNodes == null) null
+      else requiredDagNodesCheck(ep.e2eOverrides.requiredDagNodes!!,
+        ep.contract!!.getPropertyOrNull("uiConfig") != null,
+        () -> ep.contract!!.getProperty("_dagNodeIds") as List<String>,
+        "`e2eOverrides.requiredDagNodes` on entrypoint \"\(ep.name)\"")))
+    null
 
 // A bundle root has no contract model of its own, so a key here could never name a
 // real `FileReference` field. Emitting it anyway would put a shared
@@ -5886,37 +5971,6 @@ local _treeSelectionWidgetCheck: Any =
   else throw("ConditionalInput \(bad.join(", ")) sets treeSelection; "
     + "treeSelection applies only to baseWidgetType = \"apitree\".")
 
-// listOrMap types a field as a list-or-map selection, which only fits an
-// apitree value. Checked over every uiConfig property, like treeSelection, so a
-// field the toolkit does not emit is refused rather than silently ignored.
-local _listOrMapWidgetCheck: Any =
-  let (props = uiConfig?.properties ?? Map())
-  let (set = props.filter((_, u) ->
-    (u is Widgets.ConditionalInput && (u as Widgets.ConditionalInput).listOrMap)
-    || (u is Widgets.APITree && (u as Widgets.APITree).listOrMap)))
-  let (badBase = set
-    .filter((_, u) -> u is Widgets.ConditionalInput && (u as Widgets.ConditionalInput).baseWidgetType != "apitree")
-    .map((k, u) -> Pair(k, "'\(k)' (baseWidgetType = \"\((u as Widgets.ConditionalInput).baseWidgetType)\")"))
-    .values.toList())
-  let (badCombo = set
-    .filter((_, u) -> setsTreeSelection(u)
-      || (u is Widgets.ConditionalInput && (u as Widgets.ConditionalInput).stringMap))
-    .keys.toList().sort().map((k) -> "'\(k)'"))
-  let (badBaseField = set
-    .filter((k, _) -> inputBaseProvidedFields.contains(toPyFieldName(k)))
-    .keys.toList().sort().map((k) -> "'\(k)'"))
-  if (!badBase.isEmpty)
-    throw("ConditionalInput \(badBase.join(", ")) sets listOrMap; "
-      + "listOrMap applies only to baseWidgetType = \"apitree\".")
-  else if (!badCombo.isEmpty)
-    throw("Widget(s) \(badCombo.join(", ")) set listOrMap together with treeSelection or stringMap; "
-      + "they declare conflicting types. Set only one.")
-  else if (!badBaseField.isEmpty)
-    throw("Widget(s) \(badBaseField.join(", ")) set listOrMap, but \(inputBaseClass) already declares "
-      + "the field, so the toolkit does not emit it and the setting would do nothing. "
-      + "Remove listOrMap, or set treeSelection on the extraction filters instead.")
-  else null
-
 local _stringMapWidgetCheck: Any =
   let (stringMaps = (uiConfig?.properties ?? Map())
     .filter((_, u) -> u is Widgets.ConditionalInput && (u as Widgets.ConditionalInput).stringMap))
@@ -6045,6 +6099,9 @@ output =
   // is a supported opt-out, and a lazily-evaluated check inside that node would
   // let a reserved-name collision through for exactly those contracts.
   let (_reservedUiCheck = reservedUiFieldInvariant)
+  // Forced for the same reason: `_input.py` and `_e2e_substitutions.py` both
+  // emit these attributes, and a bundle root renders neither.
+  let (_widgetFieldNameCheck = widgetFieldNameInvariant)
   // Same reasoning, streaming-conditional: the arg loops skip these names rather
   // than refusing them, so without this force the collision is silent.
   let (_streamingReservedUiCheck = streamingReservedUiFieldInvariant)
@@ -6062,7 +6119,6 @@ output =
   let (_bundleInputNameCheck = _bundleInputClassNameCheck)
   let (_treeSelectionCheck = _treeSelectionWidgetCheck)
   let (_stringMapCheck = _stringMapWidgetCheck)
-  let (_listOrMapCheck = _listOrMapWidgetCheck)
   let (_treeFilterCheck = _treeFilterModeCheck)
   let (_e2eCredOutput = generateE2ECredentialPy())
   let (_e2eSubsOutput = generateE2ESubstitutionsPy())

@@ -81,6 +81,7 @@ from typing import (
     Annotated,
     Any,
     ClassVar,
+    Final,
     Protocol,
     TypeVar,
     Unpack,
@@ -312,6 +313,32 @@ def _canonical_json(value: object) -> bytes:
 # =============================================================================
 
 
+_LOG_SUMMARY_EXCLUDED_SUBSTRINGS: Final = (
+    "credential",
+    "secret",
+    "password",
+    "passphrase",
+    "token",
+    "key",
+    "auth",
+)
+"""Name fragments ``Input._log_summary`` drops on top of ``is_secret_name``.
+
+The substring rule the summary used before FND-5641, plus ``passphrase``.
+``is_secret_name`` matches by suffix and keeps lookalikes such as
+``object_key`` readable, which is right for a log line but lets ``ssh_key``,
+``private_key_passphrase``, ``signing_key`` and ``basic_auth`` through, so the
+summary keeps this coarser rule as well."""
+
+
+def _is_log_summary_excluded_name(name: str) -> bool:
+    """Whether ``Input._log_summary`` leaves out a field called ``name``."""
+    if is_secret_name(name):
+        return True
+    lowered = name.lower()
+    return any(part in lowered for part in _LOG_SUMMARY_EXCLUDED_SUBSTRINGS)
+
+
 class Input(BaseModel):
     """Base class for all input contracts (Apps and tasks).
 
@@ -465,9 +492,19 @@ class Input(BaseModel):
 
         Excludes:
         - Underscore-prefixed fields
-        - Secret-named fields, by :func:`~application_sdk.errors.base.is_secret_name`
-          (the rule the failure envelope and ``redact_secrets`` use)
+        - Secret-named fields: every name
+          :func:`~application_sdk.errors.base.is_secret_name` matches (the
+          rule the failure envelope and ``redact_secrets`` use) and every name
+          containing one of :data:`_LOG_SUMMARY_EXCLUDED_SUBSTRINGS`. The
+          union means a field such as ``ssh_key`` or
+          ``private_key_passphrase``, which the name rule lets through, is
+          still left out, and the summary never carries a field that either
+          rule drops.
         - Truncates long strings (>200 chars) and large lists (show count only)
+
+        The summary judges names only, never values, so it is not safe to
+        export to a log sink as-is: a URL with userinfo under a plain name
+        passes through. Nothing in the SDK exports it.
         """
 
         def safe_value(v: object) -> object:
@@ -491,7 +528,7 @@ class Input(BaseModel):
         for name in type(self).model_fields:
             if name.startswith("_"):
                 continue
-            if is_secret_name(name):
+            if _is_log_summary_excluded_name(name):
                 continue
             result[name] = safe_value(getattr(self, name))
         return result

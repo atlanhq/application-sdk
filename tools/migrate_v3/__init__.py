@@ -25,6 +25,14 @@ SDK_APP_BASE_NAMES: frozenset[str] = frozenset(
     }
 )
 
+#: The v2 SDK's application bases (``application_sdk.application`` and
+#: ``application_sdk.application.metadata_extraction.sql``). A class extending
+#: one of these is a v2 app, and the file that defines or instantiates it holds
+#: the app's entry point.
+V2_APP_BASE_NAMES: frozenset[str] = frozenset(
+    {"BaseApplication", "BaseSQLMetadataExtractionApplication"}
+)
+
 #: Handler base classes, v2 and v3. A class extending one of these is a handler.
 HANDLER_BASE_NAMES: frozenset[str] = frozenset(
     {"BaseHandler", "Handler", "DefaultHandler", "BaseSQLHandler", "HandlerInterface"}

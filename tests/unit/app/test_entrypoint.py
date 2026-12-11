@@ -11,6 +11,7 @@ from application_sdk.app.base import App
 from application_sdk.app.entrypoint import (
     EntryPointDeclarationError,
     EntryPointMetadata,
+    UnresolvableEntrypointAnnotationsError,
     _resolve_default_entrypoint,
     entrypoint,
     get_entrypoint_metadata,
@@ -842,3 +843,78 @@ class TestMixedEntrypointRegistration:
                 {},
                 lambda ns: ns.update({"alpha": _alpha, "beta": _beta}),
             )
+
+
+# ---------------------------------------------------------------------------
+# Tests: run() whose annotations do not resolve
+# ---------------------------------------------------------------------------
+
+
+class TestUnresolvableRunAnnotations:
+    """A run() whose annotations do not resolve fails the class statement.
+
+    It used to be dropped with a warning: a run()-only app then registered no
+    workflow, and in a mixed app the alphabetically first @entrypoint silently
+    became the default. ``@entrypoint`` and ``@task`` already raise for the
+    same mistake.
+    """
+
+    def test_run_only_app_with_unresolvable_run_raises(self) -> None:
+        """A run()-only app with a misspelt forward reference does not register."""
+        with pytest.raises(
+            UnresolvableEntrypointAnnotationsError, match="UnresolvableRunApp"
+        ):
+
+            class UnresolvableRunApp(App):
+                async def run(self, input: _RunInptu) -> _RunOutput:  # type: ignore[name-defined] # noqa: F821
+                    return _RunOutput()
+
+        with pytest.raises(AppNotRegisteredError):
+            AppRegistry.get_instance().get("unresolvable-run-app")
+
+    def test_mixed_app_with_unresolvable_run_raises(self) -> None:
+        """An unresolvable run() beside @entrypoints raises instead of letting
+        the alphabetically first @entrypoint become the default."""
+        with pytest.raises(
+            UnresolvableEntrypointAnnotationsError, match="UnresolvableMixedApp"
+        ):
+
+            class UnresolvableMixedApp(App):
+                @entrypoint
+                async def cleanup_old(self, input: _AlphaInput) -> _AlphaOutput:
+                    return _AlphaOutput()
+
+                @entrypoint
+                async def extract(self, input: _BetaInput) -> _BetaOutput:
+                    return _BetaOutput()
+
+                async def run(self, input: _RunInptu) -> _RunOutput:  # type: ignore[name-defined] # noqa: F821
+                    return _RunOutput()
+
+        with pytest.raises(AppNotRegisteredError):
+            AppRegistry.get_instance().get("unresolvable-mixed-app")
+
+    def test_run_with_locally_scoped_real_types_still_registers(self) -> None:
+        """Real (non-string) annotations on local types still register.
+
+        ``get_type_hints`` can fail on unrelated names, but when every
+        annotation on run() is already a type object there is nothing to
+        resolve, matching the fallback ``@entrypoint`` and ``@task`` use.
+        """
+        import types
+
+        class _LocalIn(Input):
+            x: str = ""
+
+        class _LocalOut(Output):
+            y: str = ""
+
+        async def run(self: object, input: _LocalIn) -> _LocalOut:
+            return _LocalOut()
+
+        run.__annotations__ = {"input": _LocalIn, "return": _LocalOut}
+        types.new_class(
+            "LocalTypesRunApp", (App,), {}, lambda ns: ns.update({"run": run})
+        )
+        meta = AppRegistry.get_instance().get("local-types-run-app")
+        assert meta.entry_points["run"].input_type is _LocalIn

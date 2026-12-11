@@ -745,7 +745,7 @@ These fields are emitted into `app/generated/_e2e_base.py` and are required by `
 |---|---|---|---|
 | `argoTemplateName` | String | `"atlan-{name}"` | Argo WorkflowTemplate resource name as deployed in-cluster. Matches `taskQueuePrefix` by default. |
 | `appServiceUrl` | String | `"http://{name}.{name}-app.svc.cluster.local"` | In-cluster Dapr service URL forwarded to by the e2e harness. Override when the app's Kubernetes service name deviates from the standard `{name}-app` pattern. |
-| `e2eOverrides` | E2EOverrides | `{}` | E2E-harness-only overrides for a single-entrypoint app. Optional `connectorShortName`, `connectionType` and `connectionCategory` replace the values generated into `app/generated/_e2e_base.py`; an unset field keeps the derived value, so the default output is byte-identical. Setting `connectorShortName` changes which app the run targets (the harness fills the manifest's `{app_name}` token from it); when the app writes its primary credential configmap (`uiConfig` set, `hasCredentialConfig`, and `credentialAuthOptions` set) it also emits `connector_config_name` (the root `connectorConfigName`; never on a system app), and an alias on an app whose only credential configs are `additionalCredentialConfigs` is refused. `argoPackageName`, `argoTemplateName` and `connectorConfigName` are refused here: set the root properties of the same names. Changes no other generated file, and not the base class, which still follows `connector.category`. Use `connectionType` / `connectionCategory` when the app enriches a connection of a source it does not declare as its `connector`, e.g. a query-history miner whose user picks any database connection: `e2eOverrides { connectionType = "postgres"; connectionCategory = "database" }`. `"warehouse"` is the harness default, so the toolkit never emits it. Refused on a multi-entrypoint bundle root and on an entrypoint's `contract`; use `Entrypoint.e2eOverrides` there. |
+| `e2eOverrides` | E2EOverrides | `{}` | E2E-harness-only overrides for a single-entrypoint app. Optional `connectorShortName`, `connectionType` and `connectionCategory` replace the values generated into `app/generated/_e2e_base.py`; an unset field keeps the derived value, so the default output is byte-identical. Setting `connectorShortName` changes which app the run targets (the harness fills the manifest's `{app_name}` token from it); when the app writes its primary credential configmap (`uiConfig` set, `hasCredentialConfig`, and `credentialAuthOptions` set) it also emits `connector_config_name` (the root `connectorConfigName`; never on a system app), and an alias on an app whose only credential configs are `additionalCredentialConfigs` is refused. `argoPackageName`, `argoTemplateName` and `connectorConfigName` are refused here: set the root properties of the same names. Changes no other generated file, and not the base class, which still follows `connector.category`. Use `connectionType` / `connectionCategory` when the app enriches a connection of a source it does not declare as its `connector`, e.g. a query-history miner whose user picks any database connection: `e2eOverrides { connectionType = "postgres"; connectionCategory = "database" }`. `"warehouse"` is the harness default, so the toolkit never emits it. `requiredDagNodes` (default `null`) emits `required_dag_nodes` with exactly those nodes; unset, the base names none and the harness default `("extract", "publish")` applies. Set it when the DAG lacks `extract` or `publish`. Every name must be a node of the generated DAG, listed once, and the listing may not be empty, or eval fails; refused on a contract with no `uiConfig`, which generates no manifest to check against. See [Required DAG nodes](#required-dag-nodes). Refused on a multi-entrypoint bundle root and on an entrypoint's `contract`; use `Entrypoint.e2eOverrides` there. |
 
 A system app (`type = "system"`) gets a base that extends `SystemAppE2ETest` instead. That class submits straight to Automation Engine on the system-app tenant pool, so the base carries only `connector_short_name` (plus `connection_type` / `connection_category` when a `connector` is declared or `e2eOverrides` names them): no `argo_*` names and no `app_service_url`, because no Heracles envelope is sent. A bundle entrypoint of a system app is generated the same way and keeps its `manifest_path` and `entrypoint`. When the app generates no `manifest.json`, the base carries a comment telling the suite to set `manifest_path` to a fixture DAG copied from a calling connector's manifest, and to set `required_dag_nodes`.
 
@@ -762,7 +762,7 @@ Only `_e2e_credential.py` carries both classes; the credential configmap (`atlan
 
 > **ConditionalInput value space:** when an `extraction-method` (or any radio `ConditionalInput`) exposes extra options via a condition's `overrideEnum`, the generated `_e2e_substitutions.py` types that field as the **union** of `baseEnum` and every `overrideEnum` (e.g. `Literal["direct", "agent"]`), so an agent-mode e2e run can submit `"agent"`.
 
-> **DateInput and FileUploader:** `_e2e_substitutions.py` types a `DateInput` as `int` (default `0`, or its `default` when set) and a `FileUploader` as `dict[str, Any] | None` (default `None`), matching the `int` and `FileReference | None` fields `_input.py` declares for them. The harness substitutes the dumped default into the DAG arg, so a `str` default of `""` would fail the app's own input validation on a default e2e submission.
+> **DateInput and FileUploader:** `_e2e_substitutions.py` types a `DateInput` as `int` (default `0`) and a `FileUploader` as `dict[str, Any] | None` (default `None`), matching the `int` and `FileReference | None` fields `_input.py` declares for them. The harness substitutes the dumped default into the DAG arg, so a `str` default of `""` would fail the app's own input validation on a default e2e submission.
 
 > **multiSelect DropDown — `defaultSelection`, never a stringified `default`:** a `DropDown` with `multiSelect = true` submits a *list* of keys, so `_e2e_substitutions.py` types it `list[str]` (never `Literal[...]`, which describes a single choice).
 >
@@ -1287,7 +1287,7 @@ Set `entrypoints` to serve multiple marketplace tiles from one deployment. Per-e
 | `docsUrl` | String? | null | Documentation URL. Falls back to the app-level `docsUrl` when null. |
 | `packageId` | String? | null | The tile's stable ID (e.g. `"@atlan/qlik-sense"`), rendered as `package_id`; never changes visibility. Null renders none, and Local Marketplace derives the ID from the app and entrypoint names. Set it to keep a legacy Argo package's ID so setup routes and old `app_id` references keep resolving; setting it on an entrypoint that never had one moves its tile ID. |
 | `marketplaceCard` | Boolean? | null (takes the app-level `marketplaceCard`) | Whether this entrypoint's tile is shown; never changes `package_id`. Always rendered as `marketplace_card`. Set `false` for a background entrypoint users should not open. A system app may not set `true`. |
-| `e2eOverrides` | E2EOverrides | `{}` | E2E-harness-only overrides for a bundle entrypoint. Optional `connectorShortName`, `argoPackageName`, `argoTemplateName`, `connectorConfigName`, `connectionType` and `connectionCategory` replace the values generated into `app/generated/<entrypoint>/_e2e_base.py`; an unset field keeps the derived value. Changes no other generated file: not `atlan.yaml`, the manifests or the marketplace card. Use it when an entrypoint's e2e identity can't be derived, e.g. its name matches no `argoPackageNames` leaf and `packageId` would re-key the card. |
+| `e2eOverrides` | E2EOverrides | `{}` | E2E-harness-only overrides for a bundle entrypoint. Optional `connectorShortName`, `argoPackageName`, `argoTemplateName`, `connectorConfigName`, `connectionType` and `connectionCategory` replace the values generated into `app/generated/<entrypoint>/_e2e_base.py`; an unset field keeps the derived value. Changes no other generated file: not `atlan.yaml`, the manifests or the marketplace card. Use it when an entrypoint's e2e identity can't be derived, e.g. its name matches no `argoPackageNames` leaf and `packageId` would re-key the card. `requiredDagNodes` (default `null`) replaces the derived `required_dag_nodes`: see [Required DAG nodes](#required-dag-nodes). |
 | `contract` | Typed? | null | The entrypoint's `App.pkl` contract whose `output.files` are emitted. |
 
 Bundle output layout:
@@ -1327,6 +1327,32 @@ See [`examples/system-bundle/`](examples/system-bundle/).
 - `emitGeneratedArtifacts = false` with trigger-bearing entrypoints: their `manifest.json` files would not be emitted, so Local Marketplace could not fetch them.
 
 See [`examples/system-triggers/`](examples/system-triggers/).
+
+#### Required DAG nodes
+
+Each bundle entrypoint's `_e2e_base.py` names `required_dag_nodes`: the DAG nodes that must genuinely succeed for an e2e run to pass. The harness's DAG gate tolerates a Skipped node everywhere else and refuses an empty tuple at setup, because a run whose nodes never started would otherwise pass. The value is chosen in this order:
+
+1. `Entrypoint.e2eOverrides.requiredDagNodes`, when set, verbatim.
+2. `extract` and/or `publish`, when the entrypoint's pipeline has them: `("extract", "publish")` for a crawler, `("extract",)` for a miner. `qi`, `popularity`, `lineage-*` and `notifications` are left out; AE may legitimately skip them.
+3. With neither step, a DAG of exactly one node requires that node: `("compute",)`. The toolkit's own `notifications` node counts, so one custom node plus `notifications = true` falls through to 4.
+4. Otherwise `()`, with a comment asking for `e2eOverrides.requiredDagNodes` or a suite override. No rule can tell which of several custom nodes must succeed: the last node is often a notification that may be skipped, and "every node" fails on fan-out nodes that legitimately skip.
+
+`requiredDagNodes` defaults to `null`. Every name must be a node of the entrypoint's generated DAG (a key of its `manifest.json` `dag`), listed once, and the listing may not be empty; otherwise `pkl eval` fails and names the DAG's nodes. It is refused on a contract with no `uiConfig`, which generates no manifest to check it against; that suite sets `manifest_path` and `required_dag_nodes` itself (for a UI-less system entrypoint, to a caller's fixture DAG). All four refusals fire before any file is written. It changes only the `required_dag_nodes` line (and its comment), never the DAG, `expect_connection`, `require_nonempty_assets` or `expect_lineage`. A single-entrypoint root accepts it too (`App.e2eOverrides.requiredDagNodes`); unset, that base names no `required_dag_nodes` and the harness default `("extract", "publish")` applies.
+
+Caveats:
+
+- The harness reads `required_dag_nodes` only when `expect_lineage` is False. With lineage expected it requires every node to succeed, so the field cannot narrow a lineage-producing entrypoint's gate.
+- The harness refuses an empty tuple from the SDK release that ships FND-6185. On an older SDK, `()` passes the gate without checking any node.
+
+```pkl
+new Entrypoint {
+  name = "export"
+  e2eOverrides { requiredDagNodes { "post_fetch" } }   // fetch → post_fetch → notify
+  contract = Export
+}
+```
+
+See [`examples/dag-required-nodes/`](examples/dag-required-nodes/).
 
 ### Other App.pkl Properties
 
@@ -1951,6 +1977,14 @@ They default to the current generated shape and should only be changed when
 matching an existing hand-authored configmap or intentionally rendering static
 UI that should not become a runtime input.
 
+A widget with `includeInInput = true` becomes an `_input.py` attribute named
+after its `inputs` key, with dashes turned into underscores and leading
+underscores dropped. That name must be a valid `FieldName` (start with a
+letter, then lowercase letters, digits and underscores, and not a Python
+keyword): evaluation fails naming a key such as `class` or `2fa`. Its
+`helpText` becomes the attribute's docstring, escaped so it reads back as
+written (backslashes and a trailing `"` included).
+
 ### Field Lifecycle — `lifecycle` and `lifecycleMessage`
 
 Every `UIElement` carries two lifecycle properties that control backwards-compatible
@@ -2241,7 +2275,7 @@ form looks the same:
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `SqlTree` | `sqltree` | `dict[str, Any]` | `sqlQuery`, `cred`, `excludePatterns`, `databaseExcludePatterns`, `desc`, `multiSelect` (emits `ui.multiple`), `dependsOn` (scope to sibling field), `databasesUnselectable` (lock DB-level selection), `additionalPropertiesToIncludeInCredentialBody`, `validationRules`, `includeDefault`, `placeholderText` |
-| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true` | Legacy API tree. Emits the string `"{}"` as the config default (see [SageV2.cred and the APITree default](#sagev2cred-and-the-apitree-default)); generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)), `listOrMap` (see [List-or-map selections](#list-or-map-selections-listormap)) |
+| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true` | Legacy API tree. Emits the string `"{}"` as the config default (see [SageV2.cred and the APITree default](#sagev2cred-and-the-apitree-default)); generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
 | `ApiTreeSelect` | `apiTreeSelect` | `dict[str, Any]` | Workflows-v2 API tree selector used by Power BI-style metadata pickers. Emits `{}` as the config default; generated input also accepts JSON object strings. `credentialType`, `cred`, `metadataTemplate`, `metadataTransformer`, `strict`, `multiSelect`, `desc`, `placeholderText` |
 | `DsnTreeMap` | `dsnTreeMap` | `dict[str, Any]` | Maps DSN names to connection qualified names. `mapConfig` carries heading/content/input/connection labels. `placeholderText` applies to the input on every DSN row. |
 | `GlossarySelector` | `GlossarySelector` | `str` | Glossary picker. `selectorMode = "multiple"`, `showGlossaryIcon`, `showGlossaryCount`, `placeholderText` |
@@ -2361,52 +2395,10 @@ the frontend renderer shape.
 
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
-| `DateInput` | `date` | `int` | Epoch seconds. `past`, `future`, `defaultDay`, `default` (see below) |
+| `DateInput` | `date` | `int` | Epoch seconds. `past`, `future`, `defaultDay` |
 | `KeygenInput` | `keygen` | `str` | Generates unique key. `placeholderText` |
 | `Schedule` | `schedule` | `str` | Cron schedule picker |
 | `CloudProvider` | `CloudProvider` | `str` | AWS/GCP/Azure |
-
-##### DateInput top-level default
-
-`DateInput` has two defaults:
-
-- `defaultDay` (default `0`) renders `ui.default`, the day the picker opens on.
-- `default` (optional `Int`, unset by default) renders the property's top-level
-  `default`, next to `ui`.
-
-Leave `default` unset unless you are reproducing a legacy workflow configmap
-that carries a top-level default on each date property:
-
-```pkl
-["create-date-after-filter"] = new DateInput {
-  title = "Object create date (after)"
-  past = -11000
-  future = 1000
-  defaultDay = -11000
-  default = 0
-}
-```
-
-renders
-
-```json
-"create-date-after-filter": {
-  "type": "number",
-  "required": false,
-  "ui": { "widget": "date", "...": "...", "default": -11000 },
-  "default": 0
-}
-```
-
-What changes when it is set:
-
-- The workflow config gains `"default": <n>` at the property root, after `ui`.
-- The generated `_input.py` field becomes `int = <n>`, and the
-  `_e2e_substitutions.py` field `Field(default=<n>, ...)`. Unset, both stay `0`.
-
-What does not change: `ui.default`, the manifest, and every other key of the
-property. Unset, the property renders exactly as before the property existed.
-See [`examples/date-default/`](../examples/date-default/).
 
 ---
 
@@ -4102,83 +4094,6 @@ from application_sdk.contracts.types import TreeSelection
   Its filters are `TreeSelection | str` and keep every level of the tree. A JSON-object string, the form the Automation Engine sends, is decoded into the tree, so `'{"cat": {"ns": {"t": {}}}}'` arrives as a dict. `None`, regex strings and legacy quoted-CSV strings are handled as in `ExtractionInput`. The SQL-injection check still applies, including its nesting-depth limit (trees deeper than 5 levels are refused). A `FilterMap`-shaped value (`{"db": ["schema"]}`, its JSON string, or a list) is refused: its values are regex patterns, not selected nodes. In this mode every filter widget must be a tree widget that sets `treeSelection`, or a `TextInput` (a regex fills the `str` arm); any other filter widget fails evaluation. The class is for apps that read the filters themselves: `SqlMetadataExtractor` and `SqlApp` refuse it with `SqlTreeFilterInputUnsupportedError`, because their task inputs keep two levels. Setting the flag on these widgets was ignored before, so a contract that already sets it changes base class on upgrade. See [`examples/tree-filters/`](../examples/tree-filters/).
 - **Minimum versions for the filter case:** the first contract-toolkit release after 0.33.0 (on 0.33.0 and earlier the flag is ignored on these two widgets, with no error), and the first SDK release that includes `TreeSelectionExtractionInput` (3.47.0 and earlier do not; on those the generated `_input.py` fails at import with `ImportError`). Raise the SDK floor to that release in the same change that sets the flag.
 
-
----
-
-## List-or-map selections (`listOrMap`)
-
-`listOrMap: Boolean = false` on `APITree`, and on a `ConditionalInput` with
-`baseWidgetType = "apitree"`. `ListOrMapField` is the same type for
-`App.inputs`.
-
-**Why.** Some filters take their value in two shapes. In direct mode the tree
-picker posts a map keyed by ID (`{"id-1": {}}`). In agent mode the user types
-either a JSON list of IDs (`["id-1"]`) or a JSON object (`{"id-1": []}`).
-`dict[str, Any]` fits all of them but is refused by the SDK's payload-safety
-check (`PayloadSafetyError [AAF-CTR-002]`). `TreeSelection` refuses the list
-and the list-valued map. The only way out was an `allow_unbounded_fields=True`
-opt-out spliced in after generation, or a hand-maintained `_input.py`.
-`listOrMap = true` types the field so that every one of those shapes
-validates, with no opt-out:
-
-```python
-from application_sdk.contracts.types import MaxItems, TreeSelection
-...
-    include_workspaces: (
-        Annotated[list[str], MaxItems(1000)]
-        | Annotated[
-            dict[str, Annotated[list[str], MaxItems(1000)] | TreeSelection],
-            MaxItems(1000),
-        ]
-    ) = Field(default_factory=dict)
-```
-
-Every level is bounded and every leaf is a string or an empty map, so the
-payload-safety check accepts it. There is deliberately no knob that turns the
-check off.
-
-**What changes.** Only `_input.py`:
-
-- the field type above, plus the `TreeSelection` import;
-- the field gets its own `mode="before"` validator, `_coerce_list_or_map`,
-  instead of the shared `_coerce_json_object_strings`:
-  - `None` and a blank string become `{}` (no restriction);
-  - a string holding a JSON list or object is decoded;
-  - any other string, either not JSON (`"ws-1"`, an unrendered
-    `"{{include-workspaces}}"`) or JSON of another shape (`"5"`, `"true"`), is
-    passed through unchanged. It then fails validation instead of widening the
-    selection, and an app subclass's own `mode="before"` validator still sees
-    what the form posted.
-
-**What does not change.**
-
-- The value: `{"id": {}}`, `{"id": {"child": {}}}`, `{"id": []}`,
-  `{"id": ["x"]}` and `["id"]` all reach the app exactly as posted.
-- A list is never turned into a map. What a list means (IDs, regex patterns) is
-  the app's decision. The SDK's `ExtractionInput` reads a list as
-  `{".*": list}`, while an ID filter reads it as IDs.
-- The workflow config, credential config, manifest and widget UI are
-  byte-identical to the `listOrMap = false` output.
-
-**Caveats.**
-
-- Default `false` keeps `dict[str, Any]`, so existing apps are unaffected until
-  they opt in.
-- A map value that is neither a list of strings nor a tree (`{"id": 5}`,
-  `{"id": [1]}`) is a validation error.
-- Minimum SDK: the first release after 3.43.0, as for `treeSelection`, because
-  the module imports `TreeSelection`.
-- Refused at evaluation:
-  - on a `ConditionalInput` whose `baseWidgetType` is not `"apitree"`;
-  - together with `treeSelection` or `stringMap`;
-  - on a field the SDK base class already declares, such as `include-filter` /
-    `exclude-filter` on an extraction app. The toolkit does not emit that
-    field, so the flag would do nothing. Use `treeSelection` there.
-- `App.inputs` can declare `new ListOrMapField {}` for a system app's caller
-  arg. It renders the same type with no coercion validator, because callers
-  pass real JSON.
-
-See [`examples/list-or-map/`](../examples/list-or-map/).
 
 ---
 
