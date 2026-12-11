@@ -1,0 +1,1477 @@
+schema: lineage-capabilities/v0 (script half)
+app: atlan-databricks-app
+commit: cd312ee
+source_hash: f1fff5af961b98e5b97d84790a2fb81fa2a6938902f7ba36e64edcd83bf22004
+watched_paths:
+- app/generated/*/manifest.json
+- app/generated/crawler/databricks-crawler.json
+- app/generated/miner/databricks-miner.json
+- contract/*.pkl
+- atlan.yaml
+- app/lineage/sql/*.sql
+- app/extract/sql/queries/lineage/*.sql
+- app/lineage/config.py
+- app/lineage/transform/raw_lineage_processor.py
+- app/lineage/transform/process_builder.py
+- app/lineage/extractors/sql_builder.py
+- app/crawler/contracts.py
+- app/crawler/app.py
+- app/extract/models/lineage.py
+- app/transform/duckdb/*lineage*.py
+- app/transform/duckdb/table_transformer.py
+watched_files_hashed: 29
+workflows:
+  crawler:
+    execution_mode: automation-engine
+    nodes:
+    - id: branch-view-lineage
+      activity: sql_condition_activity
+      display: View Lineage Gate
+      workflow_type: null
+      app: automation-engine
+      depends_on:
+      - node: extract
+        tag: success
+      ui_params: []
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/crawler/manifest.json:238-260
+      gate_routes:
+      - name: 'yes'
+        where: enabled = 'true'
+      gate_input: $.extract.outputs.view_lineage_flag_prefix
+    - id: extract
+      activity: execute_workflow
+      display: Extract Databricks Metadata
+      workflow_type: databricks:crawler
+      app: databricks-crawler
+      depends_on: []
+      ui_params:
+      - param: advanced-config-strategy
+        ui_default: default
+      - param: agent-json
+        ui_default: <none>
+      - param: catalog-exclude-regex
+        ui_default: ''
+      - param: catalog-include-regex
+        ui_default: ''
+      - param: connection
+        ui_default: <none>
+      - param: credential
+        ui_default: <not-a-UI-property>
+      - param: credential-guid
+        ui_default: <none>
+      - param: enable-complex-types
+        ui_default: 'true'
+      - param: enable-cross-workspace-discovery
+        ui_default: 'false'
+      - param: enable-dashboards
+        ui_default: false
+      - param: enable-description-reverse-sync
+        ui_default: false
+      - param: enable-genie-agents
+        ui_default: false
+      - param: enable-genie-serialized-read
+        ui_default: false
+      - param: enable-model-lineage
+        ui_default: 'false'
+      - param: enable-models
+        ui_default: 'false'
+      - param: enable-skills
+        ui_default: false
+      - param: enable-tag-sync
+        ui_default: 'false'
+      - param: enable-tags
+        ui_default: 'false'
+      - param: enable-view-lineage
+        ui_default: 'true'
+      - param: exclude-filter
+        ui_default: '{}'
+      - param: exclude-filter-rest
+        ui_default: <not-a-UI-property>
+      - param: exclude-filter-system-tables
+        ui_default: <not-a-UI-property>
+      - param: extract-strategy
+        ui_default: system-tables
+      - param: extraction-method
+        ui_default: direct
+      - param: include-filter
+        ui_default: '{}'
+      - param: include-filter-rest
+        ui_default: <not-a-UI-property>
+      - param: include-filter-system-tables
+        ui_default: <not-a-UI-property>
+      - param: incremental-extraction
+        ui_default: 'false'
+      - param: preflight-check
+        ui_default: <none>
+      - param: redact-sql-text
+        ui_default: false
+      - param: schema-exclude-regex
+        ui_default: ''
+      - param: schema-include-regex
+        ui_default: ''
+      - param: skill-scope
+        ui_default: user
+      - param: sql-warehouse
+        ui_default: &id001 {}
+      - param: table-exclude-regex
+        ui_default: ''
+      - param: table-include-regex
+        ui_default: ''
+      - param: temp-table-regex
+        ui_default: ''
+      - param: temp-table-regex-system-tables
+        ui_default: <not-a-UI-property>
+      - param: use-parallelize-table-enrichment
+        ui_default: 'true'
+      - param: use-source-schema-filtering
+        ui_default: 'false'
+      - param: workspace-credential-overrides
+        ui_default: '{}'
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/crawler/manifest.json:4-62
+    - id: lineage-app
+      activity: execute_workflow
+      display: Build Lineage Entities
+      workflow_type: LineageWorkflow
+      app: lineage
+      depends_on:
+      - node: qi
+        tag: success
+      - node: publish
+        tag: success
+      ui_params: []
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/crawler/manifest.json:135-173
+      literal_args:
+        app_name: lineage
+        cloud_storage_bucket: ''
+        connector_name: databricks
+        file_type: json
+        ignore_all_case: false
+        input_path: ''
+        session_key: view-lineage
+        sql_unquoted_case: lower
+    - id: lineage-publish
+      activity: execute_workflow
+      display: Publish Lineage to Atlas
+      workflow_type: PublishWorkflow
+      app: publish
+      depends_on:
+      - node: lineage-app
+        tag: success
+      - node: publish
+        tag: success
+      ui_params:
+      - param: connection
+        ui_default: <none>
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/crawler/manifest.json:199-237
+    - id: promote-incremental-marker
+      activity: execute_workflow
+      display: Promote Incremental Marker
+      workflow_type: databricks:promote-marker
+      app: databricks
+      depends_on:
+      - node: publish
+        tag: success
+      ui_params:
+      - param: agent-json
+        ui_default: <none>
+      - param: extraction-method
+        ui_default: direct
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/crawler/manifest.json:174-198
+    - id: publish
+      activity: execute_workflow
+      display: Publish to Atlas
+      workflow_type: PublishWorkflow
+      app: publish
+      depends_on:
+      - node: extract
+        tag: success
+      ui_params:
+      - param: connection
+        ui_default: <none>
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/crawler/manifest.json:101-134
+    - id: qi
+      activity: execute_workflow
+      display: Parse View Lineage
+      workflow_type: QueryIntelligenceWorkflow
+      app: query-intelligence
+      depends_on:
+      - node: extract
+        tag: success
+      - node: branch-view-lineage
+        tag: 'yes'
+      ui_params: []
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/crawler/manifest.json:63-100
+      literal_args:
+        app_name: query-intelligence
+        catalog_key: attributes.databaseName
+        mine_output_type: json
+        parsing_mode: fallback
+        schema_key: attributes.schemaName
+        sql_key: attributes.definition
+        timestamp_key: ''
+        vendor_name: databricks
+    components:
+    - - branch-view-lineage
+      - extract
+      - lineage-app
+      - lineage-publish
+      - promote-incremental-marker
+      - publish
+      - qi
+    qi_output_consumers:
+    - node: qi
+      output_var: view_lineage_output_prefix
+      consumed_by:
+      - lineage-app
+    by: script
+    cite: atlan-databricks-app@cd312ee app/generated/crawler/manifest.json:3
+  miner:
+    execution_mode: automation-engine
+    nodes:
+    - id: branch
+      activity: sql_condition_activity
+      display: Popularity Gate
+      workflow_type: null
+      app: automation-engine
+      depends_on:
+      - node: qh-extract
+        tag: success
+      ui_params: []
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/miner/manifest.json:337-359
+      gate_routes:
+      - name: 'yes'
+        where: enabled = 'true'
+      gate_input: $.qh-extract.outputs.popularity_flag_prefix
+    - id: extract
+      activity: execute_workflow
+      display: Extract Databricks Miner Metadata
+      workflow_type: databricks:miner
+      app: databricks-miner
+      depends_on: []
+      ui_params:
+      - param: agent-json
+        ui_default: <none>
+      - param: backfill-end-timestamp
+        ui_default: ''
+      - param: backfill-start-timestamp
+        ui_default: ''
+      - param: calculate-popularity
+        ui_default: 'false'
+      - param: cloned-catalog-name-lineage
+        ui_default: system
+      - param: cloned-catalog-name-popularity
+        ui_default: system
+      - param: cloned-schema-name-lineage
+        ui_default: access
+      - param: cloned-schema-name-popularity
+        ui_default: query
+      - param: connection
+        ui_default: <none>
+      - param: credential
+        ui_default: <not-a-UI-property>
+      - param: enable-dashboard-lineage
+        ui_default: false
+      - param: enable-genie-lineage
+        ui_default: false
+      - param: extract-strategy
+        ui_default: system-table
+      - param: extraction-catalog-type-lineage
+        ui_default: system-table
+      - param: extraction-catalog-type-popularity
+        ui_default: system-table
+      - param: extraction-method
+        ui_default: direct
+      - param: miner-chunk-interval-hours
+        ui_default: 0
+      - param: miner-lookback-days
+        ui_default: 30
+      - param: miner-max-concurrent-activities
+        ui_default: 20
+      - param: miner-start-time-epoch
+        ui_default: <none>
+      - param: path-level-lineage
+        ui_default: 'false'
+      - param: popularity-exclude-user-config
+        ui_default: <none>
+      - param: popularity-window-days
+        ui_default: 30
+      - param: preflight-check
+        ui_default: <none>
+      - param: preflight-context
+        ui_default: miner
+      - param: redact-sql-text
+        ui_default: false
+      - param: sql-warehouse
+        ui_default: ''
+      - param: sql-warehouse-popularity
+        ui_default: ''
+      - param: temp-path-collapse
+        ui_default: false
+      - param: temp-path-pattern
+        ui_default: (_tempdeltatables|/tmp/)
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/miner/manifest.json:4-51
+    - id: popularity-publish
+      activity: execute_workflow
+      display: Publish Popularity Insights to Atlas
+      workflow_type: PublishWorkflow
+      app: publish
+      depends_on:
+      - node: qi
+        tag: success
+      ui_params:
+      - param: connection
+        ui_default: <none>
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/miner/manifest.json:106-162
+    - id: promote-miner-lineage-marker
+      activity: execute_workflow
+      display: Promote Miner Lineage Marker
+      workflow_type: databricks:promote-miner-lineage-marker
+      app: databricks
+      depends_on:
+      - node: publish
+        tag: success
+      ui_params: []
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/miner/manifest.json:200-222
+    - id: publish
+      activity: execute_workflow
+      display: Publish Lineage
+      workflow_type: PublishWorkflow
+      app: publish
+      depends_on:
+      - node: transform
+        tag: success
+      ui_params:
+      - param: connection
+        ui_default: <none>
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/miner/manifest.json:163-199
+    - id: qh-extract
+      activity: execute_workflow
+      display: Extract Databricks Query History
+      workflow_type: databricks:miner-qh
+      app: databricks-miner
+      depends_on: []
+      ui_params:
+      - param: agent-json
+        ui_default: <none>
+      - param: backfill-end-timestamp
+        ui_default: ''
+      - param: backfill-start-timestamp
+        ui_default: ''
+      - param: calculate-popularity
+        ui_default: 'false'
+      - param: cloned-catalog-name-lineage
+        ui_default: system
+      - param: cloned-catalog-name-popularity
+        ui_default: system
+      - param: cloned-schema-name-lineage
+        ui_default: access
+      - param: cloned-schema-name-popularity
+        ui_default: query
+      - param: connection
+        ui_default: <none>
+      - param: credential
+        ui_default: <not-a-UI-property>
+      - param: enable-dashboard-lineage
+        ui_default: false
+      - param: enable-genie-lineage
+        ui_default: false
+      - param: extract-strategy
+        ui_default: system-table
+      - param: extraction-catalog-type-lineage
+        ui_default: system-table
+      - param: extraction-catalog-type-popularity
+        ui_default: system-table
+      - param: extraction-method
+        ui_default: direct
+      - param: miner-chunk-interval-hours
+        ui_default: 0
+      - param: miner-lookback-days
+        ui_default: 30
+      - param: miner-max-concurrent-activities
+        ui_default: 20
+      - param: miner-start-time-epoch
+        ui_default: <none>
+      - param: path-level-lineage
+        ui_default: 'false'
+      - param: popularity-exclude-user-config
+        ui_default: <none>
+      - param: popularity-window-days
+        ui_default: 30
+      - param: preflight-check
+        ui_default: <none>
+      - param: preflight-context
+        ui_default: miner
+      - param: redact-sql-text
+        ui_default: false
+      - param: sql-warehouse
+        ui_default: ''
+      - param: sql-warehouse-popularity
+        ui_default: ''
+      - param: temp-path-collapse
+        ui_default: false
+      - param: temp-path-pattern
+        ui_default: (_tempdeltatables|/tmp/)
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/miner/manifest.json:223-270
+    - id: qi
+      activity: execute_workflow
+      display: Process Query Intelligence
+      workflow_type: QueryIntelligenceWorkflow
+      app: query-intelligence
+      depends_on:
+      - node: qh-extract
+        tag: success
+      - node: branch
+        tag: 'yes'
+      ui_params:
+      - param: popularity-exclude-user-config
+        ui_default: <none>
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/miner/manifest.json:52-105
+      literal_args:
+        app_name: query-intelligence
+        catalog_key: ''
+        columns_to_preserve: statement_id,QUERY_ID,source_query_type
+        mine_output_type: parquet
+        popularity_source.elapsed_ms: total_task_duration_ms
+        popularity_source.native_inputs_flag: has_source_details
+        popularity_source.native_inputs_payload: source_details
+        popularity_source.query_type: statement_type
+        popularity_source.start_time: start_time
+        popularity_source.user_name: executed_by
+        popularity_source.warehouse_name: warehouse_id
+        query_id_key: statement_id
+        schema_key: ''
+        source_query_type_key: source_query_type
+        sql_key: statement_text
+        vendor_name: databricks
+    - id: transform
+      activity: execute_workflow
+      display: Transform Lineage
+      workflow_type: databricks:miner-lineage-transform
+      app: databricks-miner
+      depends_on:
+      - node: extract
+        tag: success
+      ui_params:
+      - param: backfill-end-timestamp
+        ui_default: ''
+      - param: backfill-start-timestamp
+        ui_default: ''
+      - param: calculate-popularity
+        ui_default: 'false'
+      - param: cloned-catalog-name-lineage
+        ui_default: system
+      - param: cloned-catalog-name-popularity
+        ui_default: system
+      - param: cloned-schema-name-lineage
+        ui_default: access
+      - param: cloned-schema-name-popularity
+        ui_default: query
+      - param: connection
+        ui_default: <none>
+      - param: credential
+        ui_default: <not-a-UI-property>
+      - param: enable-dashboard-lineage
+        ui_default: false
+      - param: enable-genie-lineage
+        ui_default: false
+      - param: extract-strategy
+        ui_default: system-table
+      - param: extraction-catalog-type-lineage
+        ui_default: system-table
+      - param: extraction-catalog-type-popularity
+        ui_default: system-table
+      - param: miner-chunk-interval-hours
+        ui_default: 0
+      - param: miner-lookback-days
+        ui_default: 30
+      - param: miner-max-concurrent-activities
+        ui_default: 20
+      - param: miner-start-time-epoch
+        ui_default: <none>
+      - param: path-level-lineage
+        ui_default: 'false'
+      - param: popularity-exclude-user-config
+        ui_default: <none>
+      - param: popularity-window-days
+        ui_default: 30
+      - param: preflight-check
+        ui_default: <none>
+      - param: preflight-context
+        ui_default: miner
+      - param: redact-sql-text
+        ui_default: false
+      - param: sql-warehouse
+        ui_default: ''
+      - param: sql-warehouse-popularity
+        ui_default: ''
+      - param: temp-path-collapse
+        ui_default: false
+      - param: temp-path-pattern
+        ui_default: (_tempdeltatables|/tmp/)
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/miner/manifest.json:271-336
+      literal_args:
+        app_name: databricks-miner
+    components:
+    - - branch
+      - popularity-publish
+      - qh-extract
+      - qi
+    - - extract
+      - promote-miner-lineage-marker
+      - publish
+      - transform
+    qi_output_consumers:
+    - node: qi
+      output_var: query_intelligence_output_prefix
+      consumed_by: []
+    by: script
+    cite: atlan-databricks-app@cd312ee app/generated/miner/manifest.json:3
+  tags-reverse-sync:
+    execution_mode: automation-engine
+    nodes:
+    - id: sync
+      activity: execute_workflow
+      display: Sync Databricks Tags to Unity Catalog
+      workflow_type: databricks:tags-reverse-sync
+      app: databricks-tags-reverse-sync
+      depends_on: []
+      ui_params:
+      - param: agent-json
+        ui_default: <not-a-UI-property>
+      - param: credential
+        ui_default: <not-a-UI-property>
+      - param: extraction-method
+        ui_default: <not-a-UI-property>
+      by: script
+      cite: atlan-databricks-app@cd312ee app/generated/tags-reverse-sync/manifest.json:4-24
+    components:
+    - - sync
+    qi_output_consumers: []
+    by: script
+    cite: atlan-databricks-app@cd312ee app/generated/tags-reverse-sync/manifest.json:3
+switches:
+- name: enable-dashboards
+  workflow: crawler
+  source: ui
+  default: false
+  widget: boolean
+  ui_hidden: false
+  hidden_when:
+  - extract-strategy=jdbc
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/crawler/databricks-crawler.json:506-529
+- name: enable-genie-agents
+  workflow: crawler
+  source: ui
+  default: false
+  widget: boolean
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/crawler/databricks-crawler.json:563-575
+- name: enable-genie-serialized-read
+  workflow: crawler
+  source: ui
+  default: false
+  widget: boolean
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/crawler/databricks-crawler.json:576-587
+- name: enable-model-lineage
+  workflow: crawler
+  source: ui
+  default: 'false'
+  widget: radio
+  ui_hidden: false
+  hidden_when:
+  - extract-strategy=jdbc
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/crawler/databricks-crawler.json:475-505
+- name: enable-models
+  workflow: crawler
+  source: ui
+  default: 'false'
+  widget: radio
+  ui_hidden: false
+  hidden_when:
+  - extract-strategy=jdbc
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/crawler/databricks-crawler.json:444-474
+- name: enable-skills
+  workflow: crawler
+  source: ui
+  default: false
+  widget: boolean
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/crawler/databricks-crawler.json:530-542
+- name: enable-view-lineage
+  workflow: crawler
+  source: ui
+  default: 'true'
+  widget: radio
+  ui_hidden: false
+  hidden_when:
+  - extract-strategy=rest-api
+  - extract-strategy=system-tables
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/crawler/databricks-crawler.json:674-713
+- name: extract-strategy
+  workflow: crawler
+  source: ui
+  default: system-tables
+  widget: radio
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/crawler/databricks-crawler.json:191-231
+- name: extraction-method
+  workflow: crawler
+  source: ui
+  default: direct
+  widget: radio
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - promote-incremental-marker
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/crawler/databricks-crawler.json:7-45
+- name: skill-scope
+  workflow: crawler
+  source: ui
+  default: user
+  widget: radio
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/crawler/databricks-crawler.json:543-562
+- name: sql-warehouse
+  workflow: crawler
+  source: ui
+  default: *id001
+  widget: apitree
+  ui_hidden: false
+  hidden_when:
+  - extract-strategy=jdbc
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/crawler/databricks-crawler.json:802-832
+- name: calculate-popularity
+  workflow: miner
+  source: ui
+  default: 'false'
+  widget: radio
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:471-490
+- name: cloned-catalog-name-lineage
+  workflow: miner
+  source: ui
+  default: system
+  widget: input
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:221-233
+- name: cloned-catalog-name-popularity
+  workflow: miner
+  source: ui
+  default: system
+  widget: input
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:267-279
+- name: cloned-schema-name-lineage
+  workflow: miner
+  source: ui
+  default: access
+  widget: input
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:234-246
+- name: cloned-schema-name-popularity
+  workflow: miner
+  source: ui
+  default: query
+  widget: input
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:280-292
+- name: enable-dashboard-lineage
+  workflow: miner
+  source: ui
+  default: false
+  widget: boolean
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:332-344
+- name: enable-genie-lineage
+  workflow: miner
+  source: ui
+  default: false
+  widget: boolean
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:345-357
+- name: extract-strategy
+  workflow: miner
+  source: ui
+  default: system-table
+  widget: radio
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:181-200
+- name: extraction-catalog-type-lineage
+  workflow: miner
+  source: ui
+  default: system-table
+  widget: radio
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:201-220
+- name: extraction-catalog-type-popularity
+  workflow: miner
+  source: ui
+  default: system-table
+  widget: radio
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:247-266
+- name: extraction-method
+  workflow: miner
+  source: ui
+  default: direct
+  widget: radio
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:23-61
+- name: miner-lookback-days
+  workflow: miner
+  source: ui
+  default: 30
+  widget: inputNumber
+  ui_hidden: true
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:384-395
+- name: path-level-lineage
+  workflow: miner
+  source: ui
+  default: 'false'
+  widget: radio
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:312-331
+- name: popularity-exclude-user-config
+  workflow: miner
+  source: ui
+  default: <none>
+  widget: select
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - qi
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:510-522
+- name: popularity-window-days
+  workflow: miner
+  source: ui
+  default: 30
+  widget: inputNumber
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:491-509
+- name: sql-warehouse
+  workflow: miner
+  source: ui
+  default: ''
+  widget: input
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:293-311
+- name: sql-warehouse-popularity
+  workflow: miner
+  source: ui
+  default: ''
+  widget: input
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:538-550
+- name: temp-path-collapse
+  workflow: miner
+  source: ui
+  default: false
+  widget: boolean
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qh-extract
+  - transform
+  by: script
+  cite: atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:358-370
+- name: allow-unscoped-lineage
+  default: false
+  source: MinerConfig.allow_unscoped_lineage
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:419
+- name: calculate-popularity
+  default: false
+  source: MinerConfig.calculate_popularity
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:485
+- name: calculate-popularity
+  default: false
+  source: _resolve_bool
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:598-600
+- name: calculate-popularity
+  default: false
+  source: _resolve_bool
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:902
+- name: dashboard-lineage-lookback-days
+  default: 90
+  source: MinerConfig.dashboard_lineage_lookback_days
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:466
+- name: disable-popularity
+  default: false
+  source: MinerConfig.disable_popularity
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:522
+- name: enable-column-lineage
+  default: true
+  source: MinerConfig.enable_column_lineage
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:408
+- name: enable-dashboard-lineage
+  default: false
+  source: MinerConfig.enable_dashboard_lineage
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:458
+- name: enable-dashboard-lineage
+  default: false
+  source: _resolve_bool
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:885-891
+- name: enable-dashboards
+  default: false
+  source: CrawlerAppInputContract.enable_dashboards
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:103
+- name: enable-etl-context-enrichment
+  default: true
+  source: MinerConfig.enable_etl_context_enrichment
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:448
+- name: enable-genie-agents
+  default: false
+  source: CrawlerAppInputContract.enable_genie_agents
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:109
+- name: enable-genie-agents
+  default: false
+  source: WorkflowArgsInput.enable_genie_agents
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:517-520
+- name: enable-genie-lineage
+  default: false
+  source: MinerConfig.enable_genie_lineage
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:474
+- name: enable-genie-lineage
+  default: false
+  source: _resolve_bool
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:895
+- name: enable-genie-serialized-read
+  default: false
+  source: CrawlerAppInputContract.enable_genie_serialized_read
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:111
+- name: enable-genie-serialized-read
+  default: false
+  source: WorkflowArgsInput.enable_genie_serialized_read
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:521-526
+- name: enable-lineage-transform-fanout
+  default: false
+  source: MinerConfig.enable_lineage_transform_fanout
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:538
+- name: enable-model-lineage
+  default: 'false'
+  source: CrawlerAppInputContract.enable_model_lineage
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:81
+- name: enable-models
+  default: 'false'
+  source: CrawlerAppInputContract.enable_models
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:79
+- name: enable-path-level-lineage
+  default: false
+  source: MinerConfig.enable_path_level_lineage
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:410
+- name: enable-query-history
+  default: true
+  source: MinerConfig.enable_query_history
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:409
+- name: enable-skills
+  default: false
+  source: CrawlerAppInputContract.enable_skills
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:105
+- name: enable-skills
+  default: false
+  source: WorkflowArgsInput.enable_skills
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:503-505
+- name: enable-table-lineage
+  default: true
+  source: MinerConfig.enable_table_lineage
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:407
+- name: enable-temp-path-collapse
+  default: false
+  source: MinerConfig.enable_temp_path_collapse
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:411
+- name: enable-view-lineage
+  default: 'true'
+  source: CrawlerAppInputContract.enable_view_lineage
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:121
+- name: extract-strategy
+  default: system-tables
+  source: CrawlerAppInputContract.extract_strategy
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:59
+- name: extract-strategy
+  default: system-table
+  source: MinerConfig.extract_strategy
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:496
+- name: extract-strategy
+  default: <none>
+  source: _resolve_str
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:911
+- name: extraction-method-popularity
+  default: system-table
+  source: MinerConfig.extraction_method_popularity
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:489
+- name: extraction-method-popularity
+  default: <none>
+  source: _resolve_str
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:906-908
+- name: lineage-catalog
+  default: system
+  source: MinerConfig.lineage_catalog
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:477
+- name: lineage-first-run-lookback-days
+  default: 365
+  source: MinerConfig.lineage_first_run_lookback_days
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:374
+- name: lineage-first-run-lookback-days
+  default: 365
+  source: _resolve_int
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:768-775
+- name: lineage-schema
+  default: access
+  source: MinerConfig.lineage_schema
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:478
+- name: miner-allow-unscoped-lineage
+  default: false
+  source: _resolve_bool
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:873-878
+- name: miner-dashboard-lineage-lookback-days
+  default: null
+  source: _resolve_int
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:892-894
+- name: miner-disable-popularity
+  default: false
+  source: _resolve_bool
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:937-942
+- name: miner-enable-column-lineage
+  default: true
+  source: _resolve_bool
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:822-827
+- name: miner-enable-etl-context-enrichment
+  default: true
+  source: _resolve_bool
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:879-884
+- name: miner-enable-lineage-transform-fanout
+  default: false
+  source: _resolve_bool
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:931-936
+- name: miner-enable-query-history
+  default: true
+  source: _resolve_bool
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:828-833
+- name: miner-enable-table-lineage
+  default: true
+  source: _resolve_bool
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:816-821
+- name: miner-lineage-catalog
+  default: <none>
+  source: _resolve_str
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:279
+- name: miner-lineage-schema
+  default: <none>
+  source: _resolve_str
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:280
+- name: miner-lookback-days
+  default: 30
+  source: _resolve_int
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:759-767
+- name: path-level-lineage
+  default: false
+  source: _resolve_bool
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:846-852
+- name: popularity-exclude-user-config
+  default: <none>
+  source: _resolve_list
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:904
+- name: popularity-exclude-users
+  default: null
+  source: MinerConfig.popularity_exclude_users
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:487
+- name: popularity-window-days
+  default: 30
+  source: MinerConfig.popularity_window_days
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:486
+- name: popularity-window-days
+  default: null
+  source: _resolve_int
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:903
+- name: preserve-model-types
+  default: false
+  source: TransformAllEntitiesOutput.preserve_model_types
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:623
+- name: qh-max-lookback-days
+  default: 30
+  source: MinerConfig.qh_max_lookback_days
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:365
+- name: skill-scope
+  default: user
+  source: CrawlerAppInputContract.skill_scope
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:107
+- name: skill-scope
+  default: user
+  source: WorkflowArgsInput.skill_scope
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:506-508
+- name: sql-warehouse
+  default: null
+  source: CrawlerAppInputContract.sql_warehouse
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:127
+- name: sql-warehouse-popularity
+  default: ''
+  source: MinerConfig.sql_warehouse_popularity
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:490
+- name: sql-warehouse-popularity
+  default: <none>
+  source: _resolve_str
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:909
+- name: temp-path-collapse
+  default: false
+  source: _resolve_bool
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/config.py:853-858
+ui_props_literal_in_lineage_node: []
+lineage_sql:
+- file: app/extract/sql/queries/lineage/column_lineage.sql
+  reads:
+  - system.access.column_lineage
+  via: regex
+  by: script
+  cite: atlan-databricks-app@cd312ee app/extract/sql/queries/lineage/column_lineage.sql:1-16
+- file: app/extract/sql/queries/lineage/query_history.sql
+  reads:
+  - system.query.history
+  via: regex
+  by: script
+  cite: atlan-databricks-app@cd312ee app/extract/sql/queries/lineage/query_history.sql:1-24
+- file: app/extract/sql/queries/lineage/table_lineage.sql
+  reads:
+  - system.access.table_lineage
+  via: regex
+  by: script
+  cite: atlan-databricks-app@cd312ee app/extract/sql/queries/lineage/table_lineage.sql:1-16
+- file: app/lineage/sql/column_lineage.sql
+  reads:
+  - '{lineage_catalog}.{lineage_schema}.column_lineage'
+  via: regex
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/sql/column_lineage.sql:1-31
+- file: app/lineage/sql/info_schema_tables.sql
+  reads:
+  - '{lineage_catalog}.INFORMATION_SCHEMA.TABLES'
+  via: regex
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/sql/info_schema_tables.sql:1-8
+- file: app/lineage/sql/marker_query.sql
+  reads:
+  - '{lineage_catalog}.{lineage_schema}.table_lineage'
+  via: regex
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/sql/marker_query.sql:1-8
+- file: app/lineage/sql/table_lineage.sql
+  reads:
+  - '{lineage_catalog}.{lineage_schema}.table_lineage'
+  via: regex
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/sql/table_lineage.sql:1-25
+system_tables_in_python_strings:
+- name: system.access.column_lineage
+  files:
+  - app/handler/handler.py
+  - app/lineage/activities.py
+  - app/lineage/activities/lineage_activities.py
+  - app/lineage/activities/preflight.py
+  - app/lineage/contracts.py
+  - app/lineage/extractors/column_lineage.py
+  - app/lineage/transform/entity_validator.py
+  - app/lineage/transform/raw_lineage_processor.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/handler/handler.py:5363
+- name: system.access.table_lineage
+  files:
+  - app/handler/handler.py
+  - app/lineage/activities.py
+  - app/lineage/activities/preflight.py
+  - app/lineage/contracts.py
+  - app/lineage/extractors/table_lineage.py
+  - app/lineage/marker.py
+  - app/lineage/transform/raw_lineage_processor.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/handler/handler.py:5363
+- name: system.access.workspaces_latest
+  files:
+  - app/crawler/contracts.py
+  - app/crawler/helpers.py
+  - app/extract/models/cross_workspace_mlflow.py
+  - app/extract/workspaces/discovery.py
+  - app/handler/handler.py
+  - app/lineage/extractors/cross_workspace_entities.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/contracts.py:62
+- name: system.information_schema.catalog_tags
+  files:
+  - app/extract/sql/query_builder.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/extract/sql/query_builder.py:525
+- name: system.information_schema.catalogs
+  files:
+  - app/extract/rest/field_mapping.py
+  - app/extract/sql/extractor.py
+  - app/extract/sql/query_builder.py
+  - app/handler/handler.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/extract/rest/field_mapping.py:39
+- name: system.information_schema.column_tags
+  files:
+  - app/extract/sql/query_builder.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/extract/sql/query_builder.py:579
+- name: system.information_schema.columns
+  files:
+  - app/crawler/app.py
+  - app/extract/rest/field_mapping.py
+  - app/extract/sql/extractor.py
+  - app/extract/sql/query_builder.py
+  - app/handler/handler.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/app.py:3974
+- name: system.information_schema.external_locations
+  files:
+  - app/extract/sql/query_builder.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/extract/sql/query_builder.py:480
+- name: system.information_schema.key_column_usage
+  files:
+  - app/extract/rest/field_mapping.py
+  - app/extract/sql/query_builder.py
+  - app/handler/handler.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/extract/rest/field_mapping.py:259
+- name: system.information_schema.routines
+  files:
+  - app/extract/rest/field_mapping.py
+  - app/extract/sql/extractor.py
+  - app/extract/sql/query_builder.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/extract/rest/field_mapping.py:345
+- name: system.information_schema.schema_tags
+  files:
+  - app/extract/sql/query_builder.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/extract/sql/query_builder.py:543
+- name: system.information_schema.schemata
+  files:
+  - app/extract/rest/field_mapping.py
+  - app/extract/sql/extractor.py
+  - app/extract/sql/query_builder.py
+  - app/handler/handler.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/extract/rest/field_mapping.py:68
+- name: system.information_schema.table_constraints
+  files:
+  - app/extract/rest/field_mapping.py
+  - app/extract/sql/query_builder.py
+  - app/handler/handler.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/extract/rest/field_mapping.py:259
+- name: system.information_schema.table_tags
+  files:
+  - app/extract/sql/query_builder.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/extract/sql/query_builder.py:561
+- name: system.information_schema.tables
+  files:
+  - app/crawler/app.py
+  - app/extract/rest/field_mapping.py
+  - app/extract/sql/query_builder.py
+  - app/handler/handler.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/crawler/app.py:666
+- name: system.information_schema.views
+  files:
+  - app/extract/sql/metric_views.py
+  - app/extract/sql/query_builder.py
+  - app/handler/handler.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/extract/sql/metric_views.py:1
+- name: system.information_schema.volumes
+  files:
+  - app/extract/rest/field_mapping.py
+  - app/extract/sql/extractor.py
+  - app/extract/sql/query_builder.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/extract/rest/field_mapping.py:317
+- name: system.lakeflow.jobs
+  files:
+  - app/lineage/extractors/cross_workspace_entities.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/extractors/cross_workspace_entities.py:1
+- name: system.query.history
+  files:
+  - app/lineage/activities.py
+  - app/lineage/activities/lineage_activities.py
+  - app/lineage/activities/preflight.py
+  - app/lineage/contracts.py
+  - app/lineage/extractors/dashboard_usage.py
+  - app/lineage/extractors/query_history.py
+  - app/lineage/extractors/sql_builder.py
+  - app/lineage/extractors/table_lineage.py
+  - app/lineage/extractors/timestamp_chunker.py
+  - app/lineage/redaction.py
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/activities.py:7
+uc_type_to_atlas_type:
+  map:
+    TABLE: Table
+    VIEW: View
+    MATERIALIZED_VIEW: MaterialisedView
+    MATERIALISEDVIEW: MaterialisedView
+    STREAMING_TABLE: Table
+    PATH: Table
+    COLUMN: Column
+    METRIC_VIEW: DatabricksMetricView
+    DASHBOARD_V3: DatabricksDashboard
+  fallbacks:
+    TABLE:
+    - View
+    - MaterialisedView
+    - DatabricksMetricView
+    VIEW:
+    - Table
+    - MaterialisedView
+    - DatabricksMetricView
+    MATERIALISEDVIEW:
+    - Table
+    - View
+    - DatabricksMetricView
+    MATERIALIZED_VIEW:
+    - Table
+    - View
+    - DatabricksMetricView
+  by: script
+  cite: atlan-databricks-app@cd312ee app/lineage/transform/raw_lineage_processor.py:43-56
+points_to_scan:
+  scanned_files: 270
+  scanned_roots:
+  - app
+  tokens:
+  - S3Object
+  - S3Bucket
+  - ADLSObject
+  - ADLSContainer
+  - GCSObject
+  - KafkaTopic
+  - TableauDatasource
+  - PowerBITable
+  - PowerBIDataset
+  - LookerExplore
+  - DbtModel
+  - AirflowTask
+  - FivetranConnector
+  - SparkJob
+  - FabricSemanticModelTable
+  - SigmaDataElement
+  - BigqueryTable
+  - RedshiftTable
+  - PostgresTable
+  - MongoDBCollection
+  hits: {}
+  by: script
+  cite: atlan-databricks-app@cd312ee app/
