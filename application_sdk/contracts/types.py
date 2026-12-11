@@ -232,13 +232,20 @@ class StorageTier(StrEnum):
 class Lazy:
     """Marker: this FileReference field is NOT auto-materialized before the activity runs.
 
-    Use with ``Annotated`` on any ``FileReference | None`` field whose data is
+    Use with ``Annotated`` on any ``FileReference``-bearing field whose data is
     too large to download unconditionally, or that the activity may not always
     need:
 
         class MyInput(Input):
             heavy_artifact: Annotated[FileReference | None, Lazy()] = None
             light_manifest: FileReference | None = None  # eager (default)
+
+    The marker applies to the whole field, whatever its shape: on a
+    ``list[FileReference]``, a ``dict[str, FileReference]`` or a nested model,
+    no ref anywhere under the field is downloaded:
+
+        class MyInput(Input):
+            per_table: Annotated[list[FileReference], Lazy(), MaxItems(500)]
 
     Lazy fields are left as durable ``FileReference`` objects in the activity
     input.  Call ``await fetch(ref, store)`` from ``storage.reference`` inside
@@ -472,6 +479,10 @@ class FileReference(BaseModel, frozen=True):
     Attributes:
         local_path: Local filesystem path to the file or directory.
         storage_path: Object-store key (single file) or prefix (directory).
+            Persist, materialize, upload and download all read it through
+            ``normalize_key``: ``/a/f.json`` and ``./local/tmp/a/f.json`` name
+            the object at ``a/f.json``, and a durable ref carries that
+            canonical form. A value naming the store root is refused.
         is_durable: ``True`` when the data has been uploaded to the object
             store and ``storage_path`` is set.
         file_count: Number of files this reference covers.  Defaults to 1

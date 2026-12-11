@@ -828,8 +828,14 @@ def test_wake_bounds_every_dataforge_retry_by_the_job_deadline(
     monkeypatch.setattr(dfl, "read_resource", _read)
     monkeypatch.setattr(dfl, "resume_resource", _resume)
     monkeypatch.setattr(dfl, "resource_status", _status)
+    # A frozen monotonic clock makes every bound wake derives an exact value:
+    # 300s to the job deadline, less the reserve. The wait's own deadline is
+    # min(ready timeout, job budget) past the same instant, so it lands on the
+    # job bound here and would land past it if the job budget were dropped.
+    now = 5_000.0
+    monkeypatch.setattr(time, "monotonic", lambda: now)
 
-    job_bound = time.monotonic() + 300 - dfl.JOB_EXIT_RESERVE_SECONDS
+    job_bound = now + 300 - dfl.JOB_EXIT_RESERVE_SECONDS
     wake(
         BASE,
         RID,
@@ -842,10 +848,9 @@ def test_wake_bounds_every_dataforge_retry_by_the_job_deadline(
         wall_clock=lambda: 1_000.0,
         sleep=lambda _: None,
     )
-    assert token_bounds == [pytest.approx(job_bound, abs=2)]
+    assert token_bounds == [job_bound]
     # read (PAUSED), resume, read after the failed resume, read (PROVISIONED)
-    assert len(wait_bounds) == 4
-    assert all(b is not None and b <= job_bound + 2 for b in wait_bounds)
+    assert wait_bounds == [job_bound] * 4
 
 
 # --- an unreachable DataForge during the wait means "not ready yet" ---------

@@ -109,6 +109,17 @@ def test_anchored_on_addopts_line() -> None:
     assert findings[0].line == 3
 
 
+def test_anchored_on_indented_addopts_line() -> None:
+    """An indented ``addopts =`` (valid TOML) is still the anchor line."""
+    text = (
+        "[tool.pytest.ini_options]\n"
+        '    asyncio_mode = "auto"\n'
+        "    addopts = \"-m 'not s3_integration'\"\n"
+    )
+    findings = scan_text(text, "pyproject.toml", integration_tests=_ALL_MARKED)
+    assert [(f.rule_id, f.line) for f in findings] == [("T018", 3)]
+
+
 def test_suppressed_on_addopts_line() -> None:
     text = (
         "[tool.pytest.ini_options]\n"

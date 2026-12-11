@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
+import warnings
 from unittest.mock import MagicMock, patch
+from urllib.error import URLError
 
 import httpx
 import pytest
@@ -38,7 +42,6 @@ def client():
     return PushGatewayClient(
         url="http://localhost:9091",
         job="test-job",
-        task_queue="tq",
     )
 
 
@@ -143,10 +146,28 @@ class TestPushGatewayClientInit:
         # Temporal metrics already carry task_queue as a metric label, and
         # the Pushgateway rejects pushes where a label appears in both the
         # metric body and the grouping-key URL path (400 Bad Request).
-        c = PushGatewayClient(url="http://localhost:9091", job="j", task_queue="my-q")
+        c = PushGatewayClient(url="http://localhost:9091", job="j")
         assert "task_queue" not in c._grouping_key
         assert "instance" in c._grouping_key
         assert c._grouping_key["instance"]  # non-empty hostname
+
+    def test_task_queue_is_deprecated_and_ignored(self):
+        with pytest.warns(DeprecationWarning, match=r"task_queue") as record:
+            c = PushGatewayClient(
+                url="http://localhost:9091", job="j", task_queue="my-q"
+            )
+        assert "task_queue" not in c._grouping_key
+        # stacklevel points at the code constructing the client.
+        assert record[0].filename == __file__
+
+    def test_explicit_empty_task_queue_warns_too(self):
+        with pytest.warns(DeprecationWarning, match=r"task_queue"):
+            PushGatewayClient(url="http://localhost:9091", job="j", task_queue="")
+
+    def test_omitting_task_queue_does_not_warn(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            PushGatewayClient(url="http://localhost:9091", job="j")
 
     def test_custom_grouping_key_overrides_default(self):
         custom = {"region": "us-east-1"}
@@ -186,7 +207,6 @@ class TestPushGatewayClientPushNow:
         c = PushGatewayClient(
             url="http://localhost:9091",
             job="j",
-            task_queue="tq",
             http_timeout_s=7.5,
         )
         with patch(_PUSH_TARGET) as mock_push:
@@ -200,7 +220,6 @@ class TestPushGatewayClientPushNow:
         c = PushGatewayClient(
             url="http://localhost:9091",
             job="j",
-            task_queue="tq",
             delete_on_shutdown=True,
             http_timeout_s=7.5,
             shutdown_delete_delay_s=0,
@@ -222,7 +241,6 @@ class TestPushGatewayClientStop:
         c = PushGatewayClient(
             url="http://localhost:9091",
             job="j",
-            task_queue="tq",
             delete_on_shutdown=True,
             shutdown_delete_delay_s=0,
         )
@@ -242,7 +260,6 @@ class TestPushGatewayClientStop:
         c = PushGatewayClient(
             url="http://localhost:9091",
             job="my-job",
-            task_queue="tq",
             delete_on_shutdown=True,
             shutdown_delete_delay_s=0,
         )
@@ -262,7 +279,6 @@ class TestPushGatewayClientStop:
         c = PushGatewayClient(
             url="http://localhost:9091",
             job="j",
-            task_queue="tq",
             delete_on_shutdown=True,
             shutdown_delete_delay_s=15.0,
         )
@@ -295,7 +311,6 @@ class TestPushGatewayClientStop:
         c = PushGatewayClient(
             url="http://localhost:9091",
             job="j",
-            task_queue="tq",
             delete_on_shutdown=True,
             shutdown_delete_delay_s=0,
         )
@@ -599,3 +614,182 @@ class TestPushGatewayClientSweep:
             asyncio.run(_drive())
         mock_httpx.assert_not_called()
         mock_del.assert_not_called()
+
+
+class TestPushGatewayClientSweepDoesNotBlockStart:
+    """The sweep makes one DELETE per stale group, each bounded only by the
+    HTTP timeout. ``start()`` must not wait for it, or a degraded gateway
+    holds the worker's first poll for N x timeout."""
+
+    _STALE_GROUPS = 25
+    _START_BOUND_S = 0.5
+
+    @classmethod
+    def _gateway_text(cls) -> str:
+        lines = ["# TYPE push_time_seconds gauge"]
+        lines += [
+            f'push_time_seconds{{instance="dead-{i}",job="my-app-worker"}} 1.0'
+            for i in range(cls._STALE_GROUPS)
+        ]
+        return "\n".join(lines) + "\n"
+
+    @classmethod
+    def _client_mock(cls) -> MagicMock:
+        resp = MagicMock(status_code=200, text=cls._gateway_text())
+        resp.raise_for_status.return_value = None
+        client = MagicMock()
+        client.__enter__ = MagicMock(return_value=client)
+        client.__exit__ = MagicMock(return_value=False)
+        client.get.return_value = resp
+        return client
+
+    @staticmethod
+    def _make_client() -> PushGatewayClient:
+        return PushGatewayClient(
+            url="http://pg:9091",
+            job="my-app-worker",
+            grouping_key={"instance": "me"},
+            sweep_stale_on_start=True,
+            http_timeout_s=0.2,
+        )
+
+    async def test_start_returns_within_bound_while_every_delete_blocks(self):
+        """Real thread offload: each DELETE blocks until released, so an
+        awaited sweep would never return. start() must return at once."""
+        release = threading.Event()
+        delete_calls: list[str] = []
+
+        def blocking_delete(*_a: object, **kwargs: object) -> None:
+            delete_calls.append(kwargs["grouping_key"]["instance"])  # type: ignore[index]
+            release.wait(timeout=10)
+
+        c = self._make_client()
+        with (
+            patch(
+                "application_sdk.observability.pushgateway.httpx.Client",
+                return_value=self._client_mock(),
+            ),
+            patch(_DELETE_TARGET, side_effect=blocking_delete),
+            patch(_PUSH_TARGET),
+        ):
+            try:
+                # wait_for turns an awaited sweep into a fast failure instead
+                # of a hang: it raises TimeoutError past the bound.
+                await asyncio.wait_for(c.start(), timeout=self._START_BOUND_S)
+                assert c._task is not None
+                assert c._sweep_task is not None
+                # The sweep is running, parked in its first DELETE.
+                for _ in range(200):
+                    if delete_calls:
+                        break
+                    await asyncio.sleep(0.01)
+                assert delete_calls
+            finally:
+                await c.stop()
+                release.set()
+        assert c._sweep_task is None
+        # stop() told the sweep thread to quit: no DELETE after the first.
+        await asyncio.sleep(0.05)
+        assert len(delete_calls) == 1
+
+    async def test_restart_does_not_revive_a_stopped_sweep(self):
+        """stop() during a blocked DELETE, then start() again: the old sweep
+        thread must stay aborted when its DELETE returns, not resume from its
+        pre-stop snapshot beside the new sweep."""
+        release = threading.Event()
+        delete_calls: list[str] = []
+        lock = threading.Lock()
+
+        def first_call_blocks(*_a: object, **kwargs: object) -> None:
+            with lock:
+                delete_calls.append(kwargs["grouping_key"]["instance"])  # type: ignore[index]
+                first = len(delete_calls) == 1
+            if first:
+                release.wait(timeout=10)
+
+        c = self._make_client()
+        with (
+            patch(
+                "application_sdk.observability.pushgateway.httpx.Client",
+                return_value=self._client_mock(),
+            ),
+            patch(_DELETE_TARGET, side_effect=first_call_blocks),
+            patch(_PUSH_TARGET),
+        ):
+            try:
+                await c.start()
+                for _ in range(200):
+                    if delete_calls:
+                        break
+                    await asyncio.sleep(0.01)
+                assert delete_calls == ["dead-0"]
+                await c.stop()
+                # Restart while the first sweep's thread is still blocked.
+                await c.start()
+                assert c._sweep_task is not None
+                await asyncio.wait_for(asyncio.shield(c._sweep_task), timeout=5)
+                assert len(delete_calls) == 1 + self._STALE_GROUPS
+            finally:
+                release.set()
+                # Let the first sweep's thread return from its DELETE.
+                await asyncio.sleep(0.2)
+                await c.stop()
+        # The first sweep stopped after its blocked DELETE: no second pass.
+        assert len(delete_calls) == 1 + self._STALE_GROUPS
+
+    @pytest.mark.parametrize(
+        "timeout_error",
+        [TimeoutError("timed out"), URLError(TimeoutError("timed out"))],
+        ids=["read-timeout", "connect-timeout"],
+    )
+    def test_sweep_stops_on_first_delete_timeout(self, timeout_error: BaseException):
+        delete_calls: list[str] = []
+
+        def timing_out_delete(*_a: object, **kwargs: object) -> None:
+            delete_calls.append(kwargs["grouping_key"]["instance"])  # type: ignore[index]
+            raise timeout_error
+
+        c = self._make_client()
+        with (
+            patch(
+                "application_sdk.observability.pushgateway.httpx.Client",
+                return_value=self._client_mock(),
+            ),
+            patch(_DELETE_TARGET, side_effect=timing_out_delete),
+        ):
+            c._sweep_stale_predecessors_blocking()
+        assert delete_calls == ["dead-0"]
+
+    def test_sweep_continues_past_a_refused_delete(self):
+        """A non-timeout failure (4xx/5xx, reset) is per-group: keep going."""
+        delete_calls: list[str] = []
+
+        def refusing_delete(*_a: object, **kwargs: object) -> None:
+            delete_calls.append(kwargs["grouping_key"]["instance"])  # type: ignore[index]
+            raise URLError(ConnectionResetError("reset"))
+
+        c = self._make_client()
+        with (
+            patch(
+                "application_sdk.observability.pushgateway.httpx.Client",
+                return_value=self._client_mock(),
+            ),
+            patch(_DELETE_TARGET, side_effect=refusing_delete),
+        ):
+            c._sweep_stale_predecessors_blocking()
+        assert len(delete_calls) == self._STALE_GROUPS
+
+    async def test_sweep_failure_is_logged_not_raised(self, mock_run_in_thread):
+        c = self._make_client()
+        with (
+            patch.object(
+                c,
+                "_sweep_stale_predecessors_blocking",
+                side_effect=RuntimeError("boom"),
+            ),
+            patch(_PUSH_TARGET),
+        ):
+            await c.start()
+            assert c._sweep_task is not None
+            await asyncio.wait_for(asyncio.shield(c._sweep_task), timeout=1)
+            await c.stop()

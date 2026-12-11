@@ -39,13 +39,20 @@ const local pythonKeywords: Set<String> = Set(
 /// keyword. This is the arg name callers pass, so it is used as-is.
 typealias FieldName = String(matches(Regex("[a-z][a-z0-9_]*")), !pythonKeywords.contains(this))
 
+/// Whether `s` is a `FieldName`. `App.pkl` checks a setup-form widget's
+/// attribute name with this, so both sources of an `_input.py` field follow
+/// one rule.
+const function isFieldName(s: String): Boolean = s is FieldName
+
 /// A Python class name for a nested object: PascalCase, and not a Python
 /// keyword.
 typealias ClassName = String(matches(Regex("[A-Z][A-Za-z0-9]*")), !pythonKeywords.contains(this))
 
 typealias ScalarValue = String | Int | Float | Boolean
 
-const local function pyStr(s: String): String =
+/// `s` as a Python double-quoted string literal. The one escaper for every
+/// string literal the toolkit renders into generated Python.
+const function pyStr(s: String): String =
   "\"" + s.replaceAll("\\", "\\\\").replaceAll("\"", "\\\"").replaceAll("\n", "\\n").replaceAll("\r", "\\r") + "\""
 
 const local function pyLiteral(v: ScalarValue): String =
@@ -202,24 +209,6 @@ class TreeSelectionField extends InputField {
   pyNaturalDefault = "dict"
 }
 
-/// A selection given either as a bounded list of keys or as a bounded map
-/// keyed by them:
-/// `Annotated[list[str], MaxItems(n)] | Annotated[dict[str, Annotated[list[str], MaxItems(n)] | TreeSelection], MaxItems(n)]`.
-/// A map value is a bounded list of strings or a tree selection, so a tree
-/// picker's `{"id": {}}` and a hand-written `{"id": []}` both validate
-/// unchanged. Payload-safe: every level is bounded and every leaf is a string
-/// or an empty map. Defaults to the empty map. Imports the SDK's
-/// `TreeSelection` (first released after atlan-application-sdk 3.43.0).
-class ListOrMapField extends InputField {
-  maxItems: Int(isPositive) = 1000
-
-  pyType =
-    "Annotated[list[str], MaxItems(\(maxItems))] | "
-    + "Annotated[dict[str, Annotated[list[str], MaxItems(\(maxItems))] | TreeSelection], MaxItems(\(maxItems))]"
-  pyDefaultIsFactory = true
-  pyNaturalDefault = "dict"
-}
-
 /// A free-form JSON object: `Annotated[dict[str, Any], MaxItems(n)]`. The
 /// only opaque type, for widgets that post arbitrary JSON. `App.inputs`
 /// refuses it; declare an `ObjectField` or `MapField` instead.
@@ -301,8 +290,21 @@ const local function lifecycleSuffix(f: InputField): String =
     if (f.lifecycle == "sunset") ", \(dep), json_schema_extra={\"x-lifecycle\": \"sunset\"}"
     else ", \(dep)"
 
-/// A docstring body: a literal `"""` would end it early.
-const local function pyDoc(s: String): String = s.replaceAll("\"\"\"", "\\\"\\\"\\\"")
+/// A docstring body with its backslashes doubled: `\U`, `\N` and `\u` would
+/// be escapes Python refuses, and `\n` would change the text.
+const local function pyDocBody(s: String): String = s.replaceAll("\\", "\\\\")
+
+/// Escapes the quotes that would end a docstring early: the `"` run at the
+/// end of the body, which would merge with the closing `"""`, then any `"""`
+/// left inside it. Applied after `pyDocBody`, so the escapes it adds stay
+/// single.
+const local function closeDoc(s: String): String =
+  // Not `replaceFirstMapped`: Pkl reads a backslash in its result as an escape.
+  let (n = s.length - s.replaceFirst(Regex(#""+$"#), "").length)
+  (s.dropLast(n).replaceAll("\"\"\"", "\\\"\\\"\\\"") + "\\\"".repeat(n))
+
+/// A docstring body that is safe between `"""` delimiters.
+const local function pyDoc(s: String): String = closeDoc(pyDocBody(s))
 
 /// The field's annotation line(s), without indent or docstring.
 ///
@@ -344,10 +346,10 @@ function renderField(name: String, f: InputField, indent: String): String =
 /// the class body (keeping their indentation relative to each other). A field
 /// docstring is not a docstring to ruff, so `renderField` keeps it as written.
 const local function classDoc(doc: String): String =
-  let (lines = pyDoc(doc).split("\n"))
+  let (lines = pyDocBody(doc).split("\n"))
   let (rest = lines.drop(1).map((l) -> l.replaceFirstMapped(Regex(#"^\t+"#), (m) -> "        ".repeat(m.value.length)).trimEnd()))
   let (margin = rest.filter((l) -> !l.isEmpty).map((l) -> l.length - l.trimStart().length).fold(1000, (a: Int, b: Int) -> if (a < b) a else b))
-  (List(lines.first.trim()) + rest.map((l) -> if (l.isEmpty) "" else "    " + l.drop(margin))).join("\n")
+  closeDoc((List(lines.first.trim()) + rest.map((l) -> if (l.isEmpty) "" else "    " + l.drop(margin))).join("\n"))
 
 /// One nested object's class definition.
 function renderClass(o: ObjectField): String =

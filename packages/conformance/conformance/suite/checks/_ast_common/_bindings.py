@@ -18,7 +18,8 @@ either at the call.
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import TypeVar
 
 #: The kind of every binding that is not a recognised import.
@@ -111,6 +112,92 @@ def attribute_root(node: ast.expr) -> str | None:
     return node.id if isinstance(node, ast.Name) else None
 
 
+#: One entry per enclosing scope, outermost first: the names the scope binds
+#: (from :func:`scope_bindings`) and whether the scope is a class body.
+ScopeStack = Sequence[tuple[dict[str, str], bool]]
+
+
+def resolve_in_scopes(stack: ScopeStack, name: str) -> str | None:
+    """The kind *name* resolves to from the innermost scope of *stack*, or ``None``.
+
+    Python's rule: the innermost scope first, then each enclosing one outward,
+    skipping a class body unless it is the innermost scope (a method does not
+    see its class's names).
+    """
+    innermost = True
+    for bindings, is_class in reversed(stack):
+        if is_class and not innermost:
+            continue
+        if name in bindings:
+            return bindings[name]
+        innermost = False
+    return None
+
+
+@dataclass(frozen=True)
+class ModuleMembers:
+    """Calls to a fixed set of members of one top-level module, resolved by scope.
+
+    ``ModuleMembers("httpx", frozenset({"HTTPTransport"}))`` matches
+    ``httpx.HTTPTransport(...)`` after ``import httpx [as h]`` and
+    ``HTTPTransport(...)`` after ``from httpx import HTTPTransport [as T]``,
+    each only where that import is the binding in the call's own scope.  Pass
+    :meth:`classify_import` and :meth:`match` to :func:`scoped_calls`; a match
+    is reported as ``"<module>.<member>"``.
+    """
+
+    module: str
+    members: frozenset[str]
+
+    @property
+    def module_kind(self) -> str:
+        """The binding kind of a name that is the module itself."""
+        return f"{self.module}-module"
+
+    def classify_import(self, node: ast.Import | ast.ImportFrom) -> dict[str, str]:
+        """Map each name *node* binds to the module, one of its members, or other."""
+        bound: dict[str, str] = {}
+        if isinstance(node, ast.ImportFrom):
+            from_module = node.level == 0 and node.module == self.module
+            for alias in node.names:
+                name = alias.asname or alias.name
+                if from_module and alias.name in self.members:
+                    bound[name] = f"{self.module}.{alias.name}"
+                else:
+                    bound[name] = UNTRUSTED
+            return bound
+        for alias in node.names:
+            if alias.asname is not None:
+                is_module = alias.name == self.module
+                bound[alias.asname] = self.module_kind if is_module else UNTRUSTED
+            else:
+                # ``import m.x`` binds ``m`` to the package itself.
+                root = alias.name.split(".")[0]
+                bound[root] = self.module_kind if root == self.module else UNTRUSTED
+        return bound
+
+    def match(self, call: ast.Call, resolve: NameResolver) -> str | None:
+        """The ``"<module>.<member>"`` *call* invokes in its own scope, or ``None``."""
+        func = call.func
+        if (
+            isinstance(func, ast.Attribute)
+            and func.attr in self.members
+            and isinstance(func.value, ast.Name)
+            and resolve(func.value.id) == self.module_kind
+        ):
+            return f"{self.module}.{func.attr}"
+        if isinstance(func, ast.Name):
+            kind = resolve(func.id)
+            prefix = f"{self.module}."
+            if (
+                kind is not None
+                and kind.startswith(prefix)
+                and kind[len(prefix) :] in self.members
+            ):
+                return kind
+        return None
+
+
 class _ScopedCallFinder(ast.NodeVisitor):
     """Walk *tree*, handing each call to *match* with a resolver for its scope."""
 
@@ -125,14 +212,7 @@ class _ScopedCallFinder(ast.NodeVisitor):
         self.matches: list[tuple[ast.Call, _T]] = []
 
     def _resolve(self, name: str) -> str | None:
-        innermost = True
-        for bindings, is_class in reversed(self._stack):
-            if is_class and not innermost:
-                continue
-            if name in bindings:
-                return bindings[name]
-            innermost = False
-        return None
+        return resolve_in_scopes(self._stack, name)
 
     def _visit_scope(self, node: _ScopeNode) -> None:
         self._stack.append(
