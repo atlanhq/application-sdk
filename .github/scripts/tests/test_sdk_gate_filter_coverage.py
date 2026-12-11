@@ -483,6 +483,9 @@ MARKDOWN_READS: dict[str, tuple[str, ...]] = {
         "docs/agents/sdk-capabilities.md",
         ".claude/skills/capability-manifest/references",
     ),
+    "tests/unit/tools/test_capability_manifest_imports.py": (
+        "docs/agents/sdk-capabilities.md",
+    ),
     "tests/unit/test_scaffold_app_skill.py": (".claude/skills/scaffold-app/SKILL.md",),
     "tests/unit/test_coding_standards_docs.py": ("docs/agents/coding-standards.md",),
 }
