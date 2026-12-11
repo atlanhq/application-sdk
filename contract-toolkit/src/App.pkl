@@ -574,6 +574,32 @@ uiConfig: Widgets.UIConfig?
 /// different `ObjectField`s sharing a `className`.
 inputs: Mapping<InputsPkg.FieldName, InputsPkg.InputField> = new Mapping {}
 
+/// Whether to emit `app/generated/_input.py`, the typed input model. Default
+/// `true`.
+///
+/// Set `false` for an entrypoint that has no input model to generate: one
+/// whose form posts no arguments (an event- or schedule-triggered job), or an
+/// app that keeps its own hand-written input model and would otherwise delete
+/// the generated file after every generation. In a bundle, set it on the
+/// entrypoint's `contract`; only that entrypoint loses its
+/// `app/generated/<entrypoint>/_input.py`.
+///
+/// What changes: `_input.py` is not written. What does not:
+/// `app/generated/__init__.py` (and a bundle entrypoint's
+/// `app/generated/<entrypoint>/__init__.py`) is still emitted, so the
+/// generated tree stays a package; the workflow config, credential config,
+/// `manifest.json` and the e2e files are unchanged.
+///
+/// Caveats: without the file the SDK serves no generated input contract for
+/// the entrypoint, so its input-contract route falls back to the app's own
+/// types (or 404s); and conformance's missing-artifact check (K004, a warning)
+/// still expects `_input.py`, so suppress it with a reason.
+///
+/// Refused at eval when `inputs` is non-empty (they render only into
+/// `_input.py`, so they would be dropped) and on a multi-entrypoint bundle
+/// root, which renders no `_input.py` of its own.
+emitInputContract: Boolean = true
+
 /// (Derived) An extraction app's `include-filter` / `exclude-filter` widgets.
 /// `ExtractionInput` declares both fields, so they generate no field of their own.
 local filterWidgets: Map<String, Widgets.UIElement> =
@@ -676,6 +702,16 @@ hidden inputContractAppName: String = name
 /// `<taskQueuePrefix>-{deployment_name}`; a system bundle sets it to the
 /// bundle's queue. See `inputContractAppName`.
 hidden inputContractTaskQueue: String = "\(taskQueuePrefix)-{deployment_name}"
+
+/// Refuses an `emitInputContract = false` that would drop `inputs` or that a
+/// bundle root, which renders no `_input.py`, would ignore.
+local _emitInputContractCheck: Any =
+  if (emitInputContract) null
+  else if (!entrypoints.isEmpty)
+    throw("App.pkl: `emitInputContract = false` is set on a multi-entrypoint bundle root, which renders no `_input.py` of its own, so it would have no effect. Set it on each entrypoint's `contract` instead.")
+  else if (!inputs.isEmpty)
+    throw("App.pkl: `emitInputContract = false` with non-empty `inputs`: `inputs` render only into `_input.py`, so they would be dropped. Remove `inputs` or keep `emitInputContract = true`.")
+  else null
 
 /// Refuses `inputs` declarations that would be dropped or would clash.
 local _inputsCheck: Any =
@@ -6182,6 +6218,7 @@ output =
   // atlan.yaml forces this when it renders; without atlan.yaml nothing else does.
   let (_sysRootTriggerCheck = if (emitAtlanYaml) null else _systemRootTriggersCheck)
   let (_inputsDeclCheck = _inputsCheck)
+  let (_emitInputCheck = _emitInputContractCheck)
   // Forced here because a bundle root never evaluates manifestData, which is the only
   // other reader of legacyWorkflowTypes — the misplacement would otherwise stay lazy.
   let (_legacyAliasPlacementCheck = _legacyWorkflowTypesPlacementCheck)
@@ -6242,7 +6279,9 @@ output =
         // The input model: from uiConfig, `inputs`, or both. `inputs` alone
         // (a system app) renders it with no manifest or configmap.
         when (uiConfig != null || !inputs.isEmpty) {
-          ["app/generated/_input.py"] = generateInputClassPy()
+          when (emitInputContract) {
+            ["app/generated/_input.py"] = generateInputClassPy()
+          }
           ["app/generated/__init__.py"] = new FileOutput { text = "" }
         }
         // The DAG node a system app's callers add to start it, derived from
