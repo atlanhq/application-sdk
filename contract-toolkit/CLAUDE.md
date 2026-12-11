@@ -76,6 +76,8 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `system-triggers`: `type = "system"` bundle whose entrypoints declare `schedules` / `events`; `atlan.yaml` renders an `entrypoints` block with `marketplace_card: false` so Local Marketplace reconciles the triggers.
 - `dag-required-nodes`: bundle entrypoints with no `extract`/`publish` step — single-node
   fallback, `e2eOverrides.requiredDagNodes`, and `()` plus a comment when nothing is declared.
+- `setup-tile`: `setupOnly = true` — a Marketplace tile that only creates a connection
+  and credential: an empty, event-driven `manifest.json`; no extract or publish.
 - `connection-ref`: `ConnectionRefInput` widget, `pipeline.publish = null`.
 - `connection-tree`: `ConnectionTreeSelector` widget, with and without its optional settings.
 - `publish-controls`: publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.

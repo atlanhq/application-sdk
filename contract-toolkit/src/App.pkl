@@ -799,7 +799,51 @@ manifestTopLevelArgs: Mapping<String, String> = new Mapping {
 ///   }
 /// }
 /// ```
-pipeline: Pipeline = new Pipeline {}
+pipeline: Pipeline =
+  if (setupOnly) new Pipeline { extract = null; publish = null } else new Pipeline {}
+
+/// Mark this contract as a Marketplace **setup tile**: a form that only creates a
+/// connection and its credential and runs no workflow. Default `false`.
+///
+/// Use it for a tile whose data arrives some other way, for example events posted
+/// to an endpoint the credential registers, which a different entrypoint's event
+/// trigger then processes. The tile still needs a manifest: the SDK lists an
+/// entrypoint by its `manifest.json`, and Heracles fetches it when the form is
+/// submitted.
+///
+/// With `true`:
+///
+/// - `manifest.json` is `{"execution_mode": "event-driven", "dag": {}}`: no nodes,
+///   no triggers.
+/// - `pipeline` defaults to `extract = null` and `publish = null`.
+///
+/// The setup form, credential configs, `_input.py` and `atlan.yaml` render exactly
+/// as for any other contract. Heracles and Local Marketplace read only the
+/// manifest's `dag`, which is empty either way; `execution_mode` records that the
+/// tile's work is event-driven and done elsewhere.
+///
+/// Refused at generation: with no `uiConfig` (a setup tile is a form; an
+/// entrypoint with no form that only reacts to `schedules` or `events` is not a
+/// setup tile); with any workflow step (`pipeline` steps, `extraNodes`,
+/// `notifications = true`), which would be dropped from the empty DAG; with
+/// `schedules` or `events`, which would start an empty DAG (declare them on the
+/// entrypoint that processes the data); and on a multi-entrypoint bundle root, which
+/// renders no manifest of its own (set it on each tile entrypoint's `contract`).
+///
+/// ```pkl
+/// setupOnly = true
+/// uiConfig = new UIConfig {
+///   tasks {
+///     ["Configuration"] {
+///       inputs {
+///         ["credential-guid"] = new CredentialInput { credType = "atlan-connectors-acme" }
+///         ["connection"] = new ConnectionCreator {}
+///       }
+///     }
+///   }
+/// }
+/// ```
+setupOnly: Boolean = false
 
 // ── ARTIFACT SCHEMAS ─────────────────────────────────────────────────────────
 
@@ -3565,8 +3609,10 @@ local function renderFilterRule(rule: FilterRuleSpec): Mapping<String, Any> =
   }
 
 local manifestData: Mapping<String, Any> = new Mapping {
-  ["execution_mode"] = "automation-engine"
-  ["dag"] = generateDAG()
+  // A setup tile runs no workflow: an empty DAG, and `_setupOnlyCheck` refuses any
+  // step or trigger that would otherwise be dropped from it.
+  ["execution_mode"] = if (setupOnly) "event-driven" else "automation-engine"
+  ["dag"] = if (setupOnly) new Mapping {} else generateDAG()
   // DISTR-815: emit triggers.schedules / triggers.events when the entrypoint declares
   // them, so the trigger definition lives in the manifest itself (not a separate file
   // or an AE-hardcoded bootstrap). One `triggers` block carries both kinds.
@@ -6060,6 +6106,35 @@ local _additionalCredentialConfigsCheck: Any =
       + "`connectorDefault` or `namePlaceholder`, which only the hidden identity properties carry. Remove them.")
   else null
 
+/// Refusals for `setupOnly`; forced from `output`, because a bundle root and a
+/// contract with no `uiConfig` never render the manifest.
+local _setupOnlyCheck: Any =
+  if (!setupOnly) null
+  else if (!entrypoints.isEmpty)
+    throw("setupOnly is set on a multi-entrypoint bundle root, which renders no manifest.json of its own. "
+      + "Set it on the `contract` of each setup-tile entrypoint.")
+  else if (uiConfig == null)
+    throw("setupOnly is set but uiConfig is null. A setup tile is a form: declare the uiConfig it shows. "
+      + "An entrypoint with no form that only reacts to `schedules` or `events` is not a setup tile; "
+      + "leave setupOnly unset there.")
+  else
+    let (steps = List(
+      if (pipeline.extract != null) "pipeline.extract" else null,
+      if (pipeline.parseQueries != null) "pipeline.parseQueries" else null,
+      if (pipeline.popularity != null) "pipeline.popularity" else null,
+      if (pipeline.lineage != null) "pipeline.lineage" else null,
+      if (pipeline.publish != null) "pipeline.publish" else null,
+      if (notifications) "notifications" else null
+    ).filterNonNull() + extraNodes.keys.toList().map((k) -> "extraNodes[\"\(k)\"]"))
+    if (!steps.isEmpty)
+      throw("setupOnly is set, so manifest.json has an empty DAG, but the contract declares workflow steps: "
+        + "\(steps.join(", ")). A setup tile runs no workflow. Remove them, or unset setupOnly.")
+    else if (!schedules.isEmpty || !events.isEmpty)
+      throw("setupOnly is set together with `schedules` / `events`. A setup tile runs no workflow, so a trigger "
+        + "would start an empty DAG. Declare the triggers on the entrypoint that processes the data, and keep "
+        + "the tile setup-only.")
+    else null
+
 hidden _credentialConflictCheck: Any =
   if (!credentialConflictNames.isEmpty)
     throw("App.pkl found credential config filename(s) generated with different content: \(credentialConflictNames.join(", ")). "
@@ -6110,6 +6185,7 @@ output =
   let (_treeSelectionCheck = _treeSelectionWidgetCheck)
   let (_stringMapCheck = _stringMapWidgetCheck)
   let (_treeFilterCheck = _treeFilterModeCheck)
+  let (_setupOnlyOutputCheck = _setupOnlyCheck)
   let (_e2eCredOutput = generateE2ECredentialPy())
   let (_e2eSubsOutput = generateE2ESubstitutionsPy())
   new ModuleOutput {

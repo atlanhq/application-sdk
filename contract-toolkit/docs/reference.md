@@ -1260,6 +1260,55 @@ Refused at `pkl eval`, so these properties are the only route:
 
 See `examples/behind-the-scenes` (hidden single-entrypoint app) and `examples/card-split` (one tile shown, one hidden).
 
+### Setup Tiles
+
+A setup tile is a Marketplace tile whose form only creates a connection and its
+credential. It runs no workflow: its data arrives some other way, for example as
+events posted to an endpoint the credential registers, which another entrypoint's
+event trigger processes. Mark its contract with `setupOnly = true`.
+
+| Property | Default | Effect |
+|---|---|---|
+| `setupOnly` | `false` | `manifest.json` is `{"execution_mode": "event-driven", "dag": {}}`, and `pipeline` defaults to `extract = null`, `publish = null` |
+
+What does not change: the setup form, the credential configs, `_input.py`,
+`_e2e_base.py` and `atlan.yaml` render exactly as for any other contract. The
+tile still gets a `manifest.json` because the SDK lists entrypoints by it and
+Heracles fetches it when the form is submitted. Heracles and Local Marketplace read
+only its `dag`, which is empty; `execution_mode` records that the tile's work is
+event-driven and done elsewhere.
+
+```pkl
+setupOnly = true
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Configuration"] {
+      inputs {
+        ["credential-guid"] = new CredentialInput { title = "Credential"; credType = "atlan-connectors-acme" }
+        ["connection"] = new ConnectionCreator { title = "Connection" }
+      }
+    }
+  }
+}
+```
+
+In a bundle, set it on each tile entrypoint's `contract`; the entrypoint that
+processes the tile's data keeps its own pipeline and triggers.
+
+Refused at `pkl eval`:
+
+- `setupOnly` with no `uiConfig`. A setup tile is a form. An entrypoint with no
+  form that only reacts to `schedules` or `events` is not a setup tile; leave
+  `setupOnly` unset there.
+- `setupOnly` with any workflow step: a `pipeline` step, `extraNodes`, or
+  `notifications = true`. The error names each one; the empty DAG would drop them.
+- `setupOnly` with `schedules` or `events`, which would start an empty DAG. Declare
+  them on the entrypoint that processes the data.
+- `setupOnly` on a multi-entrypoint bundle root, which renders no manifest of its own.
+
+See `examples/setup-tile`.
+
 ### Multi-Entrypoint Bundle
 
 Set `entrypoints` to serve multiple marketplace tiles from one deployment. Per-entrypoint contracts are separate files that each `amend App.pkl`.
