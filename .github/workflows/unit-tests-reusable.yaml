@@ -105,68 +105,19 @@ jobs:
           APPLICATION_SDK_REF: ${{ inputs.application-sdk-ref }}
         run: echo "Dispatched; SDK ref=$APPLICATION_SDK_REF"
 
-      # Must precede the deps action's `uv sync`: a native sdist build (hive's
-      # pykerberos → gssapi/gssapi.h) fails during sync, not at test time.
-      #
-      # The value is routed through env, never interpolated into the script
-      # (docs/standards/ci.md), and install_apt_packages.py checks every token
-      # is a plain Debian package name before anything is installed, failing
-      # the step otherwise. It is the one path a caller's package list takes
-      # to apt-get (docs/standards/ci.md, "System packages go through one
-      # script"). Fetched at this workflow's own SHA into its own path, and
-      # removed before the app checkout lands.
-      - name: Fetch install_apt_packages.py from SDK
-        if: inputs.apt-packages != ''
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # apt-packages, the app checkout, the scoped private-dependency mint and
+      # java-version, in one composite shared with the other two tiers. Each
+      # property it carries (apt input validation, `persist-credentials: false`,
+      # token scoping) is documented there, once.
+      - name: Prepare the job (apt, checkout, private-deps token, Java)
+        id: prepare
+        uses: atlanhq/application-sdk/.github/actions/prepare-app-job@main
         with:
-          repository: atlanhq/application-sdk
-          ref: ${{ job.workflow_sha }}
-          sparse-checkout: .github/scripts/install_apt_packages.py
-          sparse-checkout-cone-mode: false
-          path: .sdk-apt
-          persist-credentials: false
-
-      - name: Install system packages (apt-packages)
-        if: inputs.apt-packages != ''
-        env:
-          APT_PACKAGES: ${{ inputs.apt-packages }}
-        run: |
-          set -euo pipefail
-          python3 .sdk-apt/.github/scripts/install_apt_packages.py --env APT_PACKAGES
-          rm -rf .sdk-apt
-
-      # The app checkout the tests run on. setup-deps skips its own
-      # (`checkout: "false"` below), which would otherwise persist the job
-      # token in .git/config for the PR code the tests run (FND-4900).
-      - name: Checkout app
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Private atlanhq git deps: a read-only fleet App token scoped to the
-      # private repos the app names (none named: no mint). It only reaches
-      # git_auth.py's mirror clones: uv, and every build backend it runs,
-      # install from local mirrors with no token in their env (FND-4740,
-      # lens round 5). A failed mint fails the action, named.
-      # The scoped mint (.github/actions/scoped-private-deps-token): the
-      # private atlanhq repos the app names, capped by ALLOWED_PRIVATE_DEPS;
-      # no mint when it names none.
-      - name: Mint read-only token for private git dependencies
-        id: git-deps-token
-        if: inputs.private-git-deps
-        uses: atlanhq/application-sdk/.github/actions/scoped-private-deps-token@main
-        with:
-          app-id: ${{ secrets.FLEET_APP_ID }}
-          private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
-
-      # Opt-in (java-version). Sets JAVA_HOME and PATH for the steps after it,
-      # so the composite below runs the tests on this JDK.
-      - name: Set up Java (java-version)
-        if: inputs.java-version != ''
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
+          apt-packages: ${{ inputs.apt-packages }}
           java-version: ${{ inputs.java-version }}
+          mint-token: ${{ inputs.private-git-deps }}
+          app-id: ${{ inputs.private-git-deps && secrets.FLEET_APP_ID || '' }}
+          private-key: ${{ inputs.private-git-deps && secrets.FLEET_APP_PRIVATE_KEY || '' }}
 
       - name: Run unit tests
         id: unit
@@ -181,7 +132,7 @@ jobs:
           # Repin so a cross-repo SDK-PR dispatch exercises the SDK branch in the
           # unit tier too (parity with integration); empty = lockfile version.
           application-sdk-ref: ${{ inputs.application-sdk-ref }}
-          git-auth-token: ${{ inputs.private-git-deps && steps.git-deps-token.outputs.token || '' }}
+          git-auth-token: ${{ inputs.private-git-deps && steps.prepare.outputs.token || '' }}
 
   # ── Hosted api member (consolidated API server) ────────────────────────────
   # An app served by common-app-server opts in with a [tool.atlan-app-api] block
@@ -238,21 +189,18 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       # Private atlanhq git deps, as in the unit job: the member's wheel
       # carries the app's git requirements, so `uv pip install` below clones
-      # them. The token only reaches git_auth.py's mirror clones (FND-4740),
-      # scoped by .github/actions/scoped-private-deps-token.
-      - name: Mint read-only token for private git dependencies
-        id: git-deps-token
-        if: inputs.private-git-deps
-        uses: atlanhq/application-sdk/.github/actions/scoped-private-deps-token@main
+      # them. The token only reaches git_auth.py's mirror clones (FND-4740).
+      # No apt-packages or java-version: the member installs alone, with no
+      # native build and no JVM.
+      - name: Prepare the job (checkout, private-deps token)
+        id: prepare
+        uses: atlanhq/application-sdk/.github/actions/prepare-app-job@main
         with:
-          app-id: ${{ secrets.FLEET_APP_ID }}
-          private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
+          mint-token: ${{ inputs.private-git-deps }}
+          app-id: ${{ inputs.private-git-deps && secrets.FLEET_APP_ID || '' }}
+          private-key: ${{ inputs.private-git-deps && secrets.FLEET_APP_PRIVATE_KEY || '' }}
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -279,7 +227,7 @@ jobs:
       - name: Mirror private git dependencies
         if: inputs.private-git-deps
         env:
-          GIT_TOKEN: ${{ steps.git-deps-token.outputs.token }}
+          GIT_TOKEN: ${{ steps.prepare.outputs.token }}
           PRIVATE_GIT_DEPS: "true"
         run: python3 application-sdk-scripts/.github/scripts/git_auth.py mirror
 

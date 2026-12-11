@@ -16,6 +16,9 @@ name: CI script tests
 #     — see docs/standards/ci.md).
 #   * test_composite_action_invokes_this_script_at_a_real_path resolves the
 #     script paths inside .github/actions/*/action.yaml.
+#   * test_prepare_app_job_wiring.py fails on a block of 10 or more identical
+#     step lines between the three tier reusables, or between the connector
+#     unit and integration actions (FND-6176).
 #   * test_module_size.py holds every test root (tests/unit, .github/scripts/tests,
 #     packages/conformance/tests) to the module line limit. It lives here, not
 #     in tests/unit, so a PR touching only one root still runs it (FND-5877).
