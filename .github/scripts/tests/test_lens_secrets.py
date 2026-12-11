@@ -407,7 +407,8 @@ def test_the_round_diff_and_the_approach_input_never_render_a_secret(repo: Path)
 # take its files through `select.model_visible` (or, for the line review,
 # `select_files`); a new one fails here until it is checked and listed.
 _DIFF_RENDERERS = {
-    "agent.py": {"initial_sources", "build_context", "_reflect"},
+    "agent.py": {"build_context", "_reflect"},
+    "manifest.py": {"initial_sources"},
     "bundle.py": {
         "diff_tokens",
         "group",
