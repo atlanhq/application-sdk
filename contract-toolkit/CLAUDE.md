@@ -88,6 +88,7 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `behind-the-scenes`: single entrypoint with `marketplaceCard = false`; routable, hidden tile, keeps `package_id`; root `e2eOverrides` naming the e2e connection type.
 - `agent-e2e`: agent/SDR e2e codegen — direct and agent credential bodies, an
   `extraction-method` ConditionalInput.
+- `own-input-model`: `emitInputContract = false` — no `_input.py`; `__init__.py` and the rest still emitted.
 - `scheduled`: cron background job via `schedules`.
 - `streaming`: streaming dispatch via `streaming.enabled`.
 
