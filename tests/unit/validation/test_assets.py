@@ -1076,3 +1076,42 @@ class TestBoundedReport:
         assert not AssetValidationReport(dropped_failures={"invalid": 1}).ok
         assert not AssetValidationReport(dropped_orphans=1).ok
         assert AssetValidationReport().ok
+
+    def test_summary_keys_built_from_record_data_stay_bounded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A summary key carries the record's own typeName, so a batch with a
+        # different one on every line would grow the tally with the batch.
+        records = self._CAP + 200
+        out = tmp_path / "transformed" / "Table"
+        out.mkdir(parents=True)
+        (out / "entities.json").write_bytes(
+            b"\n".join(
+                orjson.dumps({"typeName": f"Garbage{i}", "attributes": 7})
+                for i in range(records)
+            )
+        )
+
+        def scan() -> AssetValidationReport:
+            return validate_transformed_dir(
+                tmp_path / "transformed", check_referential_integrity=False
+            )
+
+        def total(report: AssetValidationReport) -> int:
+            rows = orjson.loads(assets_module.asset_validation_summary_json(report))
+            return sum(r["count"] for r in rows)
+
+        full = scan()
+        assert len(full.dropped_summary) > 10
+        max_keys = 10
+        monkeypatch.setattr(assets_module, "_DROPPED_SUMMARY_MAX_KEYS", max_keys)
+
+        report = scan()
+
+        assert report.failed == records
+        assert len(report.dropped_summary) == max_keys
+        assert report.dropped_summary_overflow[0] > 0
+        # Every failure is still counted; past the key cap, in the truncated row.
+        assert total(report) == total(full)
+        rows = orjson.loads(assets_module.asset_validation_summary_json(report))
+        assert rows[-1]["kind"] == "truncated"

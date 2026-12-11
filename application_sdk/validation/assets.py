@@ -187,6 +187,14 @@ _SummaryKey = tuple[str, str, str]
 """``(kind, type_name, detail)`` — one ``asset_validation_summary`` row's key."""
 
 
+_DROPPED_SUMMARY_MAX_KEYS: Final = 1_000
+"""Most distinct ``(kind, type_name, detail)`` keys
+:attr:`AssetValidationReport.dropped_summary` holds. Ten times
+:data:`ASSET_VALIDATION_SUMMARY_MAX_ROWS`, the most rows the event emits, so a
+real batch, which sits far below either, gets an exact summary. Only a batch
+whose keys are themselves record data reaches it."""
+
+
 def _retained_failures() -> int:
     """How many failures, and separately orphans, a report keeps as samples.
 
@@ -261,9 +269,18 @@ class AssetValidationReport:
     """What the dropped failures and orphans contribute to
     :func:`asset_validation_summary_json`, keyed ``(kind, type_name, detail)`` to
     ``(count, references)``. Tallied as each one is dropped, so the summary stays
-    complete over the whole batch without the report holding every failure. Its
-    size is bounded by the schema (types x rules), not by how many records
-    failed."""
+    complete over the whole batch without the report holding every failure.
+
+    Holds at most :data:`_DROPPED_SUMMARY_MAX_KEYS` keys. A real batch has far
+    fewer (types x rules), but a key is built partly from record data: an
+    undecodable record's raw ``typeName``, a decode path, an orphan's target
+    type. So a batch with a different garbage ``typeName`` on every line would
+    otherwise grow this map with the batch. A key past the cap is tallied into
+    :attr:`dropped_summary_overflow` instead."""
+    dropped_summary_overflow: tuple[int, int] = (0, 0)
+    """``(count, references)`` of dropped failures and orphans whose summary key
+    arrived after :attr:`dropped_summary` was full. Reported in the summary's
+    ``kind="truncated"`` row, so every total survives the cap."""
 
     # -- recording -------------------------------------------------------
 
@@ -293,7 +310,15 @@ class AssetValidationReport:
         self._tally(_orphan_summary_key(orphan), 1, orphan.reference_count)
 
     def _tally(self, key: _SummaryKey, count: int, references: int) -> None:
-        held_count, held_references = self.dropped_summary.get(key, (0, 0))
+        held = self.dropped_summary.get(key)
+        if held is None and len(self.dropped_summary) >= _DROPPED_SUMMARY_MAX_KEYS:
+            over_count, over_references = self.dropped_summary_overflow
+            self.dropped_summary_overflow = (
+                over_count + count,
+                over_references + references,
+            )
+            return
+        held_count, held_references = held or (0, 0)
         self.dropped_summary[key] = (held_count + count, held_references + references)
 
     # -- derived ---------------------------------------------------------
@@ -1272,6 +1297,7 @@ def asset_validation_summary_json(
     for key, (count, refs) in report.dropped_summary.items():
         counts[key] += count
         references[key] += refs
+    overflow_count, overflow_references = report.dropped_summary_overflow
 
     ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
     rows: list[dict[str, object]] = []
@@ -1285,18 +1311,22 @@ def asset_validation_summary_json(
         if kind == "orphan":
             row["references"] = references[kind, type_name, detail]
         rows.append(row)
-    if dropped := ordered[max_rows:]:
+    dropped = ordered[max_rows:]
+    if dropped or overflow_count:
         rows.append(
             {
                 "kind": "truncated",
                 "type_name": "",
                 "detail": "",
-                "count": sum(count for _, count in dropped),
+                # Failures the report could not key (past its summary-key cap)
+                # are truncated too, so they land in the same row.
+                "count": sum(count for _, count in dropped) + overflow_count,
                 # Orphan groups past the cap still carry references; without this
                 # the batch's reference total would be under-reported.
                 "references": sum(
                     references[key] for key, _ in dropped if key[0] == "orphan"
-                ),
+                )
+                + overflow_references,
             }
         )
     return orjson.dumps(rows).decode()
