@@ -40,6 +40,11 @@ def _sleep_forever() -> None:
     time.sleep(3600)
 
 
+def _sleep_for(seconds: float) -> float:
+    time.sleep(seconds)
+    return seconds
+
+
 def _raise_value_error() -> None:
     raise ValueError("boom")
 
@@ -150,27 +155,78 @@ def test_kill_unsupported_warns_once_and_still_shuts_down(
     mock_logger.warning.assert_called_once()
 
 
-async def test_foreign_discard_never_cancels_a_concurrent_caller():
-    """A caller whose child is discarded by *another* caller's timeout must see
-    a catchable exception, never CancelledError.
+async def test_a_sibling_cancel_does_not_fail_a_concurrent_call():
+    """FND-6144: cancelling one call must not fail another on the same width.
 
-    The pool is now multi-worker (concurrent decode is allowed), so both calls
-    run at once. Both hang; the first has a short timeout and, on firing,
-    discards the shared pool — killing the second's still-running child. The
-    second must surface as BrokenProcessPool (catchable), never CancelledError
-    (a BaseException that would escape a warn-only except-Exception guard). The
-    second's own long timeout never fires. (On a single-core box the pool is
-    1-wide and the second is queued rather than running, but the required
-    outcome — BrokenProcessPool, not CancelledError — is identical.)
+    The cancel kills every child of the shared pool (a running executor call
+    cannot be cancelled any other way), so the sibling's child dies too. The
+    sibling used to surface ``BrokenProcessPool``, which ``run_best_effort``
+    turned into ``None`` — a hard validation gate then passed unvalidated. Now
+    the sibling sees the discard was another caller's and runs again on a fresh
+    pool, so it returns its value.
     """
-    hung, foreign = await asyncio.gather(
-        run_fault_isolated(_sleep_forever, timeout=0.5),
-        run_fault_isolated(_sleep_forever, timeout=30),
+    width = 2
+    victim = asyncio.ensure_future(
+        run_fault_isolated(_sleep_forever, timeout=60, max_workers=width)
+    )
+    sibling = asyncio.ensure_future(
+        run_fault_isolated(_sleep_for, 1.0, timeout=60, max_workers=width)
+    )
+    # Long enough for both children to be running (or, on a cold pool, for the
+    # sibling to be queued behind the spawn): either way the cancel's kill
+    # reaches it.
+    await asyncio.sleep(0.8)
+    victim.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await victim
+    assert await asyncio.wait_for(sibling, timeout=30) == 1.0
+
+
+async def test_a_sibling_timeout_does_not_fail_a_concurrent_call():
+    """A peer's timeout discards the pool the same way; the sibling retries."""
+    width = 2
+    hung, sibling = await asyncio.gather(
+        run_fault_isolated(_sleep_forever, timeout=0.8, max_workers=width),
+        run_fault_isolated(_sleep_for, 1.0, timeout=60, max_workers=width),
         return_exceptions=True,
     )
     assert isinstance(hung, TimeoutError)
-    assert not isinstance(foreign, asyncio.CancelledError)
-    assert isinstance(foreign, BrokenProcessPool)
+    assert sibling == 1.0
+
+
+async def test_a_second_foreign_discard_surfaces_as_broken_pool():
+    """The retry is once only, and still never surfaces CancelledError.
+
+    Two hung peers time out one after the other: the first discard sends the
+    sibling (and the second peer) to a fresh pool, the second peer's timeout
+    then discards that one too. The sibling must surface the catchable
+    ``BrokenProcessPool`` — never ``CancelledError``, a BaseException that
+    would escape a warn-only ``except Exception`` guard — and must not retry
+    again (its own 60 s timeout never fires).
+    """
+    width = 3
+    first, second, sibling = await asyncio.gather(
+        run_fault_isolated(_sleep_forever, timeout=0.8, max_workers=width),
+        run_fault_isolated(_sleep_forever, timeout=2.5, max_workers=width),
+        run_fault_isolated(_sleep_for, 20.0, timeout=60, max_workers=width),
+        return_exceptions=True,
+    )
+    assert isinstance(first, TimeoutError)
+    assert isinstance(second, TimeoutError)
+    assert not isinstance(sibling, asyncio.CancelledError)
+    assert type(sibling) is BrokenProcessPool
+
+
+async def test_a_sibling_native_crash_is_not_retried():
+    """A native crash cannot be pinned on one call, so nobody retries it."""
+    width = 2
+    crashed, sibling = await asyncio.gather(
+        run_fault_isolated(_segfault, max_workers=width),
+        run_fault_isolated(_sleep_for, 20.0, timeout=60, max_workers=width),
+        return_exceptions=True,
+    )
+    assert isinstance(crashed, BrokenProcessPool)
+    assert type(sibling) is BrokenProcessPool
 
 
 # ---------------------------------------------------------------------------
@@ -240,11 +296,6 @@ async def test_best_effort_swallows_ordinary_exception_with_traceback():
 # inspects is the one it created.
 
 _REAP_DEADLINE_SECONDS = 15.0
-
-
-def _sleep_for(seconds: float) -> float:
-    time.sleep(seconds)
-    return seconds
 
 
 async def _wait_until_reaped(pool: offload._IsolationPool) -> None:

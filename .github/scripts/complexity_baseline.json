@@ -4,11 +4,6 @@
       "s3_store_args"
     ]
   },
-  "application_sdk/_runtime/offload.py": {
-    "C901": [
-      "run_fault_isolated"
-    ]
-  },
   "application_sdk/app/_ep_registration.py": {
     "C901": [
       "_build_entry_points"

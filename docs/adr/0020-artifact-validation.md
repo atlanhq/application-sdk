@@ -119,7 +119,9 @@ stronger, so the marker only ever raises the standard of the check.
 The offload follows the source rather than the caller: a field map is pure Python over bytes and
 rides `run_in_thread`, while a model decode enters `msgspec` via `pyatlan_v9` — where a native fault
 took a whole Temporal worker down once (CNCT-85) — and rides `run_best_effort` in an isolated child
-process, bounded by the same timeout `App.upload()`'s scan uses on the same bytes.
+process, bounded by the same timeout `App.upload()`'s scan uses on the same bytes. Another
+activity's cancel or timeout on the same worker does not turn the scan into "validator broken": a
+call whose pool a peer discarded reruns once on a fresh pool (ADR-0017, FND-6144).
 
 Three enforcement layers, because each catches what the others cannot:
 
