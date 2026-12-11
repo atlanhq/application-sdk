@@ -149,7 +149,7 @@ def _guard_tool_errors(
         deadline = asyncio.timeout(timeout)
         try:
             async with deadline:
-                return await func(*args, **kwargs)
+                result = await func(*args, **kwargs)
         except TimeoutError as exc:
             if not deadline.expired():
                 # The tool itself raised TimeoutError (a driver's, say): a
@@ -158,6 +158,11 @@ def _guard_tool_errors(
             raise _timeout_error_for(tool_name, app_name, timeout) from None
         except Exception as exc:  # noqa: BLE001 — the MCP error boundary: logged, then answered as a sanitized ToolError
             raise _tool_error_for(exc, tool_name, app_name) from None
+        if deadline.expired():
+            # The tool caught the cancellation and returned anyway: its
+            # result arrived past the bound, so it is not a success.
+            raise _timeout_error_for(tool_name, app_name, timeout)
+        return result
 
     return _guarded
 

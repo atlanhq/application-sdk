@@ -257,6 +257,15 @@ async def timeout_server(
             await asyncio.Event().wait()  # hangs, as on a dead source socket
             return ProbeOutput(result="finished")
 
+        @task(timeout_seconds=1)
+        @mcp_tool(name="swallowing_tool", description="Swallows its cancellation")
+        async def swallowing_tool(self, input: ProbeInput) -> ProbeOutput:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                pass  # deliberately swallowed: the bound must still hold
+            return ProbeOutput(result="late")
+
         @task(timeout_seconds=60)
         @mcp_tool(name="fast_tool", description="Finishes inside its timeout")
         async def fast_tool(self, input: ProbeInput) -> ProbeOutput:
@@ -312,6 +321,23 @@ class TestTaskTimeoutBoundsTheCall:
         assert result.is_error
         text = "".join(getattr(block, "text", "") for block in result.content)
         assert text == "Tool 'slow_tool' timed out after 1s"
+
+    async def test_tool_swallowing_cancellation_still_times_out(
+        self, timeout_server: tuple[MCPServer, list[str]]
+    ) -> None:
+        """A tool that catches the cancellation and returns is not answered with success."""
+        server, _ = timeout_server
+        async with Client(server.server) as client:
+            result = await asyncio.wait_for(
+                client.call_tool(
+                    "swallowing_tool", {"input": {"value": "a"}}, raise_on_error=False
+                ),
+                timeout=REGRESSION_BOUND_SECONDS,
+            )
+
+        assert result.is_error
+        text = "".join(getattr(block, "text", "") for block in result.content)
+        assert text == "Tool 'swallowing_tool' timed out after 1s"
 
     async def test_timed_out_call_removes_its_scratch_dir(
         self, timeout_server: tuple[MCPServer, list[str]]
