@@ -9,7 +9,7 @@ conformance package's own B001 matcher (`scan_consumer`) against the committed
 `deprecated_symbols.json`. Docs and apps are therefore judged by one reader:
 an import resolves through re-exports (`from application_sdk.templates import
 SqlMetadataExtractor`) exactly as it does in an app, and an enum member
-(`PreflightStatus.PARTIAL`) is matched through the enum it was imported with.
+(`DataframeType.daft`) is matched through the enum it was imported with.
 A deprecated method matches, as in B001, only on a receiver proven to be its
 owner class (``get_logger(...).activity(...)`` is an ``AtlanLoggerAdapter``
 call). Deprecated properties are never matched: B001 does not match them

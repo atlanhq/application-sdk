@@ -240,7 +240,7 @@ class VerdictKind(Enum):
     """
 
     READY = "ready"
-    """The handler's verdict lets the run go on: READY, PARTIAL or PENDING."""
+    """The handler's verdict lets the run go on: READY or PENDING."""
 
     NOT_READY = "not_ready"
     """A NOT_READY verdict, an unverifiable source (the handler raised or ran

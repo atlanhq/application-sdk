@@ -178,7 +178,7 @@ async def test_preflight_scenarios(integration_handler, source_credentials):
 
 | Fault | Runs | Expected |
 | --- | --- | --- |
-| `none` | the app's handler, `credentials` | READY or PARTIAL; the gate proceeds |
+| `none` | the app's handler, `credentials` | READY; the gate proceeds |
 | `auth_failure` | the app's handler, every secret-named value replaced | NOT_READY, `AUTH`; the gate blocks |
 | `unreachable_source` | the app's handler, `unreachable_credentials` | NOT_READY, `SOURCE_UNAVAILABLE`; the gate blocks |
 | `hung_probe` | an injected probe that never answers | `TIMEOUT` within the budget (504 on the host); the probe is cancelled |

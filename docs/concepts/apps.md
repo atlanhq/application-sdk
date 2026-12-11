@@ -456,7 +456,7 @@ Interactive SDR preflight (`sdr:preflight_check`) maps those buckets onto existi
 | Deployment store, `connectivity / unknown` | `SourceUnavailableError` | USER | yes |
 | Upstream Atlan upload proxy, `connectivity / unknown` | `DependencyUnavailableError` | PLATFORM | yes |
 
-Customer-facing `suggested_action` is kept on every leaf. A failed object-store probe downgrades a `READY` or `PARTIAL` verdict to `NOT_READY`, the same rule the preflight gate applies, and pins the aggregate `PreflightOutput.error` / `message` banner to that object-store row — not the first failed check overall, which can be a non-fatal secret-store row. A verdict the handler already returned `NOT_READY` keeps its own reason and banner.
+Customer-facing `suggested_action` is kept on every leaf. A failed object-store probe downgrades a `READY` verdict to `NOT_READY`, the same rule the preflight gate applies, and pins the aggregate `PreflightOutput.error` / `message` banner to that object-store row — not the first failed check overall, which can be a non-fatal secret-store row. A verdict the handler already returned `NOT_READY` keeps its own reason and banner.
 
 **Timeout override:**
 
@@ -702,7 +702,7 @@ calls it.
 
 | Gate outcome | `gate_classification` | soft | hard |
 | -- | -- | -- | -- |
-| Verdict `READY` (or the deprecated `PARTIAL`) | — | proceed | proceed |
+| Verdict `READY` | — | proceed | proceed |
 | Verdict `NOT_READY` | — | report `would_block` | **block** on a blocking category (<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->: final attempt only, earlier attempts retry), else `would_block` |
 | Probe overran the budget (`TIMEOUT`) | `source_unverifiable` | report `would_block` | report `would_block` |
 | Handler raised any error outside the row below | `source_unverifiable` | report `would_block` | **block** on a blocking category (<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->: final attempt only, earlier attempts retry), else `would_block` (an untyped crash is `INTERNAL`) |
@@ -755,8 +755,7 @@ signal that says what actually happened.
 Two shapes are wrong for a transient on a check the run needs. A `READY` that carries it as a failed
 row starts the run against a source nobody verified, which is the failure the final-attempt block
 exists to stop. An *untyped* `NOT_READY` is attributed to `PRECONDITION`, so a hard gate blocks on
-the first attempt and never retries the blip. `PARTIAL` is deprecated and the gate treats it exactly
-like `READY`, so it adds nothing but a warning. Raising a `DEPENDENCY_UNAVAILABLE`,
+the first attempt and never retries the blip. Raising a `DEPENDENCY_UNAVAILABLE`,
 `RESOURCE_EXHAUSTED` or `CANCELLED` leaf is the retired fail-open idiom above: those categories
 never block, so a source that is down would not stop the run.
 
@@ -780,7 +779,7 @@ the per-check `check_matrix` on **every** row, including the `skipped` and `no_v
 workflow emits itself. `gate_attempt` is the attempt that ran, read off the failure chain for the
 workflow's rows, and `0` only when none did (`skipped`, or no worker ever started one). On a
 proceeded row `reason` is the verdict status, or the error code of the first failed check when the
-run proceeded past one — a `PARTIAL` that hides a throttled probe behind the word `partial` cannot be
+run proceeded past one — a `READY` that hides a throttled probe behind the word `ready` cannot be
 ranked. On a `gate_broken` fail-open its `reason` names the *underlying* fault — the SDK unwraps Temporal's `ActivityError`/`ApplicationError`
 to the real error type (e.g. `DaprSidecarUnreachableError`), not the wrapper — so a persistent
 platform fault is separable from a transient blip on the dashboard, and `failure.message` carries
@@ -1018,7 +1017,7 @@ class MyConnector(App):
 
 A failed probe appends a typed, platform-attributed check (`objectStoreAccess:<store>`, with a
 relocation rejection stamped `DEPENDENCY_UNAVAILABLE_STORAGE_RELOCATION`) and downgrades a
-`READY` or `PARTIAL` verdict to `NOT_READY` — so `gate_mode` still decides whether it
+`READY` verdict to `NOT_READY` — so `gate_mode` still decides whether it
 blocks; soft mode reports it as `would_block`. SDR test-connection applies the same rule
 (`application_sdk.preflight.platform.downgrade_on_storage_failure`). Each worker surface has
 its own storage platform check: the gate registers its check with the preflight runner, while

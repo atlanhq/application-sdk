@@ -585,7 +585,6 @@ filterwarnings = [
     # imports its deprecated names; exempt the package, not each name.
     "default::DeprecationWarning:application_sdk\\.testing\\.full_dag(\\.|$)",
     "default:NonRetryableError is deprecated:DeprecationWarning:application_sdk(\\.|$)",
-    "default:PreflightStatus\\.PARTIAL is deprecated:DeprecationWarning:application_sdk(\\.|$)",
     "default:the error_code= keyword of an SDK error is deprecated:DeprecationWarning:application_sdk(\\.|$)",
     # The message starts "App <name>: ..."; pytest splits entries on ":", so
     # `.+?` stands in for the name and its colon.

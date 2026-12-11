@@ -12,10 +12,9 @@ ERROR filter (F005, FND-901).
 
 F006-F020 add the CONNECT-812 contract, lifetime and behavioral rules.
 
-There is deliberately no preflight rule for a ``PARTIAL`` verdict: it is a
-read of the deprecated ``PreflightStatus.PARTIAL`` member, which B001 already
-reports fleet-wide from the deprecated-symbol manifest, so a preflight-specific
-rule would put a second WARN on the same line.
+There is deliberately no preflight rule for a ``PARTIAL`` verdict: the SDK
+removed ``PreflightStatus.PARTIAL`` (FND-6027), so a handler still returning it
+fails its type check and raises ``AttributeError`` on its first call.
 
 The detector lives in ``suite.checks.preflight`` and runs on the F leg of the
 fleet CI matrix. F001-F005 were published as P032-P035 and P047 and moved here
@@ -412,8 +411,8 @@ _CONTRACT_RULES = (
         category="preflight-gate",
         orthogonal_gate="tests",
         since="0.27.0",
-        short_description="Keep READY, PARTIAL and NOT_READY consistent with check outcomes.",
-        full_description="Keep READY, PARTIAL and NOT_READY consistent with check outcomes.",
+        short_description="Keep READY and NOT_READY consistent with check outcomes.",
+        full_description="Keep READY and NOT_READY consistent with check outcomes.",
         rationale="Advisory failures must not become mandatory blocks and a successful status must not hide failed checks.",
         remediation_reference=RemediationReference(
             kind=RemediationKind.SKILL,

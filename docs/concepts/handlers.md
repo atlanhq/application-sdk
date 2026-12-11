@@ -70,7 +70,7 @@ class PreflightInput(BaseModel):
     timeout_seconds: int = 60                  # what is left of the run's budget; the SDK stamps it on every surface (see below)
 
 class PreflightOutput(BaseModel):
-    status: PreflightStatus           # READY or NOT_READY; PARTIAL is deprecated (removal anchored at v3.40.0); PENDING is set by the SDK, never by a handler
+    status: PreflightStatus           # READY or NOT_READY; PENDING is set by the SDK, never by a handler
     checks: list[PreflightCheck] = [] # individual check results
     message: str = ""                 # human-readable summary (used when error is unset)
     error: FailureDetails | None = None  # typed aggregate failure; wins over message

@@ -751,7 +751,7 @@ class TestProceededRowNamesTheFailedCheck:
     """A proceeded row with a failed check carries that check's code as reason.
 
     A throttled or otherwise unverified preflight that proceeds is invisible if
-    the row only says PARTIAL; the code is what lets a dashboard rank it.
+    the row only says READY; the code is what lets a dashboard rank it.
     """
 
     @staticmethod
@@ -762,15 +762,15 @@ class TestProceededRowNamesTheFailedCheck:
             error=code_source.to_failure_details(),
         )
 
-    async def test_partial_with_typed_failure_uses_the_error_code(
+    async def test_ready_with_typed_failure_in_hard_mode_uses_the_error_code(
         self, capture_preflight_outcomes
     ) -> None:
         failed = self._typed_failure(RateLimitedError(message="429"))
-        output = PreflightOutput(status=PreflightStatus.PARTIAL, checks=[failed])
+        output = PreflightOutput(status=PreflightStatus.READY, checks=[failed])
         gate = _gate(_ReturningHandler(output), mode=PreflightGateMode.HARD)
         result = await gate(PreflightGateInput())
         row = capture_preflight_outcomes.one
-        assert result.status is PreflightStatus.PARTIAL
+        assert result.status is PreflightStatus.READY
         assert row["outcome"] == "proceeded"
         assert row["reason"] == failed.error.code
 
@@ -786,11 +786,11 @@ class TestProceededRowNamesTheFailedCheck:
         await gate(PreflightGateInput())
         assert capture_preflight_outcomes.one["reason"] == failed.error.code
 
-    async def test_partial_with_untyped_failure_uses_the_fallback_code(
+    async def test_ready_with_untyped_failure_uses_the_fallback_code(
         self, capture_preflight_outcomes
     ) -> None:
         failed = PreflightCheck(name="scanner", passed=False, message="no scanner")
-        output = PreflightOutput(status=PreflightStatus.PARTIAL, checks=[failed])
+        output = PreflightOutput(status=PreflightStatus.READY, checks=[failed])
         gate = _gate(_ReturningHandler(output), mode=PreflightGateMode.HARD)
         await gate(PreflightGateInput())
         assert capture_preflight_outcomes.one["reason"] == PREFLIGHT_FALLBACK_CODE

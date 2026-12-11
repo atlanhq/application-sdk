@@ -61,11 +61,6 @@ _LEGACY_SITES: frozenset[_Site] = frozenset(
             "_mode_from_deprecated_enforce",
             "85969f049015",
         ),
-        (
-            "application_sdk/handler/_preflight_outcome.py",
-            "warn_if_partial",
-            "0d2144b6d9ef",
-        ),
         ("application_sdk/handler/base.py", "HandlerError.__init__", "01031d83ddc6"),
         (
             "application_sdk/handler/object_routes.py",

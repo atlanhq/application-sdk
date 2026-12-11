@@ -10,17 +10,15 @@ vocabulary and the attribution ladder — lives in
 :mod:`application_sdk.preflight.outcome`, which the api distribution ships so
 the API host records the same row (FND-4115). It is re-exported here under the
 names it always had. What stays here is the worker's sink: the two emitters
-that log a row through the structured logger, and the ``PARTIAL`` deprecation
-signal. Nothing here touches Temporal.
+that log a row through the structured logger. Nothing here touches Temporal.
 """
 
 from __future__ import annotations
 
-import warnings
-
 # Bound here by every earlier release, where the row was built; kept so an
 # importer of any of them still resolves (FND-4115 moved the row to
 # application_sdk.preflight.outcome).
+from application_sdk._deprecation import deprecated
 from application_sdk.contracts.base import SerializableEnum as SerializableEnum
 from application_sdk.errors.base import AppError as AppError
 from application_sdk.errors.base import redact_and_cap as redact_and_cap
@@ -33,7 +31,7 @@ from application_sdk.handler._warmup import (  # noqa: F401 — re-exported; liv
 )
 from application_sdk.handler.contracts import CheckTier as CheckTier
 from application_sdk.handler.contracts import PreflightCheck as PreflightCheck
-from application_sdk.handler.contracts import PreflightOutput, PreflightStatus
+from application_sdk.handler.contracts import PreflightOutput
 from application_sdk.observability.events import PREFLIGHT_CHECK_EVENT
 from application_sdk.observability.logger_adaptor import (
     CHECK_MATRIX_KEY as CHECK_MATRIX_KEY,
@@ -82,14 +80,17 @@ GATE_BLOCKING_CATEGORIES: frozenset[FailureCategory] = _policy.BLOCKING
 GATE_RETRIED_CATEGORIES: frozenset[FailureCategory] = _policy.RETRIED
 
 
+@deprecated(
+    "warn_if_partial is deprecated and does nothing; delete the call instead "
+    "— PreflightStatus.PARTIAL is removed, so no verdict needs the warning. "
+    "Will be removed in v4.0.0."
+)
 def warn_if_partial(result: PreflightOutput) -> None:
-    """Emit the deprecation signal where the SDK acts on a ``PARTIAL`` verdict."""
-    if result.status is PreflightStatus.PARTIAL:
-        warnings.warn(
-            PreflightStatus.__deprecated_members__["PARTIAL"],
-            DeprecationWarning,
-            stacklevel=3,
-        )
+    """Do nothing: kept only so an importer still resolves.
+
+    It warned when a handler returned ``PreflightStatus.PARTIAL``. That member
+    is removed, so no verdict can trigger it.
+    """
 
 
 def _log_row(log: AtlanLoggerAdapter, row: OutcomeRow) -> None:
@@ -121,7 +122,6 @@ def emit_preflight_check_outcome(
     row via :func:`emit_preflight_crash_outcome`. Callers pass their module
     logger so the row keeps the surface's source.
     """
-    warn_if_partial(result)
     _log_row(
         log,
         OutcomeRow.for_verdict(

@@ -861,7 +861,7 @@ class TestGenerateWorkflowClass:
     async def test_a_proceeding_gate_runs_the_entry_method_exactly_once(
         self,
     ) -> None:
-        """When the gate returns (READY, PARTIAL, soft would_block, fail-open),
+        """When the gate returns (READY, soft would_block, fail-open),
         extraction runs once, and the gate is handed the app's declared
         budget, attempts, mode and warmup ceiling / probe timeout / posture
         (the SDK defaults here) — the same ClassVars the worker reads."""

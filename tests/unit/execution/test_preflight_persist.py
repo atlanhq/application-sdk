@@ -198,12 +198,12 @@ class TestThePayloadMatchesWhatTheOtherWriterSends:
 
     def test_the_aggregate_verdict_fields_are_carried(self):
         verdict = PreflightOutput(
-            status=PreflightStatus.PARTIAL,
+            status=PreflightStatus.READY,
             message="two of three",
             total_duration_ms=12.5,
         )
         block = persist.verdict_payload(verdict)["preflight"]
-        assert block["status"] == "partial"
+        assert block["status"] == "ready"
         assert "message" not in block
         assert block["total_duration_ms"] == 12.5
 
