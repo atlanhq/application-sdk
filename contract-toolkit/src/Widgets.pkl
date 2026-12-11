@@ -277,28 +277,26 @@ abstract class UIElement {
   /// Ignored when `lifecycle` is `"active"`.
   hidden lifecycleMessage: String?
 
-  /// Hide this field while another form value matches, without changing the
-  /// field itself.
+  /// Shorthand for hide conditions: hide this field while another form value
+  /// matches, without changing the field itself.
   ///
-  /// Default `null` changes nothing. When set, the workflow config renders the
-  /// field as `"type": "conditional"`, then a `conditions` list with one entry per
-  /// [HideCondition] (each `ui: {"widget": "", "hidden": true, "grid": <width>}`),
-  /// then every key the widget already renders (its own `type` is replaced). The
-  /// frontend applies the first condition that matches and otherwise draws the
-  /// field as declared.
+  /// Each entry is a [Condition] that sets only `property` + `value`, or
+  /// `filter` (for example `filter = new Dynamic { `$and` { ... } }` for
+  /// several values at once); the toolkit gives it the hidden `ui`
+  /// (`{"widget": "", "hidden": true, "grid": <width>}`). It renders exactly
+  /// like [conditions] (below), with the hide conditions first, so a hide wins
+  /// when a reveal condition matches too.
   ///
-  /// Only the workflow config changes: the manifest arg, the `_input.py` field
-  /// (a `BooleanInput` stays `bool`) and the e2e substitutions are unchanged.
-  /// `ConditionalInput.conditions` is the alternative when a condition must also
-  /// swap the widget or its options; it renders a different base and changes the
-  /// `_input.py` type.
+  /// Default `null` changes nothing. Only the workflow config changes: the
+  /// manifest arg, the `_input.py` field (a `BooleanInput` stays `bool`) and the
+  /// e2e substitutions are unchanged.
   ///
-  /// The field must be visible by default: the frontend treats a base
-  /// `hidden: true` as a hard hide that no condition can lift, so `hide = true`
-  /// together with `hideWhen` is refused. So is `hideWhen` on a
-  /// `ConditionalInput`, a condition naming a field that is not a top-level
-  /// input, and a condition that sets both `property` and `allOf`, or neither.
-  hidden hideWhen: Listing<HideCondition>(!isEmpty)?
+  /// The field must be visible by default, so `hide = true` together with
+  /// `hideWhen` is refused. So is `hideWhen` on a `ConditionalInput` (add the
+  /// conditions to its own `conditions`), an entry that sets an override
+  /// (`overrideUi`, `overrideRequired`, ...), an entry with neither or both of
+  /// `property` and `filter`, and a `property` that is not a top-level input.
+  hidden hideWhen: Listing<Condition>(!isEmpty)?
 
   /// (Generated) UI configuration for the element.
   fixed ui: Widget|Mapping<String, Any> = new Widget {
@@ -309,25 +307,26 @@ abstract class UIElement {
     `class` = uiClass
     required = uiRequired
   }
-}
 
-/// One condition of `UIElement.hideWhen`: hide the field while it matches.
-///
-/// Set exactly one form:
-///
-/// - `property` + `value`: renders `{"property": ..., "value": ...}`, matched
-///   when that form value equals `value`;
-/// - `allOf`: renders `{"filter": {"$and": [{k: v}, ...]}}`, matched when every
-///   listed form value equals its entry.
-class HideCondition {
-  /// Form key to compare. Must be a top-level input.
-  property: String?
-
-  /// Value of `property` that hides the field.
-  value: String?
-
-  /// Form keys and values that must all match. Each key must be a top-level input.
-  allOf: Mapping<String, String>?
+  /// Conditions that change this field while another form value matches: the
+  /// same [Condition] list `FieldSpec.conditions` takes on a credential field
+  /// and `ConditionalInput.conditions` takes. Default `null` changes nothing.
+  ///
+  /// When set on any widget, the workflow config renders the property as
+  /// `"type": "conditional"`, then `conditions`, then every key the widget
+  /// already renders (its own `type` is replaced). The frontend merges the
+  /// first matching condition's keys over the base, and a condition's `ui`
+  /// replaces the base `ui`; with no match it draws the widget as declared.
+  /// Use it to reveal a field (a hidden base with `hide = true` and a condition
+  /// whose `overrideUi` shows it), to make it required per mode
+  /// (`overrideRequired`), or to swap its options (`overrideEnum`).
+  ///
+  /// Only the workflow config changes: the widget keeps its base keys, its
+  /// `ui.flag`, its manifest arg and its `_input.py` type. `ConditionalInput`
+  /// keeps rendering its own conditions as before; [hideWhen] is the
+  /// shorthand for conditions that only hide. A condition whose `property` is
+  /// not a top-level input is refused, since it could never match.
+  conditions: Listing<Condition>(!isEmpty)?
 }
 
 /// Base class for all UI elements that use some enumeration of valid values.

@@ -1951,24 +1951,41 @@ They default to the current generated shape and should only be changed when
 matching an existing hand-authored configmap or intentionally rendering static
 UI that should not become a runtime input.
 
-### Hiding a field per condition — `hideWhen`
+### Conditions on any widget — `conditions` and `hideWhen`
 
-`hideWhen: Listing<HideCondition>?` on any `UIElement` hides the field while
-another form value matches, without changing the field.
+`conditions: Listing<Condition>?` on any `UIElement` changes the field while
+another form value matches. It is the same `Condition` type, and the same
+`"type": "conditional"` shape, that `FieldSpec.conditions` renders on a
+credential field and `ConditionalInput` renders on the setup form: one
+conditions API across widgets.
 
-Default `null` changes nothing. When set, the workflow config renders the field
-as `"type": "conditional"`, then a `conditions` list with one entry per
-`HideCondition`, then every key the widget already renders (its own `type` is
-replaced). Each condition carries `ui: {"widget": "", "hidden": true, "grid":
-<width>}`. The frontend applies the first condition that matches and otherwise
-draws the field as declared.
+Default `null` changes nothing. When set, the workflow config renders the
+property as `"type": "conditional"`, then `conditions`, then every key the
+widget already renders (its own `type` is replaced). The frontend merges the
+first matching condition's keys over the base, and that condition's `ui`
+replaces the base `ui`; with no match it draws the widget as declared.
 
-`HideCondition` takes exactly one form:
+```pkl
+// Hidden by default, revealed while source filtering is on.
+["source-schema-pattern"] = new TextInput {
+  title = "Source schema pattern"
+  hide = true
+  width = 4
+  conditions {
+    new Condition {
+      property = "use-source-filtering"
+      value = "true"
+      overrideUi = new Mapping { ["widget"] = "input"; ["label"] = "Source schema pattern"; ["hidden"] = false; ["grid"] = 4 }
+    }
+  }
+}
+```
 
-| Form | Renders | Matches when |
-|---|---|---|
-| `property` + `value` | `{"property": ..., "value": ...}` | that form value equals `value` |
-| `allOf: Mapping<String, String>` | `{"filter": {"$and": [{k: v}, ...]}}` | every listed form value equals its entry |
+**`hideWhen`** is the shorthand for conditions that only hide. Each entry is a
+`Condition` that sets `property` + `value`, or `filter` (for example a `$and`
+of several values); the toolkit gives it `ui: {"widget": "", "hidden": true,
+"grid": <width>}`. Hide conditions render first, so a hide wins over a reveal
+that matches at the same time.
 
 ```pkl
 ["use-source-filtering"] = new Radio {
@@ -1978,33 +1995,44 @@ draws the field as declared.
   width = 4
   // Shown only for jdbc + custom.
   hideWhen {
-    new HideCondition { property = "extract-strategy"; value = "system-tables" }
-    new HideCondition { property = "extract-strategy"; value = "rest-api" }
-    new HideCondition { allOf { ["extract-strategy"] = "jdbc"; ["advanced-config-strategy"] = "default" } }
+    new Condition { property = "extract-strategy"; value = "system-tables" }
+    new Condition { property = "extract-strategy"; value = "rest-api" }
+    new Condition {
+      filter = new Dynamic {
+        `$and` {
+          new Dynamic { ["extract-strategy"] = "jdbc" }
+          new Dynamic { ["advanced-config-strategy"] = "default" }
+        }
+      }
+    }
   }
 }
 ```
 
-Only the workflow config changes. The manifest arg, the `_input.py` field (a
-`BooleanInput` stays `bool`, and keeps its `ui.flag`) and the e2e substitutions
-do not. Use `ConditionalInput.conditions` instead when a condition must also
-swap the widget or its options; that renders a different base and changes the
-`_input.py` type.
+**What changes:** only that property in the workflow config.
 
-The field must be visible by default. The frontend treats a base
-`hidden: true` as a hard hide that no condition can lift, so to show a field in
-only some states, list every state that hides it. Generation fails, naming the
-field, when:
+**What does not:** the manifest arg, the `_input.py` field (a `BooleanInput`
+stays `bool`, and keeps its `ui.flag`) and the e2e substitutions. A
+`ConditionalInput` renders its own `conditions` exactly as before (after
+`default`); use it when a condition must swap the widget itself, which changes
+the `_input.py` type. `ConditionalFieldSpec` and `ConditionalInput.baseWidgetType`
+remain; prefer `FieldSpec.conditions` and `UIElement.conditions` for new forms.
 
-- `hideWhen` is set together with `hide = true`;
-- `hideWhen` is set on a `ConditionalInput`;
-- a condition sets both `property` and `allOf`, or neither, or `property` with
-  no `value`, or an empty `allOf`;
-- a condition names a field that is not a top-level input of the form;
-- the listing is empty.
+Generation fails, naming the field, when:
 
-`hideWhen` is checked on top-level inputs; on an input nested in a composer it
-renders but is not checked. See [`examples/hide-when/`](../examples/hide-when/).
+- `hideWhen` is set together with `hide = true` (the field would never show);
+- `hideWhen` is set on a `ConditionalInput` (add the conditions to its own
+  `conditions`);
+- a `hideWhen` entry sets both `property` and `filter`, or neither, or
+  `property` with no `value`, or sets an override (`overrideUi`,
+  `overrideRequired`, ...): put a condition that changes the field in
+  `conditions`;
+- a condition's `property` is not a top-level input of the form;
+- either listing is empty.
+
+The checks run on top-level inputs; on an input nested in a composer the
+conditions render but are not checked. See
+[`examples/hide-when/`](../examples/hide-when/).
 
 ### Field Lifecycle — `lifecycle` and `lifecycleMessage`
 

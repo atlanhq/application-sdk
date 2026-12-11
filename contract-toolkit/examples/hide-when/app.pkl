@@ -1,13 +1,16 @@
-/// Example demonstrating `UIElement.hideWhen`: hide a field while another form
-/// value matches, without changing the field's widget, manifest arg or
-/// `_input.py` type.
+/// Example demonstrating `UIElement.conditions` and its `hideWhen` shorthand:
+/// change or hide a field while another form value matches, without changing
+/// the field's widget, manifest arg or `_input.py` type.
+///
+/// - `source-schema-pattern` is hidden by default and revealed by a
+///   `conditions` entry while `use-source-filtering` is `true`.
 ///
 /// - `enable-tags` hides under the `jdbc` strategy (one `property` / `value`).
 /// - `enable-dashboards`, a feature-flagged `BooleanInput`, hides under `jdbc`
 ///   too and stays a `bool` in `_input.py`.
 /// - `use-source-filtering` shows only for `jdbc` with the `custom` advanced
 ///   config: it hides under each other strategy, and under `jdbc` + `default`
-///   (an `allOf` filter).
+///   (a `$and` filter).
 amends "../../src/App.pkl"
 
 name = "hide-when"
@@ -45,13 +48,32 @@ uiConfig = new UIConfig {
           }
           default = "false"
           width = 4
-          hideWhen { new HideCondition { property = "extract-strategy"; value = "jdbc" } }
+          hideWhen { new Condition { property = "extract-strategy"; value = "jdbc" } }
         }
         ["enable-dashboards"] = new BooleanInput {
           title = "Import dashboards"
           featureFlag = "example-dashboards"
           width = 4
-          hideWhen { new HideCondition { property = "extract-strategy"; value = "jdbc" } }
+          hideWhen { new Condition { property = "extract-strategy"; value = "jdbc" } }
+        }
+        // `conditions` reveals a field: hidden by default, shown while
+        // source filtering is on.
+        ["source-schema-pattern"] = new TextInput {
+          title = "Source schema pattern"
+          hide = true
+          width = 4
+          conditions {
+            new Condition {
+              property = "use-source-filtering"
+              value = "true"
+              overrideUi = new Mapping {
+                ["widget"] = "input"
+                ["label"] = "Source schema pattern"
+                ["hidden"] = false
+                ["grid"] = 4
+              }
+            }
+          }
         }
         ["use-source-filtering"] = new Radio {
           title = "Use source schema filtering"
@@ -62,12 +84,14 @@ uiConfig = new UIConfig {
           default = "false"
           width = 4
           hideWhen {
-            new HideCondition { property = "extract-strategy"; value = "system-tables" }
-            new HideCondition { property = "extract-strategy"; value = "rest-api" }
-            new HideCondition {
-              allOf {
-                ["extract-strategy"] = "jdbc"
-                ["advanced-config-strategy"] = "default"
+            new Condition { property = "extract-strategy"; value = "system-tables" }
+            new Condition { property = "extract-strategy"; value = "rest-api" }
+            new Condition {
+              filter = new Dynamic {
+                `$and` {
+                  new Dynamic { ["extract-strategy"] = "jdbc" }
+                  new Dynamic { ["advanced-config-strategy"] = "default" }
+                }
               }
             }
           }

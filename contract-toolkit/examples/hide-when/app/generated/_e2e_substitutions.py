@@ -22,6 +22,7 @@ class HideWhenMustacheSubstitutions(MustacheSubstitutions):
         alias="{{enable-tags}}",
     )
     enable_dashboards: bool = Field(default=False, alias="{{enable-dashboards}}")
+    source_schema_pattern: str = Field(default="", alias="{{source-schema-pattern}}")
     use_source_filtering: Literal["false", "true"] = Field(
         default="false",
         alias="{{use-source-filtering}}",

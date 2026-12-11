@@ -101,6 +101,30 @@
         },
         "default": false
       },
+      "source-schema-pattern": {
+        "type": "conditional",
+        "conditions": [
+          {
+            "property": "use-source-filtering",
+            "value": "true",
+            "ui": {
+              "widget": "input",
+              "label": "Source schema pattern",
+              "hidden": false,
+              "grid": 4
+            }
+          }
+        ],
+        "required": false,
+        "ui": {
+          "widget": "input",
+          "label": "Source schema pattern",
+          "hidden": true,
+          "help": "",
+          "placeholder": "",
+          "grid": 4
+        }
+      },
       "use-source-filtering": {
         "type": "conditional",
         "conditions": [
@@ -169,6 +193,7 @@
           "advanced-config-strategy",
           "enable-tags",
           "enable-dashboards",
+          "source-schema-pattern",
           "use-source-filtering"
         ]
       }

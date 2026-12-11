@@ -76,8 +76,8 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `system-triggers`: `type = "system"` bundle whose entrypoints declare `schedules` / `events`; `atlan.yaml` renders an `entrypoints` block with `marketplace_card: false` so Local Marketplace reconciles the triggers.
 - `connection-ref`: `ConnectionRefInput` widget, `pipeline.publish = null`.
 - `connection-tree`: `ConnectionTreeSelector` widget, with and without its optional settings.
-- `hide-when`: `UIElement.hideWhen` — hide conditions (`property` / `value`, `allOf`)
-  rendered in front of a field's own keys; widget and `_input.py` type unchanged.
+- `hide-when`: `UIElement.conditions` (a field revealed per condition) and its
+  `hideWhen` shorthand (`property` / `value`, a `$and` filter).
 - `publish-controls`: publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - `fanin`: multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - `ae-activities`: `FetchEntitiesNode`, `MergeNode` and generic `ActivityNode` in

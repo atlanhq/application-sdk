@@ -113,7 +113,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/pools/`](examples/pools/) — `pools` map (preferred): named hot/cold worker pools with per-pool KEDA `cooldownPeriod` and resources.
 - [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget, `pipeline.publish = null`.
 - [`examples/connection-tree/`](examples/connection-tree/) — `ConnectionTreeSelector` widget: connections picked from a tree grouped by connector, with and without its optional settings.
-- [`examples/hide-when/`](examples/hide-when/) — `UIElement.hideWhen`: fields hidden per extraction strategy (`property` / `value`) and by a `$and` filter (`allOf`), including a feature-flagged `BooleanInput` that stays `bool`.
+- [`examples/hide-when/`](examples/hide-when/) — `UIElement.conditions`: a field revealed per condition, and the `hideWhen` shorthand hiding fields per extraction strategy (`property` / `value`, and a `$and` filter); the `_input.py` types and manifest args are unchanged.
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
@@ -677,14 +677,13 @@ direct-mode tree picker loads. `metadataTemplateKey` is a routing key (e.g.
 `"folders"`) that the app's metadata handler switches on, not a template body. Use it for an apitree that becomes a text input in agent
 mode. See [`docs/reference.md`](docs/reference.md#example-apitree-with-agent-mode-fallback).
 
-Any `UIElement` takes `hideWhen { new HideCondition { property = "x"; value = "y" } }`
-(or `allOf { ["x"] = "y"; ["z"] = "w" }` for a `$and` filter) to hide it while
-another form value matches. The field renders as `type: "conditional"` with those
-hide conditions in front of its own keys; its widget, manifest arg and `_input.py`
-type do not change (a `BooleanInput` stays `bool`). It is refused with
-`hide = true`, on a `ConditionalInput`, and when a condition names a field that is
-not a top-level input. See
-[Hiding a field per condition](docs/reference.md#hiding-a-field-per-condition--hidewhen)
+Any `UIElement` takes `conditions`, the same `Condition` list
+`FieldSpec.conditions` (credential forms) and `ConditionalInput` use: the
+property then renders as `"type": "conditional"` with its conditions, and the
+widget keeps its base keys, `ui.flag`, manifest arg and `_input.py` type.
+`hideWhen { new Condition { property = "x"; value = "y" } }` is the shorthand
+for conditions that only hide the field. See
+[Conditions on any widget](docs/reference.md#conditions-on-any-widget--conditions-and-hidewhen)
 and the [`hide-when`](examples/hide-when/) example.
 
 ## Field Lifecycle — Deprecating and Sunsetting Fields
