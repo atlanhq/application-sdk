@@ -903,7 +903,7 @@ def _caller_depth() -> int:
         if not (
             filename == _THIS_FILE
             or filename == logging.__file__
-            or ("importlib" in filename and "_bootstrap" in filename)
+            or filename.startswith("<frozen importlib._bootstrap")
         ):
             return depth
         frame = frame.f_back

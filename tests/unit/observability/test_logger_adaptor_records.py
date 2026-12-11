@@ -898,6 +898,29 @@ class TestLoggingMethodsForwardToLoguru:
             == [("test_records_are_attributed_to_the_calling_function", __file__)] * 11
         )
 
+    def test_user_file_named_like_importlib_bootstrap_keeps_the_record(
+        self, logger_adapter: AtlanLoggerAdapter
+    ):
+        """Only frozen ``<frozen importlib._bootstrap...>`` frames are skipped;
+        a real source file whose path holds ``importlib`` and ``_bootstrap``
+        is app code and keeps the record."""
+        records: list[tuple[str, str]] = []
+        handler_id = logger_adapter.logger.add(
+            lambda m: records.append((m.record["function"], m.record["file"].path)),
+            level=0,
+        )
+        path = "/app/vendor/importlib/_bootstrap_helpers.py"
+        namespace: dict[str, object] = {"adapter": logger_adapter}
+        exec(
+            compile("def app_fn():\n    adapter.info('x')\n", path, "exec"),
+            namespace,
+        )
+        try:
+            namespace["app_fn"]()  # type: ignore[operator]
+        finally:
+            logger_adapter.logger.remove(handler_id)
+        assert records == [("app_fn", path)]
+
     def test_proxy_caller_depth_counts_from_the_caller(
         self, logger_adapter: AtlanLoggerAdapter
     ):
