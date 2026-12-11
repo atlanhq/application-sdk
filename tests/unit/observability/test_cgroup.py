@@ -79,6 +79,85 @@ class TestMemoryUsage:
         assert cgroup.memory_usage_bytes() == 777
 
 
+def _stat(inactive_file: int, *, shmem: int = 0, v1: bool = False) -> str:
+    """A memory.stat body. v1 carries both the local and hierarchical keys."""
+    if v1:
+        return (
+            f"cache 0\ninactive_file 1\nshmem {shmem}\n"
+            f"total_inactive_file {inactive_file}\n"
+        )
+    return f"anon 0\nfile 0\nshmem {shmem}\ninactive_file {inactive_file}\n"
+
+
+class TestMemoryWorkingSet:
+    def test_v2_subtracts_inactive_file(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            cgroup,
+            "_MEMORY_CURRENT_PATHS",
+            (_write(tmp_path, "memory.current", "1000"),),
+        )
+        monkeypatch.setattr(
+            cgroup, "_MEMORY_STAT_PATHS", (_write(tmp_path, "memory.stat", _stat(700)),)
+        )
+        assert cgroup.memory_working_set_bytes() == 300
+
+    def test_v1_uses_the_hierarchical_key(self, tmp_path, monkeypatch):
+        """The kubelet's v1 choice; the local key misses child cgroups' cache."""
+        monkeypatch.setattr(
+            cgroup,
+            "_MEMORY_STAT_PATHS",
+            (
+                str(tmp_path / "nope"),
+                _write(tmp_path, "v1/memory.stat", _stat(600, v1=True)),
+            ),
+        )
+        assert cgroup.memory_working_set_bytes(1000) == 400
+
+    def test_uses_the_callers_reading(self, tmp_path, monkeypatch):
+        """One instant: a second memory.current read would sample another."""
+        monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", _missing(tmp_path))
+        monkeypatch.setattr(
+            cgroup, "_MEMORY_STAT_PATHS", (_write(tmp_path, "memory.stat", _stat(200)),)
+        )
+        assert cgroup.memory_working_set_bytes(900) == 700
+
+    def test_floors_at_zero(self, tmp_path, monkeypatch):
+        """The two files are not read atomically; cache can outrun usage."""
+        monkeypatch.setattr(
+            cgroup,
+            "_MEMORY_STAT_PATHS",
+            (_write(tmp_path, "memory.stat", _stat(1200)),),
+        )
+        assert cgroup.memory_working_set_bytes(1000) == 0
+
+    def test_tmpfs_pages_stay_in_the_working_set(self, tmp_path, monkeypatch):
+        """tmpfs files are shmem, not inactive_file: unreclaimable without swap."""
+        monkeypatch.setattr(
+            cgroup,
+            "_MEMORY_STAT_PATHS",
+            (_write(tmp_path, "memory.stat", _stat(10, shmem=950)),),
+        )
+        assert cgroup.memory_working_set_bytes(1000) == 990
+
+    def test_none_without_memory_stat(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(cgroup, "_MEMORY_STAT_PATHS", _missing(tmp_path))
+        assert cgroup.memory_working_set_bytes(1000) is None
+
+    def test_none_without_the_key(self, tmp_path, monkeypatch):
+        """Not a guessed zero cache, which would report the working set as usage."""
+        monkeypatch.setattr(
+            cgroup, "_MEMORY_STAT_PATHS", (_write(tmp_path, "memory.stat", "anon 5\n"),)
+        )
+        assert cgroup.memory_working_set_bytes(1000) is None
+
+    def test_none_without_usage(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", _missing(tmp_path))
+        monkeypatch.setattr(
+            cgroup, "_MEMORY_STAT_PATHS", (_write(tmp_path, "memory.stat", _stat(1)),)
+        )
+        assert cgroup.memory_working_set_bytes() is None
+
+
 class TestMemoryLimit:
     def test_cgroup_wins_over_env(self, tmp_path, monkeypatch):
         """The enforced limit beats the requested one — they diverge under a VPA."""
@@ -352,6 +431,14 @@ class TestContainerTrace:
         trace.observe(None, 1000)
         assert trace.peak_memory_bytes == 400
 
+    def test_observe_working_set_keeps_the_maximum(self):
+        trace = cgroup.ContainerTrace()
+        trace.observe_working_set(300, 1000)
+        trace.observe_working_set(100, 1000)
+        trace.observe_working_set(None, 1000)
+        assert trace.peak_working_set_bytes == 300
+        assert trace.peak_working_set_fraction == pytest.approx(0.3)
+
     def test_throttled_fraction(self):
         trace = cgroup.ContainerTrace(cpu_periods=200, cpu_throttled_periods=50)
         assert trace.throttled_fraction == pytest.approx(0.25)
@@ -459,6 +546,98 @@ class TestTrackContainerUsage:
         # polling for a peak rather than reading the endpoint.
         assert trace.peak_memory_bytes == 7000
         assert trace.peak_memory_fraction == pytest.approx(0.7)
+
+    async def test_cache_only_usage_reports_a_near_zero_working_set(
+        self, tmp_path, monkeypatch
+    ):
+        """An activity that only writes a file: usage at the limit, all of it
+        inactive file cache. The usage peak says OOM risk; the working set says not.
+        """
+        current = tmp_path / "memory.current"
+        current.write_text("100")
+        stat = tmp_path / "memory.stat"
+        stat.write_text(_stat(0))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", _missing(tmp_path))
+        monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (str(current),))
+        monkeypatch.setattr(cgroup, "_MEMORY_STAT_PATHS", (str(stat),))
+        monkeypatch.setattr(
+            cgroup, "_MEMORY_LIMIT_PATHS", (_write(tmp_path, "memory.max", "10000"),)
+        )
+
+        reads = _PollReads(monkeypatch)
+        async with cgroup.track_container_usage(poll_interval_seconds=0.01) as trace:
+            stat.write_text(_stat(9_880))
+            current.write_text("9980")
+            await reads.until_read(9980)
+
+        assert trace.peak_source == "poll"
+        assert trace.peak_memory_fraction == pytest.approx(0.998)
+        assert trace.peak_working_set_bytes == 100
+        assert trace.peak_working_set_fraction == pytest.approx(0.01)
+
+    async def test_watermark_mode_polls_the_working_set(self, tmp_path, monkeypatch):
+        """The kernel keeps no working-set watermark, so it is polled even when
+        memory.peak supplies the usage peak — a spike that ended is still caught.
+        """
+        peak = tmp_path / "memory.peak"
+        peak.write_text("1000")
+        current = tmp_path / "memory.current"
+        current.write_text("1000")
+        stat = tmp_path / "memory.stat"
+        stat.write_text(_stat(800))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (str(peak),))
+        monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (str(current),))
+        monkeypatch.setattr(cgroup, "_MEMORY_STAT_PATHS", (str(stat),))
+        monkeypatch.setattr(
+            cgroup, "_MEMORY_LIMIT_PATHS", (_write(tmp_path, "memory.max", "10000"),)
+        )
+
+        reads = _PollReads(monkeypatch)
+        async with cgroup.track_container_usage(poll_interval_seconds=0.01) as trace:
+            stat.write_text(_stat(1_000))
+            current.write_text("6000")
+            peak.write_text("6000")
+            await reads.until_read(6000)
+            current.write_text("1000")  # the spike ends before the block does
+            stat.write_text(_stat(800))
+            await reads.until_read(1000)
+
+        assert trace.peak_source == "watermark"
+        assert trace.peak_memory_bytes == 6000
+        assert trace.peak_working_set_bytes == 5000
+        assert trace.peak_working_set_fraction == pytest.approx(0.5)
+
+    async def test_working_set_short_block_reads_start_and_end(
+        self, tmp_path, monkeypatch
+    ):
+        """A block shorter than one interval still yields a working set."""
+        current = tmp_path / "memory.current"
+        current.write_text("1000")
+        stat = tmp_path / "memory.stat"
+        stat.write_text(_stat(900))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (str(current),))
+        monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (str(current),))
+        monkeypatch.setattr(cgroup, "_MEMORY_STAT_PATHS", (str(stat),))
+
+        async with cgroup.track_container_usage(poll_interval_seconds=60) as trace:
+            stat.write_text(_stat(100))
+
+        assert trace.peak_source == "watermark"
+        assert trace.peak_working_set_bytes == 900
+
+    async def test_watermark_mode_without_memory_stat_starts_no_poller(
+        self, tmp_path, monkeypatch
+    ):
+        """Where there is nothing to poll for, watermark mode stays free."""
+        current = _write(tmp_path, "memory.current", "1000")
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (current,))
+        monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (current,))
+        monkeypatch.setattr(cgroup, "_MEMORY_STAT_PATHS", _missing(tmp_path))
+        before = len(asyncio.all_tasks())
+        async with cgroup.track_container_usage(poll_interval_seconds=0.01) as trace:
+            assert len(asyncio.all_tasks()) == before
+        assert trace.peak_source == "watermark"
+        assert trace.peak_working_set_bytes is None
 
     async def test_zero_interval_disables_polling(self, tmp_path, monkeypatch):
         """The fleet-wide default has to be able to cost nothing."""

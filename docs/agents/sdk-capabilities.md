@@ -31,7 +31,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 58 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
-| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 157 |
+| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 158 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.preflight` | _(no description)_ | 78 |
@@ -8527,7 +8527,14 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 
 - **Import:** `from application_sdk.observability.cgroup import memory_usage_bytes`
 - **Signature:** `memory_usage_bytes() -> int | None`
-- **Summary:** Current container memory usage — the counter the OOM killer acts on.
+- **Summary:** Current container memory usage, page cache included — the counter the
+- **Defined in:** `application_sdk/observability/cgroup.py`
+
+#### `memory_working_set_bytes`
+
+- **Import:** `from application_sdk.observability.cgroup import memory_working_set_bytes`
+- **Signature:** `memory_working_set_bytes(current: int | None = None) -> int | None`
+- **Summary:** Usage less the inactive file cache — the kubelet's working set, and what
 - **Defined in:** `application_sdk/observability/cgroup.py`
 
 #### `metrics`

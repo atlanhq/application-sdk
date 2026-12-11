@@ -184,6 +184,28 @@ class TestSizingObservation:
         assert obs.cpu_quota_cores == 2.0
         assert obs.attempt == 2
 
+    def test_from_trace_carries_the_working_set_peak(self):
+        trace = ContainerTrace(
+            peak_memory_bytes=8 * 1024**3,
+            peak_memory_fraction=1.0,
+            peak_working_set_bytes=256 * 1024**2,
+            peak_working_set_fraction=0.03125,
+            peak_source="watermark",
+            memory_limit_bytes=8 * 1024**3,
+        )
+        obs = SizingObservation.from_trace(
+            trace,
+            activity_type="merge",
+            task_queue="q",
+            workflow_type="W",
+            attempt=1,
+            outcome="OK",
+            duration_seconds=10.0,
+        )
+        assert obs.peak_working_set_bytes == 256 * 1024**2
+        assert obs.peak_working_set_fraction == pytest.approx(0.03125)
+        assert obs.peak_memory_fraction == 1.0
+
 
 class TestRecordObservation:
     @pytest.fixture
@@ -218,6 +240,27 @@ class TestRecordObservation:
         hist = mock_histogram.return_value
         recorded = [c[0][0] for c in hist.record.call_args_list]
         assert 2048.0 in recorded
+
+    def test_records_the_working_set_histograms(self, mock_histogram):
+        sizing_module._INSTRUMENTS.clear()
+        sizing_module.record_observation(
+            self._obs(
+                peak_working_set_bytes=512 * 1024**2, peak_working_set_fraction=0.125
+            )
+        )
+        names = [c[0][0] for c in mock_histogram.call_args_list]
+        assert "activity.sizing.peak_working_set_mib" in names
+        assert "activity.sizing.peak_working_set_fraction" in names
+        recorded = [c[0][0] for c in mock_histogram.return_value.record.call_args_list]
+        assert 512.0 in recorded
+        assert 0.125 in recorded
+
+    def test_no_working_set_histograms_without_a_reading(self, mock_histogram):
+        """No memory.stat means unknown, not a zero working set."""
+        sizing_module.record_observation(self._obs())
+        names = [c[0][0] for c in mock_histogram.call_args_list]
+        assert "activity.sizing.peak_working_set_mib" not in names
+        assert "activity.sizing.peak_working_set_fraction" not in names
 
     def test_labels_are_bounded(self, mock_histogram):
         """No workflow_id — a UUID would blow up every histogram."""
@@ -666,6 +709,49 @@ class TestAgainstTheRealTracker:
         assert obs.peak_memory_fraction == pytest.approx(0.75)
         assert obs.peak_source == "watermark"
         assert obs.has_data() is True
+
+    async def test_a_cache_only_peak_reaches_the_observation(
+        self, tmp_path, monkeypatch
+    ):
+        """An activity that only writes files: usage at the limit, the working
+        set near zero, and both on the row."""
+        from application_sdk.observability import cgroup
+
+        peak = tmp_path / "memory.peak"
+        peak.write_text("1000")
+        current = tmp_path / "memory.current"
+        current.write_text("1000")
+        stat = tmp_path / "memory.stat"
+        stat.write_text("inactive_file 900\n")
+        limit = tmp_path / "memory.max"
+        limit.write_text("20000")
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (str(peak),))
+        monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (str(current),))
+        monkeypatch.setattr(cgroup, "_MEMORY_STAT_PATHS", (str(stat),))
+        monkeypatch.setattr(cgroup, "_MEMORY_LIMIT_PATHS", (str(limit),))
+
+        async def _work(_input):
+            # The file written lands in page cache: usage climbs, the working set does not.
+            stat.write_text("inactive_file 19700\n")
+            current.write_text("19900")
+            peak.write_text("19900")
+            return "ok"
+
+        nxt = AsyncMock()
+        nxt.execute_activity = _work
+        interceptor = _SizingActivityInboundInterceptor(nxt, 0, frozenset({"merge"}))
+
+        with (
+            patch(_ACTIVITY_TARGET) as mock_act,
+            patch(_RECORD_TARGET) as mock_record,
+        ):
+            mock_act.info.return_value = MockActivityInfo()
+            assert await interceptor.execute_activity(ExecuteInput()) == "ok"
+
+        obs = mock_record.call_args[0][0]
+        assert obs.peak_memory_fraction == pytest.approx(0.995)
+        assert obs.peak_working_set_bytes == 200
+        assert obs.peak_working_set_fraction == pytest.approx(0.01)
 
     async def test_no_cgroup_produces_no_row(self, tmp_path, monkeypatch):
         """Nothing measured must mean nothing recorded."""

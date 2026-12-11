@@ -874,7 +874,7 @@ Records what one activity execution actually consumed — peak container memory,
 ```bash
 APPLICATION_SDK_ENABLE_SIZING_TELEMETRY=true          # master switch (default: false)
 APPLICATION_SDK_SIZING_TELEMETRY_ACTIVITIES=merge     # comma-separated; "*" for all
-APPLICATION_SDK_SIZING_TELEMETRY_POLL_SECONDS=1.0     # peak-memory poll interval
+APPLICATION_SDK_SIZING_TELEMETRY_POLL_SECONDS=1.0     # memory poll interval (usage and working-set peaks)
 ```
 
 The allow-list is **fail-closed**: with the switch on and the list empty, nothing is collected and the worker logs a warning at startup saying so. Names match either the bare task name (`merge`) or the qualified form (`my-app:merge`).
@@ -883,14 +883,15 @@ Attached as a Temporal `ActivityInboundInterceptor`, so an app is covered withou
 
 ### What a row contains
 
-One row per activity execution, emitted two ways: six OTel histograms under `activity.sizing.*` for dashboards, and a `sizing` prefix in the object store (see [Observability Store Sink](#observability-store-sink)) plus one `activity_sizing_observation` JSON log line for offline fitting.
+One row per activity execution, emitted two ways: eight OTel histograms under `activity.sizing.*` for dashboards, and a `sizing` prefix in the object store (see [Observability Store Sink](#observability-store-sink)) plus one `activity_sizing_observation` JSON log line for offline fitting.
 
-Four fields decide how a row may be used:
+Five fields decide how a row may be used:
 
 | field | why it matters |
 |---|---|
 | `peak_delta_bytes` | Peak **above** the memory already resident when the activity started. Fit multipliers on this. `memory.current` is pod-wide and cumulative, and allocators do not return freed pages promptly, so the Nth activity in a pod starts from whatever the (N−1)th left pooled — pooling absolute peaks across pods with different histories fits the slope to that carryover as much as to the workload. |
-| `peak_memory_bytes` | The absolute peak. **Provision on this**, because it is the number the OOM killer compares. Both travel together for that reason. |
+| `peak_working_set_bytes` | The peak of usage less inactive file cache (`memory.current` minus `inactive_file` from `memory.stat`; on cgroup v1, `total_inactive_file`), which is the kubelet's working set. **Provision and fit tiers on this.** The kernel reclaims that cache before any OOM kill, and the SDK writes every chunk to local disk before upload, so an activity heavy on file I/O can read near its limit in `peak_memory_bytes` while its working set is a few percent of it. `peak_working_set_fraction` is the same as a fraction of the limit. The kernel keeps no working-set high-water mark, so this is always polled (at the poll interval, plus once at entry and once at exit) and can miss a spike shorter than the interval. Files on tmpfs count as `shmem`, not `inactive_file`, so they stay in the working set: without swap they cannot be reclaimed. `None` when `memory.stat` cannot be read. Added in schema version 4. |
+| `peak_memory_bytes` | The absolute peak of container usage, **page cache included**. It is the counter the limit is charged against, not what the OOM path acts on: a value near the limit with a small working set is reclaimable cache, not an OOM risk. `peak_delta_bytes` includes cache too, so for a file-heavy activity it grows with bytes written rather than memory held. |
 | `is_attributable` | `False` means the peak is pod-wide rather than this activity's, because other activities shared the process (`concurrency_max > 1`). Still useful — for fitting a *pod* envelope, not an activity's. Written out rather than left to be derived, since a consumer that forgets it pools two different quantities. |
 | `peak_source` | `watermark` (kernel high-water mark, catches a spike of any duration), `poll` (background sampling, blind to sub-interval spikes), or `unavailable` (no cgroup). A tier fitted to a silent mix of the first two is fitted to an unknown error profile. |
 
