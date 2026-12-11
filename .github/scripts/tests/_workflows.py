@@ -121,11 +121,23 @@ PREPARE_APP_JOB = "prepare-app-job"
 EXPORT_EXTRA_ENV = "export-extra-env"
 #: The id a job gives its prepare-app-job step; the mint's token is its output.
 PREPARE_ID = "prepare"
+#: The dataforge fetch-and-export the integration and e2e tiers share
+#: (FND-6239). Called by local path, not @main: see :func:`calls_local_action`.
+FETCH_DATAFORGE_SOURCE = "fetch-dataforge-source"
+#: Where a tier sparse-checks-out this repo at ``job.workflow_sha``.
+SDK_SCRIPTS_PATH = "application-sdk-scripts"
 
 
 def calls_action(step: Doc, action: str) -> bool:
     """Whether ``step`` calls this repo's composite ``action`` at ``@main``."""
     return step.get("uses") == f"atlanhq/application-sdk/.github/actions/{action}@main"
+
+
+def calls_local_action(step: Doc, action: str) -> bool:
+    """Whether ``step`` calls this repo's composite ``action`` from the job's
+    ``job.workflow_sha`` sparse checkout, so it runs at the revision the job
+    runs rather than at ``@main``."""
+    return step.get("uses") == f"./{SDK_SCRIPTS_PATH}/.github/actions/{action}"
 
 
 def action_call(job_or_action: Doc, action: str) -> Doc:

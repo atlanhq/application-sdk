@@ -1911,6 +1911,25 @@ async def _run_isolated_attempt(
     loop = asyncio.get_running_loop()
     try:
         child_future = pool.executor.submit(call)
+    except OSError as error:
+        # Never submitted: nothing will release the in-flight count, so
+        # release it here (as below).
+        release()
+        if not _executor_is_broken(pool.executor):
+            raise
+        # The pool broke under this submit (FND-6248). On CPython 3.11 the
+        # manager thread marks the pool broken and closes the call queue's
+        # reader without holding the lock submit() holds, so a submit already
+        # past its broken check can still be spawning a child, which pickles
+        # that closed reader and raises OSError('handle is closed'). That is a
+        # broken pool, not this call's failure: surface the exception the
+        # contract promises, and discard the pool as the await path does.
+        # submit() never runs ``func``, so this can't hide an OSError of the
+        # caller's own.
+        _discard_process_pool(workers, pool)
+        raise BrokenProcessPool(
+            "process pool broke while this call was being submitted"
+        ) from error
     except BaseException:
         # Never submitted (pool broken or shut down): nothing will release the
         # in-flight count, so release it here.
@@ -1936,6 +1955,17 @@ async def _run_isolated_attempt(
             _discard_process_pool(workers, pool, by=caller)
         _consume_abandoned(future)
         raise
+
+
+def _executor_is_broken(executor: concurrent.futures.ProcessPoolExecutor) -> bool:
+    """Whether ``executor`` has marked itself broken (a child died abruptly).
+
+    Reads the private ``_broken`` flag that ``submit()`` itself checks; there is
+    no public equivalent. ``test_isolation_pool_exposes_a_broken_flag`` fails by
+    name on a CPython that renames it. Until it does, a missing flag reads as
+    not broken, so the OSError propagates unchanged.
+    """
+    return bool(getattr(executor, "_broken", False))
 
 
 def _isolation_pool_for(
