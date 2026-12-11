@@ -21,10 +21,11 @@ from __future__ import annotations
 import asyncio
 import re
 import socket
+import threading
 import time
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import httpx
 from prometheus_client import (
@@ -36,6 +37,7 @@ from prometheus_client import (
 from prometheus_client.exposition import default_handler
 from prometheus_client.parser import text_string_to_metric_families
 
+from application_sdk import _deprecation
 from application_sdk._runtime.offload import run_in_thread
 from application_sdk.constants import TEMPORAL_CORE_METRICS_MAX_BYTES
 from application_sdk.observability.logger_adaptor import get_logger
@@ -123,6 +125,17 @@ def _default_grouping_key() -> dict[str, str]:
     return {"instance": socket.gethostname()}
 
 
+def _is_timeout(error: BaseException) -> bool:
+    """Whether a ``delete_from_gateway`` failure was the HTTP timeout firing.
+
+    urllib raises a read timeout as ``TimeoutError`` and wraps a connect
+    timeout in ``URLError(reason=TimeoutError)``.
+    """
+    if isinstance(error, TimeoutError):
+        return True
+    return isinstance(error, URLError) and isinstance(error.reason, TimeoutError)
+
+
 def _log_push_failure(error: HTTPError, request_body: bytes) -> None:
     """Log a Pushgateway 4xx with the response body and the offending request lines.
 
@@ -190,6 +203,13 @@ class PushGatewayClient:
         registry: CollectorRegistry = REGISTRY,
         task_queue: str = "",
     ) -> None:
+        if task_queue:
+            _deprecation.warn_deprecated(
+                "PushGatewayClient(task_queue=...)",
+                "nothing: drop the argument (the grouping key is grouping_key)",
+                "4.0.0",
+                note="the parameter is ignored",
+            )
         if not url:
             raise PushGatewayUrlRequiredError()
         if not job:
@@ -205,24 +225,29 @@ class PushGatewayClient:
         self._shutdown_delete_delay_s = shutdown_delete_delay_s
         self._registry = registry
         self._task: asyncio.Task[None] | None = None
+        self._sweep_task: asyncio.Task[None] | None = None
+        # Set by stop(): the sweep thread checks it between DELETEs, because a
+        # cancelled await does not stop the thread it was waiting on.
+        self._sweep_abort = threading.Event()
         self._stopped = asyncio.Event()
 
     async def start(self) -> None:
+        """Start the periodic pusher and return without waiting on the gateway.
+
+        The stale-group sweep runs as a background task: it makes one GET plus
+        one DELETE per stale group, each bounded only by ``http_timeout_s``,
+        so awaiting it here would hold the worker's first poll behind a
+        degraded gateway or a long tail of crash-loop leftovers.
+        """
         if self._task is not None:
             return
-        # Sweep stale predecessor groups before the first push so the gateway
-        # doesn't show ghost pods from previous OOM/eviction failures while
-        # this pod is also pushing fresh data.
-        if self._sweep_stale_on_start:
-            try:
-                await run_in_thread(self._sweep_stale_predecessors_blocking)
-            except Exception:
-                logger.warning(
-                    "Pushgateway startup sweep failed — proceeding with push",
-                    exc_info=True,
-                )
         self._stopped.clear()
+        self._sweep_abort.clear()
         self._task = asyncio.create_task(self._run(), name="pushgateway-pusher")
+        if self._sweep_stale_on_start:
+            self._sweep_task = asyncio.create_task(
+                self._sweep_in_background(), name="pushgateway-stale-sweep"
+            )
         logger.info(
             "Pushgateway pusher started: url=%s job=%s interval_s=%s grouping_key=%s",
             self._url,
@@ -234,8 +259,25 @@ class PushGatewayClient:
     async def push_now(self) -> None:
         await run_in_thread(self._push_blocking)
 
+    async def _sweep_in_background(self) -> None:
+        try:
+            await run_in_thread(self._sweep_stale_predecessors_blocking)
+        except Exception:
+            logger.warning(
+                "Pushgateway startup sweep failed; stale groups stay until the next pod's sweep",
+                exc_info=True,
+            )
+
     async def stop(self) -> None:
         self._stopped.set()
+        self._sweep_abort.set()
+        if self._sweep_task is not None:
+            self._sweep_task.cancel()
+            try:
+                await self._sweep_task
+            except (asyncio.CancelledError, Exception):  # noqa: S110, BLE001 — shutdown cleanup; the sweep is best-effort and logs its own failures
+                pass
+            self._sweep_task = None
         if self._task is not None:
             self._task.cancel()
             try:
@@ -340,12 +382,17 @@ class PushGatewayClient:
            recent than ``self._sweep_staleness_seconds``. This protects
            live siblings during Temporal Worker Deployments overlap (old
            pod still draining workflows pushes every 30 s).
-        4. **Soft-fail per group** — one DELETE timing out / 4xx-ing must
-           not abort the rest of the sweep.
+        4. **Soft-fail per group** — one DELETE refused (4xx/5xx, connection
+           reset) must not abort the rest of the sweep.
+        5. **Stop on the first DELETE timeout** — a gateway that lets one
+           DELETE hang to the timeout will hang the next one too, so the
+           sweep gives up rather than spend one full timeout per group.
+           It also stops between DELETEs once ``stop()`` is called.
 
-        Runs once on startup before the periodic push loop. Failures here
-        never block the worker — they only mean the leak persists until
-        the next pod's sweep.
+        Runs once on startup, in the background beside the periodic push
+        loop (``start()`` does not wait for it). Failures here never block
+        the worker — they only mean the leak persists until the next pod's
+        sweep.
         """
 
         # 1. Fetch the gateway's exposition. push_time_seconds is the
@@ -391,6 +438,11 @@ class PushGatewayClient:
             if age <= self._sweep_staleness_seconds:
                 skipped_live += 1
                 continue
+            if self._sweep_abort.is_set():
+                logger.info(
+                    "Pushgateway startup sweep stopped: the pusher is shutting down"
+                )
+                return
             # Build grouping_key (everything except job).
             group_key = {k: v for k, v in labels.items() if k != "job"}
             try:
@@ -408,7 +460,17 @@ class PushGatewayClient:
                     labels.get("instance", "?"),
                     round(age, 1),
                 )
-            except Exception:
+            except Exception as error:
+                if _is_timeout(error):
+                    # Guard 5: a hanging gateway costs one timeout, not N.
+                    logger.warning(
+                        "Pushgateway sweep stopped: DELETE for instance=%s timed out after %ss; %d stale group(s) deleted so far, the rest stay until the next pod's sweep",
+                        labels.get("instance", "?"),
+                        self._http_timeout_s,
+                        deleted,
+                        exc_info=True,
+                    )
+                    return
                 # Guard 4: per-group soft-fail.
                 logger.warning(
                     "Pushgateway sweep DELETE failed for instance=%s",
