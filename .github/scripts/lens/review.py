@@ -1417,8 +1417,8 @@ def recheck_evidence(
 
 # The tags a recheck request is built from. PR-derived text (code, quotes,
 # finding prose, paths) must not be able to open or close one of them.
-_RECHECK_TAGS = tag_pattern(
-    (
+RECHECK_TAG_NAMES = frozenset(
+    {
         "finding",
         "quoted_when_raised",
         "code_now",
@@ -1426,8 +1426,9 @@ _RECHECK_TAGS = tag_pattern(
         "evidence",
         "author_claim",
         "cited",
-    )
+    }
 )
+_RECHECK_TAGS = tag_pattern(RECHECK_TAG_NAMES)
 
 
 def _inert(text: str) -> str:
@@ -1437,17 +1438,14 @@ def _inert(text: str) -> str:
     return inert(text, _RECHECK_TAGS)
 
 
-def _recheck_call(
-    client: Client,
-    items: list[tuple[Finding, RecheckEvidence]],
-    author_claim: str,
-    max_tokens: int,
-) -> tuple[dict[str, tuple[str, str]] | None, bool]:
-    """One model call over every finding that needs one: (id -> (status, reason),
-    cut_off). The verdicts are None when none came back (budget, transport, or out
-    of output tokens); cut_off is True when the call stopped at its output budget
-    before answering for every finding, which `/lens recheck verify-budget` can fix."""
-    parts = []
+def recheck_input(
+    items: list[tuple[Finding, RecheckEvidence]], author_claim: str
+) -> str:
+    """The recheck request for `items`: every finding's PR-derived text (its
+    path, prose and quote, the code now and at the merge base, the facts) goes
+    through `_inert`, and the author's claim has every `<` and `>` made
+    literal."""
+    parts: list[str] = []
     if author_claim:
         # Untrusted: shown as a claim to check, and unable to close or open a tag.
         claim = author_claim.replace("<", "‹").replace(">", "›")
@@ -1465,9 +1463,22 @@ def _recheck_call(
             + "".join(f"\n{_cited_block(c)}" for c in ev.cited)
             + "\n</evidence>\n</finding>"
         )
+    return "\n".join(parts)
+
+
+def _recheck_call(
+    client: Client,
+    items: list[tuple[Finding, RecheckEvidence]],
+    author_claim: str,
+    max_tokens: int,
+) -> tuple[dict[str, tuple[str, str]] | None, bool]:
+    """One model call over every finding that needs one: (id -> (status, reason),
+    cut_off). The verdicts are None when none came back (budget, transport, or out
+    of output tokens); cut_off is True when the call stopped at its output budget
+    before answering for every finding, which `/lens recheck verify-budget` can fix."""
     messages = [
         {"role": "system", "content": prompts.RECHECK_SYSTEM},
-        {"role": "user", "content": "\n".join(parts)},
+        {"role": "user", "content": recheck_input(items, author_claim)},
     ]
     try:
         comp = client.complete(
