@@ -1,7 +1,0 @@
-{
-  "config": {
-    "properties": {
-      "basic": { "type": "object", "ui": { "widget": "nested" } }
-    }
-  }
-}

@@ -209,24 +209,6 @@ class TreeSelectionField extends InputField {
   pyNaturalDefault = "dict"
 }
 
-/// A selection given either as a bounded list of keys or as a bounded map
-/// keyed by them:
-/// `Annotated[list[str], MaxItems(n)] | Annotated[dict[str, Annotated[list[str], MaxItems(n)] | TreeSelection], MaxItems(n)]`.
-/// A map value is a bounded list of strings or a tree selection, so a tree
-/// picker's `{"id": {}}` and a hand-written `{"id": []}` both validate
-/// unchanged. Payload-safe: every level is bounded and every leaf is a string
-/// or an empty map. Defaults to the empty map. Imports the SDK's
-/// `TreeSelection` (first released after atlan-application-sdk 3.43.0).
-class ListOrMapField extends InputField {
-  maxItems: Int(isPositive) = 1000
-
-  pyType =
-    "Annotated[list[str], MaxItems(\(maxItems))] | "
-    + "Annotated[dict[str, Annotated[list[str], MaxItems(\(maxItems))] | TreeSelection], MaxItems(\(maxItems))]"
-  pyDefaultIsFactory = true
-  pyNaturalDefault = "dict"
-}
-
 /// A free-form JSON object: `Annotated[dict[str, Any], MaxItems(n)]`. The
 /// only opaque type, for widgets that post arbitrary JSON. `App.inputs`
 /// refuses it; declare an `ObjectField` or `MapField` instead.
