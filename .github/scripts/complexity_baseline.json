@@ -18,11 +18,6 @@
       "_run_preflight_gate"
     ]
   },
-  "application_sdk/app/context.py": {
-    "C901": [
-      "_WorkflowSafeLogger._log"
-    ]
-  },
   "application_sdk/clients/azure/client.py": {
     "C901": [
       "AzureClient.load"

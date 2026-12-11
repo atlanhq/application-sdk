@@ -339,8 +339,10 @@ env:
 | `workflow_run_id` | Temporal workflow run ID (canonical name; `run_id` is a backwards-compat alias) |
 | `correlation_id` | Platform-level correlation identifier |
 | `source` | Which layer emitted the line — `sdk`, `dependency`, or the app's own name (see [Log provenance](#log-provenance-the-source-field)) |
+| `deployment_name` | The deployment the worker runs in |
+| `workflow_id`, `workflow_type`, `activity_id`, `activity_type`, `attempt`, `task_queue`, `namespace` | In a `@task`: the Temporal identity of the activity that logged, the same fields the SDK's `activity.started` / `activity.ended` lifecycle lines carry |
 
-These fields appear on every log entry without any manual binding — use `self.logger` directly.
+These fields appear on every log entry without any manual binding — use `self.logger` directly. In a `@task`, `self.logger` writes through the same SDK logger as `get_logger`, so an app's own lines filter and join on workflow id, activity type and attempt exactly as the SDK's lines do.
 
 > **`app_name` is per-entry-point (CNCT-93).** It is resolved from the workflow's
 > own input args, which the contract toolkit stamps with each DAG node's own
