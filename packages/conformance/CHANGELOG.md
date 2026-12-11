@@ -2,6 +2,41 @@
 
 All notable changes to `atlan-application-sdk-conformance` are documented here.
 
+## [0.67.0] - 2026-12-11
+
+### Features
+
+- record fetch-failure scope and mark incomplete files [FND-6231] (#5598) ([006457a](https://github.com/atlanhq/application-sdk/commit/006457a))
+- give preflight handlers one way to signal a transient, and have F008 flag a transient returned as a NOT_READY verdict [FND-4112] (#5607) ([931483a](https://github.com/atlanhq/application-sdk/commit/931483a))
+- F019 clears each value-level gap on the F016 scenarios it needs, not the whole matrix [FND-4108] (#5604) ([24c1b5e](https://github.com/atlanhq/application-sdk/commit/24c1b5e))
+- F016 owes each preflight scenario once per distinct input contract, not per @entrypoint [FND-4107] (#5602) ([3df5a31](https://github.com/atlanhq/application-sdk/commit/3df5a31))
+- F016 stops asking apps for the preflight scenarios the SDK proves [FND-4106] (#5600) ([5ab69f5](https://github.com/atlanhq/application-sdk/commit/5ab69f5))
+- give run_in_thread a caller deadline so F011 has an SDK-native fix [FND-4109] (#5583) ([6c080be](https://github.com/atlanhq/application-sdk/commit/6c080be))
+- add AEClient.scan_workflow_slugs and deprecate list_workflow_slugs, which no longer returns a cut-off listing as complete [FND-6187] (#5575) ([665907a](https://github.com/atlanhq/application-sdk/commit/665907a))
+- run HTTP /check and SDR test-connection on the shared preflight runner [FND-4114] (#5564) ([dd33708](https://github.com/atlanhq/application-sdk/commit/dd33708))
+- surface plugins for the runner, with one storage rule, one credential source per surface and per-call app identity [FND-4116] (#5540) ([df6392d](https://github.com/atlanhq/application-sdk/commit/df6392d))
+- run the Temporal gate's handler call through one shared preflight runner [FND-4113] (#5529) ([8f2dfdb](https://github.com/atlanhq/application-sdk/commit/8f2dfdb))
+- K035 blocks a toolkit below 1.0.0; retarget K001/K002 at the removed modules [FND-5567] (#5478) ([80d8937](https://github.com/atlanhq/application-sdk/commit/80d8937))
+
+### Bug fixes
+
+- L022 false positive on compliant code (1 repo) (#5636) ([f2f1e42](https://github.com/atlanhq/application-sdk/commit/f2f1e42))
+- keep the PR author's dismiss and refuse only their waive, which also clears an incomplete review, and make the Release Gate message say so [FND-6150] (#5629) ([c7cd103](https://github.com/atlanhq/application-sdk/commit/c7cd103))
+- share K006's class-registry pass and five other copied check helpers, and fail on the next cloned function body [FND-6177] (#5628) ([1695f09](https://github.com/atlanhq/application-sdk/commit/1695f09))
+- fail when the byte-equality guard between bootstrap's vendored scripts and this repo's copies is removed or narrowed [FND-6175] (#5625) ([9d6219d](https://github.com/atlanhq/application-sdk/commit/9d6219d))
+- keep a bounded sample of asset-model failures, so a drift that fails every record no longer holds and pickles each failure twice [FND-6146] (#5617) ([23b6a2a](https://github.com/atlanhq/application-sdk/commit/23b6a2a))
+- classify a secret-store access denial as PERMISSION and the SDR storage preflight as PRECONDITION [FND-6136] (#5582) ([5618a80](https://github.com/atlanhq/application-sdk/commit/5618a80))
+- match B001 method calls only on the owner class's receivers, deprecate StateStore.list_keys [FND-6220] (#5578) ([1688875](https://github.com/atlanhq/application-sdk/commit/1688875))
+
+### Other changes
+
+- chore(tests): pin L010 on credential attribute arguments [FND-6182] (#5555) ([9637994](https://github.com/atlanhq/application-sdk/commit/9637994))
+- chore(tests): cover second spellings in K029, T014 and T018 readers [FND-6183] (#5554) ([477b2ac](https://github.com/atlanhq/application-sdk/commit/477b2ac))
+- chore(tests): pin P024 against sync AtlanClient from pyatlan_v9 [FND-6180] (#5556) ([b2a4c5f](https://github.com/atlanhq/application-sdk/commit/b2a4c5f))
+- chore(tests): pin every P021 exact-match I/O call and P023's time.sleep [FND-6181] (#5557) ([d1602d1](https://github.com/atlanhq/application-sdk/commit/d1602d1))
+- chore(tests): pin C003 required .gitignore entries independently of the check [FND-6179] (#5553) ([29e5898](https://github.com/atlanhq/application-sdk/commit/29e5898))
+- chore(conformance): teach the Renovate layering model matchCurrentVersion [FND-5568] (#5510) ([17d4788](https://github.com/atlanhq/application-sdk/commit/17d4788))
+
 ## [0.66.0] - 2026-12-09
 
 ### Features
