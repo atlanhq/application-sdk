@@ -102,12 +102,38 @@ facts {
     inputPy(filtersOn).contains("    components: FilterTree = Field(default_factory=dict)\n")
   }
 
-  ["FilterTree is imported with the base class; no opt-out, no toolkit validator"] {
+  ["FilterTree is imported with the base class; no opt-out, no JSON coercion validator"] {
     inputPy(filtersOn).contains("from application_sdk.templates.contracts import ExtractionInput, FilterTree\n")
     !inputPy(filtersOn).contains("allow_unbounded_fields")
     !inputPy(filtersOn).contains("dict[str, Any]")
-    !inputPy(filtersOn).contains("field_validator")
+    !inputPy(filtersOn).contains("_coerce_json_object_strings")
     !inputPy(filtersOn).contains("import orjson")
+  }
+
+  // The form once submitted an untouched APITree's object default as
+  // "[object Object]". Only a filterTree APITree reads it as no selection; a
+  // filterTree TextInput or ConditionalInput keeps rejecting it (via FilterTree).
+  ["A filterTree APITree reads a stringified default as empty; nothing else does"] {
+    local py = inputPy(filtersOn)
+    py.contains("    @field_validator(\"sql_warehouse\", mode=\"before\")\n")
+    py.contains("    def _read_stringified_default_as_empty(cls, value: Any) -> Any:\n")
+    py.contains("        if isinstance(value, str) and value.strip() == \"[object Object]\":\n")
+    py.contains("from pydantic import Field, field_validator\n")
+    // Only sql_warehouse is listed.
+    !py.contains("\"include_filter\", mode=")
+    !py.contains("\"components\", mode=")
+    !inputPy(treeApp(new Mapping { ["include-filter"] = text(true) })).contains("field_validator")
+    !inputPy(treeApp(new Mapping { ["components"] = conditional(true, "apitree") })).contains("field_validator")
+    !inputPy(filtersOff).contains("_read_stringified_default_as_empty")
+  }
+
+  // The setup form `.toString()`s a non-boolean, non-number default, so an
+  // object default became "[object Object]". The apitree default is the string.
+  ["APITree's configmap default is the JSON string \"{}\", not an object"] {
+    local cfg = configJson(treeApp(new Mapping { ["sql-warehouse"] = apiTree(false) }))
+    cfg.contains("\"widget\": \"apitree\"")
+    cfg.contains("\"default\": \"{}\"")
+    !cfg.contains("\"default\": {}")
   }
 
   ["Only _input.py changes: workflow config, manifest and e2e files are identical"] {

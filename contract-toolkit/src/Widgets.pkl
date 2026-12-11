@@ -1236,7 +1236,10 @@ class APITree extends UIElement {
     ["type"] = "array"
   }.toMap()
 
-  fixed default = new Mapping {}
+  // A JSON string, like SqlTree's: the setup form turns any non-boolean,
+  // non-number default into a string with `.toString()`, so an object default
+  // reached the backend as "[object Object]" whenever the field was untouched.
+  fixed default = "{}"
 
   hidden cred: String = "credential-guid"
 
@@ -1264,11 +1267,13 @@ class APITree extends UIElement {
   /// rejects: values that are a list of strings, `"*"`, `""` or `null` as well as
   /// objects, or an object such as `{"warehouseId": "...", "config": {}}`. The
   /// value reaches the app exactly as posted. A JSON-object string is decoded;
-  /// `None` and a blank string become `{}`; any other string is rejected. Bounds
-  /// (4 object levels, 1000 keys per object and items per list, 10,000 keys and
-  /// items, 1024 characters per string, 262,144 in all) are enforced at
-  /// validation time, so the type needs no `allow_unbounded_fields` opt-out. The
-  /// field gets no toolkit coercion validator: the type does its own.
+  /// `None` and a blank string become `{}`. The one other string accepted is
+  /// `"[object Object]"`, read as `{}`: the setup form submitted an untouched
+  /// APITree's former object default that way, and saved workflows still carry
+  /// it (the toolkit emits a validator for it on this field only). Any other
+  /// string is rejected. The bounds are enforced at validation time and set
+  /// above anything a workflow payload can carry, so the type needs no
+  /// `allow_unbounded_fields` opt-out.
   ///
   /// Default `false` keeps the existing type. Only `_input.py` changes. Evaluation
   /// fails if it is set together with `treeSelection`. Requires the first SDK
@@ -1309,7 +1314,10 @@ class ApiTreeSelect extends UIElement {
     ["type"] = "array"
   }.toMap()
 
-  fixed default = new Mapping {}
+  // A JSON string, like SqlTree's: the setup form turns any non-boolean,
+  // non-number default into a string with `.toString()`, so an object default
+  // reached the backend as "[object Object]" whenever the field was untouched.
+  fixed default = "{}"
 
   hidden cred: String = "credential-guid"
 

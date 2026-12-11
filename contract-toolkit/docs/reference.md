@@ -3549,7 +3549,8 @@ a text input when `extraction-method = "agent"`:
   credentialRef = "credential-guid"
   metadataTemplateKey = "folders"
   width = 4
-  default = new Mapping {}
+  // A JSON string: the setup form turns an object default into "[object Object]".
+  default = "{}"
   additionalProperties = new Dynamic { type = "array" }
   conditions {
     new Condition {
@@ -4029,8 +4030,9 @@ class AppInputContract(ExtractionInput):
     sql_warehouse: FilterTree = Field(default_factory=dict)
 ```
 
-- The value reaches the app exactly as posted. The SDK type decodes a JSON-object string (the form's `defaultValue = "{}"` included) and turns `None` or a blank string into `{}`. Any other string, such as `"[object Object]"`, is rejected rather than widening the filter. The field gets no toolkit coercion validator.
-- The bounds are enforced when a payload is validated, not only declared: 4 object levels, 1000 keys per object, 1000 items per list, 10,000 keys and items in the tree, 1024 characters per key or string and 262,144 in the tree. Keys and strings must pass the SDK's SQL-injection deny-list.
+- The value reaches the app exactly as posted. The SDK type decodes a JSON-object string (the form's `defaultValue = "{}"` included) and turns `None` or a blank string into `{}`. Any other string is rejected rather than widening the filter, with one exception on an `APITree`: see below.
+- **`"[object Object]"` on an `APITree`.** Until this release an `APITree`'s configmap `default` was the object `{}`, and the setup form turns any non-boolean, non-number default into a string with `.toString()`, so an untouched field was submitted as `"[object Object]"`. The default is now the string `"{}"`. Saved workflows still carry the old value, so for an `APITree` with `filterTree = true` the toolkit emits a `_read_stringified_default_as_empty` validator that reads exactly that string as `{}` (an untouched field held only the default). A `TextInput` or `ConditionalInput` with `filterTree` gets no such validator and keeps rejecting it.
+- The bounds are enforced when a payload is validated, not only declared, and set so that no tree a workflow could have been started with is refused: 4,194,304 characters in the tree (and per string), 1,400,000 keys and list items in the tree (and per object and per list), 16 object levels. Keys and strings must pass the SDK's SQL-injection deny-list.
 - **`include-filter` / `exclude-filter` on an extraction app.** `ExtractionInput` declares these, so they normally generate no field. With `filterTree = true` on their widget, the toolkit emits the field, overriding `FilterMap | str`; every level of the tree is kept. Because the override narrows a base-class field, the module then starts with `# pyright: reportIncompatibleVariableOverride=false`. Use it only in an app that reads the filters itself: the SDK's SQL templates read the two-level `FilterMap` shape.
 - **Unchanged:** the workflow config, the manifest and the e2e files. Default `false` changes nothing.
 - **Minimum SDK: the first release after 3.64.0**, which adds `FilterTree`. Raise the app's SDK floor in the same change.

@@ -4283,10 +4283,35 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     "        logger.debug(\"String-map input was not a JSON object; using an empty map.\")\n" +
     "        return {}\n\n"
   else ""
+  // An APITree's configmap default used to be the object `{}`, and the setup
+  // form's `.toString()` of it submitted an untouched field as the string
+  // "[object Object]". Workflows saved that way still carry it. For an apitree
+  // field typed `FilterTree` (which rejects any non-JSON string) the toolkit
+  // reads exactly that string as no selection. An untouched field held only the
+  // default, so `{}` is what was meant. Other FilterTree fields keep rejecting it.
+  local stringifiedDefaultFields: List<String> = (new Listing {
+    for (k, u in props) {
+      when (u.includeInInput && !skipFields.contains(toPyFieldName(k))
+        && u is Widgets.APITree && (u as Widgets.APITree).filterTree) {
+        toPyFieldName(k)
+      }
+    }
+  }).toList()
+  local stringifiedDefaultBlock: String = if (!stringifiedDefaultFields.isEmpty)
+    "    @field_validator(\(pyQuotedCsv(stringifiedDefaultFields)), mode=\"before\")\n" +
+    "    @classmethod\n" +
+    "    def _read_stringified_default_as_empty(cls, value: Any) -> Any:\n" +
+    "        # The setup form once submitted an untouched apitree's object default\n" +
+    "        # as \"[object Object]\"; saved workflows still carry it.\n" +
+    "        if isinstance(value, str) and value.strip() == \"[object Object]\":\n" +
+    "            return {}\n" +
+    "        return value\n\n"
+  else ""
   local coercionFieldsPresent: Boolean =
     !objectStringCoercionFields.isEmpty || !stringMapCoercionFields.isEmpty
+  local validatorsPresent: Boolean = coercionFieldsPresent || !stringifiedDefaultFields.isEmpty
   local objectStringCoercionSeparator: String =
-    if (!fieldLines.isEmpty && coercionFieldsPresent) "\n" else ""
+    if (!fieldLines.isEmpty && validatorsPresent) "\n" else ""
   local credFieldLine: String = if (credentialFieldName != null && !skipFields.contains(credentialFieldName!!))
     "    \(credentialFieldName!!): CredentialRef | None = None\n"
   else ""
@@ -4354,11 +4379,12 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     objectStringCoercionSeparator +
     objectStringCoercionBlock +
     stringMapCoercionBlock +
+    stringifiedDefaultBlock +
     credFieldLine +
     publishFieldBlock +
     streamingFieldBlock
   local usesAnnotated: Boolean = fieldText.contains("Annotated[")
-  local usesAny: Boolean = fieldText.contains("dict[str, Any]") || coercionFieldsPresent
+  local usesAny: Boolean = fieldText.contains("dict[str, Any]") || validatorsPresent
   local usesLiteral: Boolean = fieldText.contains("Literal[")
   local usesClassVar: Boolean = includePublishInputFields
   local typingImports: List<String> = (new Listing {
@@ -4390,7 +4416,7 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     when (fieldText.contains(" = Field(")) {
       "Field"
     }
-    when (coercionFieldsPresent) {
+    when (validatorsPresent) {
       "field_validator"
     }
   }).toList()
