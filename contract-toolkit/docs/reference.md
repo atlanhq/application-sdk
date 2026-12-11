@@ -2590,6 +2590,61 @@ They default to the current generated shape and should only be changed when
 matching an existing hand-authored configmap or intentionally rendering static
 UI that should not become a runtime input.
 
+### Hiding a field per condition — `hideWhen`
+
+`hideWhen: Listing<HideCondition>?` on any `UIElement` hides the field while
+another form value matches, without changing the field.
+
+Default `null` changes nothing. When set, the workflow config renders the field
+as `"type": "conditional"`, then a `conditions` list with one entry per
+`HideCondition`, then every key the widget already renders (its own `type` is
+replaced). Each condition carries `ui: {"widget": "", "hidden": true, "grid":
+<width>}`. The frontend applies the first condition that matches and otherwise
+draws the field as declared.
+
+`HideCondition` takes exactly one form:
+
+| Form | Renders | Matches when |
+|---|---|---|
+| `property` + `value` | `{"property": ..., "value": ...}` | that form value equals `value` |
+| `allOf: Mapping<String, String>` | `{"filter": {"$and": [{k: v}, ...]}}` | every listed form value equals its entry |
+
+```pkl
+["use-source-filtering"] = new Radio {
+  title = "Use source schema filtering"
+  possibleValues { ["false"] = "No"; ["true"] = "Yes" }
+  default = "false"
+  width = 4
+  // Shown only for jdbc + custom.
+  hideWhen {
+    new HideCondition { property = "extract-strategy"; value = "system-tables" }
+    new HideCondition { property = "extract-strategy"; value = "rest-api" }
+    new HideCondition { allOf { ["extract-strategy"] = "jdbc"; ["advanced-config-strategy"] = "default" } }
+  }
+}
+```
+
+Only the workflow config changes. The manifest arg, the `_input.py` field (a
+`BooleanInput` stays `bool`, and keeps its `ui.flag`) and the e2e substitutions
+do not. Use `ConditionalInput.conditions` instead when a condition must also
+swap the widget or its options; that renders a different base and changes the
+`_input.py` type.
+
+The field must be visible by default. The frontend treats a base
+`hidden: true` as a hard hide that no condition can lift, so to show a field in
+only some states, list every state that hides it. Generation fails, naming the
+field, when:
+
+- `hideWhen` is set together with `hide = true`;
+- `hideWhen` is set on a `ConditionalInput`;
+- a condition sets both `property` and `allOf`, or neither, or `property` with
+  no `value`, or an empty `allOf`;
+- a condition names a field that is not a top-level input of the form;
+- the listing is empty.
+
+`hideWhen` is checked on top-level inputs; on an input nested in a composer it
+renders but is not checked. See [`examples/hide-when/`](../examples/hide-when/).
+
 ### Field Lifecycle — `lifecycle` and `lifecycleMessage`
 
 Every `UIElement` carries two lifecycle properties that control backwards-compatible

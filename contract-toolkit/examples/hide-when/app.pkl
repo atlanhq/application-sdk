@@ -1,0 +1,78 @@
+/// Example demonstrating `UIElement.hideWhen`: hide a field while another form
+/// value matches, without changing the field's widget, manifest arg or
+/// `_input.py` type.
+///
+/// - `enable-tags` hides under the `jdbc` strategy (one `property` / `value`).
+/// - `enable-dashboards`, a feature-flagged `BooleanInput`, hides under `jdbc`
+///   too and stays a `bool` in `_input.py`.
+/// - `use-source-filtering` shows only for `jdbc` with the `custom` advanced
+///   config: it hides under each other strategy, and under `jdbc` + `default`
+///   (an `allOf` filter).
+amends "../../src/App.pkl"
+
+name = "hide-when"
+displayName = "Hide When Example"
+icon = "https://assets.atlan.com/assets/lineage-colored-24.svg"
+hasCredentialConfig = false
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Metadata"] {
+      inputs {
+        ["extract-strategy"] = new Radio {
+          title = "Extraction strategy"
+          possibleValues {
+            ["system-tables"] = "System tables"
+            ["rest-api"] = "REST API"
+            ["jdbc"] = "JDBC"
+          }
+          default = "system-tables"
+        }
+        ["advanced-config-strategy"] = new Radio {
+          title = "Advanced config"
+          possibleValues {
+            ["default"] = "Default"
+            ["custom"] = "Custom"
+          }
+          default = "default"
+          width = 4
+        }
+        ["enable-tags"] = new Radio {
+          title = "Import tags"
+          possibleValues {
+            ["false"] = "No"
+            ["true"] = "Yes"
+          }
+          default = "false"
+          width = 4
+          hideWhen { new HideCondition { property = "extract-strategy"; value = "jdbc" } }
+        }
+        ["enable-dashboards"] = new BooleanInput {
+          title = "Import dashboards"
+          featureFlag = "example-dashboards"
+          width = 4
+          hideWhen { new HideCondition { property = "extract-strategy"; value = "jdbc" } }
+        }
+        ["use-source-filtering"] = new Radio {
+          title = "Use source schema filtering"
+          possibleValues {
+            ["false"] = "No"
+            ["true"] = "Yes"
+          }
+          default = "false"
+          width = 4
+          hideWhen {
+            new HideCondition { property = "extract-strategy"; value = "system-tables" }
+            new HideCondition { property = "extract-strategy"; value = "rest-api" }
+            new HideCondition {
+              allOf {
+                ["extract-strategy"] = "jdbc"
+                ["advanced-config-strategy"] = "default"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
