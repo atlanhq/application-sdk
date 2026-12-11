@@ -217,9 +217,9 @@ jobs:
       - name: Check the handler's files are safe to host
         run: python3 application-sdk-scripts/.github/scripts/gen_app_api.py check
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.10"
+          version: "0.13.13"
 
       # The only step that holds the token: it mirror-clones the private deps
       # into $RUNNER_TEMP/git-mirrors and exits, so no build backend uv runs
