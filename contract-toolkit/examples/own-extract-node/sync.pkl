@@ -1,0 +1,62 @@
+/// Event-triggered entrypoint of the own-extract-node example.
+///
+/// The extract node is declared in `extraNodes` rather than through
+/// `pipeline.extract`, so the contract controls its inputs exactly. The generated
+/// `_e2e_base.py` counts it: `required_dag_nodes = ("extract",)`.
+amends "../../src/App.pkl"
+
+name = "own-extract-sync"
+displayName = "Event Sync"
+workflowType = "own-extract:sync"
+icon = "https://assets.atlan.com/assets/snowflake.svg"
+hasCredentialConfig = false
+taskQueuePrefix = "atlan-own-extract"
+
+pipeline {
+  extract = null
+  publish = null
+}
+
+extraNodes {
+  ["extract"] = new ActivityNode {
+    activityName = "execute_workflow"
+    displayName = "Apply Event Sync"
+    appName = module.name
+    inputs {
+      ["workflow_type"] = module.workflowType
+      ["app_name"] = module.name
+      ["app_id"] = ""
+      ["argo_workflow_slug"] = ""
+      ["task_queue"] = "\(module.taskQueuePrefix)-{deployment_name}"
+      ["args"] = new Mapping {}
+    }
+  }
+}
+
+// App.pkl renders a manifest only alongside a uiConfig; the sync has nothing to configure.
+uiConfig = new UIConfig {
+  tasks {
+    ["Configuration"] {
+      inputs {
+        ["placeholder"] = new TextInput { title = "Placeholder"; hide = true; defaultValue = "" }
+      }
+    }
+  }
+}
+
+events {
+  new EventTriggerSpec {
+    name = "own-extract-sync"
+    source = new EventSource { name = "atlan-kafka"; topic = "ATLAS_ENTITIES" }
+    filterRules {
+      new FilterRuleSpec {
+        field = "message.entity.typeName"
+        operator = "in"
+        value = new Listing { "Table" }
+      }
+    }
+    triggerConfig = new EventTriggerConfig {
+      ackPaths { "$.extract.outputs.ack_path" }
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "id": "own-extract-crawler",
+  "name": "Crawler",
+  "logo": "https://assets.atlan.com/assets/snowflake.svg",
+  "config": {
+    "properties": {
+      "connection": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "connection",
+          "label": "",
+          "hidden": false,
+          "help": "",
+          "placeholder": "Connection",
+          "grid": 8
+        }
+      }
+    },
+    "steps": [
+      {
+        "title": "Connection",
+        "description": "",
+        "id": "connection",
+        "properties": [
+          "connection"
+        ]
+      }
+    ]
+  }
+}
