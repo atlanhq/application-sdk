@@ -693,7 +693,7 @@ async def merge_run_skips(run_prefix: str, scratch_dir: str) -> MergeResult:
 
 #: Appends one downloaded part to the merged file: ``(part, merged, room)`` ->
 #: (lines appended that count against the cap, lines appended outside it).
-PartAppender = Callable[[Path, Path, int], tuple[int, int]]
+_PartAppender = Callable[[Path, Path, int], tuple[int, int]]
 
 
 def _capped_only(part: Path, merged: Path, room: int) -> tuple[int, int]:
@@ -704,7 +704,7 @@ async def merge_run_log(
     run_prefix: str,
     scratch_dir: str,
     layout: RunLogLayout,
-    append: PartAppender | None = None,
+    append: _PartAppender | None = None,
 ) -> MergeResult:
     """Concatenate one run log's parts into one capped file and register the artifact.
 
