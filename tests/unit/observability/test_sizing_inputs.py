@@ -117,8 +117,12 @@ class TestFileReferenceSizing:
             stats.append(path)
             return real_getsize(path)
 
-        monkeypatch.setattr(mod.os.path, "getsize", _counting_getsize)
-        got = describe_inputs(model)
+        with (
+            private_stdlib(sizing_inputs, "os") as local_os,
+            private_stdlib(local_os, "path") as local_path,
+        ):
+            monkeypatch.setattr(local_path, "getsize", _counting_getsize)
+            got = describe_inputs(model)
         assert got == InputSize(
             bytes=300, file_count=3, basis="file_reference", truncated=True
         )
