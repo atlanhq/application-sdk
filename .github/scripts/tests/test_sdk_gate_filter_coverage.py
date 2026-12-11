@@ -484,6 +484,9 @@ MARKDOWN_READS: dict[str, tuple[str, ...]] = {
         ".claude/skills/capability-manifest/references",
     ),
     "tests/unit/test_scaffold_app_skill.py": (".claude/skills/scaffold-app/SKILL.md",),
+    "tests/unit/contracts/test_contract_frozenness.py": (
+        "docs/agents/coding-standards.md",
+    ),
 }
 
 # A path-like string literal ending in `.md`, or a glob for one (`*.md`,
