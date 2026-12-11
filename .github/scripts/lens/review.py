@@ -20,43 +20,81 @@ The round rules that make the loop converge are here, in code:
 
 from __future__ import annotations
 
-import ast
-import json
 import re
 import time
-import urllib.parse
-from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from reviewer_core import baseline, holistic
+from reviewer_core import baseline, holistic, pr_range, summary
 from reviewer_core.baseline import PRAdditions
 from reviewer_core.bundle import Bundle, group
 from reviewer_core.diff import (
     FileDiff,
-    Hunk,
-    Line,
-    anchor,
     in_removed_lines,
     locate_in_text,
     parse_unified_diff,
     snippet_in_text,
 )
-from reviewer_core.index import Index, Symbol, build_index, index_source
+from reviewer_core.dismiss_policy import DismissPolicy, refusal
+from reviewer_core.index import build_index
 from reviewer_core.inert import inert, tag_pattern
 from reviewer_core.llm import BudgetExhausted, Client, Ledger, LLMError
+from reviewer_core.pr_range import (  # noqa: F401 - re-exported
+    BASELINE_EXTRA_FILES,
+    author_files_in_range,
+    describe_mode,
+    head_side_text,
+    only_pr_changes,
+    removed_paths,
+    renamed_away,
+    secret_origin,
+)
+from reviewer_core.pr_range import sev_at_least as _sev_at_least
 from reviewer_core.select import (
     DEFAULT_MAX_CHANGED_LINES,
     LARGE_FILES_MAX_CHANGED_LINES,
+    LARGE_FILES_REASON,  # noqa: F401 - re-exported
     excluded,
     model_visible,
     select_files,
 )
+from reviewer_core.select import large_files_can_read as _large_files_can_read
+from reviewer_core.summary import (  # noqa: F401 - re-exported
+    COMMENT_LIMIT,
+    NO_REVIEW_FILES_SHOWN,
+    STATE_NOT_STORED,
+    STATE_TOO_LARGE,
+    capped,
+    run_failed,
+    shallow_note,
+)
+from reviewer_core.summary import SEV_ICON as _SEV_ICON
+from reviewer_core.summary import fit_state as _fit_state
+from reviewer_core.summary import spiral_lines as _spiral_lines
+from reviewer_core.summary import where as _where
 from reviewer_core.tooling import Lookups, parse_args, secret_diff, secret_path
 from reviewer_core.triage import Triage, triage
+from reviewer_core.verify_facts import (  # noqa: F401 - re-exported
+    BASE_EXCERPT_LINES,
+    MAX_CHECKOUT_TARGETS,
+    QUOTE_NOT_STORED,
+    REMOVED_NOTE,
+    at_base_branch,
+    base_symbol_excerpt,
+    checkout_target_facts,
+    open_concerns,
+)
+from reviewer_core.verify_facts import CONCERN_ID as _CONCERN_ID
+from reviewer_core.verify_facts import book as _book
+from reviewer_core.verify_facts import caller_facts as _caller_facts
+from reviewer_core.verify_facts import new_copy_of_removed as _new_copy_of_removed
+from reviewer_core.verify_facts import numbered as _numbered
+from reviewer_core.verify_facts import quote_gone as _quote_gone
+from reviewer_core.verify_facts import removed_site as _removed_site
 
 from . import advisory, prompts, surface
 from .agent import AgentLimits, BundleResult, review_bundle, suspect_paths
@@ -64,7 +102,6 @@ from .config import DEFAULT_EXCLUDE, Config
 from .findings import (
     BLOCKING,
     BODY_KEEP,
-    EVIDENCE_KEEP_RESOLVED,
     SEVERITIES,
     STATE_MARKER,
     Finding,
@@ -88,7 +125,6 @@ APPROACH = holistic.Approach(
 )
 
 SUMMARY_MARKER = "<!-- lens-summary -->"
-COMMENT_LIMIT = 64_000  # GitHub's cap is 65,536 characters; keep a margin
 MAX_HISTORY = 20  # rounds kept in the state and shown in the summary
 
 
@@ -146,230 +182,13 @@ class RunResult:
 
     @property
     def failed(self) -> bool:
-        """A model/transport failure, as opposed to a deliberate budget stop."""
-        return bool(self.preflight_error) or any(
-            b.stop in ("llm_error", "fatal", "refused") for b in self.bundles
-        )
+        """`reviewer_core.summary.run_failed`."""
+        return run_failed(self)
 
     @property
     def refused(self) -> list[BundleResult]:
         """Bundles whose request the model provider refused (`provider_rejected`)."""
         return [b for b in self.bundles if b.stop == "refused"]
-
-
-def describe_mode(
-    *,
-    mode: str,
-    reviewed_head: str,
-    pending: int,
-    force: bool,
-    model_changed: bool,
-    ancestry: str,
-) -> str:
-    """The kind of run, in plain words, with the reason for a full re-review."""
-    if mode == "retry":
-        return f"retry · {pending} file(s) left unreviewed last run"
-    if not reviewed_head:
-        return "first review"
-    if mode == "incremental":
-        return f"re-review · only commits since {reviewed_head[:7]}"
-    if force:
-        why = "requested with force"
-    elif model_changed:
-        why = "the model changed since the last review"
-    elif ancestry and ancestry != "ahead":
-        why = "the branch was force-pushed or rebased"
-    else:
-        why = "the last reviewed commit could not be compared"
-    return f"re-review · full, because {why}"
-
-
-def only_pr_changes(
-    incremental: list[FileDiff], pr: list[FileDiff]
-) -> tuple[list[FileDiff], list[str], int]:
-    """The incremental diff restricted to the PR's own change.
-
-    Both diffs number their RIGHT side against the same PR-head file, so an
-    added line in `reviewed_head..head` is the author's only if the PR's
-    `base...head` diff adds that line too. A file the PR does not change at
-    all was changed only by a merge from the base branch and is dropped; in a
-    PR file, a line the merge added becomes plain context; a hunk left with
-    no change of the author's is dropped.
-
-    Returns (kept files, dropped paths, count of added lines demoted)."""
-    pr_by_path = {fd.path: fd for fd in pr}
-    kept: list[FileDiff] = []
-    dropped: list[str] = []
-    demoted = 0
-    for fd in incremental:
-        own = pr_by_path.get(fd.path)
-        if own is None:
-            dropped.append(fd.path)
-            continue
-        own_added = own.added_lines
-        # A removed line is the author's when the PR's own diff removes the same
-        # text from this file: old-side numbers differ between the two diffs, so
-        # text is the stable key. A deletion only the merge brought in is not.
-        own_removed = Counter(
-            ln.text for h in own.hunks for ln in h.lines if ln.kind == "-"
-        )
-        hunks: list[Hunk] = []
-        for h in fd.hunks:
-            lines: list[Line] = []
-            mine = False
-            for ln in h.lines:
-                if ln.kind == "+" and ln.new_no not in own_added:
-                    lines.append(
-                        Line(" ", None, ln.new_no, ln.text)
-                    )  # the merge added it
-                    demoted += 1
-                else:
-                    lines.append(ln)
-                    mine = mine or ln.kind == "+"
-                    if ln.kind == "-" and own_removed[ln.text] > 0:
-                        own_removed[ln.text] -= 1
-                        mine = True  # an author's deletion, even with nothing added
-            if mine:
-                hunks.append(
-                    Hunk(
-                        h.old_start, h.old_len, h.new_start, h.new_len, h.header, lines
-                    )
-                )
-        if hunks:
-            kept.append(
-                FileDiff(
-                    path=fd.path,
-                    old_path=fd.old_path,
-                    status=fd.status,
-                    is_binary=fd.is_binary,
-                    hunks=hunks,
-                )
-            )
-        elif fd.hunks:
-            dropped.append(fd.path)
-    return kept, dropped, demoted
-
-
-def base_merged_in(gh: GitHub, base: str, reviewed_head: str, head: str) -> str:
-    """Why `reviewed_head..head` is taken to carry base-branch changes, or ""
-    when it carries none.
-
-    The range carries base-branch changes only when a merge brought them in,
-    which moves the merge base with the base branch. Without one, every change
-    in the range is the author's, including a line restored to what the base
-    branch has and a commit that only deletes.
-
-    A merge base that cannot be read (a rate limit, a missing SHA) is not proof
-    of a merge: taking it as one could drop an author's restoration from review
-    with nothing marking the run incomplete. The whole range is reviewed
-    instead; at worst a merged-in base change is reviewed too, which costs a
-    little and hides nothing."""
-    before = gh.merge_base(base, reviewed_head)
-    after = gh.merge_base(base, head)
-    if not before or not after:
-        trace.line(
-            "the merge base could not be read: reviewing the whole range "
-            "since the last review, as if no base merge happened"
-        )
-        return ""
-    if before != after:
-        return f"the merge base moved from {before[:7]} to {after[:7]}"
-    return ""
-
-
-def author_files_in_range(
-    incremental: list[FileDiff], pr: list[FileDiff], finding_paths: set[str]
-) -> dict[str, FileDiff]:
-    """After a base merge: the whole `reviewed_head..head` diff of every file
-    the author may have changed, by path, for verify.
-
-    `only_pr_changes` keeps only lines the PR adds against the base branch, so
-    it also sets aside an author's restoration of base lines and an author's
-    deletion. Verify must still see those. A file in the range counts when the
-    PR changes it or an open finding sits in it; a file the base merge alone
-    changed may count too, which costs one verify call, never a missed fix."""
-    pr_paths = {fd.path for fd in pr}
-    return {
-        fd.path: fd
-        for fd in incremental
-        if fd.hunks and (fd.path in pr_paths or fd.path in finding_paths)
-    }
-
-
-def _sev_at_least(sev: str, floor: str) -> bool:
-    return (
-        SEVERITIES.index(sev) <= SEVERITIES.index(floor)
-        if floor in SEVERITIES
-        else True
-    )
-
-
-def head_side_text(
-    gh: GitHub, files: list[FileDiff], head: str, max_files: int
-) -> dict[str, str]:
-    """The PR-head text of each changed file, "" for a path the PR removes.
-
-    The checkout is the base branch, and this map overlays it (reads, file
-    listing, search, the index), so anything missing here reads as the base
-    branch's copy. A renamed file's old path is removed by the PR just like a
-    deletion. Without it the old file stays visible, and a finding that says
-    "this file is still here" can never be verified fixed. Old paths cost no
-    request, so every rename in the diff is covered, not only the first
-    `max_files` changed files. An old path the PR puts a file back at is never
-    marked removed, wherever that file sits in the diff: inside the cap it has
-    its head text, and past it it reads as any uncapped file does.
-
-    A change that may hold secrets is never fetched: a file renamed from `.env`
-    carries the `.env` content under an ordinary name, and anything in this map
-    can reach a prompt through a lookup (read, search, the index).
-    """
-    head_text: dict[str, str] = {}
-    for fd in files[:max_files]:
-        if fd.status == "deleted":
-            head_text[fd.path] = ""
-        elif not fd.is_binary and not secret_diff(fd):
-            head_text[fd.path] = gh.file_at(fd.path, head) or ""
-    for fd in renamed_away(files):
-        head_text[str(fd.old_path)] = ""
-    return head_text
-
-
-def renamed_away(files: list[FileDiff]) -> list[FileDiff]:
-    """The renames whose old path no file occupies at the PR head.
-
-    A path the PR puts a file back at (anywhere in the diff) is not removed,
-    so it is left out."""
-    at_head = {fd.path for fd in files if fd.status != "deleted"}
-    return [
-        fd
-        for fd in files
-        if fd.status == "renamed"
-        and fd.old_path
-        and fd.old_path != fd.path
-        and fd.old_path not in at_head
-    ]
-
-
-def secret_origin(files: list[FileDiff], pr: list[FileDiff]) -> list[FileDiff]:
-    """`files` (a round's range), where a file the whole PR renamed from a path
-    that may hold secrets keeps that rename source.
-
-    In a later round's range such a file reads as an ordinary change of its new
-    path, while its content is still the secret file's. Carrying the source over
-    lets `secret_diff` refuse it in every prompt, as it does in the PR's diff."""
-    origin = {fd.path: fd.old_path for fd in pr if fd.old_path and secret_diff(fd)}
-    return [
-        FileDiff(
-            path=fd.path,
-            old_path=origin[fd.path],
-            status=fd.status,
-            is_binary=fd.is_binary,
-            hunks=fd.hunks,
-        )
-        if fd.path in origin and not secret_diff(fd)
-        else fd
-        for fd in files
-    ]
 
 
 def exclude_patterns(cfg: Config) -> tuple[str, ...]:
@@ -1146,6 +965,7 @@ def dismiss(
     *,
     actor: str,
     pr_author: str,
+    policy: DismissPolicy = Config.dismiss_blocking,
     post: bool = True,
     run_url: str = "",
 ) -> RunResult:
@@ -1153,8 +973,8 @@ def dismiss(
 
     No model call and no review: the findings are marked dismissed with who and
     why, the summary and the `lens` status are refreshed, and the dismissal is a
-    row in the round history. A blocking finding cannot be dismissed by the PR's
-    own author — someone else has to agree it can ship."""
+    row in the round history. Who may dismiss a blocking finding is `policy`,
+    declared in config.toml (`[dismiss] blocking`, `reviewer_core.dismiss_policy`)."""
     state, _ = find_state(gh, number)
     if state is None:
         return RunResult(
@@ -1168,10 +988,8 @@ def dismiss(
         if f is None or f.status != "open":
             refused.append(f"`{fid}` is not an open finding")
             continue
-        if f.severity in BLOCKING and actor and actor == pr_author:
-            refused.append(
-                f"`{fid}` is {f.severity}: the PR author can't dismiss a blocking finding — ask a reviewer"
-            )
+        if why := refusal(policy, fid, f.severity, actor=actor, pr_author=pr_author):
+            refused.append(why)
             continue
         f.status, f.fixed_round, f.fixed_by = "wontfix", state.round, "dismissed"
         f.dismissed_by, f.dismiss_reason = actor, reason
@@ -1297,19 +1115,6 @@ def _check_new_against_base(
         if not drop and not unchecked:
             trace.line("every new blocking finding stands")
     return [f for f in fresh if f.id not in drop]
-
-
-def _book(ledger: Ledger, spent: Ledger) -> None:
-    """Add one run's spend to the PR's ledger."""
-    ledger.spent_usd += spent.spent_usd
-    ledger.calls += spent.calls
-    ledger.input_tokens += spent.input_tokens
-    ledger.cached_tokens += spent.cached_tokens
-    ledger.output_tokens += spent.output_tokens
-    ledger.failed_requests += spent.failed_requests
-    for k, v in spent.by_stage.items():
-        stage = k.split(":", 1)[0]
-        ledger.by_stage[stage] = ledger.by_stage.get(stage, 0.0) + v
 
 
 # ---- /lens recheck -------------------------------------------------------------
@@ -1490,54 +1295,6 @@ def _private(parts: list[str]) -> bool:
     return any(p.startswith("_") and not p.startswith("__") for p in parts)
 
 
-def _caller_facts(idx: Index, sym: Symbol, added: PRAdditions) -> list[str]:
-    """Who can call `sym` by name at the PR head, resolved by scope: a nested
-    symbol's callers sit inside its enclosing function, so the facts name that
-    function's callers too; a same-name call elsewhere is never listed."""
-
-    def listing(callers: list[Symbol]) -> str:
-        return (
-            ", ".join(
-                f"{c.path}:{c.start} {c.qualname.split(':')[-1]}"
-                + (" (added by this PR)" if added.added(c.path, c) else "")
-                for c in callers[:8]
-            )
-            or "none"
-        )
-
-    got = idx.scoped_callers(sym)
-    dotted = sym.qualname.split(":", 1)[1]
-    unrelated = (
-        f"; {got.unrelated} same-name call{'s' * (got.unrelated != 1)} elsewhere "
-        "unrelated: no import reaches it"
-        if got.unrelated
-        else ""
-    )
-    if got.local_to is not None:
-        outer = got.local_to.qualname.split(":", 1)[1]
-        return [
-            f"local symbol: {dotted} is defined inside {outer}, so no code outside "
-            f"it can call it by name (callers inside {outer}: "
-            f"{listing(got.callers)}{unrelated})",
-            *_caller_facts(idx, got.local_to, added),
-        ]
-    untyped = (
-        f"; {got.untyped} more .{sym.name}() call{'s' * (got.untyped != 1)} on a "
-        "receiver the index cannot type"
-        if got.untyped
-        else ""
-    )
-    reach = (
-        f"on a receiver typed as {got.owner.name}"
-        if got.owner
-        else "in its file or importing it"
-    )
-    return [
-        f"callers of {dotted} at the PR head ({len(got.callers)} {reach}"
-        f"{unrelated}{untyped}): {listing(got.callers)}"
-    ]
-
-
 def recheck_evidence(
     ws: Workspace,
     f: Finding,
@@ -1656,48 +1413,6 @@ def recheck_evidence(
     if sym is not None:
         facts += _caller_facts(ws.index, sym, added)
     return RecheckEvidence(facts, absent, code_now, at_base or "(none)")
-
-
-# Files GitHub Actions reads steps from: a workflow (top level only) or an action.
-_ACTIONS_FILE = re.compile(
-    r"^\.github/(?:workflows/[^/]+|actions/(?:.+/)?action)\.ya?ml$"
-)
-# `repository: owner/name` on a step (checkout's `with:`), optionally quoted. The
-# key must open its line: only indentation, a list dash, or code_now's line-number
-# prefix may precede it, so a comment (`# repository: o/decoy`) is never a target.
-# The charset is GitHub's own, so a name cannot carry a tag, a path or an expression.
-_CHECKOUT_TARGET = re.compile(
-    r"^(?:[ \t]*\d+ )?[ \t]*(?:-[ \t]+)?repository:[ \t]*"
-    r"[\"']?([A-Za-z0-9-]+/[A-Za-z0-9_.-]+?)(?:\.git)?[\"']?[ \t]*(?:#.*)?$",
-    re.MULTILINE,
-)
-MAX_CHECKOUT_TARGETS = 3
-
-
-def checkout_target_facts(
-    path: str, texts: list[str], visibility: Callable[[str], str | None]
-) -> list[str]:
-    """For a workflow or action file, the GitHub API visibility of each repo a
-    step checks out (`repository: owner/name`) in `texts`, at most
-    MAX_CHECKOUT_TARGETS of them. Any other file: no facts and no lookup. A
-    failed lookup is stated as unknown, never dropped and never fatal."""
-    if not _ACTIONS_FILE.match(path):
-        return []
-    targets: list[str] = []
-    for text in texts:
-        for m in _CHECKOUT_TARGET.finditer(text):
-            name = m.group(1)
-            if name.split("/")[1] not in (".", "..") and name not in targets:
-                targets.append(name)
-    out: list[str] = []
-    for name in targets[:MAX_CHECKOUT_TARGETS]:
-        vis = visibility(name)
-        out.append(
-            f"checkout target {name}: visibility {vis} (GitHub API)"
-            if vis
-            else f"checkout target {name}: visibility unknown (the GitHub API lookup failed)"
-        )
-    return out
 
 
 # The tags a recheck request is built from. PR-derived text (code, quotes,
@@ -2026,9 +1741,6 @@ def _risk(b: Bundle) -> tuple[int, int]:
     return (0 if risky else 1, -b.changed_lines)
 
 
-NO_REVIEW_FILES_SHOWN = 5  # files named in a no-review or shallow-review note
-
-
 def no_review_note(result: BundleResult, bundles: list[Bundle], command: str) -> str:
     """The incomplete reason for a bundle that ended with no answer at all
     (`BundleResult.unanswered`): its 0 findings mean no model read it to a
@@ -2045,22 +1757,6 @@ def no_review_note(result: BundleResult, bundles: list[Bundle], command: str) ->
     return (
         f"Bundle `{result.label}` got no real review: {how}, so its 0 findings do "
         f"not mean it is clean ({shown}); `{command}` retries it"
-    )
-
-
-def shallow_note(result: BundleResult, bundles: list[Bundle], command: str) -> str:
-    """The incomplete reason for a bundle the context ceiling stopped early
-    (`BundleResult.shallow`): it read little past its own diff, so what it
-    found is not a full review of its files, and they are retried."""
-    paths = next((b.paths for b in bundles if b.label == result.label), [])
-    shown = ", ".join(f"`{p}`" for p in paths[:NO_REVIEW_FILES_SHOWN])
-    if len(paths) > NO_REVIEW_FILES_SHOWN:
-        shown += f" and {len(paths) - NO_REVIEW_FILES_SHOWN} more"
-    return (
-        f"Bundle `{result.label}` was reviewed shallowly: it reached the context "
-        f"ceiling at turn {result.ceiling_turn} of {result.turn_budget}, so its "
-        f"{len(result.findings) + len(result.unplaced)} finding(s) do not cover it "
-        f"({shown}); `{command}` retries it"
     )
 
 
@@ -2113,79 +1809,6 @@ def unread_skips(skipped: list[tuple[str, str]]) -> list[tuple[str, str]]:
 ROUND_DIFF_CHARS = 12_000  # this round's changes shown to the verify call
 
 
-def removed_paths(files: list[FileDiff]) -> str:
-    """Every path the whole PR deletes or renames away, one per line, for the
-    verify call.
-
-    Verify sees the site of each finding and this round's diff, never the
-    repository, so a finding that says another file "is still present" could
-    not be judged at all and stayed open for good. The list is the whole PR's,
-    not this round's: a rename made in an earlier round is still in effect. A
-    path the PR puts a file back at is not removed and is left out
-    (`renamed_away`, the same rule the head-text overlay uses).
-    """
-    lines = [f"deleted: {fd.path}" for fd in files if fd.status == "deleted"]
-    lines += [f"renamed: {fd.old_path} -> {fd.path}" for fd in renamed_away(files)]
-    return "\n".join(sorted(lines, key=lambda line: line.split(": ", 1)[1]))
-
-
-def pr_added(
-    gh: GitHub,
-    base: str,
-    head: str,
-    full_files: list[FileDiff],
-    head_text: dict[str, str],
-) -> PRAdditions:
-    """`baseline.pr_additions` with the merge-base copies read through the API.
-
-    No merge base, no symbols: it fails closed (added paths still come from the
-    PR's diff, which GitHub computes against the merge base)."""
-    mb = gh.merge_base(base, head)
-
-    def read_base(path: str) -> str | None:
-        return gh.file_at(path, mb) if mb else None
-
-    return baseline.pr_additions(
-        full_files, head_reader(gh, head, head_text, full_files), read_base
-    )
-
-
-BASELINE_EXTRA_FILES = 200  # head reads past `max_changed_files`, for the baseline only
-
-
-def head_reader(
-    gh: GitHub, head: str, head_text: dict[str, str], full_files: list[FileDiff]
-) -> Callable[[str], str | None]:
-    """PR-head text for the baseline: the overlay first, then the API.
-
-    The overlay holds only the first `max_changed_files` files, and a Python
-    file past it would otherwise drop out of the baseline, so a compatibility
-    finding on a symbol it adds could still block. Those files are read here,
-    up to BASELINE_EXTRA_FILES; past that the rest fail closed (judged as before)
-    and the trace says so."""
-    extra = [
-        fd.path
-        for fd in full_files
-        if fd.path.endswith(".py")
-        and fd.status in ("modified", "renamed")
-        and fd.path not in head_text
-        and not secret_diff(fd)
-    ]
-    allowed = set(extra[:BASELINE_EXTRA_FILES])
-    if len(extra) > len(allowed):
-        trace.line(
-            f"baseline: {len(extra) - len(allowed)} changed Python file(s) past "
-            f"{BASELINE_EXTRA_FILES} extra reads were left out (judged as before)"
-        )
-
-    def read(path: str) -> str | None:
-        if path in head_text:
-            return head_text[path] or None
-        return gh.file_at(path, head) if path in allowed else None
-
-    return read
-
-
 def added_blocks(added: PRAdditions | None) -> list[str]:
     if added is None:
         return []
@@ -2226,20 +1849,6 @@ def round_diff(
     return "\n".join(out)
 
 
-QUOTE_NOT_STORED = (
-    "this finding's quoted code was not stored (the review state outgrew one "
-    "comment), so where it sits now is unknown"
-)
-
-
-def _quote_gone(f: Finding) -> str:
-    """What `<code_now>` says when the quote is not found: gone from the file,
-    or never stored, which says nothing about the code."""
-    if quote_stored(f):
-        return "(the quoted code is not in this file any more)"
-    return f"({QUOTE_NOT_STORED}: judge it from its title and body)"
-
-
 def _current_line(ws: Workspace, f: Finding, text: str) -> int:
     """Where the finding's quoted code is NOW. Stored line numbers are from an
     earlier head and drift as commits land; the quote is what identifies the site,
@@ -2247,141 +1856,7 @@ def _current_line(ws: Workspace, f: Finding, text: str) -> int:
     return locate_in_text(text, f.evidence)  # 0 = the quote is gone; never guess a line
 
 
-REMOVED_NOTE = (
-    "(the quoted code is code this PR removes, and the finding is about that "
-    "removal: its absence is not a fix"
-)
-
-
-def _removed_site(ws: Workspace, f: Finding) -> int | None:
-    """For a finding that quotes code the PR still removes: the PR-head line its
-    deletion sits at (0 when the file is deleted whole). None otherwise."""
-    fd = ws.diffs.get(f.path)
-    if fd is None or not in_removed_lines(fd, f.evidence):
-        return None
-    span = anchor(fd, f.evidence)
-    return span[0] if span else 0
-
-
-def _new_copy_of_removed(ws: Workspace, f: Finding, at: int) -> bool:
-    """Whether the head match at `at` is a copy the PR added of code it removes.
-
-    A short quote such as `return x` can survive in a newly added function
-    after the original is deleted. That copy is not the quoted code still
-    being there, so the removal stays the finding's subject."""
-    fd = ws.diffs.get(f.path)
-    return (
-        bool(at)
-        and fd is not None
-        and at in fd.added_lines
-        and in_removed_lines(fd, f.evidence)
-    )
-
-
-BASE_EXCERPT_LINES = 120  # a longer base symbol is shown as a window, like <code_now>
-
-
-def at_base_branch(
-    ws: Workspace, f: Finding, head_sym: Symbol | None, head_line: int = 0
-) -> str:
-    """The finding's enclosing function or class as it is on the BASE branch.
-
-    The checkout is the base branch; `ws.text` overlays the PR head, so the
-    base copy is read from disk. Verify needs it to tell a break against what
-    shipped from one against an intermediate commit of this PR: without it
-    the call sees only the PR head and the round's diff. The symbol is found
-    at the head (enclosing the finding's line), then looked up in the base
-    file by its dotted name, which survives a rename of the file. A finding
-    outside any function or class (a module constant) gets the base lines
-    around its quoted code instead."""
-    fd = ws.diffs.get(f.path)
-    rel = (
-        fd.old_path if fd and fd.status == "renamed" and fd.old_path else f.path
-    ) or ""
-    if rel and secret_path(rel):
-        # A file renamed from `.env`: the base copy is the secret file itself.
-        return f"(the base copy of {rel} is not shown: it may hold secrets)"
-    root = ws.root.resolve()
-    path = (root / rel).resolve()
-    if not rel or root not in path.parents or not path.is_file():
-        return f"absent on base: {rel or f.path} (the file does not exist there)"
-    try:
-        text = path.read_text(encoding="utf-8")
-        ast.parse(text)
-    except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
-        return f"(the base copy of {rel} could not be read or parsed)"
-    if head_sym is None:
-        # Module level: no symbol to look up, so the quote locates the site.
-        at = locate_in_text(text, f.evidence)
-        if not at:
-            if not quote_stored(f):
-                return f"({QUOTE_NOT_STORED})"
-            return f"absent on base: the quoted code is not in {rel}"
-        return f"{rel}: module level\n{_numbered(text, at - 15, at + 15)}"
-    dotted = head_sym.qualname.split(":", 1)[1]
-    got = base_symbol_excerpt(root, rel, text, f, head_sym, head_line)
-    return f"{rel}: {dotted}\n{got}" if got else f"absent on base: {dotted} in {rel}"
-
-
-def _numbered(text: str, lo: int, hi: int) -> str:
-    lines = text.splitlines()
-    return "\n".join(
-        f"{i:>5} {lines[i - 1]}" for i in range(max(lo, 1), min(hi, len(lines)) + 1)
-    )
-
-
-def base_symbol_excerpt(
-    root: Path, rel: str, text: str, f: Finding, head_sym: Symbol, head_line: int
-) -> str:
-    """`head_sym`'s counterpart in `text` (a base copy of `rel`), numbered, or ""
-    when the base copy has no symbol of that dotted name.
-
-    The whole symbol when it is under BASE_EXCERPT_LINES, else a window around
-    the finding's site: its quote when the base has it, otherwise the same
-    offset into the symbol as the finding has into the head symbol. Shared by
-    verify (the checkout on disk) and `/lens recheck` (the merge base via the API)."""
-    dotted = head_sym.qualname.split(":", 1)[1]
-    idx = Index(root=str(root))
-    index_source(idx, rel, text)
-    base_sym = next(
-        (
-            idx.symbols[q]
-            for q in idx.by_path.get(rel, [])
-            if q.split(":", 1)[1] == dotted
-        ),
-        None,
-    )
-    if base_sym is None:
-        return ""
-    lo, hi = base_sym.start, base_sym.end
-    if hi - lo >= BASE_EXCERPT_LINES:
-        at = locate_in_text(text, f.evidence)
-        if not lo <= at <= hi:
-            # The quote is PR-only: take the same offset into the base symbol
-            # as the finding has into the head symbol, not the symbol's top.
-            at = lo + max(head_line - head_sym.start, 0)
-        mid = min(at, hi)
-        lo, hi = max(mid - 15, lo), min(mid + 15, hi)
-    return _numbered(text, lo, hi)
-
-
 VERIFY_BATCH = 20  # findings per verify call; every open finding is checked
-
-
-_CONCERN_ID = re.compile(r"^A\d+$")
-
-
-def open_concerns(state: PRState) -> list[tuple[str, dict[str, Any]]]:
-    """The approach check's concerns not yet addressed, with stable ids A1, A2, …
-    (the concern list is fixed once per PR, so its order is the id)."""
-    ap = state.approach or {}
-    if ap.get("verdict") != "concerns":
-        return []
-    return [
-        (f"A{i}", c)
-        for i, c in enumerate(ap.get("concerns") or [], 1)
-        if c.get("status", "open") == "open"
-    ]
 
 
 @dataclass
@@ -2576,7 +2051,6 @@ def _out_of_output_budget(comp: Any, max_tokens: int) -> bool:
 
 # ---- rendering ---------------------------------------------------------------
 
-_SEV_ICON = {"critical": "🔴", "high": "🟠", "medium": "🟡", "low": "⚪"}
 _SEV_LABEL = {
     "critical": "critical",
     "high": "high",
@@ -2595,44 +2069,6 @@ _CLOSE_HINT = (
     "Fix them and comment `/lens`, or close one the team won't fix with "
     "`/lens dismiss <id> <reason>`."
 )
-
-
-def _how(f: Finding) -> str:
-    if f.fixed_by == "dismissed":
-        why = f": {f.dismiss_reason}" if f.dismiss_reason else ""
-        return f"dismissed by @{f.dismissed_by}{why}".replace("|", "/")
-    if f.fixed_by == "rechecked":
-        why = f": {f.dismiss_reason}" if f.dismiss_reason else ""
-        return f"re-checked at @{f.dismissed_by}'s request{why}".replace("|", "/")
-    return _FIXED_BY.get(f.fixed_by, "—")
-
-
-def _resolved_section(st: PRState) -> list[str]:
-    """Resolved findings keep what they were, so editing the summary in place loses nothing."""
-    fixed = sorted(
-        (f for f in st.findings if f.status in ("fixed", "wontfix")),
-        key=lambda f: (f.fixed_round, f.id),
-    )
-    if not fixed:
-        return []
-    out = [
-        f"\n<details><summary>✔️ Resolved ({len(fixed)})</summary>\n",
-        "| id | severity | where | finding | found | resolved | how |",
-        "|---|---|---|---|---|---|---|",
-    ]
-    for f in fixed:
-        where = (
-            f"`{f.path}:{f.line or f.head_line}`"
-            if (f.line or f.head_line)
-            else f"`{f.path}`"
-        )
-        when = f"round {f.fixed_round}" if f.fixed_round else "—"
-        out.append(
-            f"| {f.id} | {_SEV_ICON[f.severity]} {f.severity} | {where} | {f.title} "
-            f"| round {f.round} | {when} | {_how(f)} |"
-        )
-    out.append("\n</details>")
-    return out
 
 
 def _history_section(st: PRState) -> list[str]:
@@ -2705,15 +2141,6 @@ def spiral_paths(
     return out
 
 
-def _spiral_lines(res: RunResult) -> list[str]:
-    return [
-        f"\n🔁 **Worth stepping back:** `{path}` has drawn new blocking findings in rounds "
-        f"{', '.join(map(str, rounds))}. Each fix is uncovering another case; consider simplifying "
-        "the approach instead of patching case by case."
-        for path, rounds in res.spiral
-    ]
-
-
 def _concern_lines(ap: dict[str, Any], *, brief: bool) -> list[str]:
     """Open concerns in full; addressed ones as one line, so the PR shows what is
     still worth a look and not a concern the author has since dealt with."""
@@ -2748,41 +2175,20 @@ _FENCE = {
 }
 
 
-def _where(f: Finding, blob_base: str) -> str:
-    """The finding's location, linked to the file at the reviewed commit."""
-    line = f.line or f.head_line
-    label = f"{f.path}:{line}" if line else f.path
-    if blob_base:
-        url = f"{blob_base}/{urllib.parse.quote(f.path, safe='/')}"
-        where = f"[`{label}`]({url}" + (f"#L{line}" if line else "") + ")"
-    else:
-        where = f"`{label}`"
-    if f.scope == "unchanged":
-        where += " (unchanged code: same pattern)"
-    return where
-
-
 def _details(f: Finding, blob_base: str, chars: int | None = None) -> str:
     """One finding in full, collapsed: where, what goes wrong, and the suggested change
     (what used to be an inline comment; lens opens no review threads). `chars` caps the
     text for a PR too large to show every finding in full."""
     ext = "." + f.path.rsplit(".", 1)[-1] if "." in f.path else ""
 
-    def cap(text: str) -> str:
-        return (
-            text
-            if chars is None or len(text) <= chars
-            else text[:chars].rstrip() + " …"
-        )
-
     out = [
         f"<details><summary>{_SEV_ICON[f.severity]} {f.id} · {f.severity} · {f.category} — "
         f"{f.title}</summary>\n",
         f"**Where:** {_where(f, blob_base)}\n",
-        cap(f.body.strip()),
+        capped(f.body.strip(), chars),
     ]
     if f.scenario.strip():
-        out.append(f"\n**When it fails:** {cap(f.scenario.strip())}")
+        out.append(f"\n**When it fails:** {capped(f.scenario.strip(), chars)}")
     if f.suggestion.strip() and chars != 0:
         # Longer than any backtick run inside, so a suggestion that itself holds a
         # fenced example (a Markdown doc) cannot close the block early.
@@ -2836,20 +2242,6 @@ def _retry_hint(res: RunResult) -> str:
         return UNREAD_HINT + _large_files_hint(st)
     hint = _failure_hint(res)
     return f"{hint} {UNREAD_HINT}{_large_files_hint(st)}" if st.unread else hint
-
-
-LARGE_FILES_REASON = f"over {DEFAULT_MAX_CHANGED_LINES} changed lines"
-_DELETED_TOO_LARGE = re.compile(r"deleted, (\d+) lines: too large")
-
-
-def _large_files_can_read(why: str) -> bool:
-    """Whether `/lens large-files` would read a file skipped for this reason: one
-    over the default limit and within the opt-in ceiling (never one past the
-    bundle cap, nor one already past the ceiling)."""
-    if why == LARGE_FILES_REASON:
-        return True
-    m = _DELETED_TOO_LARGE.match(why)
-    return bool(m) and int(m.group(1)) <= LARGE_FILES_MAX_CHANGED_LINES
 
 
 def _large_files_hint(st: PRState) -> str:
@@ -3010,152 +2402,6 @@ def render_summary(res: RunResult) -> str:
     return _fit_state(lean, _no_state_marker(top), st)
 
 
-STATE_TOO_LARGE = (
-    "\n> ⚠️ This pull request's review state is too large for one comment: the "
-    "tables are not shown, and stored quoted code is shortened. Every open "
-    "finding and its id are still tracked.\n"
-)
-
-
-def _quotes_not_stored(n: int) -> str:
-    return (
-        "\n> ⚠️ This pull request's review state is too large for one comment: the "
-        f"tables are not shown, resolved findings are not stored, and {n} open "
-        "finding(s) are stored without their quoted code. Every open finding and its "
-        "id are still tracked; one without its quote stays open until a re-check "
-        "judges it.\n"
-    )
-
-
-def _open_not_stored(n: int) -> str:
-    return (
-        "\n> ⚠️ This pull request's review state is too large for one comment even "
-        f"without quoted code: {n} open finding(s), lowest severity first, could not "
-        "be stored. If their code is still there, a later round can raise them again.\n"
-    )
-
-
-STATE_NOT_STORED = (
-    "\n> ⚠️ This pull request's review state is too large for one comment and "
-    "could not be stored: the next round reviews this pull request afresh.\n"
-)
-
-
-def _fewest(most: int, fits: Callable[[int], bool]) -> int | None:
-    """The fewest of `most` things to leave out for `fits`, or None when even all
-    of them is not enough. A bisection: the size only shrinks as more are left out.
-    The value returned is always one `fits` was checked true for."""
-    if most <= 0 or not fits(most):
-        return None
-    lo, hi = 1, most
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if fits(mid):
-            hi = mid
-        else:
-            lo = mid + 1
-    return lo
-
-
-def _fit_state(lean: str, top: str, st: PRState) -> str:
-    """The summary when even the lean view and the stored bodies at 0 are over
-    the limit: GitHub would refuse the edit, and the next run would read the
-    previous state. Cut in this order until it fits: open findings' quoted code
-    to its leading lines (whole lines, so free resolution still matches), the
-    view to its first lines, the quoted code to its first line, then the oldest
-    resolved findings.
-
-    Past that, only open findings are left, and their first lines can still be
-    too long (a quote is one minified line). Then the largest quotes are left out,
-    the fewest that fit: each such finding keeps its id, title and place, stays
-    open, and is never resolved for a quote that is not there (`quote_stored`).
-    With every quote out, a finding is a title (≤120 characters), a path and a few
-    numbers, so only hundreds of open findings could still be over; then the
-    fewest open findings are left out, lowest severity and newest first. Should
-    the state be too large with none of them (only its bounded round history,
-    ledger and notes are left), the summary goes without a state block: GitHub
-    accepts it, and the next round starts afresh instead of reading a stale one.
-    Every value returned here is within the limit."""
-    for text, keep in (
-        (lean, EVIDENCE_KEEP_RESOLVED),
-        (top + STATE_TOO_LARGE, EVIDENCE_KEEP_RESOLVED),
-        (top + STATE_TOO_LARGE, 0),
-    ):
-        body = text + st.encode(body_keep=0, evidence_keep=keep)
-        if len(body) <= COMMENT_LIMIT:
-            return body
-
-    def fits(body: str) -> bool:
-        return len(body) <= COMMENT_LIMIT
-
-    def dropping(n: int) -> str:
-        return (
-            top
-            + STATE_TOO_LARGE
-            + st.encode(body_keep=0, evidence_keep=0, drop_resolved=n)
-        )
-
-    resolved = sum(1 for f in st.findings if f.status != "open")
-    n = _fewest(resolved, lambda k: fits(dropping(k)))
-    if n is not None:
-        return dropping(n)
-
-    def unquoting(n: int) -> str:
-        return (
-            top
-            + _quotes_not_stored(n)
-            + st.encode(
-                body_keep=0, evidence_keep=0, drop_resolved=resolved, drop_quotes=n
-            )
-        )
-
-    quoted = sum(1 for f in st.findings if f.status == "open" and quote_stored(f))
-    n = _fewest(quoted, lambda k: fits(unquoting(k)))
-    if n is not None:
-        return unquoting(n)
-
-    def leaving(n: int) -> str:
-        return (
-            top
-            + _open_not_stored(n)
-            + st.encode(
-                body_keep=0,
-                evidence_keep=0,
-                drop_resolved=resolved,
-                drop_quotes=quoted,
-                drop_open=n,
-            )
-        )
-
-    n = _fewest(len(st.open_findings()), lambda k: fits(leaving(k)))
-    if n is not None:
-        return leaving(n)
-    return top[: COMMENT_LIMIT - len(STATE_NOT_STORED)] + STATE_NOT_STORED
-
-
-def _no_state_marker(text: str) -> str:
-    """The summary with the state marker's name made inert.
-
-    Finding titles and bodies come from the model, which reads the pull
-    request. Text that spelled out a state block would otherwise sit in the
-    same comment as the real one. The real block is appended after this and
-    is the last in the comment, which is the one `PRState.decode` reads; this
-    keeps the visible text from containing a second well-formed block at all."""
-    return text.replace(STATE_MARKER + ":", STATE_MARKER + "​:")
-
-
-def _details_block(
-    opened: list[Finding], blob_base: str, chars: int | None
-) -> list[str]:
-    if not opened:
-        return []
-    return [
-        "**Details** — each finding, what goes wrong, and a suggested change:\n",
-        *(_details(f, blob_base, chars) for f in opened),
-        "",
-    ]
-
-
 def _without_resolved(lines: list[str]) -> list[str]:
     out, skipping = [], False
     for line in lines:
@@ -3214,35 +2460,11 @@ def verify_notice_line(res: RunResult) -> str:
     return verify_cut_off_line(res) or verify_skipped_line(res)
 
 
-def verify_cut_off_report(res: RunResult) -> dict[str, Any] | None:
-    """The cut-off for machine readers: which items, the budget they had, the
-    opt-in, and the same guidance the verdict gives. None when nothing was cut off."""
-    if not res.verify_cut_off:
-        return None
-    return {
-        "items": res.verify_cut_off,
-        "max_tokens": res.verify_max_tokens,
-        "opt_in_tokens": res.verify_opt_in_tokens,
-        "opted_in": res.verify_opted_in,
-        "message": verify_cut_off_line(res),
-    }
-
-
 def verify_skipped_report(res: RunResult) -> dict[str, Any] | None:
     """The skipped re-check for machine readers. None when verify ran or had nothing."""
     if not res.verify_skipped:
         return None
     return {"items": res.verify_skipped, "message": verify_skipped_line(res)}
-
-
-def verdict_brief(res: RunResult, summary_url: str) -> str:
-    """The verdict, kept within GitHub's comment limit: this round's new findings are
-    shown in full, then shortened, then listed by title (the summary has them all)."""
-    for chars in (None, 600, 200, 0):
-        body = _verdict_brief(res, summary_url, chars)
-        if len(body) <= COMMENT_LIMIT:
-            return body
-    return body[: COMMENT_LIMIT - 200] + "\n\n… (truncated: see the full summary)"
 
 
 def _verdict_brief(res: RunResult, summary_url: str, detail_chars: int | None) -> str:
@@ -3374,36 +2596,16 @@ def verdict_status(res: RunResult) -> tuple[str, str]:
     return "success", f"ready to merge — every finding resolved · {cost}"
 
 
-def to_json(res: RunResult) -> str:
-    st = res.state
-    return json.dumps(
-        {
-            "action": res.action,
-            "incomplete": res.incomplete,
-            "reason": res.reason,
-            "mode": res.mode,
-            "new": [f.__dict__ for f in res.new_findings],
-            "unplaced": [f.__dict__ for f in res.unplaced],
-            "resolved_free": res.resolved_free,
-            "resolved_verified": res.resolved_verified,
-            "verify_cut_off": verify_cut_off_report(res),
-            "verify_skipped": verify_skipped_report(res),
-            "skipped_files": res.skipped_files,
-            "bundles": [
-                {
-                    "label": b.label,
-                    "turns": b.turns,
-                    "tools": b.tool_calls,
-                    "stop": b.stop,
-                    "error": b.error,
-                    "found": len(b.findings),
-                    "unplaced": len(b.unplaced),
-                    "reflector_removed": len(b.removed_by_reflector),
-                }
-                for b in res.bundles
-            ],
-            "ledger": st.ledger if st else {},
-        },
-        indent=2,
-        default=str,
-    )
+# ---- the shared parts, bound to this reviewer ------------------------------------
+# `reviewer_core.pr_range` logs to this reviewer's trace, and
+# `reviewer_core.summary` renders with this reviewer's wording and details.
+base_merged_in = partial(pr_range.base_merged_in, trace)
+pr_added = partial(pr_range.pr_added, trace)
+head_reader = partial(pr_range.head_reader, trace)
+_how = partial(summary.how, _FIXED_BY)
+_resolved_section = partial(summary.resolved_section, _FIXED_BY)
+_details_block = partial(summary.details_block, _details)
+verify_cut_off_report = partial(summary.verify_cut_off_report, verify_cut_off_line)
+verdict_brief = partial(summary.verdict_brief, _verdict_brief)
+to_json = partial(summary.to_json, verify_cut_off_report, verify_skipped_report)
+_no_state_marker = partial(summary.no_state_marker, STATE_MARKER)
