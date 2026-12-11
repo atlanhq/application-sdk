@@ -38,7 +38,6 @@ Test Case Summary:
 import asyncio
 import json
 import os
-import time
 from collections.abc import AsyncIterator
 
 import pytest
@@ -230,7 +229,9 @@ class TestDecoratorExtrasAtRegistration:
 # ---------------------------------------------------------------------------
 
 TIMEOUT_APP_NAME = "mcp-timeout-app"
-SLOW_TOOL_SLEEP_SECONDS = 3.0
+#: How long a hung call may take before the test fails; well above the 1 s
+#: task bound, so a loaded runner does not trip it.
+REGRESSION_BOUND_SECONDS = 30.0
 
 
 @pytest.fixture
@@ -253,7 +254,7 @@ async def timeout_server(
             path = self.run_scratch_dir
             os.makedirs(path, exist_ok=True)
             scratch_dirs.append(path)
-            await asyncio.sleep(SLOW_TOOL_SLEEP_SECONDS)
+            await asyncio.Event().wait()  # hangs, as on a dead source socket
             return ProbeOutput(result="finished")
 
         @task(timeout_seconds=60)
@@ -295,19 +296,22 @@ class TestTaskTimeoutBoundsTheCall:
     async def test_call_outliving_task_timeout_errors_at_the_timeout(
         self, timeout_server: tuple[MCPServer, list[str]]
     ) -> None:
-        """A 3 s tool declared @task(timeout_seconds=1) errors in about 1 s; it used to run to the end."""
+        """A hung tool declared @task(timeout_seconds=1) is answered with a timeout; it used to run forever."""
         server, _ = timeout_server
         async with Client(server.server) as client:
-            started = time.monotonic()
-            result = await client.call_tool(
-                "slow_tool", {"input": {"value": "a"}}, raise_on_error=False
+            # The tool never returns on its own, so only the 1 s task bound
+            # can end the call. The wait_for bound only decides how long a
+            # regression takes to fail.
+            result = await asyncio.wait_for(
+                client.call_tool(
+                    "slow_tool", {"input": {"value": "a"}}, raise_on_error=False
+                ),
+                timeout=REGRESSION_BOUND_SECONDS,
             )
-            elapsed = time.monotonic() - started
 
         assert result.is_error
         text = "".join(getattr(block, "text", "") for block in result.content)
         assert text == "Tool 'slow_tool' timed out after 1s"
-        assert elapsed < SLOW_TOOL_SLEEP_SECONDS - 1
 
     async def test_timed_out_call_removes_its_scratch_dir(
         self, timeout_server: tuple[MCPServer, list[str]]
@@ -315,8 +319,11 @@ class TestTaskTimeoutBoundsTheCall:
         """Cancellation still runs the call's cleanup: its scratch directory is gone."""
         server, scratch_dirs = timeout_server
         async with Client(server.server) as client:
-            await client.call_tool(
-                "slow_tool", {"input": {"value": "a"}}, raise_on_error=False
+            await asyncio.wait_for(
+                client.call_tool(
+                    "slow_tool", {"input": {"value": "a"}}, raise_on_error=False
+                ),
+                timeout=REGRESSION_BOUND_SECONDS,
             )
 
         (path,) = scratch_dirs
