@@ -38,9 +38,12 @@ from application_sdk.app.task import (
 )
 from application_sdk.common.build_identity import build_identity
 from application_sdk.contracts.base import Input, Output
+from application_sdk.observability.logger_adaptor import get_logger
 
 if TYPE_CHECKING:
     from application_sdk.app.base import App
+
+_logger = get_logger(__name__)
 
 
 # ---------------------------------------------------------------------------
