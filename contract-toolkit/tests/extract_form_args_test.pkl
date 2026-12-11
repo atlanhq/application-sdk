@@ -1,0 +1,78 @@
+/// `extractFormArgs`: the built-in extract node's form args, reusable by a
+/// `DAGNode` in `extraNodes`.
+amends "pkl:test"
+
+import "pkl:json"
+import "../src/App.pkl" as App
+import "../examples/extract-form-args/app.pkl" as exampleApp
+
+local parser = new json.Parser { useMapping = true }
+
+local function dag(m: App): Mapping =
+  parser.parse(m.output.files["app/generated/manifest.json"].text)["dag"]
+
+local function outputText(m: App): Map<String, String> =
+  m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local exampleDag = dag(exampleApp)
+
+local streamingApp = (App) {
+  name = "stream-args"
+  displayName = "Stream Args"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  streamingWorkflowType = "stream-args:stream"
+  pipeline { publish = null }
+  uiConfig = new App.UIConfig {
+    tasks { ["Configuration"] { inputs { ["target"] = new App.TextInput { title = "Target" } } } }
+  }
+  events {
+    new App.EventTriggerSpec {
+      name = "changes"
+      source = new App.EventSource { name = "atlan-kafka"; topic = "example.topic" }
+      triggerConfig = new App.EventTriggerConfig { streaming { enabled = true } }
+    }
+  }
+}
+
+local overridden = (exampleApp) { extractFormArgs { ["extra"] = "x" } }
+
+facts {
+  ["a DAGNode spreading extractFormArgs gets the extract node's args, in order"] {
+    exampleDag["history-extract"]["inputs"]["args"].toMap().keys.toList()
+      == exampleDag["extract"]["inputs"]["args"].toMap().keys.toList()
+    exampleDag["history-extract"]["inputs"]["args"] == exampleDag["extract"]["inputs"]["args"]
+    exampleDag["history-extract"]["inputs"]["args"]["lookback_days"] == "{{lookback-days}}"
+    exampleDag["history-extract"]["inputs"]["args"]["credential"] == "{{credential}}"
+  }
+
+  ["extractFormArgs keeps the contract name as the log identity"] {
+    exampleApp.extractFormArgs["app_name"] == "extract-form-args"
+    exampleDag["history-extract"]["inputs"]["args"]["app_name"] == "extract-form-args"
+    exampleDag["history-extract"]["inputs"]["workflow_type"] == "extract-form-args:history"
+    exampleDag["history-extract"]["inputs"]["task_queue"] == "atlan-extract-form-args-{deployment_name}"
+  }
+
+  // Control: the extract node is rendered exactly as without the DAGNode.
+  ["the extract node is unchanged by a DAGNode that reuses its args"] {
+    dag((exampleApp) {
+      extraNodes = new Mapping { ["transform"] = exampleApp.extraNodes["transform"] }
+    })["extract"] == exampleDag["extract"]
+  }
+
+  ["extractFormArgs leaves out a streaming entrypoint's batch args"] {
+    !streamingApp.extractFormArgs.toMap().containsKey("batch")
+    !streamingApp.extractFormArgs.toMap().containsKey("batch_key")
+    dag(streamingApp)["extract"]["inputs"]["args"]["batch_key"] == "$.event.batch_key"
+    streamingApp.extractFormArgs["target"] == "{{target}}"
+  }
+
+  ["extractFormArgs is read-only"] {
+    module.catch(() -> outputText(overridden)).contains("fixed property `extractFormArgs`")
+  }
+
+  // Control for the refusal: the same example without the override generates.
+  ["the example generates without overriding extractFormArgs"] {
+    outputText(exampleApp).containsKey("app/generated/manifest.json")
+  }
+}

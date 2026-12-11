@@ -306,17 +306,31 @@ def check_string_map_matrix() -> list[str]:
     return errors
 
 
+def _has_snake_package(path: Path) -> bool:
+    """Whether a kebab-case ``_input.py`` has an importable snake_case twin.
+
+    With ``emitSnakeCaseInputPackages`` (FND-6070), a bundle drops the
+    ``__init__.py`` of a hyphenated entrypoint's dir, which no ``import``
+    statement can name, and emits ``app/generated/<snake>/`` as the package.
+    """
+    if "-" not in path.parent.name:
+        return False
+    twin = path.parent.parent / path.parent.name.replace("-", "_")
+    return (twin / "__init__.py").is_file() and (twin / path.name).is_file()
+
+
 def check_init_files(input_files: list[Path]) -> list[str]:
     """Every generated ``_input.py`` needs an ``__init__.py`` beside it.
 
     The import test loads each file by path, which works without one; an app
-    imports ``app.generated._input`` as a package and does not.
+    imports ``app.generated._input`` as a package and does not. A hyphenated
+    bundle dir is satisfied by its snake_case package instead.
     """
     return [
         f"{path.relative_to(REPO_ROOT)}: no __init__.py beside it "
         "(required for Python imports)"
         for path in input_files
-        if not (path.parent / "__init__.py").is_file()
+        if not (path.parent / "__init__.py").is_file() and not _has_snake_package(path)
     ]
 
 

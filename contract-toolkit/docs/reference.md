@@ -197,6 +197,52 @@ entrypoint renders its own manifest.
 
 See [`examples/scheduled/`](../examples/scheduled/) for a full worked example.
 
+### Trigger-only contracts (no setup form)
+
+A contract that declares `schedules` or `events` and **no `uiConfig`** is a
+trigger-only job, for example an event-triggered reverse sync or a nightly
+roll-up that takes no form input. It renders `app/generated/manifest.json`,
+because the triggers live there, and its extract node's args are
+`{"app_name": name}`: the log identity the SDK reads per entrypoint
+(`interceptors/log.py` takes it from `args.app_name`).
+
+```pkl
+hasCredentialConfig = false
+pipeline { publish = null }
+events {
+  new EventTriggerSpec {
+    name = "glossary-changes"
+    source = new EventSource { name = "atlan-kafka"; topic = "example.glossary.changes" }
+  }
+}
+// no uiConfig: no placeholder field is needed for the manifest to render
+```
+
+**What it renders:** `manifest.json` (triggers, the extract node with its usual
+`activity_name`, display name, `app_name`, `workflow_type`, `task_queue` and
+`error_handling`, and any other declared node), `_input.py` (an input class
+with no form fields, so conformance K004 is satisfied), `__init__.py`, the e2e
+base and `atlan.yaml`.
+
+**What it does not render:** a workflow config or credential config (there is
+no form), `credential`, the SDR routing pair (`agent_json`,
+`extraction_method`) or any `{{placeholder}}` in the extract args. A streaming
+trigger still gets `batch` / `batch_key`, which the streaming run reads.
+`inputs` (a system sub-contract's caller args) are not added to the args.
+
+**What does not change:** a contract with a `uiConfig` renders exactly as
+before, and a contract with neither a `uiConfig` nor triggers still renders no
+manifest. In a system bundle, a trigger-only entrypoint keeps its kebab-case
+directory (the SDK and Local Marketplace read its manifest under the wire name),
+unlike a UI-less entrypoint with no triggers.
+
+Before this, such a job needed a hidden placeholder field (and a `uiConfig`)
+only so the manifest rendered, which also put `credential`, the routing pair and
+`{{placeholder}}` in its args. Contracts that do that keep working; dropping the
+placeholder and the `uiConfig` moves them to this shape.
+
+See [`examples/trigger-only/`](../examples/trigger-only/).
+
 ### Streaming Dispatch on Event Triggers
 
 By default an event trigger fires a **fresh top-level workflow run** per ingest batch,
@@ -218,6 +264,7 @@ under `streaming` and is meaningless outside AE's current implementation.
 |---|---|---|---|
 | `maxRetries` | `Int` (≥ 0) | `3` | Redelivery bound for the batch path. **Inert under `streaming.enabled`, and suppressed from the rendered manifest** — the streaming path reads neither it nor `ack_paths`; a run's retries are Temporal's, set by AE. |
 | `ackPaths` | `Listing<String>` | `new Listing {}` | JSONPaths to the ack parquet. Empty renders AE's fire-and-forget `[""]`, never `[]` — and `[""]` is still rendered under streaming, because AE rejects a workflow whose event trigger has no `ack_paths` at all. **Declaring a real path alongside `streaming.enabled` is refused at eval time** — see Caveats. |
+| `minIntervalSeconds` | `Int` (≥ 30)? | `null` | Rate-limit floor for the batch path: AE fires the workflow at most once every N seconds. Rendered as `trigger_config.min_interval_seconds` after `ack_paths`; `null` omits the key and AE applies its own default (600). Lower it, to AE's floor of 30, for near-real-time push-fire (AE suggests raising `maxRetries` to match). Below 30 is refused (AE rejects it). **Declaring it alongside `streaming.enabled` is refused at eval time** — the streaming path dispatches before AE's rate-limit check. |
 | `streaming.enabled` | `Boolean` | `false` | Route this trigger to the streaming shell instead of a per-batch top-level run. |
 
 `enabled` is the whole surface. There is deliberately **no size or timing knob**: AE
@@ -371,6 +418,9 @@ reading any other `$.event.*` path fails its node with `did not match any value`
   the DAG produced its output" and behave as fire-and-forget. That costs events, not
   latency, so it is refused rather than silently voided. Drop `ackPaths`, or drop
   `streaming`.
+- **`minIntervalSeconds` together with `streaming.enabled` is refused at eval time.**
+  It bounds how often AE starts a fresh top-level run, and a streaming trigger is
+  routed before that check, so the value would render and be ignored.
 - **Handle `batch = null`.** Over AE's inline cap only the key is sent. A workflow that
   reads `batch` alone applies nothing and reports success, and Kafka is already acked
   by then — see *Your streaming workflow must handle both delivery forms* above. An
@@ -799,7 +849,7 @@ The typed `pipeline` block replaces per-flag properties. Each step is nullable t
 | `pipeline.publish` | PublishStep? | `new PublishStep {}` | Publish node (default-on). `errorHandling` defaults to 3-day (259200s) `startToCloseTimeoutSeconds`. Set null for utility apps. |
 
 `publish` and `lineage-publish` both default to a **3-day (259200s)** `startToCloseTimeoutSeconds` — both write to Atlas and can be heavy on large tenants. Every other node — `extract`, `qi`, `popularity`, `lineage-app`, `extraNodes`, and the `notifications` node — inherits a **1-day (86400s)** default from `DAGNode`. AE's own default for workflow nodes is 2h, which is too tight for non-trivial work. Override `errorHandling` on any node for a different value (up to the 10-day cap), or set it to `null` to fall back to AE's default.
-| `extraNodes` | Mapping<String, DAGNode> | `{}` | Custom nodes outside the typed pipeline. `"publish"` key replaces auto-generated publish. |
+| `extraNodes` | Mapping<String, DAGNode> | `{}` | Custom nodes outside the typed pipeline. `"publish"` key replaces auto-generated publish. A `DAGNode` can reuse the extract node's form args through [extractFormArgs](#extractformargs). |
 
 **Pipeline step classes:**
 
@@ -883,6 +933,8 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialConnectorType` | String | `"rest"` | Default connector type (`"jdbc"`, `"rest"`). |
 | `credentialCommonFields` | Listing<CredentialFieldEntry> | `[]` | Fields shared across all auth types. |
 | `credentialSharedExtraFields` | Listing<CredentialFieldEntry> | `[]` | Fields under shared top-level `extra`. |
+| `credentialSharedExtraBefore` | String? | null | Render the shared `extra` group just before this common field; null renders it last. See [Revealed fields and form-wide rules](#revealed-fields-and-form-wide-rules). |
+| `credentialRules` | Listing<UIRule> | `[]` | Conditional-required rules: those requiring only shared extra fields render into `extra.anyOf`, the rest are appended to `config.anyOf` after the auth-type branches. See [Credential rules](#credential-rules-credentialrules). |
 | `credentialAuthOptions` | Mapping<String, AuthOption>? | null | Auth type options. |
 | `credentialAuthTitle` | String | `"Authentication"` | Auth radio label. |
 | `credentialAuthDefault` | String? | null | Default auth type (defaults to first key). |
@@ -1112,7 +1164,7 @@ A system app runs only inside a tenant and is started by other apps' DAG nodes (
 
 What does **not** change:
 
-- `manifest.json` and the workflow configmap still follow `uiConfig`. A system app with a setup form keeps it; one without renders no manifest.
+- `manifest.json` and the workflow configmap still follow `uiConfig`. A system app with a setup form keeps it; one without renders no manifest (a system bundle's trigger-only entrypoint renders one; see [Trigger-only contracts](#trigger-only-contracts-no-setup-form)).
 - `_input.py` is rendered from `uiConfig`, from `inputs` (below), or both. A system app's input class extends the SDK's `Input` rather than `ExtractionInput`.
 - `_e2e_base.py` extends `SystemAppE2ETest` and omits the `argo_*` names and `app_service_url`; see [E2E Test Harness](#e2e-test-harness).
 - Hiding the app's own listing is the Global Marketplace App row's `is_system_app` flag. Only a GM admin sets it, so the toolkit does not emit it.
@@ -1164,7 +1216,7 @@ A scalar that reaches step 4 fails at `pkl eval`. It has no natural empty value,
 
 **What changes:** `_input.py` and `app/generated/__init__.py` are emitted when `inputs` is non-empty, even with no `uiConfig`.
 
-**What does not:** `manifest.json` and the workflow configmap follow `uiConfig` only, so declaring inputs never creates a manifest. The publish-step scaffold fields (`output_dir`, ...) are added only for an app that renders a manifest.
+**What does not:** `manifest.json` and the workflow configmap follow `uiConfig` (or `schedules` / `events`, for a [trigger-only contract](#trigger-only-contracts-no-setup-form)), so declaring inputs never creates a manifest. The publish-step scaffold fields (`output_dir`, ...) are added only for an app that renders a manifest.
 
 **Refused at `pkl eval`:**
 
@@ -1174,6 +1226,36 @@ A scalar that reaches step 4 fails at `pkl eval`. It has no natural empty value,
 - Two different `ObjectField`s with the same `className`, or a `className` that would shadow a name `_input.py` declares or imports (`Input`, `AppInputContract`, `Field`, `ConnectionRef`, ...).
 - A field name or `className` that is a Python keyword (`class`, `lambda`, `None`, ...).
 - A `JsonObjectField`, at any depth. Declare the shape with an `ObjectField`, or a `MapField` of a known value type.
+
+### emitInputContract
+
+`emitInputContract: Boolean = true`. Whether to write `app/generated/_input.py`,
+the typed input model.
+
+Set `false` for an entrypoint with no input model to generate: one whose form
+posts no arguments (an event- or schedule-triggered job), or an app that keeps
+its own hand-written input model and would otherwise delete the generated file
+after every generation. In a bundle, set it on the entrypoint's `contract`; only
+that entrypoint's `app/generated/<entrypoint>/_input.py` is skipped.
+
+**What changes:** `_input.py` is not written.
+
+**What does not:** `app/generated/__init__.py` (a bundle entrypoint's
+`app/generated/<entrypoint>/__init__.py`) is still emitted, so the generated tree
+stays a package. The workflow config, credential config, `manifest.json` and the
+e2e files are unchanged.
+
+**Caveats:** without the file the SDK serves no generated input contract for the
+entrypoint: its input-contract route falls back to the app's own types, or 404s.
+Conformance's missing-artifact check (K004, a warning) still expects `_input.py`;
+suppress it with a reason.
+
+**Refused at `pkl eval`:**
+
+- `emitInputContract = false` with non-empty `inputs`: they render only into `_input.py`, so they would be dropped.
+- `emitInputContract = false` on a multi-entrypoint bundle root, which renders no `_input.py` of its own. Set it on each entrypoint's `contract`.
+
+See [`examples/own-input-model/`](../examples/own-input-model/).
 
 ### System App Input Contract
 
@@ -1271,7 +1353,8 @@ Set `entrypoints` to serve multiple marketplace tiles from one deployment. Per-e
 | `marketplaceCard` | Boolean | `true` (`false` when `type = "system"`) | Whether the tile is shown; never changes `package_id`. Single-entrypoint: the implicit entrypoint's `marketplace_card`. Multi-entrypoint: the default for every `Entrypoint.marketplaceCard` left unset. See [Marketplace Tiles](#marketplace-tiles). |
 | `packageId` | String? | `"@atlan/{name}"` (null for a multi-entrypoint or system app) | Single-entrypoint apps only: the tile's stable ID, rendered as `package_id`; never changes visibility. Set it to keep a legacy package ID; `null` renders none. Refused on a multi-entrypoint app (use `Entrypoint.packageId`) and on a system app. See [Marketplace Tiles](#marketplace-tiles). |
 | `emitAtlanYaml` | Boolean | `true` | Emit `atlan.yaml`. |
-| `emitGeneratedArtifacts` | Boolean | `true` | Re-export entrypoint contract files. |
+| `emitGeneratedArtifacts` | Boolean | `true` | Re-export entrypoint contract files. When any entrypoint has a `contract`, also emit an empty `app/generated/__init__.py`, the package marker a single-entrypoint app gets, so `app.generated` is a regular package above the per-entrypoint packages. |
+| `emitSnakeCaseInputPackages` | Boolean | `false` | Also emit each hyphenated entrypoint's `_input.py` under an importable `app/generated/<entrypoint_snake>/` package. See [Importable input models](#importable-input-models-for-hyphenated-entrypoints). |
 
 **Entrypoint class:**
 
@@ -1296,6 +1379,7 @@ Bundle output layout:
 atlan.yaml                              # bundle-level (entrypoints listed)
 app.yaml
 app/generated/
+├── __init__.py                         # package marker (empty), as in single-entrypoint mode
 ├── atlan-connectors-{shared}.json      # hoisted from entrypoints, deduped by filename
 ├── {entrypoint1}/
 │   ├── __init__.py
@@ -1310,6 +1394,29 @@ Credential files are hoisted by matching `connectorConfigName`. If two entrypoin
 
 **Per-entrypoint input class names:** in a bundle, each entrypoint's `_input.py` declares its class as `<PascalCase(entrypoint name)>AppInputContract` (`crawler` → `CrawlerAppInputContract`, `query-miner` → `QueryMinerAppInputContract`; `-` and `_` both split words) and ends with `AppInputContract = <that class>`, so existing `from app.generated.<entrypoint>._input import AppInputContract` imports keep working. Give each entrypoint a distinct class name so tools that key contracts by class name (the conformance contract ledger) do not conflate them; import the unique name in new code. Generation fails when two entrypoints map to the same class name (`foo-bar` and `foo_bar`) or a name does not start with a letter. Single-entrypoint contracts are unchanged: `app/generated/_input.py` still declares `class AppInputContract` and emits no alias.
 
+#### Importable input models for hyphenated entrypoints
+
+A bundle writes each entrypoint's files under its kebab-case wire name, for example `app/generated/policy-sync/`. A hyphen cannot appear in an `import` statement, so app code cannot import that `_input.py` with static typing (an `importlib` assignment is not a valid type annotation for pyright, and a subclass of an `importlib` base is `Any`). Set `emitSnakeCaseInputPackages = true` on the bundle root when the app's own code imports its generated input models.
+
+Default: `false`, which leaves every generated file unchanged.
+
+With `true`, for each entrypoint whose name contains a hyphen and whose contract renders an `_input.py`:
+
+- `app/generated/<entrypoint_snake>/_input.py` is added, byte-identical to `app/generated/<entrypoint>/_input.py` (`policy-sync` → `policy_sync`), with an empty `app/generated/<entrypoint_snake>/__init__.py`. App code imports `from app.generated.policy_sync._input import PolicySyncAppInputContract`.
+- `app/generated/<entrypoint>/__init__.py` is no longer emitted. It marked a package that no `import` statement can name, and ruff's default rules reject it (N999, invalid module name).
+
+Unchanged: every other file in the kebab-case dir, including its `_input.py`, which conformance K004 checks, and the manifest and configmaps the SDK reads there by file name. The snake_case dir holds no `manifest.json`, so tools that list entrypoints by manifest (the SDK's generated-tree readers, conformance's entrypoint scans) do not count it.
+
+Skipped: a name with no hyphen (already importable), an entrypoint with no `contract` or whose contract renders no `_input.py`, and a UI-less system entrypoint, whose dir is already snake_case.
+
+Caveat: the SDK's input-contract resolvers (`_published_input_contract`, `_marketplace_entrypoint_contract`) try `app.generated.<entrypoint_snake>._input` first. An entrypoint that was served its runtime input type, because no generated module was importable, is served the generated `AppInputContract` once this is on. Compare `/workflows/v1/input-contract` before and after. The setting replaces a `contract/post-generate.sh` step that moves each `_input.py` into `app/<entrypoint_snake>/`.
+
+Refused at `pkl eval`: on a single-entrypoint app, whose `app/generated/_input.py` already imports as `app.generated._input`, and with `emitGeneratedArtifacts = false`, which emits no entrypoint files.
+
+See `examples/snake-input-packages`.
+
+**Per-entrypoint e2e expectations:** each entrypoint's `_e2e_base.py` sets `required_dag_nodes` to the nodes that must succeed for a run to pass: `"extract"` when the entrypoint runs an extract node, and `"publish"` when it publishes. Both are read from the DAG the contract generates, built-in step or `extraNodes` entry alike. An entrypoint that sets `pipeline { extract = null }` and declares its own `extraNodes["extract"]` (for example an `ActivityNode` calling `execute_workflow`) gets `("extract",)`, the same as the built-in step; before, it got `()`, so the suite required no node to succeed. `publish` already counted an `extraNodes["publish"]` override. Only `_e2e_base.py` changes: the manifest and every other file are the same. An entrypoint with neither node falls back to the single-node rule below. Other node ids are never required, because Automation Engine may legitimately skip them.
+
 **System bundles (FND-3563):** a bundle entrypoint is a *UI-less system entrypoint* when its contract (or the bundle root) sets `type = "system"` and the contract declares no `uiConfig`. Only these entrypoints change layout; every other entrypoint renders byte-for-byte as before.
 
 - Its files go to `app/generated/<entrypoint_snake>/` (`usage-analysis` → `usage_analysis`), so `from app.generated.usage_analysis._input import UsageAnalysisAppInputContract` imports. A hyphen-free name is unchanged. The SDK already imports `app.generated.<entrypoint_snake>._input`. The SDK's artifact-schema readers (`validation.sources.artifact_schema_paths` and the registration-time guard) look for `artifact_schemas.json` under the wire-name dir, then the snake_case dir. Conformance K016 does not check these entrypoints: it only sees entrypoint dirs that hold a `manifest.json`.
@@ -1322,7 +1429,7 @@ See [`examples/system-bundle/`](examples/system-bundle/).
 **System app triggers:** a system bundle whose entrypoint contracts declare `schedules` or `events` renders an `entrypoints` block in `atlan.yaml`. Local Marketplace learns an app's entrypoints only from that block, and reconciles a trigger only for an entrypoint it knows, so without the block those triggers would never be created. The block lists only the trigger-bearing entrypoints: the others are started by callers' DAG nodes (`?entrypoint=`) and may have no manifest for the reconciler to fetch. Each listed entrypoint renders `marketplace_card: false` and no `package_id`, so no card appears. Every entrypoint's `manifest.json` is rendered against the bundle's `taskQueuePrefix`, replacing the sub-contract's own: one worker on the bundle's queue serves every entrypoint, and the served-manifest stamp rewrites only the app's own `atlan-<name>-{deployment_name}` queue. A system app with no trigger-bearing entrypoint still renders no block, so existing system apps are unchanged. Refused at `pkl eval`:
 
 - `schedules` / `events` on the system app's own root contract (single-entrypoint or bundle root): its `atlan.yaml` carries no root entrypoint, so they would never be reconciled. Declare them on an entrypoint's `contract`. Checked when `atlan.yaml` renders (or from `output` when `emitAtlanYaml = false`), so the same system sub-contract is accepted inside a bundle. A sub-contract that itself sets `emitAtlanYaml = false` and declares triggers is refused too.
-- Triggers on an entrypoint whose contract renders no `manifest.json` (no `uiConfig`): triggers render only into the manifest, so they would be dropped.
+- Triggers on an entrypoint whose contract renders no `manifest.json`: triggers render only into the manifest, so they would be dropped. A trigger-only contract (no `uiConfig`) renders one, so it is accepted.
 - A trigger-bearing entrypoint whose `type` is `system` (GM and CI publish reject it) or `connector` (the default): set `type = "utility"` or another allowed non-connector type (`miner`, `orchestrator`, `custom`).
 - `emitAtlanYaml = false` with trigger-bearing entrypoints: the block that carries them would be suppressed.
 - `emitGeneratedArtifacts = false` with trigger-bearing entrypoints: their `manifest.json` files would not be emitted, so Local Marketplace could not fetch them.
@@ -1360,6 +1467,7 @@ See [`examples/dag-required-nodes/`](examples/dag-required-nodes/).
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `workflowConfigName` | String | `name` | Workflow configmap name / output filename. |
+| `workflowConfigAliases` | Listing<String> | `[]` | Extra file names for the workflow config: each writes a byte-identical copy to `app/generated/<alias>.json` (`app/generated/<entrypoint>/<alias>.json` in a bundle), so a legacy configmap name still resolves on the SDK's configmap route. The copy's `id` stays `workflowConfigName` (the route matches the file stem and serves only `config`). Each alias is one more setup form in the directory: when no single file names the entrypoint, the SDK serves the alphabetically first with a warning (the copies are identical). Refused on a bundle root, with no `uiConfig`, and for a name that is not lowercase kebab-case, starts with `atlan-connectors-` / `csa-connectors-`, is `manifest`, repeats, or collides with the workflow or a credential config. |
 | `credentialFieldName` | String? | `"{name}_credential"` | Credential ref field in Input class. Null to omit. |
 | `atlanYamlOverrides` | Mapping<String, Any> | `{}` | Deep overrides applied to the rendered `atlan.yaml` after typed fields and `metadata`. May not set `entrypoints`, and neither may `metadata` (both refused at `pkl eval`): the typed fields render that block. See [Marketplace Tiles](#marketplace-tiles). |
 | `manifestTopLevelArgs` | Mapping<String, String> | `{"credential_guid": "credential-guid", "connection": "connection"}` | Explicit top-level extract args. |
@@ -1484,7 +1592,7 @@ class FieldSpec {
   fileTypes: Listing<String>?            // For upload widgets: accepted extensions or MIME types
   fileMetadata: Boolean = true           // For upload widgets: emit metadata JSON mode
   removeBeforeUpload: Boolean = false    // For upload widgets: emit legacy remove-before-upload flag
-  defaultValue: String?                  // Pre-filled value
+  defaultValue: String?                  // Pre-filled value; "" renders an explicit empty default
   validationRegex: String?               // Regex pattern
   width: Int = 8                         // Grid: 8=full, 4=half, 2=quarter
   rows: Int?                             // TextInput rows; set 1 for compact pasted-newline fields
@@ -1493,6 +1601,7 @@ class FieldSpec {
   message: String?                       // Inline validation message below field
   validationRules: Listing<Dynamic>?     // Validation rules (e.g., required, min, max)
   byocDisabled: Boolean?                 // Emit BYOCdisabled for frontend credential UIs
+  addonBefore: String?                   // Fixed text before the input (ui.addonBefore), e.g. "https://"
   includeUiWidget: Boolean = true
   includeUiLabel: Boolean = true
   includeUiHidden: Boolean = true
@@ -1508,6 +1617,16 @@ Use `isHidden = true` for fields with fixed values that users should never see o
 new FieldSpec { name = "host"; defaultValue = "https://api.example.com"; isHidden = true }
 new FieldSpec { name = "port"; fieldType = "number"; defaultValue = "443"; isHidden = true }
 ```
+
+`addonBefore` renders `ui.addonBefore` (just before `ui.rules`) when non-null:
+fixed text shown before the input, such as `"https://"` on a host field that
+takes a scheme-less host. It is display only — the submitted value does not
+include it, so the app adds the prefix itself. Nothing else changes.
+
+`defaultValue` is rendered whenever it is set, including `""`:
+`defaultValue = ""` emits an explicit `"default": ""` on a text field, which
+some legacy credential forms carry. Unset emits no `default` key. The value is
+also the field's default in the generated `_e2e_credential.py` body.
 
 The `rows` option is emitted under `ui.rows` when non-null. Use it with
 `fieldType = "textarea"` for compact multiline-capable fields, for example
@@ -1616,6 +1735,153 @@ available regardless of auth type instead of being duplicated in every option.
 option (`"Configuration"` for Azure AD, `"Domain Configuration"` for NTLM).
 `AuthOption` is `open` — see `JDBCUrlAuthOption` below for the JDBC-URL subclass.
 
+#### Credential rules (`credentialRules`)
+
+`credentialRules` (`CredentialConfig.rules`) is the one conditional-required
+rule list of a credential form. Each `UIRule` renders as `{"properties":
+{<field>: {"const": <value>}}, "required": [...]}`, and lands where the
+frontend can apply it:
+
+- **A rule whose `required` names only shared extra fields** renders into the
+  shared group's `extra.anyOf`, after `extra.properties`, with group-relative
+  names. Name the fields bare (`private_link`) or as `extra.<name>`. Its
+  `whenInputs` keys must name shared extra fields too: the frontend evaluates
+  `extra.anyOf` inside the nested group.
+- **Every other rule** is appended to `config.anyOf` after the auth-type
+  branches (see [Revealed fields and form-wide rules](#revealed-fields-and-form-wide-rules)).
+
+For example, a network-mode select makes a private-link list required only in
+private mode:
+
+```pkl
+credentialRules {
+  new UIRule {
+    whenInputs { ["network_config"] = "public_endpoint" }
+    required { "tenant_id" }
+  }
+  new UIRule {
+    whenInputs { ["network_config"] = "private_link" }
+    required { "tenant_id"; "private_link" }
+  }
+}
+```
+
+renders
+
+```json
+"extra": {
+  "type": "object",
+  "ui": {"widget": "nested", "label": "", "header": "Advanced", "hidden": false},
+  "properties": { ... },
+  "anyOf": [
+    {"properties": {"network_config": {"const": "public_endpoint"}}, "required": ["tenant_id"]},
+    {"properties": {"network_config": {"const": "private_link"}}, "required": ["tenant_id", "private_link"]}
+  ]
+}
+```
+
+Leave a mode-dependent field's own `required` off; the rules add the requirement
+per mode.
+
+**Readers:** the frontend applies both `config.anyOf` and `extra.anyOf`. The
+SDK's credential validation (`credentials/requirements.py`) reads the top-level
+`config.anyOf` only, so a rule routed into `extra.anyOf` is enforced by the
+form, not by the SDK.
+
+**What doesn't change:** the fields, the group's `ui`, the credential body,
+`_input.py` and the e2e credential models. Without rules the group renders no
+`anyOf`, as before.
+
+**Refused at generation:**
+* Any rule with `credentialUrlGroup`, whose form renders no `anyOf`.
+* A rule that requires both shared extra fields and top-level properties: it
+  can land in only one `anyOf`. Split it.
+* An `extra` rule whose `whenInputs` names a top-level property: it could never
+  match inside the group.
+* A name the form does not render.
+
+Example: `examples/credential-extra-group/`.
+
+#### Revealed fields and form-wide rules
+
+Legacy private-endpoint forms show a host only when another field picks a
+private endpoint. Four knobs express that shape; each default reproduces
+today's output.
+
+| Knob (`CredentialConfig` mirror) | Default | Renders |
+|---|---|---|
+| `FieldSpec.conditions` | `null` | `"type": "conditional"` and `conditions` (before `ui`) on that field |
+| `FieldSpec.uiDisabled` | `null` | `ui.disabled`, after `addonBefore`; `null` omits it |
+| `credentialRules` (`rules`) | `[]` | extra `config.anyOf` entries after the auth-type branches; a rule requiring only shared extra fields goes to `extra.anyOf` instead (see [Credential rules](#credential-rules-credentialrules)) |
+| `credentialSharedExtraBefore` (`sharedExtraBefore`) | `null` | the shared `extra` group just before the named common field, instead of last |
+
+```pkl
+credentialCommonFields {
+  new FieldSpec {
+    name = "host"
+    defaultValue = "https://api.example.com"
+    required = false
+    includeRequiredWhenFalse = true   // explicit "required": false
+    isHidden = true                   // hidden until revealed
+    conditions {
+      new Condition {
+        property = "extra.network_mode"
+        value = "private"
+        overrideRequired = true
+        overrideUi = new Mapping { ["widget"] = ""; ["label"] = "Host"; ["hidden"] = false }
+      }
+    }
+  }
+}
+credentialSharedExtraFields {
+  new FieldSpec { name = "network_mode"; fieldType = "select"; options { "public"; "private" } }
+}
+credentialSharedExtraBefore = "host"   // the select renders above the host
+credentialRules {
+  new UIRule { whenInputs { ["extra.network_mode"] = "private" }; required { "host" } }
+}
+```
+
+`FieldSpec.conditions` differs from `ConditionalFieldSpec`: the field keeps its
+typed base `ui` (widget, label, placeholder, grid, rules), its typed `default`
+(a `number` field stays numeric) and its line in the generated
+`_e2e_credential.py` model, with the same type and default as without
+`conditions`. A `ConditionalFieldSpec` renders no base `ui` and becomes
+`str | None` in the e2e model. Each `Condition` renders as `{"property",
+"value", "required", "ui"}` with the overrides you set.
+
+Each `credentialRules` entry renders as `{"properties": {<property>:
+{"const": <value>}}, "required": [...]}`, the shape of the auth-type branches.
+The frontend reads `config.anyOf` for visibility too: it hides every property a
+rule names in `required`, and shows it again while all of that rule's
+`properties` match the form. A property named only in a rule is therefore
+hidden outside that rule's mode, as an auth pane is outside its auth type.
+The frontend lays the form out in `config.properties` order, so
+`credentialSharedExtraBefore` puts a select that reveals a field above it.
+
+What doesn't change: every other property, `_input.py` and the e2e credential
+models. The frontend applies `config.anyOf`, and so does the SDK's credential
+validation (`credentials/requirements.py`), which reads exactly this shape,
+including a `whenInputs` key such as `extra.network_mode`.
+
+Refused at generation:
+* `conditions {}` (empty): the field would never be revealed.
+* `credentialSharedExtraBefore` when no shared `extra` group renders (no
+  shared extra fields, or `credentialUrlGroup`), or naming something other than
+  a `credentialCommonFields` entry.
+* `credentialRules` with `credentialUrlGroup`, whose form renders no
+  `config.anyOf`.
+* A rule whose `whenInputs` key is not a top-level property or
+  `extra.<shared extra field>`, or whose `required` entry is not a top-level
+  property (a rule requiring only shared extra fields goes to `extra.anyOf`).
+  The form could never satisfy it.
+
+Before these knobs, such a form was patched after generation. A
+`NamedProperty` could render the conditional host, but it drops the field from
+the e2e credential model.
+
+Example: `examples/credential-reveal-field/`.
+
 ### NamedWidget — UIElement in credential forms
 
 ```pkl
@@ -1716,6 +1982,8 @@ class CredentialConfig {
   authOptions: Mapping<String, AuthOption>      // Radio options + nested panes + anyOf rules
   commonFields: Listing<CredentialFieldEntry> = []
   sharedExtraFields: Listing<CredentialFieldEntry> = []
+  sharedExtraBefore: String?                    // extra group before this common field; see "Revealed fields and form-wide rules"
+  rules: Listing<UIRule> = []                   // config.anyOf / extra.anyOf; see "Credential rules"
   authTitle: String = "Authentication"
   authDefault: String?                          // Defaults to the first authOptions key
   authRules: Listing<Dynamic>?; authPlaceholder: String?; authWidth: Int?
@@ -1986,6 +2254,89 @@ keyword): evaluation fails naming a key such as `class` or `2fa`. Its
 `helpText` becomes the attribute's docstring, escaped so it reads back as
 written (backslashes and a trailing `"` included).
 
+### Conditions on any widget — `conditions` and `hideWhen`
+
+`conditions: Listing<Condition>?` on any `UIElement` changes the field while
+another form value matches. It is the same `Condition` type, and the same
+`"type": "conditional"` shape, that `FieldSpec.conditions` renders on a
+credential field and `ConditionalInput` renders on the setup form: one
+conditions API across widgets.
+
+Default `null` changes nothing. When set, the workflow config renders the
+property as `"type": "conditional"`, then `conditions`, then every key the
+widget already renders (its own `type` is replaced). The frontend merges the
+first matching condition's keys over the base, and that condition's `ui`
+replaces the base `ui`; with no match it draws the widget as declared.
+
+```pkl
+// Hidden by default, revealed while source filtering is on.
+["source-schema-pattern"] = new TextInput {
+  title = "Source schema pattern"
+  hide = true
+  width = 4
+  conditions {
+    new Condition {
+      property = "use-source-filtering"
+      value = "true"
+      overrideUi = new Mapping { ["widget"] = "input"; ["label"] = "Source schema pattern"; ["hidden"] = false; ["grid"] = 4 }
+    }
+  }
+}
+```
+
+**`hideWhen`** is the shorthand for conditions that only hide. Each entry is a
+`Condition` that sets `property` + `value`, or `filter` (for example a `$and`
+of several values); the toolkit gives it `ui: {"widget": "", "hidden": true,
+"grid": <width>}`. Hide conditions render first, so a hide wins over a reveal
+that matches at the same time.
+
+```pkl
+["use-source-filtering"] = new Radio {
+  title = "Use source schema filtering"
+  possibleValues { ["false"] = "No"; ["true"] = "Yes" }
+  default = "false"
+  width = 4
+  // Shown only for jdbc + custom.
+  hideWhen {
+    new Condition { property = "extract-strategy"; value = "system-tables" }
+    new Condition { property = "extract-strategy"; value = "rest-api" }
+    new Condition {
+      filter = new Dynamic {
+        `$and` {
+          new Dynamic { ["extract-strategy"] = "jdbc" }
+          new Dynamic { ["advanced-config-strategy"] = "default" }
+        }
+      }
+    }
+  }
+}
+```
+
+**What changes:** only that property in the workflow config.
+
+**What does not:** the manifest arg, the `_input.py` field (a `BooleanInput`
+stays `bool`, and keeps its `ui.flag`) and the e2e substitutions. A
+`ConditionalInput` renders its own `conditions` exactly as before (after
+`default`); use it when a condition must swap the widget itself, which changes
+the `_input.py` type. `ConditionalFieldSpec` and `ConditionalInput.baseWidgetType`
+remain; prefer `FieldSpec.conditions` and `UIElement.conditions` for new forms.
+
+Generation fails, naming the field, when:
+
+- `hideWhen` is set together with `hide = true` (the field would never show);
+- `hideWhen` is set on a `ConditionalInput` (add the conditions to its own
+  `conditions`);
+- a `hideWhen` entry sets both `property` and `filter`, or neither, or
+  `property` with no `value`, or sets an override (`overrideUi`,
+  `overrideRequired`, ...): put a condition that changes the field in
+  `conditions`;
+- a condition's `property` is not a top-level input of the form;
+- either listing is empty.
+
+The checks run on top-level inputs; on an input nested in a composer the
+conditions render but are not checked. See
+[`examples/hide-when/`](../examples/hide-when/).
+
 ### Field Lifecycle — `lifecycle` and `lifecycleMessage`
 
 Every `UIElement` carries two lifecycle properties that control backwards-compatible
@@ -2120,11 +2471,31 @@ them.
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `ConnectionCreator` | `connection` | `Connection \| None` | `placeholderText` |
-| `ConnectionSelector` | `connectionSelector` | `str` | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
+| `ConnectionSelector` | `connectionSelector` | `str`, or `Annotated[list[str], MaxItems(1000)]` with `multiSelect` | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
 | `ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` or `list[ConnectionRef]` | Emits `ui.shouldIncludeConnectionInfo = true`. Use when the workflow needs both `attributes.qualifiedName` and `attributes.defaultCredentialGuid` from the selected connection. Supports `multiSelect`, `connectorFilter`, `connectorFilters`, `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `displayOnlyMultiConnections`, `emitMode`, `emitStart` |
 | `ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` | Pick connections from a tree grouped by connector. `connectorNames`, `restrictToSingleConnector`, `placeholderText`. Settings below. |
 | `CredentialInput` | `credential` | `str` | `credType` (required), `placeholderText`, `authTypeVsLabel`, `hiddenFields`, `additionalDisplayFields` — triggers credential form fetch |
 | `APITokenSelector` | `apiTokenSelect` | `str` | Select existing API token. `placeholderText` |
+
+**Multi-select `ConnectionSelector`.** With `multiSelect = true` the widget
+renders `ui.mode = "multiple"` and submits a list of connection qualified
+names. The `_input.py` field is `Annotated[list[str], MaxItems(1000)]` with
+`default_factory=list`, the same type a multi-select `DropDown` gets.
+Single-select keeps `str = ""`, and so does `multiSelect = true` with
+`emitMode = false`, which renders no `ui.mode` and so a single-select picker.
+The workflow config, the manifest arg (`"{{key}}"`) and the e2e substitutions
+are unchanged.
+
+Earlier versions typed a multi-select field `str`, which the SDK's strict
+input validation rejected for every list value. Migration for an app that
+works around that: if it subclasses the generated `AppInputContract` and
+coerces the field back to a string (a `field_validator` that joins the list,
+a `model_validator` that JSON-dumps it), drop the coercion and read a list, or
+redeclare the field in the subclass with the type the app wants. Left as is,
+the coercion's string fails the inherited `list[str]` with "Input should be a
+valid list". An app that already redeclares the field, or never imports the
+generated class, is unaffected at runtime; the input-contract schema the SDK
+serves from the generated class changes from `string` to `array` either way.
 
 `ConnectionRefInput` uses the same frontend widget as `ConnectionSelector`, but
 sets `ui.shouldIncludeConnectionInfo = true`. The submitted form value is the
@@ -2256,7 +2627,7 @@ form looks the same:
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `SqlTree` | `sqltree` | `dict[str, Any]` | `sqlQuery`, `cred`, `excludePatterns`, `databaseExcludePatterns`, `desc`, `multiSelect` (emits `ui.multiple`), `dependsOn` (scope to sibling field), `databasesUnselectable` (lock DB-level selection), `additionalPropertiesToIncludeInCredentialBody`, `validationRules`, `includeDefault`, `placeholderText` |
-| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true`, or `FilterTree` with `filterTree = true` | Legacy API tree. Emits `{}` as the config default; generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
+| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true`, or `FilterTree` with `filterTree = true` | Legacy API tree. Emits the string `"{}"` as the config default (see [SageV2.cred and the APITree default](#sagev2cred-and-the-apitree-default)); generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
 | `ApiTreeSelect` | `apiTreeSelect` | `dict[str, Any]` | Workflows-v2 API tree selector used by Power BI-style metadata pickers. Emits `{}` as the config default; generated input also accepts JSON object strings. `credentialType`, `cred`, `metadataTemplate`, `metadataTransformer`, `strict`, `multiSelect`, `desc`, `placeholderText` |
 | `DsnTreeMap` | `dsnTreeMap` | `dict[str, Any]` | Maps DSN names to connection qualified names. `mapConfig` carries heading/content/input/connection labels. `placeholderText` applies to the input on every DSN row. |
 | `GlossarySelector` | `GlossarySelector` | `str` | Glossary picker. `selectorMode = "multiple"`, `showGlossaryIcon`, `showGlossaryCount`, `placeholderText` |
@@ -2266,13 +2637,15 @@ form looks the same:
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `NestedInput` | `nested` | `dict[str, Any]` | `inputs` — sub-element map |
-| `Sage` / `SageV2` | `sage` / `sageV2` | `str` | `checks` — preflight definitions. `connectorConfig` + `selectedCredentialGuid` route per-dialect checks to a selected connection's configmap. `SageV2` only: `warmup` (default `false`), see [SageV2 warmup](#sagev2-warmup). |
+| `Sage` / `SageV2` | `sage` / `sageV2` | `str` | `checks` — preflight definitions. `connectorConfig` + `selectedCredentialGuid` route per-dialect checks to a selected connection's configmap. `SageV2` only: `warmup` (default `false`), see [SageV2 warmup](#sagev2-warmup); `cred`, see [SageV2.cred and the APITree default](#sagev2cred-and-the-apitree-default). |
 | `FileUploader` | `fileUpload` | `FileReference \| None` | `fileTypes`, optional `removeBeforeUpload` |
 | `AgentSelector` | `agent` | `dict[str, Any]` | `agentConfigEntries` — use `Listing<Any>` with `Mapping` for nested objects needing `"default"` keys |
 | `InfoBanner` | `infoBanner` | omitted by default | Static markdown banner with `bannerType`, `content`, optional `iconName`, `hideBannerIcon`, and `linkConfig`. Defaults to `includeInManifest=false` and `includeInInput=false`. Use `widgetName = "InfoBanner"` for credential banners that need that casing. |
 | `Switcher` | `switcher` | `bool` | Boolean switch with `switchTitle`, `defaultSelection`, optional `begin`, and `toastConfig`. Can be used in credential configs through `NamedWidget`. |
 | `ConditionalInput` | configurable | `str` or `dict` | `baseWidgetType` (default `"radio"`), `conditions`, sqltree/connection/credential-specific properties, generic InfoBanner props, `outputValueType` for object-returning branches, and `stringMap` (see [String-map conditionals](#string-map-conditionals-stringmap)) |
-| `CustomWidget` | `<widgetName>` | `str` | Escape hatch for bespoke frontend components. `widgetName` picks the component; `props` pass through verbatim into the `ui` object. Use sparingly — prefer typed widgets. |
+| `CustomWidget` | `<widgetName>` | `str` | Escape hatch for bespoke frontend components. `widgetName` picks the component; `props` pass through verbatim into the `ui` object; optional `defaultValue` renders a top-level `default`. Use sparingly — prefer typed widgets. |
+| `AssetSelection` | `AssetSelection` | omitted | Composer that draws other inputs, per case. `cases` (`AssetSelectionCase`: `property`, `value`, `inputs`), `fieldMappings`. See [Composer widgets](#composer-widgets-assetselection-and-criteriabuilder). |
+| `CriteriaBuilder` | `CriteriaBuilder` | omitted | Composer whose rows each edit one nested input. `inputs`, `criteria` (`CriteriaGroup` / `CriteriaOption`). See [Composer widgets](#composer-widgets-assetselection-and-criteriabuilder). |
 
 ##### SageV2 warmup
 
@@ -2305,6 +2678,54 @@ itself. When the two disagree:
 - Override, flag not set: setup never runs the warmup-tier checks, so missing
   grants on those checks are not caught at setup. The gate still runs them on
   a real run.
+
+##### `SageV2.cred` and the `APITree` default
+
+**`SageV2.cred: String?`** (default unset, no key) renders `ui.credential`,
+after every other `ui` key: the form property Heracles reads the credential
+GUID from, in the live form. That makes the checks work during first-time
+setup. `selectedCredentialGuid` (`ui.selectedConnectionCredentialGuidProperty`)
+resolves only from a saved connection. The name matches `APITree.cred`, which
+renders the same `ui.credential` key. The toolkit does not check that the
+named property exists in the form. Only `ui` changes.
+
+```pkl
+["include-filter"] = new APITree {
+  title = "Include Metadata"
+  cred = "api-credential-guid"
+  credentialType = "atlan-connectors-example"
+}
+["preflight-check-api"] = new SageV2 {
+  title = ""
+  checks { new Dynamic { id = 1; name = "accountCheck" } }
+  cred = "api-credential-guid"
+}
+```
+
+**The `APITree` / `ApiTreeSelect` default** is the string `"{}"`, for every
+tree. It is fixed; there is no knob.
+
+- **Why:** the frontend seeds an empty form value from the property's
+  `default`, and for every type but boolean and number it calls
+  `default.toString()`. The object default `{}` therefore became the string
+  `"[object Object]"`, which the tree widget cannot parse; the config-tab save
+  path keeps it, so a workflow saved with an untouched tree could store
+  `"[object Object]"` as its filter. `"{}"` parses cleanly and matches the
+  widget's own prop default. `DsnTreeMap` already renders `"{}"`.
+- **What changes:** one line in the workflow config of every app with an
+  `APITree` or `ApiTreeSelect`: `"default": {}` becomes `"default": "{}"`. This
+  is a fleet-wide output change, picked up on each app's next regeneration.
+- **What does not change:** `_input.py` (the field still defaults to an empty
+  dict, or `TreeSelection`, and its JSON-string coercion accepts `"{}"`), the
+  manifest, the credential config, the e2e codegen, and a `ConditionalInput`
+  with `baseWidgetType = "apitree"`, whose `default` is whatever it sets.
+  Stored workflows keep their saved values: the frontend applies `default`
+  only to an empty field.
+- **Caveat:** an app that already wrote `default = "{}"` through a
+  post-generation step can drop that step; assigning `default` on an `APITree`
+  is refused at `pkl eval`.
+
+See [`examples/legacy-widget-keys/`](../examples/legacy-widget-keys/).
 
 The flag lives in the contract, not in the handler service, because the
 served form must match the committed contract. The v1 `Sage` widget does not
@@ -3364,6 +3785,54 @@ non-standard node ids. Use `waitForAssetPublish = false` when the Lineage app
 node already depends on asset publish. Use `dependsOn = new Listing { ... }`
 when replacing the default fan-in entirely.
 
+### extractFormArgs
+
+`extractFormArgs: Mapping<String, Any>` (read-only). The form args the built-in
+`extract` node renders into `inputs.args`, in the same order.
+
+Use it when a `DAGNode` in `extraNodes` runs another workflow of this app with
+the same setup form, for example a second root that reads a different part of
+the source in parallel with `extract`. The node's args then follow the form as
+it changes; a `DAGNode` listing every `{{placeholder}}` by hand can drift.
+
+```pkl
+extraNodes {
+  ["history-extract"] = new DAGNode {
+    displayName = "Extract Query History"
+    workflowType = "my-app:history"
+    appName = name
+    taskQueue = "\(module.taskQueuePrefix)-{deployment_name}"
+    args { ...module.extractFormArgs }
+  }
+}
+```
+
+Inside a `new DAGNode { }` body, write `module.extractFormArgs`: an unqualified
+name there resolves against the node first.
+
+**What it holds:** `app_name` (the contract `name`, the log identity),
+`credential`, the SDR routing pair (`agent_json`, `extraction_method`) unless the
+form models those fields itself, the `manifestTopLevelArgs`, and every uiConfig
+property with `includeInManifest`. It does not hold a streaming entrypoint's
+`batch` / `batch_key`, which only the extract node reads.
+
+**What does not change:** the `extract` node renders exactly as before. The
+`DAGNode` still renders its own `app_name`, `task_queue`, `depends_on` and
+`error_handling`. `appName` and `taskQueue` default to Automation Engine's, so
+set both when the workflow runs on this app's worker.
+
+**Caveats:**
+
+- The routing pair is copied as is. Heracles stamps an SDR agent's task queue
+  only on the node named `extract`, so whether another node carrying the pair
+  runs on the agent depends on the app's own routing. Filter the pair out for a
+  step that needs nothing from the customer's network.
+- A follow-on step that only reads extract's output needs no form args: give it
+  a `DAGNode` with narrow `$.extract.outputs.*` hand-off args instead.
+- Assigning `extractFormArgs` is refused at `pkl eval` (it is `fixed`).
+
+See [`examples/extract-form-args/`](../examples/extract-form-args/).
+
 ### AE Activity Nodes (`FetchEntitiesNode`, `MergeNode`, `ActivityNode`)
 
 A `DAGNode` always renders `activity_name = "execute_workflow"` and starts a child
@@ -3719,6 +4188,160 @@ Emits:
 - Connector-specific frontend components that won't be reused elsewhere.
 - Prefer adding a typed widget class to `Widgets.pkl` if the component is reusable across connectors.
 - Presentational widgets (banners, warnings) still emit a Python field on `AppInputContract` (defaulting to `str = ""`). The value is whatever the frontend posts back — usually empty — so the app code can ignore it.
+
+### `defaultValue`
+
+`defaultValue: (String|Boolean|Int)?` renders a top-level `default` next to
+`ui`. Unset (the default) emits no key, so existing output is unchanged. Use it
+to reproduce a hand-authored form that carries one, such as `""` on a text row
+inside a `CriteriaBuilder`. The generated `_input.py` field stays `str = ""`.
+
+### Section header
+
+A section header is a `CustomWidget` with no value:
+
+```pkl
+["audit-trail"] = new CustomWidget {
+  title = ""
+  required = null          // no `required` key
+  widgetName = "header"
+  includeInManifest = false
+  includeInInput = false
+  props {
+    ["label"] = "Audit Trail"
+    ["class"] = "text-sm font-bold mb-2"
+  }
+}
+```
+
+renders `{"type": "string", "ui": {"widget": "header", "label": "Audit Trail", "class": "text-sm font-bold mb-2"}}`
+and no manifest arg or `_input.py` field.
+
+---
+
+## Composer widgets: AssetSelection and CriteriaBuilder
+
+A composer is one widget that draws several other inputs. It holds no value of
+its own. Each key it draws is a view onto a **top-level input of the same form**,
+which you declare as usual, usually with `hide = true`. That top-level input
+owns the value:
+
+- the frontend's form-key set is built from top-level properties, so only a
+  top-level key is saved;
+- Heracles substitutes its `{{key}}` manifest arg;
+- `_input.py` types it.
+
+So a composer is never a manifest arg, an `_input.py` field or an e2e
+substitution (`includeInManifest` and `includeInInput` are fixed to `false`;
+setting either to `true` fails a type constraint). Both composers render no
+`required`, `ui.hidden` or `ui.grid` key by default. Place a composer in its
+step like any input, and list it in a `UIRule`'s `required` to show it only in
+some states.
+
+### `AssetSelection`
+
+The asset-selection composer (frontend `AssetSelection`) draws the include and
+exclude trees and the regex inputs of a SQL connector, with a different set per
+extraction strategy or method.
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `title` / `helpText` | String | — / `""` | `ui.label` / `ui.help`. |
+| `cases` | `Listing<AssetSelectionCase>` | — (at least one) | One condition per case. |
+| `fieldMappings` | `Mapping<String, String>?` | null | `ui.fieldMappings`: the composer's own regex slot names (e.g. `include-database-regex`) to the form keys that hold them here (e.g. `catalog-include-regex`). Unset emits no key. |
+
+`AssetSelectionCase`:
+
+| Property | Type | Description |
+|---|---|---|
+| `property` | String | Form key whose value selects the case. Must be a top-level input. |
+| `value` | String | Value of `property` that selects the case. |
+| `inputs` | `Mapping<String, UIElement>` (non-empty) | The inputs drawn for this case, rendered as the condition's `properties`. Each key must be a top-level input. |
+
+```pkl
+["asset-selection"] = new AssetSelection {
+  title = "Asset selection"
+  helpText = "Select the assets you want to crawl."
+  fieldMappings { ["include-database-regex"] = "catalog-include-regex" }
+  cases {
+    new AssetSelectionCase {
+      property = "extract-strategy"
+      value = "system-tables"
+      inputs {
+        ["catalog-include-regex"] = new TextInput {
+          title = ""
+          emitUiLabel = false; emitUiHidden = false; emitUiHelp = false
+          defaultValue = ""
+          validationRules { new { type = "regexp" } }
+        }
+        ["include-filter"] = new SqlTree { /* ... */ }
+      }
+    }
+  }
+}
+["catalog-include-regex"] = new TextInput { title = "Catalog include regex"; hide = true; defaultValue = "" }
+["include-filter"] = new TextInput { title = "Include filter"; hide = true; defaultValue = "{}" }
+```
+
+renders
+
+```json
+"asset-selection": {
+  "type": "conditional",
+  "ui": {"widget": "AssetSelection", "label": "Asset selection", "help": "...",
+         "fieldMappings": {"include-database-regex": "catalog-include-regex"}},
+  "conditions": [
+    {"property": "extract-strategy", "value": "system-tables",
+     "properties": {"catalog-include-regex": {"type": "string", "required": false,
+                    "ui": {"widget": "input", "grid": 8, "rules": [{"type": "regexp"}]},
+                    "default": ""}, "include-filter": {"...": "..."}}}
+  ]
+}
+```
+
+### `CriteriaBuilder`
+
+A criteria-builder block (frontend `CriteriaBuilder`): the user adds rows, each a
+criterion and an operator, and each row edits one nested input.
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `title` / `helpText` | String | — / `""` | `ui.label` / `ui.help`. |
+| `inputs` | `Mapping<String, UIElement>` | — (non-empty) | The inputs the rows edit, rendered as `properties`. Each key must be a top-level input. |
+| `criteria` | `Listing<CriteriaGroup>` | — (non-empty) | `ui.criteria`. `CriteriaGroup { label; options }`, `CriteriaOption { label; field }`. |
+
+Every `inputs` key must be the `field` of some option, and every option's
+`field` must be an `inputs` key.
+
+### Nested-input knobs
+
+Inputs drawn inside a composer usually carry fewer `ui` keys than a top-level
+input. These knobs exist for them; each default leaves existing output
+unchanged.
+
+| Knob | On | Effect |
+|---|---|---|
+| `emitUiLabel` / `emitUiHidden` / `emitUiHelp` / `emitUiGrid = false` | any `UIElement` | Drop that `ui` key. |
+| `required = null` | any `UIElement` | Drop the `required` key. |
+| `keepSelectionOnExtraChange` | `SqlTree` | `ui.shouldKeepSelectionOnExtraChange`. Unset emits no key. |
+| `includeDefault = false` | `SqlTree` | Drop `"default": "{}"`. |
+| `defaultValue` | `CustomWidget` | Top-level `default`. |
+
+### Refusals
+
+Generation fails, naming the composer and key, when:
+
+- a nested key is not a top-level input of the form (the frontend would drop
+  its value on save);
+- a composer draws its own key;
+- an `AssetSelectionCase.property` is not a top-level input (the case could
+  never be selected);
+- a `fieldMappings` value names a key no case draws;
+- a `CriteriaBuilder` input is named by no option, or an option names a key
+  that is not one of its `inputs`;
+- `cases`, a case's `inputs`, `CriteriaBuilder.inputs` or `criteria` is empty.
+
+See [`examples/asset-selection/`](../examples/asset-selection/).
 
 ---
 

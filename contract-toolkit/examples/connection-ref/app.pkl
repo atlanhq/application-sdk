@@ -1,4 +1,5 @@
-/// Minimal example demonstrating `ConnectionRefInput`.
+/// Minimal example demonstrating `ConnectionRefInput`, next to the
+/// qualified-name `ConnectionSelector` (single- and multi-select).
 ///
 /// The widget renders the frontend `connectionSelector` with
 /// `shouldIncludeConnectionInfo = true`, so the workflow receives full
@@ -31,6 +32,17 @@ uiConfig = new UIConfig {
           title = "Connections"
           connectorFilters { "trino"; "clickhouse" }
           placeholderText = "Select connections"
+          multiSelect = true
+        }
+        // ConnectionSelector submits qualified-name strings, not connection
+        // objects: `str` single-select, `list[str]` with `multiSelect`.
+        ["source-connection"] = new ConnectionSelector {
+          title = "Source connection"
+          connectorFilter = "trino"
+        }
+        ["source-connections"] = new ConnectionSelector {
+          title = "Source connections"
+          connectorFilters { "trino"; "clickhouse" }
           multiSelect = true
         }
       }
