@@ -1108,6 +1108,14 @@ class TestDaprCredentialVaultMissingConfigBlob:
             # The AWS S3 binding maps NoSuchKey to this text before it
             # reaches the sidecar's error body.
             "error invoking output binding upstream-objectstore: object not found",
+            # Older daprd GCP bucket bindings wrap the Go client's
+            # storage.ErrObjectNotExist instead of mapping the 404.
+            "error invoking output binding upstream-objectstore: gcp bucketgcp "
+            "bucket binding error while downloading object: storage: object "
+            "doesn't exist",
+            # Raw GCS JSON API 404 text.
+            "error invoking output binding upstream-objectstore: googleapi: "
+            "Error 404: No such object: example-bucket/example-key, notFound",
         ],
     )
     async def test_missing_credential_config_blob_is_not_retried_as_cold_start(
@@ -1132,6 +1140,23 @@ class TestDaprCredentialVaultMissingConfigBlob:
         assert len(delays) == 3
         for delay, step in zip(delays, (2.0, 5.0, 10.0), strict=True):
             assert 0.5 * step <= delay <= 1.5 * step
+
+    @pytest.mark.parametrize(
+        "dapr_message",
+        [
+            # A missing bucket or container is a misconfigured binding, not a
+            # missing credential: it must not be reported as "no config".
+            "gcp bucketgcp bucket binding error while downloading object: "
+            "storage: bucket doesn't exist",
+            "error downloading az blob: ContainerNotFound: The specified "
+            "container does not exist.",
+            "s3 binding error: error downloading S3 object: NoSuchBucket",
+        ],
+    )
+    def test_missing_bucket_is_not_a_missing_object(self, dapr_message: str) -> None:
+        from application_sdk.infrastructure._dapr import credential_vault
+
+        assert credential_vault._MISSING_OBJECT_RE.search(dapr_message) is None
 
     async def test_missing_config_ladder_is_jittered_through_backoff(
         self, deterministic_dapr_cold_start_deadline
