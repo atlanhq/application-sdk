@@ -432,71 +432,126 @@ class TestWorkflowSafeLoggerBind:
         assert "extra" not in log._context
 
 
+@pytest.fixture
+def loguru_records() -> Iterator[list[dict]]:
+    """Capture full records (extra, level, function, file) from real loguru."""
+    from loguru import logger as real_loguru
+
+    records: list[dict] = []
+    sink_id = real_loguru.add(lambda m: records.append(m.record), level="DEBUG")
+    yield records
+    real_loguru.remove(sink_id)
+
+
+def _activity_execution_context(app_name: str = "app-crawler") -> ExecutionContext:
+    return ExecutionContext(
+        execution_type="activity",
+        workflow_id="wf-1",
+        workflow_run_id="wf-run-1",
+        workflow_type="CrawlerWorkflow",
+        namespace="default",
+        task_queue="tq",
+        attempt=3,
+        activity_id="act-1",
+        activity_type="fetch_tables",
+        app_name=app_name,
+    )
+
+
 class TestWorkflowSafeLoggerActivityPath:
-    """Activity / non-workflow path uses loguru via _get_structlog_logger."""
+    """Outside a workflow, records go through the SDK logger (``get_logger``)."""
 
-    def test_info_uses_loguru_when_not_in_workflow(
-        self, reset_execution_context
+    def test_task_record_carries_activity_identity_and_entrypoint_app_name(
+        self, reset_execution_context, loguru_records
     ) -> None:
-        log = _WorkflowSafeLogger("n", "app", "run", "corr")
-        fake_loguru = MagicMock()
-        log._structlog_logger = fake_loguru
-        log.info("hello", foo="bar")
-        assert fake_loguru.bind.call_args.kwargs.get("foo") == "bar"
-        bound = fake_loguru.bind.return_value
-        bound.info.assert_called_once_with("hello")
+        """FND-6151: ``self.logger`` in a task stamps what the SDK logger does."""
+        set_execution_context(_activity_execution_context())
+        ctx = AppContext(app_name="app", app_version="1", run_id="run-1")
+        ctx.logger.info("fetched %d tables", 4, schema="s")
+        record = loguru_records[-1]
+        extra = record["extra"]
+        assert record["message"] == "fetched 4 tables"
+        assert extra["workflow_id"] == "wf-1"
+        assert extra["workflow_run_id"] == "wf-run-1"
+        assert extra["activity_type"] == "fetch_tables"
+        assert extra["activity_id"] == "act-1"
+        assert extra["attempt"] == "3"
+        assert extra["in_activity"] == "true"
+        assert extra["app_name"] == "app-crawler"
+        assert "deployment_name" in extra
+        assert "source" in extra
+        assert extra["logger_name"] == "app.app"
+        assert extra["run_id"] == "run-1"
+        assert extra["schema"] == "s"
 
-    def test_printf_style_args_are_pre_formatted(self, reset_execution_context) -> None:
-        log = _WorkflowSafeLogger("n", "app", "run", "corr")
-        fake_loguru = MagicMock()
-        log._structlog_logger = fake_loguru
-        log.info("processed %d records", 5)
-        args, _kwargs = fake_loguru.info.call_args
-        # The %-args MUST be pre-formatted, not passed through; otherwise loguru
-        # silently drops them since it uses {} formatting.
-        assert args[0] == "processed 5 records"
-        assert len(args) == 1
+    def test_app_name_falls_back_to_the_context_without_an_entrypoint_name(
+        self, reset_execution_context, loguru_records
+    ) -> None:
+        set_execution_context(_activity_execution_context(app_name=""))
+        _WorkflowSafeLogger("n", "app", "run", "corr").info("hi")
+        assert loguru_records[-1]["extra"]["app_name"] == "app"
+
+    def test_explicit_app_name_kwarg_wins(
+        self, reset_execution_context, loguru_records
+    ) -> None:
+        set_execution_context(_activity_execution_context())
+        _WorkflowSafeLogger("n", "app", "run", "corr").info("hi", app_name="mine")
+        assert loguru_records[-1]["extra"]["app_name"] == "mine"
+
+    def test_record_is_attributed_to_the_task_code(
+        self, reset_execution_context, loguru_records
+    ) -> None:
+        """file/function name the caller, not context.py or logger_adaptor.py."""
+        ctx = AppContext(app_name="app", app_version="1")
+        ctx.logger.info("direct")
+        ctx.log_info("helper")
+        ctx.logger.bind(k="v").warning("bound")
+        assert [(r["function"], r["file"].path) for r in loguru_records[-3:]] == [
+            ("test_record_is_attributed_to_the_task_code", __file__)
+        ] * 3
+
+    def test_printf_style_args_are_formatted(
+        self, reset_execution_context, loguru_records
+    ) -> None:
+        _WorkflowSafeLogger("n", "app", "run", "corr").info("processed %d records", 5)
+        assert loguru_records[-1]["message"] == "processed 5 records"
 
     def test_correlation_id_pulled_from_contextvar_when_not_in_kwargs(
-        self, reset_execution_context
+        self, reset_execution_context, loguru_records
     ) -> None:
         set_correlation_context(CorrelationContext(correlation_id="ctxvar-corr"))
         try:
-            log = _WorkflowSafeLogger("n", "app", "run", "")
-            fake_loguru = MagicMock()
-            log._structlog_logger = fake_loguru
-            log.info("hi")
-            bind_kwargs = fake_loguru.bind.call_args.kwargs
-            assert bind_kwargs.get("correlation_id") == "ctxvar-corr"
+            _WorkflowSafeLogger("n", "app", "run", "frozen").info("hi")
         finally:
             set_correlation_context(CorrelationContext(correlation_id=""))
+        assert loguru_records[-1]["extra"]["correlation_id"] == "ctxvar-corr"
 
-    def test_explicit_correlation_id_kwarg_wins(self, reset_execution_context) -> None:
+    def test_explicit_correlation_id_kwarg_wins(
+        self, reset_execution_context, loguru_records
+    ) -> None:
         set_correlation_context(CorrelationContext(correlation_id="ctxvar-corr"))
         try:
-            log = _WorkflowSafeLogger("n", "app", "run", "")
-            fake_loguru = MagicMock()
-            log._structlog_logger = fake_loguru
-            log.info("hi", correlation_id="explicit")
-            bind_kwargs = fake_loguru.bind.call_args.kwargs
-            assert bind_kwargs.get("correlation_id") == "explicit"
+            _WorkflowSafeLogger("n", "app", "run", "").info(
+                "hi", correlation_id="explicit"
+            )
         finally:
             set_correlation_context(CorrelationContext(correlation_id=""))
+        assert loguru_records[-1]["extra"]["correlation_id"] == "explicit"
 
-    def test_each_level_uses_corresponding_logger_method(
-        self, reset_execution_context
+    def test_each_level_maps_to_its_loguru_level(
+        self, reset_execution_context, loguru_records
     ) -> None:
         log = _WorkflowSafeLogger("n", "app", "run", "corr")
-        fake_loguru = MagicMock()
-        log._structlog_logger = fake_loguru
         log.debug("d")
         log.info("i")
         log.warning("w")
         log.error("e")
-        fake_loguru.debug.assert_called_once()
-        fake_loguru.info.assert_called_once()
-        fake_loguru.warning.assert_called_once()
-        fake_loguru.error.assert_called_once()
+        assert [r["level"].name for r in loguru_records[-4:]] == [
+            "DEBUG",
+            "INFO",
+            "WARNING",
+            "ERROR",
+        ]
 
 
 @pytest.fixture

@@ -1,4 +1,3 @@
-# conformance: ignore[L002] deliberate low-level loguru fallback for the workflow-safe logger's activity path; get_logger (the AtlanLoggerAdapter) would recurse here
 """Execution context for Apps."""
 
 from collections.abc import Callable, Mapping
@@ -8,8 +7,6 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 from uuid import uuid4
 
-# Low-level loguru import used only as the activity-context fallback below.
-from loguru import logger as _loguru_logger
 from temporalio import workflow as _workflow
 from typing_extensions import deprecated
 
@@ -26,6 +23,9 @@ from application_sdk.constants import LOCAL_WORKFLOW_ID
 from application_sdk.contracts.base import HeartbeatDetails
 from application_sdk.credentials.errors import CredentialRoutingError
 from application_sdk.credentials.resolver import CredentialResolver
+from application_sdk.observability.context import (
+    get_execution_context as _get_execution_context,
+)
 from application_sdk.observability.correlation import (
     get_correlation_context as _get_correlation_context,
 )
@@ -76,7 +76,9 @@ class _WorkflowSafeLogger:
     """A logger wrapper that works in both workflow and activity contexts.
 
     In workflow context: Uses workflow.logger (deterministic).
-    In activity context: Uses loguru (activities run outside workflow event loop).
+    Elsewhere (activity, local run): Uses the SDK logger, ``get_logger``, so the
+    record carries the same workflow / activity identity, ``deployment_name``,
+    ``source`` and per-entrypoint ``app_name`` as every other SDK log line.
     """
 
     def __init__(
@@ -92,13 +94,6 @@ class _WorkflowSafeLogger:
             "run_id": run_id,
             "correlation_id": correlation_id,
         }
-        self._structlog_logger: Any = None
-
-    def _get_structlog_logger(self) -> Any:
-        """Get or create the fallback logger (for activity/non-workflow use)."""
-        if self._structlog_logger is None:
-            self._structlog_logger = _loguru_logger.bind(**self._context)
-        return self._structlog_logger
 
     def _log(self, level: str, message: str, *args: object, **kwargs: object) -> None:
         """Log a message at the specified level.
@@ -145,27 +140,47 @@ class _WorkflowSafeLogger:
                 else:
                     log_method(message, *args, extra=extra)
         else:
-            # In activity or elsewhere: use loguru.
-            # Dynamically fetch correlation_id from the v3 ContextVar — the
-            # value frozen in self._context may be stale (set before the
-            # CorrelationContextInterceptor ran) or empty.
-            if "correlation_id" not in kwargs:
-                try:
-                    v3_ctx = _get_correlation_context()
-                    if v3_ctx and v3_ctx.correlation_id:
-                        kwargs = {**kwargs, "correlation_id": v3_ctx.correlation_id}
-                except Exception:  # noqa: BLE001 — probe for optional correlation context; logged at debug with exc_info by structlog logger
-                    self._get_structlog_logger().debug(
-                        "Failed to resolve v3 correlation context for log enrichment",
-                        exc_info=True,
-                    )
-            exc_info = kwargs.pop("exc_info", False)
-            logger = self._get_structlog_logger()
-            if kwargs:
-                logger = logger.bind(**kwargs)
-            if exc_info:
-                logger = logger.opt(exception=exc_info)
-            getattr(logger, level)(message, *args)
+            self._log_outside_workflow(level, message, args, kwargs)
+
+    def _log_outside_workflow(
+        self,
+        level: str,
+        message: str,
+        args: tuple[object, ...],
+        kwargs: dict[str, object],
+    ) -> None:
+        """Log through the SDK logger (activity, local run, anything not a workflow).
+
+        ``AtlanLoggerAdapter.process`` stamps the workflow and activity identity,
+        ``deployment_name`` and ``source`` from the live ``ExecutionContext``;
+        this context's own fields ride along as kwargs, with two exceptions
+        that read the live value instead of the one frozen at construction:
+
+        - ``correlation_id``: the v3 correlation ContextVar, which the
+          ``CorrelationContextInterceptor`` may have set after this logger was
+          built.
+        - ``app_name``: the ``ExecutionContext``'s, the per-entrypoint name a
+          multi-entrypoint bundle runs under (``<connector>-crawler``), not the
+          connector name this context was built with.
+
+        An explicit kwarg wins over both.
+        """
+        # Imported here, not at module scope: this module runs inside the
+        # Temporal workflow sandbox, and the adapter pulls in OTel.
+        from application_sdk.observability.logger_adaptor import (  # noqa: PLC0415 — module scope would import OTel into the workflow sandbox
+            get_logger,
+        )
+
+        fields: dict[str, object] = {**self._context, **kwargs}
+        if "correlation_id" not in kwargs:
+            v3_ctx = _get_correlation_context()
+            if v3_ctx and v3_ctx.correlation_id:
+                fields["correlation_id"] = v3_ctx.correlation_id
+        if "app_name" not in kwargs:
+            entrypoint_app_name = _get_execution_context().app_name
+            if entrypoint_app_name:
+                fields["app_name"] = entrypoint_app_name
+        getattr(get_logger(self._name), level)(message, *args, **fields)
 
     def debug(self, message: str, *args: object, **kwargs: object) -> None:
         """Log a debug message."""
@@ -274,7 +289,9 @@ class AppContext:
 
         This logger is safe to use in both Temporal workflows and local execution:
         - In Temporal: Uses workflow.logger (deterministic, no OTel imports)
-        - Outside Temporal: Uses loguru with full OTel integration
+        - Outside a workflow (a task, a local run): Uses the SDK logger
+          (``get_logger``), so a task's records carry the workflow id, activity
+          type, attempt, deployment and per-entrypoint ``app_name``
 
         Returns:
             Bound logger instance that supports debug/info/warning/error methods.
