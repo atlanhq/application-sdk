@@ -1181,16 +1181,14 @@ class TestSdrPreflightObjectStoreChecks:
         assert result.message == "Configured object store is not accessible."
         assert result.resolved_message == "Configured object store is not accessible."
 
-    @pytest.mark.parametrize("status", ["PARTIAL", "NOT_READY"])
-    async def test_failed_check_downgrades_partial_but_keeps_a_not_ready_reason(
+    @pytest.mark.parametrize("status", ["READY", "NOT_READY"])
+    async def test_failed_check_downgrades_ready_but_keeps_a_not_ready_reason(
         self, status: str
     ) -> None:
-        """One storage rule for every surface (FND-4116): PARTIAL proceeds like
-        READY, so a failed store downgrades it to NOT_READY with the banner on
-        the store. A handler NOT_READY keeps its own reason.
-
-        Before FND-4116 SDR left PARTIAL untouched while the gate downgraded
-        it; this test pinned the old SDR half."""
+        """One storage rule for every surface (FND-4116): a failed store
+        downgrades a READY verdict to NOT_READY with the banner on the store,
+        even when the handler set an aggregate error. A handler NOT_READY keeps
+        its own reason."""
         from application_sdk.errors.leaves import PreconditionError
         from application_sdk.storage.preflight import ObjectStoreCheckResult
 
@@ -1229,7 +1227,7 @@ class TestSdrPreflightObjectStoreChecks:
         assert result.status == PreflightStatus.NOT_READY
         # Reachable marker + the failed probe row.
         assert len(result.checks) == 2
-        if status == "PARTIAL":
+        if status == "READY":
             assert result.error == result.checks[1].error
             assert result.message == "Configured object store is not accessible."
         else:

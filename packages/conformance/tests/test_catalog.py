@@ -963,10 +963,9 @@ def test_catalog_f_series_present() -> None:
     flags a hard-mode app's failed check typed in a category the hard gate
     never blocks on (FND-4121).
 
-    There is deliberately no rule for a ``PreflightStatus.PARTIAL`` verdict: it
-    is a read of a deprecated SDK enum member, which B001 already reports
-    fleet-wide from the deprecated-symbol manifest, and two WARN findings on one
-    line is worse than one.
+    There is deliberately no rule for a ``PreflightStatus.PARTIAL`` verdict: the
+    SDK removed the member (FND-6027), so a handler still returning it fails its
+    type check and its first call.
     """
     f_ids = {r.id for r in load_catalog() if r.id.startswith("F")}
     expected = {f"F{n:03}" for n in range(1, 22)} - {"F017", "F018"}

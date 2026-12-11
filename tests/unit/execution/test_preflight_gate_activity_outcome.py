@@ -98,9 +98,11 @@ class TestPreflightGateOutcomeEvent:
         # status/typed/error_type are collapsed into reason
         assert not ({"status", "typed", "error_type"} & ev.keys())
 
-    async def test_proceeded_partial(self, capture_preflight_outcomes) -> None:
+    async def test_proceeded_past_a_failed_advisory_check(
+        self, capture_preflight_outcomes
+    ) -> None:
         out = PreflightOutput(
-            status=PreflightStatus.PARTIAL,
+            status=PreflightStatus.READY,
             checks=[
                 PreflightCheck(name="auth", passed=True),
                 PreflightCheck(name="tables", passed=False, message="advisory"),
@@ -120,9 +122,8 @@ class TestPreflightGateOutcomeEvent:
     async def test_ready_with_failed_advisory_check_warns(
         self, capture_preflight_outcomes, gate_records
     ) -> None:
-        # Keyed on the checks, not PreflightStatus.PARTIAL: PARTIAL is
-        # documented display-only, so READY with a failed advisory row is the
-        # same advisory case and must not silently flatten to INFO.
+        # Keyed on the checks, not the status: READY with a failed advisory
+        # row is the advisory case and must not silently flatten to INFO.
         out = PreflightOutput(
             status=PreflightStatus.READY,
             checks=[
@@ -322,7 +323,7 @@ class TestPreflightGateOutcomeEvent:
         # The matrix is the pattern-analysis payload: small fixed fields only,
         # JSON-encoded so it lands as one LogAttributes value in ClickHouse.
         out = PreflightOutput(
-            status=PreflightStatus.PARTIAL,
+            status=PreflightStatus.READY,
             checks=[
                 PreflightCheck(
                     name="auth",
@@ -387,7 +388,7 @@ class TestPreflightGateOutcomeEvent:
         # garbage never reads as a real duration; never raised (a raise here
         # would fail the gate open and lose the whole event).
         out = PreflightOutput(
-            status=PreflightStatus.PARTIAL,
+            status=PreflightStatus.READY,
             checks=[
                 PreflightCheck(name="auth", passed=False, duration_ms=float("nan")),
                 PreflightCheck(name="tables", passed=True, duration_ms=float("inf")),
@@ -412,7 +413,7 @@ class TestPreflightGateOutcomeEvent:
         # Messages/evidence stay in the Temporal activity result — the event row
         # must stay small and free of user-facing text.
         out = PreflightOutput(
-            status=PreflightStatus.PARTIAL,
+            status=PreflightStatus.READY,
             checks=[
                 PreflightCheck(
                     name="auth",
@@ -500,7 +501,7 @@ class TestEmitPreflightCheckOutcome:
 
     def test_sdr_advisory_failure_warns(self) -> None:
         out = PreflightOutput(
-            status=PreflightStatus.PARTIAL,
+            status=PreflightStatus.READY,
             checks=[
                 PreflightCheck(name="auth", passed=True),
                 PreflightCheck(name="tables", passed=False, message="advisory"),
@@ -553,13 +554,15 @@ class TestEmitPreflightCheckOutcome:
             == _primary_failure(out, "myapp").audience.value
         )
 
-    def test_partial_reason_names_the_failed_check_and_stamps_audience(self) -> None:
-        # This row used to report `partial` while the gate row reported the
-        # failed check's code for the identical verdict. A reason of `partial`
-        # says only what `outcome` on the same row already says, and hides which
-        # check failed — the run a dashboard most needs to rank.
+    def test_advisory_reason_names_the_failed_check_and_stamps_audience(
+        self,
+    ) -> None:
+        # This row used to report the verdict status while the gate row
+        # reported the failed check's code for the identical verdict. A reason
+        # of the status says only what `outcome` on the same row already says,
+        # and hides which check failed — the run a dashboard most needs to rank.
         out = PreflightOutput(
-            status=PreflightStatus.PARTIAL,
+            status=PreflightStatus.READY,
             checks=[
                 PreflightCheck(name="auth", passed=True),
                 PreflightCheck(
@@ -568,7 +571,7 @@ class TestEmitPreflightCheckOutcome:
             ],
         )
         kwargs = self._emit(out, surface=PreflightSurface.HTTP).info.call_args.kwargs
-        assert kwargs["outcome"] == "partial"
+        assert kwargs["outcome"] == "ready"
         assert kwargs["reason"] == "AUTH"
         assert kwargs[FAILURE_AUDIENCE_KEY] == "USER"
 
@@ -1049,7 +1052,7 @@ class TestOutcomeRowNamesTheFailure:
         # message must come from that same check — not from an aggregate the
         # handler happened to set — or the row contradicts itself.
         out = PreflightOutput(
-            status=PreflightStatus.PARTIAL,
+            status=PreflightStatus.READY,
             error=AppPermissionDeniedError(message="aggregate the row must not use"),
             checks=[
                 PreflightCheck(
@@ -1070,7 +1073,7 @@ class TestOutcomeRowNamesTheFailure:
         # Same verdict shape as above, on the interactive surface: the two rows
         # attribute a proceeded run identically, first failed check wins.
         out = PreflightOutput(
-            status=PreflightStatus.PARTIAL,
+            status=PreflightStatus.READY,
             error=AppPermissionDeniedError(message="aggregate the row must not use"),
             checks=[
                 PreflightCheck(

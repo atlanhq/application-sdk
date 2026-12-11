@@ -296,16 +296,22 @@ class TestPreflightStatus:
     def test_values(self):
         assert PreflightStatus.READY == "ready"
         assert PreflightStatus.NOT_READY == "not_ready"
-        assert PreflightStatus.PARTIAL == "partial"
 
     def test_status_values(self):
-        # status decides the gate: NOT_READY blocks; READY/PARTIAL proceed.
+        # status decides the gate: NOT_READY blocks; READY proceeds.
         assert {s.value for s in PreflightStatus} == {
             "ready",
             "not_ready",
-            "partial",
             "pending",
         }
+
+    def test_partial_is_removed(self):
+        # FND-6027: PARTIAL proceeded exactly like READY, so it could hide a
+        # blocking failure behind a degraded label. It is gone from the enum
+        # and from the wire: a "partial" verdict no longer validates.
+        assert not hasattr(PreflightStatus, "PARTIAL")
+        with pytest.raises(ValidationError):
+            PreflightOutput.model_validate({"status": "partial"})
 
 
 class TestPreflightCheck:
@@ -405,7 +411,7 @@ class TestPreflightOutput:
             PreflightCheck(name="conn", passed=True),
             PreflightCheck(name="perms", passed=False, message="No read access"),
         ]
-        out = PreflightOutput(status=PreflightStatus.PARTIAL, checks=checks)
+        out = PreflightOutput(status=PreflightStatus.READY, checks=checks)
         assert len(out.checks) == 2
 
     def test_no_should_block_attribute(self):

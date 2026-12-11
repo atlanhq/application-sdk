@@ -71,7 +71,7 @@ All I/O, network calls, and non-deterministic operations go in `@task` methods.
 Every extraction workflow runs a `{app}:preflight` Temporal activity as its first
 step. The activity resolves credentials, calls `handler.preflight_check(PreflightInput)`,
 and aborts before extraction when the returned `PreflightOutput.status` is `NOT_READY`
-(`READY` proceeds; `PARTIAL` is deprecated and proceeds exactly like `READY`).
+(`READY` proceeds).
 
 ### What the gate does
 
@@ -189,8 +189,8 @@ beside one). Each row stamps `failure.audience` (who must act) except `proceeded
 - **Gate plumbing failures** (exception during dispatch — `gate_broken`) — the workflow's
   `no_verdict` row at `error` with `exc_info=True`, audience `APP_OWNER`, and `failure.message`
   from the envelope the plumbing error left at `details[0]` when it is readable.
-- **Advisory failures** (`proceeded` with any failed check — PARTIAL, or READY with a failed
-  advisory row) — the outcome row at `warning`. F005 bans the handler from logging the
+- **Advisory failures** (`proceeded` with any failed check — READY with a failed advisory
+  row) — the outcome row at `warning`. F005 bans the handler from logging the
   warning itself, so the gate owns the one level that case is semantically for.
 - **Clean `proceeded` / `skipped` / verdict `would_block`** — `info`.
 - The interceptor's `workflow.ended` / `activity.ended … BLOCKED (preflight gate)` lifecycle

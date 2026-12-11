@@ -25,7 +25,7 @@ _STORE = DependencyUnavailableError(
 
 
 class TestDowngradeRule:
-    @pytest.mark.parametrize("status", ["READY", "PARTIAL"])
+    @pytest.mark.parametrize("status", ["READY", "PENDING"])
     def test_a_proceeding_verdict_becomes_not_ready_on_the_store(
         self, status: str
     ) -> None:

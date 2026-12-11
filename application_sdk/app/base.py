@@ -1347,8 +1347,8 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     exactly this for the whole window of a bucket relocation; a production RCA
     traced multi-hour extractions dying at the final upload to that
     condition). A failed probe — after the gate's retry attempts are exhausted
-    — appends a typed platform-attributed check and downgrades a ``READY`` or
-    ``PARTIAL`` verdict to ``NOT_READY``. In hard mode it blocks only when its
+    — appends a typed platform-attributed check and downgrades a ``READY``
+    verdict to ``NOT_READY``. In hard mode it blocks only when its
     category is in ``GATE_BLOCKING_CATEGORIES``: in-cluster stores are
     Atlan-side and map to ``DEPENDENCY_UNAVAILABLE``, which is reported as
     ``would_block``; in SDR mode a missing binding, denied grant or rejected

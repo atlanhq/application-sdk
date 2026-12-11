@@ -196,7 +196,7 @@ class PostgresHandler(Handler):
 | `preflight_check` | `PreflightInput` | `PreflightOutput` | Check connectivity, permissions, table counts |
 | `fetch_metadata` | `MetadataInput` | `SqlMetadataOutput` | Return catalog/schema tree for UI filters |
 
-`AuthOutput.status` uses `AuthStatus` (SUCCESS, FAILED, EXPIRED, INVALID_CREDENTIALS). A handler sets `PreflightOutput.status` to `PreflightStatus.READY` when extraction can proceed (advisory check failures included) or `NOT_READY` when it cannot. `PARTIAL` is deprecated (removal anchored at v3.40.0); return `READY` with the failed advisory checks listed instead.
+`AuthOutput.status` uses `AuthStatus` (SUCCESS, FAILED, EXPIRED, INVALID_CREDENTIALS). A handler sets `PreflightOutput.status` to `PreflightStatus.READY` when extraction can proceed (advisory check failures included) or `NOT_READY` when it cannot. There is no degraded status: return `READY` with the failed advisory checks listed.
 
 ## App (Extractor)
 

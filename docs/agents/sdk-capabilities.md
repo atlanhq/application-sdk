@@ -9743,7 +9743,7 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 
 - **Import:** `from application_sdk.preflight.platform import downgrade_on_storage_failure`
 - **Signature:** `downgrade_on_storage_failure(result: PreflightOutput, error: FailureDetails, *, message: str | None = None) -> bool`
-- **Summary:** The one rule for a failed store: ``READY`` and ``PARTIAL`` become ``NOT_READY``.
+- **Summary:** The one rule for a failed store: a verdict that proceeds becomes ``NOT_READY``.
 - **Defined in:** `application_sdk/preflight/platform.py`
 
 #### `gate_action`

@@ -2,8 +2,8 @@
 
 A core SDK extraction-lifecycle activity. Every generated workflow's ``_run``
 dispatches ``{app}:preflight`` as its first step (see
-:func:`application_sdk.app.base._run_preflight_gate`). ``READY`` and ``PARTIAL``
-return normally.
+:func:`application_sdk.app.base._run_preflight_gate`). ``READY`` returns
+normally.
 
 The activity raises ``ApplicationError(type="PreflightFailed")`` — red in Temporal,
 attributed to preflight — for anything it can attribute to the **source** while the
@@ -2347,9 +2347,8 @@ def build_preflight_gate_activity(
             record itself, not a WARN beside one. A ``proceeded`` run carrying a
             failed check is the advisory case WARNING is semantically for
             (F005 bans the handler from logging it, so the gate must). Keyed on
-            the checks rather than ``PreflightStatus.PARTIAL`` because PARTIAL
-            is documented display-only — a handler may return READY with a
-            failed advisory row. Clean proceeds, skips and soft-mode verdict
+            the checks, because a READY verdict may carry a failed advisory
+            row. Clean proceeds, skips and soft-mode verdict
             ``would_block`` stay INFO.
 
             A ``blocked`` verdict or unidentifiable-connection row passes its
@@ -2720,7 +2719,6 @@ def build_preflight_gate_activity(
                 return _no_verdict(run.exc)
 
             result = run.output
-            _outcome.warn_if_partial(result)
             # A failed storage probe downgraded the verdict to NOT_READY and is
             # decided as STORAGE_FAILED: gate_action() defers it on any attempt
             # but the final one, in either posture (one flaky probe must not
