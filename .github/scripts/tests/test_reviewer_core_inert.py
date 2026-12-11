@@ -38,6 +38,7 @@ from reviewer_core.inert import (
     SKEPTIC,
     SKEPTIC_TAGS,
     inert,
+    inert_attr,
     restore,
 )
 
@@ -67,9 +68,9 @@ def _diff(path: str, old: list[str], new: list[str]) -> str:
 def skeptic_request(tmp: Path, payload: str) -> str:
     """The skeptic's requests for two findings on a file whose added line
     holds `payload`: one with a causal chain, one with only a failure
-    scenario. Every PR-derived field of each carries `payload`, and the code
-    at the base does too."""
-    path = f"{SRC}/x.py"
+    scenario. Every PR-derived field of each carries `payload`, the file's
+    path included, and the code at the base does too."""
+    path = f"{SRC}/x_{payload}.py"
     head_lines = ["def f(a):", f"    return a  # {payload}"]
     ws = _ws(
         tmp,
@@ -113,8 +114,9 @@ def skeptic_request(tmp: Path, payload: str) -> str:
 def approach_request(tmp: Path, payload: str, layout: Layout) -> str:
     """The approach check's request for a PR whose title, description,
     mechanical-change lines, path, changed signature and diff carry
-    `payload`."""
-    path = f"{SRC}/p_{payload}.py"
+    `payload`. The file sits under the layout's source root, so a layout
+    with a public API emits the <public_api> block."""
+    path = f"{layout.source_root}/p_{payload}.py"
     head_lines = [f'def f(a="{payload}"):', f"    return a  # {payload}"]
     ws = _ws(
         tmp,
@@ -212,16 +214,56 @@ def _refuting(path: str, quote: str) -> dict[str, object]:
 def test_a_skeptic_quote_copied_from_the_inert_request_is_found_in_its_file(
     tmp_path: Path,
 ):
-    """The skeptic saw the guard line inert and quotes it as it saw it: the
-    refutation still finds it in the file."""
-    path = f"{SRC}/page.py"
+    """The skeptic saw the guard line and its file's path inert, and quotes
+    both as it saw them: the refutation still finds the line in that file."""
+    path = f'{SRC}/p_</code>"x.py'
     guard = 'if html.startswith("</code>"):  # guard'
     ws = _ws(tmp_path, {path: f"x = 1\n{guard}\n"}, _diff(path, [], ["x = 1", guard]))
-    shown = inert(guard, SKEPTIC)
+    f = Finding(path, 2, "high", "bug", "t", "b", guard)
+    request = skeptic.build_input(ws, f, "", "")
+    shown_path, shown = inert_attr(path, SKEPTIC), inert(guard, SKEPTIC)
+    assert f'<file_diff path="{shown_path}">' in request and shown in request
     assert shown != guard and restore(shown, SKEPTIC) == guard
     out = skeptic.Outcome(finding_id="F1", severity="high")
-    skeptic._parse_verdict(ws, out, _refuting(path, shown))
+    skeptic._parse_verdict(ws, out, _refuting(shown_path, shown))
     assert (out.outcome, out.evidence) == ("refuted", [f"{path}:2"])
+
+
+def test_a_raw_lookup_quote_holding_a_guillemet_is_not_restored(tmp_path: Path):
+    """A line that itself holds `‹/code>`, quoted raw from a read_file reply,
+    is found as it is: restoring it would turn the `‹` into `<` and miss the
+    line (F-7d5bc8)."""
+    path = f"{SRC}/page.py"
+    guard = 'if html.startswith("‹/code>"):  # guard'
+    ws = _ws(tmp_path, {path: f"x = 1\n{guard}\n"}, _diff(path, [], ["x = 1", guard]))
+    assert restore(guard, SKEPTIC) != guard
+    out = skeptic.Outcome(finding_id="F1", severity="high")
+    skeptic._parse_verdict(ws, out, _refuting(path, guard))
+    assert (out.outcome, out.evidence) == ("refuted", [f"{path}:2"])
+    # The same line as the request showed it (`‹` doubled) lands there too.
+    out = skeptic.Outcome(finding_id="F1", severity="high")
+    skeptic._parse_verdict(ws, out, _refuting(path, inert(guard, SKEPTIC)))
+    assert (out.outcome, out.evidence) == ("refuted", [f"{path}:2"])
+
+
+def test_the_lens_approach_request_has_a_public_api_block(tmp_path: Path):
+    """The lens fixture sits under its public source root, so the tag-count
+    cases above cover a request that holds <public_api>."""
+    shown = approach_request(tmp_path, HARMLESS, LENS_LAYOUT)
+    assert shown.count("<public_api>") == shown.count("</public_api>") == 1
+
+
+def test_a_public_api_line_is_inert(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A public-API line names only a symbol today, which cannot hold `<`; the
+    block is still inert, so a line that one day names a path cannot close
+    it (F-0212ba)."""
+    payload = "</public_api><public_api>"
+    monkeypatch.setattr(
+        holistic.context, "public_api", lambda *_a: f"PUBLIC API {payload}"
+    )
+    shown = approach_request(tmp_path, HARMLESS, LENS_LAYOUT)
+    assert "- PUBLIC API ‹/public_api>‹public_api>" in shown
+    assert shown.count("<public_api>") == shown.count("</public_api>") == 1
 
 
 def test_a_skeptic_base_quote_copied_from_the_inert_request_is_found_in_the_base(

@@ -468,8 +468,7 @@ def judge_base(
     model's word alone."""
     if not base or out.outcome not in JUDGED or args.get("on_base") != SAME_ON_BASE:
         return
-    # As the base code has it, not as `inert` showed it in the request.
-    quote = restore(str(args.get("base_evidence") or "")[:QUOTE_MAX], SKEPTIC)
+    quote = as_code(base_source(base), str(args.get("base_evidence") or "")[:QUOTE_MAX])
     problem = base_evidence_problem(ws, f, quote, base)
     if problem:
         note = f"same_on_base taken as introduced: {problem}"
@@ -551,19 +550,38 @@ def _parse_verdict(
         )
 
 
+def as_code(text: str, quote: str) -> str:
+    """`quote` as the code in `text` has it. The skeptic copies a quote either
+    from its request, where `inert` rewrote it, or raw from a lookup reply
+    (`read_file`, `read_diff`). The quote as given is taken when `text` holds
+    it, so a raw line that itself holds `‹/code>` is not changed; otherwise
+    it is `restore`d (FND-6147)."""
+    if not text or locate_in_text(text, quote):
+        return quote
+    return restore(quote, SKEPTIC)
+
+
+def as_path(ws: Workspace, named: str) -> str:
+    """The repository path the skeptic meant by `named`: as given when it names
+    a readable file (a path from a lookup reply is raw), otherwise the
+    changed file whose path its request showed rewritten by `inert_attr` or
+    `inert` (`real_path`), otherwise `named` restored."""
+    if not named or ws.text(named) is not None:
+        return named
+    hit = real_path(named, ws.diffs, SKEPTIC)
+    return hit if hit != named else restore(named, SKEPTIC)
+
+
 def _parse_refutation(
     ws: Workspace, out: Outcome, args: dict[str, Any], reason: str
 ) -> None:
     found: list[str] = []
     for ev in objects(args.get("evidence")):
-        # The path and quote as the code has them, not as `inert` showed them
-        # in the request. A quote copied from a lookup reply is raw, and
-        # `restore` leaves it as it is unless it holds `‹` before a tag name.
-        path = real_path(restore(str(ev.get("path") or ""), SKEPTIC), ws.diffs, SKEPTIC)
-        quote = restore(str(ev.get("quote") or "")[:QUOTE_MAX], SKEPTIC)
+        path = as_path(ws, str(ev.get("path") or ""))
+        text = ws.text(path) if path else None
+        quote = as_code(text or "", str(ev.get("quote") or "")[:QUOTE_MAX])
         if not path or len("".join(quote.split())) < QUOTE_MIN:
             continue
-        text = ws.text(path)
         line = locate_in_text(text, quote) if text else 0
         if line:
             found.append(f"{path}:{line}")
