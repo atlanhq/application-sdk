@@ -42,16 +42,20 @@ _KNOWN: dict[str, type[BaseModel]] = {
 }
 
 
-def _doc_list(label: str) -> list[str]:
-    """The backticked names on the doc's ``- <label>:`` rule line."""
+def _doc_sentence(label: str) -> str:
+    """The first sentence of the doc's ``- <label>:`` rule line."""
     lines = [
         line
         for line in _DOC.read_text(encoding="utf-8").splitlines()
         if line.startswith(f"- {label}:")
     ]
     assert len(lines) == 1, f"expected one '- {label}:' line in {_DOC}"
-    sentence = lines[0].split(".")[0]
-    return re.findall(r"`(\w+)`", sentence)
+    return lines[0].split(".")[0]
+
+
+def _doc_list(label: str) -> list[str]:
+    """The backticked names in the doc's ``- <label>:`` rule sentence."""
+    return re.findall(r"`(\w+)`", _doc_sentence(label))
 
 
 def _builtin_credential_types() -> list[type[BaseModel]]:
@@ -87,8 +91,13 @@ def test_doc_lists_cover_every_known_contract() -> None:
     "cls", _builtin_credential_types(), ids=lambda cls: cls.__name__
 )
 def test_builtin_credential_type_is_frozen(cls: type[BaseModel]) -> None:
-    # The doc says "every built-in credential type" is frozen.
     assert _is_frozen(cls)
+
+
+def test_doc_claims_every_builtin_credential_type_is_frozen() -> None:
+    # test_builtin_credential_type_is_frozen checks the code; this checks the
+    # doc still makes the claim, so the two cannot drift apart.
+    assert "every built-in credential type" in _doc_sentence("Frozen contracts")
 
 
 def test_input_and_output_fields_are_assignable() -> None:
