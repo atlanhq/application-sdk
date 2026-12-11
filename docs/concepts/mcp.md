@@ -159,6 +159,12 @@ class MyApp(App):
         return FetchOutput(result=f"Data for {input.query}")
 ```
 
+### Passing options to FastMCP
+
+Any other keyword argument to `@mcp_tool` is passed to FastMCP's `tool()` when the tool is registered, for example `tags`, `title`, `annotations` or `timeout`. The decorator checks each keyword against `FastMCP.tool()`'s signature when it is applied, so a misspelt keyword raises `TypeError` at import, naming the tool and the task, instead of stopping the handler at startup. `name` and `description` are `@mcp_tool`'s own parameters.
+
+Extra positional arguments (`@mcp_tool("name", "desc", True, "extra")`) are deprecated and ignored: `FastMCP.tool()` takes none, so they used to stop the handler at startup. They warn now and will be removed in v4.0.0; pass keywords instead.
+
 ### Conditional Tool Exposure
 
 Control when tools are available:

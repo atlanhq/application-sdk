@@ -105,29 +105,56 @@ class TestMCPToolDecorator:
         metadata = getattr(visible_function, MCP_METADATA_KEY)
         assert metadata.visible is True
 
-    def test_decorator_with_additional_args(self):
-        """Test decorator with additional positional arguments."""
+    def test_positional_extras_warn_deprecated_and_are_dropped(self):
+        """An extra positional warns as deprecated and is not kept for FastMCP.tool."""
 
-        @mcp_tool()
-        def function_with_args() -> str:
-            """Function with additional args."""
+        with pytest.warns(DeprecationWarning, match=r"mcp_tool\(\*args\)"):
+
+            @mcp_tool("n", "d", True, "extra")
+            def function_with_args() -> str:
+                """Function with additional args."""
+                return "test"
+
+        metadata = getattr(function_with_args, MCP_METADATA_KEY)
+        assert metadata.args == ()
+
+    def test_no_positional_extras_does_not_warn(self, recwarn):
+        """The deprecation fires only when a positional extra is passed."""
+
+        @mcp_tool("n", "d", True)
+        def function_without_args() -> str:
             return "test"
 
-        # Apply additional args manually to test the metadata structure
-        metadata = getattr(function_with_args, MCP_METADATA_KEY)
-        metadata.args = ("arg1", "arg2", "arg3")
-        assert metadata.args == ("arg1", "arg2", "arg3")
+        assert not [w for w in recwarn if issubclass(w.category, DeprecationWarning)]
+
+    def test_unknown_keyword_raises_at_decoration_naming_the_task(self):
+        """An unknown keyword fails when the decorator is applied, naming tool and task."""
+
+        with pytest.raises(
+            TypeError, match=r"unknown_function \(tool 'typo_tool'\).*'tagz', 'typo_kw'"
+        ):
+
+            @mcp_tool(name="typo_tool", tagz={"x"}, typo_kw=1)
+            def unknown_function() -> str:
+                return "test"
+
+    @pytest.mark.parametrize("reserved", ["name_or_fn", "self"])
+    def test_keyword_the_server_supplies_raises_at_decoration(self, reserved: str):
+        """A keyword that would collide with the server's own argument is rejected."""
+
+        with pytest.raises(TypeError, match=repr(reserved)):
+            mcp_tool(**{reserved: "x"})(lambda: None)
 
     def test_decorator_with_additional_kwargs(self):
         """Test decorator with additional keyword arguments."""
 
-        @mcp_tool(extra_param="value", another_param=42)
+        @mcp_tool(tags={"metadata"}, timeout=30.0)
         def function_with_kwargs() -> str:
             """Function with additional kwargs."""
             return "test"
 
         metadata = getattr(function_with_kwargs, MCP_METADATA_KEY)
-        assert metadata.kwargs == {"extra_param": "value", "another_param": 42}
+        assert metadata.kwargs == {"tags": {"metadata"}, "timeout": 30.0}
 
     def test_decorator_with_all_parameters(self):
         """Test decorator with all parameters specified."""
@@ -136,8 +163,8 @@ class TestMCPToolDecorator:
             name="complete_tool",
             description="A complete tool with all parameters",
             visible=False,
-            param1="value1",
-            param2=123,
+            title="Complete tool",
+            timeout=123.0,
         )
         def complete_function() -> str:
             """Original docstring that should be overridden."""
@@ -148,7 +175,7 @@ class TestMCPToolDecorator:
         assert metadata.description == "A complete tool with all parameters"
         assert metadata.visible is False
         assert metadata.args == ()
-        assert metadata.kwargs == {"param1": "value1", "param2": 123}
+        assert metadata.kwargs == {"title": "Complete tool", "timeout": 123.0}
 
     def test_decorator_with_none_name_falls_back_to_function_name(self):
         """Test that None name falls back to function name."""
@@ -300,8 +327,8 @@ class TestMCPToolDecorator:
             name="structure_test",
             description="Test metadata structure",
             visible=True,
-            kwarg1="value1",
-            kwarg2=42,
+            title="Structure test",
+            timeout=42.0,
         )
         def structure_test_function() -> str:
             """Test function."""

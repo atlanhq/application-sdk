@@ -333,7 +333,6 @@ class MCPServer:
                     ),
                     name=mcp_metadata.name,
                     description=mcp_metadata.description,
-                    *mcp_metadata.args,
                     **mcp_metadata.kwargs,
                 )
             else:
