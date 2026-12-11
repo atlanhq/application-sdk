@@ -95,13 +95,6 @@ app/generated/
 
 The SDK auto-serves these from `ATLAN_CONTRACT_GENERATED_DIR`, defaulting to `app/generated`.
 
-An entrypoint with no input model to generate (it takes no form arguments, or
-the app keeps its own hand-written model) sets `emitInputContract = false`: the
-toolkit then writes no `_input.py`, and everything else, including
-`__init__.py`, is unchanged. See
-[`examples/own-input-model/`](examples/own-input-model/) and
-[`emitInputContract`](docs/reference.md#emitinputcontract).
-
 ## Curated Examples
 
 The `examples/` directory contains executable contracts that teach stable toolkit patterns.
@@ -109,7 +102,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/minimal/`](examples/minimal/) — smallest possible contract; uses all defaults. Start here.
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
-- [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders; a `workflowConfigAliases` copy of the crawler's form, a per-entrypoint `workflowConfigLogo` on the miner, and `FieldSpec.addonBefore` on the shared host field.
+- [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders; a `workflowConfigAliases` copy of the crawler's form and `FieldSpec.addonBefore` on the shared host field.
 - [`examples/credential-extra-group/`](examples/credential-extra-group/) — the shared `extra` group's knobs (`credentialSharedExtraLabel` / `Header` / `NestedValue` / `Rules`, a conditional-required `extra.anyOf`) and `credentialIdentityProperties = false` on the primary credential config.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
 - [`examples/extra-files/`](examples/extra-files/) — `extraFiles` and `Entrypoint.extraFiles`: hand-maintained files written verbatim under `app/generated/` (a hand-written credential form, a contract-less tile's forms and manifest via a glob read), declared in the contract instead of copied by `contract/post-generate.sh`. See [Verbatim Files](docs/reference.md#verbatim-files-extrafiles).
@@ -132,7 +125,6 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/own-extract-node/`](examples/own-extract-node/) — a bundle entrypoint that declares its own `extraNodes["extract"]` (`pipeline { extract = null }`); its `_e2e_base.py` still requires `extract`.
 - [`examples/legacy-form-keys/`](examples/legacy-form-keys/) — legacy configmap parity without a post-generate hook: `FieldSpec.byocDisabledAtRoot`, a hidden single-mode `extraction-method` radio via `hiddenExtractionMethod`, and `anyOf: []` via `UIConfig.emitEmptyAnyOf`.
 - [`examples/agent-e2e/`](examples/agent-e2e/) — agent/SDR e2e codegen: `_e2e_credential.py` emits both `<Name>CredentialBody` (direct) and `<Name>AgentCredentialBody` (lightweight), plus an `extraction-method` ConditionalInput whose `overrideEnum` widens the substitutions `Literal` to `["direct", "agent"]`.
-- [`examples/own-input-model/`](examples/own-input-model/) — `emitInputContract = false`: no `_input.py` for an entrypoint whose input model is hand-written or that takes no form arguments; `__init__.py` and every other file are still emitted.
 - [`examples/scheduled/`](examples/scheduled/) — cron background job via `schedules`; renders `triggers.schedules` into `manifest.json` (multiple schedules, non-UTC timezone, a `PAUSED` one). See [Schedules](docs/reference.md#schedules-background-jobs).
 - [`examples/streaming/`](examples/streaming/) — streaming dispatch via `streaming.enabled`: AE starts one short run per Kafka micro-batch and hands it the batch (the generated input model reads it from `batch_key`), instead of a per-batch run that reads the Iceberg events table. Two streaming triggers and `streamingWorkflowType` on the entrypoint. Its own app because a streaming entrypoint cannot also carry schedules or batch triggers — one extract node cannot serve both shells. See [Streaming Dispatch](docs/reference.md#streaming-dispatch-on-event-triggers).
 - [`examples/artifact-schemas/`](examples/artifact-schemas/) — data hand-off declarations via `artifactSchemas`; renders `app/generated/artifact_schemas.json` (parquet + NDJSON, nested paths, arrays of structs via the `[]` element step, an input artifact). See [Artifact Schemas](docs/reference.md#artifact-schemas-data-hand-off-declarations).
@@ -153,8 +145,7 @@ UI form schema fetched by the frontend during "Setup Workflow". Contains `proper
 
 `workflowConfigAliases { "legacy-name" }` also writes the file as
 `app/generated/legacy-name.json` (byte-identical) so a legacy configmap name
-keeps resolving, and `workflowConfigLogo` sets this file's top-level `logo`
-without touching the shared credential config's. See
+keeps resolving. See
 [`docs/reference.md`](docs/reference.md#other-apppkl-properties).
 
 Top-level keys: `id`, `name`, `logo`, `config`, then any `workflowConfigExtraTopLevel` keys in declaration order (for example legacy parallelism keys). See [Extra top-level keys](docs/reference.md#extra-top-level-keys-on-credential-and-workflow-configs).
