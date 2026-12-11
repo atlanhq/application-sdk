@@ -2119,11 +2119,29 @@ them.
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `ConnectionCreator` | `connection` | `Connection \| None` | `placeholderText` |
-| `ConnectionSelector` | `connectionSelector` | `str` | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
+| `ConnectionSelector` | `connectionSelector` | `str`, or `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
 | `ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` or `list[ConnectionRef]` | Emits `ui.shouldIncludeConnectionInfo = true`. Use when the workflow needs both `attributes.qualifiedName` and `attributes.defaultCredentialGuid` from the selected connection. Supports `multiSelect`, `connectorFilter`, `connectorFilters`, `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `displayOnlyMultiConnections`, `emitMode`, `emitStart` |
 | `ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` | Pick connections from a tree grouped by connector. `connectorNames`, `restrictToSingleConnector`, `placeholderText`. Settings below. |
 | `CredentialInput` | `credential` | `str` | `credType` (required), `placeholderText`, `authTypeVsLabel`, `hiddenFields`, `additionalDisplayFields` — triggers credential form fetch |
 | `APITokenSelector` | `apiTokenSelect` | `str` | Select existing API token. `placeholderText` |
+
+**Multi-select `ConnectionSelector`.** With `multiSelect = true` the widget
+renders `ui.mode = "multiple"` and submits a list of connection qualified
+names. The `_input.py` field is `str | Annotated[list[str], MaxItems(1000)]`
+with the default `""`, so a single string is still accepted. Single-select
+keeps `str = ""`, and so does `multiSelect = true` with
+`emitMode = false`, which renders no `ui.mode` and so a single-select picker.
+The workflow config, the manifest arg (`"{{key}}"`) and the e2e substitutions
+are unchanged.
+
+Earlier versions typed a multi-select field `str`, which the SDK's strict
+input validation rejected for every list value. The union keeps every value
+accepted before: an app that subclasses the generated `AppInputContract` and
+coerces the list back to a string (a `field_validator` that joins it, a
+`model_validator` that JSON-dumps it) still validates, and an app that
+redeclares the field, or never imports the generated class, is unaffected. The
+input-contract schema the SDK serves from the generated class changes from
+`string` to `anyOf [string, array of string]`.
 
 `ConnectionRefInput` uses the same frontend widget as `ConnectionSelector`, but
 sets `ui.shouldIncludeConnectionInfo = true`. The submitted form value is the
@@ -2255,7 +2273,7 @@ form looks the same:
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `SqlTree` | `sqltree` | `dict[str, Any]` | `sqlQuery`, `cred`, `excludePatterns`, `databaseExcludePatterns`, `desc`, `multiSelect` (emits `ui.multiple`), `dependsOn` (scope to sibling field), `databasesUnselectable` (lock DB-level selection), `additionalPropertiesToIncludeInCredentialBody`, `validationRules`, `includeDefault`, `placeholderText` |
-| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true` | Legacy API tree. Emits `{}` as the config default; generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
+| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true` | Legacy API tree. Emits the string `"{}"` as the config default (see [SageV2.cred and the APITree default](#sagev2cred-and-the-apitree-default)); generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
 | `ApiTreeSelect` | `apiTreeSelect` | `dict[str, Any]` | Workflows-v2 API tree selector used by Power BI-style metadata pickers. Emits `{}` as the config default; generated input also accepts JSON object strings. `credentialType`, `cred`, `metadataTemplate`, `metadataTransformer`, `strict`, `multiSelect`, `desc`, `placeholderText` |
 | `DsnTreeMap` | `dsnTreeMap` | `dict[str, Any]` | Maps DSN names to connection qualified names. `mapConfig` carries heading/content/input/connection labels. `placeholderText` applies to the input on every DSN row. |
 | `GlossarySelector` | `GlossarySelector` | `str` | Glossary picker. `selectorMode = "multiple"`, `showGlossaryIcon`, `showGlossaryCount`, `placeholderText` |
@@ -2265,7 +2283,7 @@ form looks the same:
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `NestedInput` | `nested` | `dict[str, Any]` | `inputs` — sub-element map |
-| `Sage` / `SageV2` | `sage` / `sageV2` | `str` | `checks` — preflight definitions. `connectorConfig` + `selectedCredentialGuid` route per-dialect checks to a selected connection's configmap. `SageV2` only: `warmup` (default `false`), see [SageV2 warmup](#sagev2-warmup). |
+| `Sage` / `SageV2` | `sage` / `sageV2` | `str` | `checks` — preflight definitions. `connectorConfig` + `selectedCredentialGuid` route per-dialect checks to a selected connection's configmap. `SageV2` only: `warmup` (default `false`), see [SageV2 warmup](#sagev2-warmup); `cred`, see [SageV2.cred and the APITree default](#sagev2cred-and-the-apitree-default). |
 | `FileUploader` | `fileUpload` | `FileReference \| None` | `fileTypes`, optional `removeBeforeUpload` |
 | `AgentSelector` | `agent` | `dict[str, Any]` | `agentConfigEntries` — use `Listing<Any>` with `Mapping` for nested objects needing `"default"` keys |
 | `InfoBanner` | `infoBanner` | omitted by default | Static markdown banner with `bannerType`, `content`, optional `iconName`, `hideBannerIcon`, and `linkConfig`. Defaults to `includeInManifest=false` and `includeInInput=false`. Use `widgetName = "InfoBanner"` for credential banners that need that casing. |
@@ -2304,6 +2322,54 @@ itself. When the two disagree:
 - Override, flag not set: setup never runs the warmup-tier checks, so missing
   grants on those checks are not caught at setup. The gate still runs them on
   a real run.
+
+##### `SageV2.cred` and the `APITree` default
+
+**`SageV2.cred: String?`** (default unset, no key) renders `ui.credential`,
+after every other `ui` key: the form property Heracles reads the credential
+GUID from, in the live form. That makes the checks work during first-time
+setup. `selectedCredentialGuid` (`ui.selectedConnectionCredentialGuidProperty`)
+resolves only from a saved connection. The name matches `APITree.cred`, which
+renders the same `ui.credential` key. The toolkit does not check that the
+named property exists in the form. Only `ui` changes.
+
+```pkl
+["include-filter"] = new APITree {
+  title = "Include Metadata"
+  cred = "api-credential-guid"
+  credentialType = "atlan-connectors-example"
+}
+["preflight-check-api"] = new SageV2 {
+  title = ""
+  checks { new Dynamic { id = 1; name = "accountCheck" } }
+  cred = "api-credential-guid"
+}
+```
+
+**The `APITree` / `ApiTreeSelect` default** is the string `"{}"`, for every
+tree. It is fixed; there is no knob.
+
+- **Why:** the frontend seeds an empty form value from the property's
+  `default`, and for every type but boolean and number it calls
+  `default.toString()`. The object default `{}` therefore became the string
+  `"[object Object]"`, which the tree widget cannot parse; the config-tab save
+  path keeps it, so a workflow saved with an untouched tree could store
+  `"[object Object]"` as its filter. `"{}"` parses cleanly and matches the
+  widget's own prop default. `DsnTreeMap` already renders `"{}"`.
+- **What changes:** one line in the workflow config of every app with an
+  `APITree` or `ApiTreeSelect`: `"default": {}` becomes `"default": "{}"`. This
+  is a fleet-wide output change, picked up on each app's next regeneration.
+- **What does not change:** `_input.py` (the field still defaults to an empty
+  dict, or `TreeSelection`, and its JSON-string coercion accepts `"{}"`), the
+  manifest, the credential config, the e2e codegen, and a `ConditionalInput`
+  with `baseWidgetType = "apitree"`, whose `default` is whatever it sets.
+  Stored workflows keep their saved values: the frontend applies `default`
+  only to an empty field.
+- **Caveat:** an app that already wrote `default = "{}"` through a
+  post-generation step can drop that step; assigning `default` on an `APITree`
+  is refused at `pkl eval`.
+
+See [`examples/legacy-widget-keys/`](../examples/legacy-widget-keys/).
 
 The flag lives in the contract, not in the handler service, because the
 served form must match the committed contract. The v1 `Sage` widget does not

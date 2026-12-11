@@ -28,6 +28,16 @@ const local function escapeJsonStr(s: String): String =
 const local function jsonStringArray(values: List<String>): String =
   "[" + values.map((v) -> "\"\(escapeJsonStr(v))\"").join(",") + "]"
 
+/// `w` as a plain mapping with `extra` appended after every key it renders.
+///
+/// A `Widget` renders its keys in the order `Widget` declares them, not the
+/// order a widget's `ui` block sets them. Some legacy configmaps carry a key
+/// after the ones the widget renders (`ui.mode` after `ui.connector`,
+/// `ui.credential` after `ui.config`); this keeps that order. Null `Widget`
+/// properties are dropped, as the JSON renderer drops them.
+const local function uiWithTrailing(w: Widget, extra: Map<String, Any>): Mapping<String, Any> =
+  (w.toMap().filter((_, v) -> v != null) + extra).toMapping()
+
 /// External link shown inside widgets such as `InfoBanner`.
 class WidgetLink {
   /// Button/link label.
@@ -683,6 +693,12 @@ class ConnectionSelector extends UIElement {
   fixed type = "string"
   required: Boolean? = false
 
+  /// Let the user pick several connections (`ui.mode = "multiple"`). The
+  /// widget then submits a list of connection qualified names, and the field
+  /// in `_input.py` is `str | Annotated[list[str], MaxItems(1000)] = ""`, so
+  /// a single string is still accepted. Single-select (the default) keeps
+  /// `str = ""`, as does
+  /// `emitMode = false`, which renders no `ui.mode` and so a single-select picker.
   hidden multiSelect: Boolean = false
 
   hidden begin: Int = 1
@@ -1213,7 +1229,21 @@ class APITree extends UIElement {
     ["type"] = "array"
   }.toMap()
 
-  fixed default = new Mapping {}
+  /// The property's `default`: the string `"{}"`, an empty JSON object.
+  ///
+  /// The frontend seeds an empty form value from `default` with
+  /// `default.toString()` for every type but boolean and number, so an object
+  /// default (`{}`) became the string `"[object Object]"`. The widget cannot
+  /// parse that, and the config-tab save path keeps it, so a workflow saved
+  /// with an untouched tree could store `"[object Object]"` as the filter. The
+  /// string `"{}"` parses cleanly, and it is what the widget's own prop default
+  /// is. `DsnTreeMap` already renders it.
+  ///
+  /// Only the workflow config's `default` changes. `_input.py` is unchanged:
+  /// the field still defaults to an empty dict (or `TreeSelection`), and its
+  /// JSON-string coercion accepts `"{}"`. A stored workflow keeps its saved
+  /// value, because the frontend applies `default` only to an empty field.
+  fixed default = "{}"
 
   hidden cred: String = "credential-guid"
 
@@ -1267,7 +1297,21 @@ class ApiTreeSelect extends UIElement {
     ["type"] = "array"
   }.toMap()
 
-  fixed default = new Mapping {}
+  /// The property's `default`: the string `"{}"`, an empty JSON object.
+  ///
+  /// The frontend seeds an empty form value from `default` with
+  /// `default.toString()` for every type but boolean and number, so an object
+  /// default (`{}`) became the string `"[object Object]"`. The widget cannot
+  /// parse that, and the config-tab save path keeps it, so a workflow saved
+  /// with an untouched tree could store `"[object Object]"` as the filter. The
+  /// string `"{}"` parses cleanly, and it is what the widget's own prop default
+  /// is. `APITree` and `DsnTreeMap` render the same.
+  ///
+  /// Only the workflow config's `default` changes. `_input.py` is unchanged:
+  /// the field still defaults to an empty dict (or `TreeSelection`), and its
+  /// JSON-string coercion accepts `"{}"`. A stored workflow keeps its saved
+  /// value, because the frontend applies `default` only to an empty field.
+  fixed default = "{}"
 
   hidden cred: String = "credential-guid"
 
@@ -1501,13 +1545,30 @@ class SageV2 extends UIElement {
   /// surface only when the gate runs them on a real run.
   hidden warmup: Boolean = false
 
-  fixed ui {
+  /// The form property holding the credential GUID the checks run against,
+  /// emitted as `ui.credential` after every other `ui` key.
+  ///
+  /// Heracles reads the GUID from that property of the live form, so the
+  /// checks work during first-time setup. `selectedCredentialGuid`
+  /// (`ui.selectedConnectionCredentialGuidProperty`) resolves only from a
+  /// saved connection, so it cannot serve a workflow that is being created.
+  /// Use it when the form selects the credential in a property such as
+  /// `cred = "api-credential-guid"`; the name matches `APITree.cred`, which
+  /// renders the same key.
+  ///
+  /// Unset (the default) emits no key, so the widget renders exactly as
+  /// before. Only `ui` changes; the manifest and `_input.py` do not. The
+  /// toolkit does not check that the named property exists in the form.
+  hidden cred: String?
+
+  fixed ui = let (base = (super.ui as Widget) {
     widget = "sageV2"
     config = checks
     connectorConfigName = connectorConfig
     selectedConnectionCredentialGuidProperty = selectedCredentialGuid
     warmup = if (outer.warmup) true else null
-  }
+  })
+    if (cred == null) base else uiWithTrailing(base, Map("credential", cred))
 }
 
 /// Widget that renders a cloud provider selector (AWS/GCP/Azure).
