@@ -17,6 +17,7 @@ from .codec import quote_stored
 from .diff import FileDiff, anchor, in_removed_lines, locate_in_text
 from .index import Index, Symbol, index_source
 from .llm import Ledger
+from .rest import RATE_LIMITED
 from .tooling import secret_path
 
 
@@ -128,7 +129,9 @@ def checkout_target_facts(
     """For a workflow or action file, the GitHub API visibility of each repo a
     step checks out (`repository: owner/name`) in `texts`, at most
     MAX_CHECKOUT_TARGETS of them. Any other file: no facts and no lookup. A
-    failed lookup is stated as unknown, never dropped and never fatal."""
+    failed lookup is stated as unknown, never dropped and never fatal; one
+    GitHub refused for the rate limit says so, and that a later recheck can
+    read it."""
     if not _ACTIONS_FILE.match(path):
         return []
     targets: list[str] = []
@@ -140,11 +143,17 @@ def checkout_target_facts(
     out: list[str] = []
     for name in targets[:MAX_CHECKOUT_TARGETS]:
         vis = visibility(name)
-        out.append(
-            f"checkout target {name}: visibility {vis} (GitHub API)"
-            if vis
-            else f"checkout target {name}: visibility unknown (the GitHub API lookup failed)"
-        )
+        if vis == RATE_LIMITED:
+            out.append(
+                f"checkout target {name}: visibility unknown (the GitHub API rate"
+                " limit refused the lookup; a later recheck can read it)"
+            )
+        elif vis:
+            out.append(f"checkout target {name}: visibility {vis} (GitHub API)")
+        else:
+            out.append(
+                f"checkout target {name}: visibility unknown (the GitHub API lookup failed)"
+            )
     return out
 
 

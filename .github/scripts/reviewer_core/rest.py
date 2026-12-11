@@ -31,7 +31,24 @@ RUN_PAGES = 10
 
 
 class GitHubError(RuntimeError):
-    pass
+    """A GitHub API call that failed. `status` is the HTTP status, 0 when the
+    failure was not an HTTP reply."""
+
+    def __init__(self, message: str, status: int = 0) -> None:
+        super().__init__(message)
+        self.status = status
+
+    @property
+    def rate_limited(self) -> bool:
+        """GitHub refused the call for the token's rate limit (primary or
+        secondary): a 403 or 429 whose message says so. Retrying later helps;
+        a plain 403 (no access) does not."""
+        return self.status in (403, 429) and "rate limit" in str(self).lower()
+
+
+# What `repo_visibility` returns when GitHub refused the lookup for the
+# token's rate limit, so a caller can say "retry later" and not "unknown".
+RATE_LIMITED = "rate-limited"
 
 
 class GitHubClient:
@@ -76,7 +93,7 @@ class GitHubClient:
     ) -> Any:
         status, text = self._transport(method, path, body, accept)
         if status >= 300:
-            raise GitHubError(f"{method} {path}: HTTP {status}: {text[:300]}")
+            raise GitHubError(f"{method} {path}: HTTP {status}: {text[:300]}", status)
         # A diff, and a file read raw (`application/vnd.github.raw`), are text.
         if accept.endswith(("diff", ".raw")):
             return text
@@ -118,13 +135,17 @@ class GitHubClient:
 
     def repo_visibility(self, owner_repo: str) -> str | None:
         """Another repository's `visibility` (public | private | internal) as the
-        GitHub API reports it to the reviewer's token, or None when the lookup fails (a
-        404/403 on a repo the token cannot see, a 5xx, or a network error: DNS,
-        a reset or a timeout surface from urlopen as OSError). Never raises."""
+        GitHub API reports it to the reviewer's token; `RATE_LIMITED` when GitHub
+        refused the lookup for the token's rate limit; or None when the lookup
+        fails otherwise (a 404/403 on a repo the token cannot see, a 5xx, or a
+        network error: DNS, a reset or a timeout surface from urlopen as
+        OSError). Never raises."""
         q = urllib.parse.quote(owner_repo, safe="/")
         try:
             data = self._call("GET", f"/repos/{q}")
-        except (GitHubError, ValueError, OSError):
+        except GitHubError as e:
+            return RATE_LIMITED if e.rate_limited else None
+        except (ValueError, OSError):
             return None
         if not isinstance(data, dict):
             return None
