@@ -98,7 +98,9 @@ ATLAN_PROMETHEUS_PUSHGATEWAY_SHUTDOWN_DELETE_DELAY_SECONDS=35   # default; deriv
 
 Hardening behaviors that ship by default: graceful exits DELETE the
 group from the gateway (no leak); each new worker sweeps stale
-predecessor groups left by OOM/eviction; every gateway HTTP call is
+predecessor groups left by OOM/eviction, in the background so the sweep
+never delays the worker's first poll, stopping at the first DELETE that
+times out; every gateway HTTP call is
 bounded to 10 s; the final push is held for 35 s before DELETE so
 Prometheus has a full scrape window. The final push, hold and DELETE run
 under the post-drain exit deadline. When the pod's grace period is

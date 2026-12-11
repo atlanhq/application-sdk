@@ -139,6 +139,10 @@ match the rest of the surface.
   strict job-equality, skip own grouping_key, threshold gate (default
   300s — protects live siblings during rolling deploys), per-group
   soft-fail. Runs once on startup; never blocks the periodic loop.
+  (Amended by FND-6201: the sweep runs as a background task beside the
+  push loop rather than before it, so `start()` and the worker's first
+  poll never wait on the gateway; it stops on the first DELETE that hits
+  the HTTP timeout, and between DELETEs once the pusher stops.)
 - **Bounded HTTP timeout** (default 10s, env
   `ATLAN_PROMETHEUS_PUSHGATEWAY_HTTP_TIMEOUT_SECONDS`) on every gateway
   call (push, sweep GET, sweep DELETE, final push, final DELETE).
