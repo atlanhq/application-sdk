@@ -32,6 +32,7 @@ from application_sdk.handler._warmup import (  # noqa: F401 — re-exported; liv
 from application_sdk.handler.contracts import CheckTier as CheckTier
 from application_sdk.handler.contracts import PreflightCheck as PreflightCheck
 from application_sdk.handler.contracts import PreflightOutput
+from application_sdk.handler.contracts import PreflightStatus as PreflightStatus
 from application_sdk.observability.events import PREFLIGHT_CHECK_EVENT
 from application_sdk.observability.logger_adaptor import (
     CHECK_MATRIX_KEY as CHECK_MATRIX_KEY,
