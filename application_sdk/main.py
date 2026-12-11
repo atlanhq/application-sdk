@@ -315,6 +315,7 @@ class AppConfig:
         from application_sdk.constants import (  # noqa: PLC0415 — cold path: lazy access to env-var-derived constants
             _legacy_app_mode,
             _read_auth_enabled,
+            _resolve_log_level,
         )
 
         def _env(key: str, default: str = "") -> str:
@@ -390,9 +391,10 @@ class AppConfig:
                 or _env_int("ATLAN_APP_HTTP_PORT", 0)
                 or 8000
             ),
+            # Same resolver as the SDK logger, so ``WARN`` reaches Uvicorn as
+            # ``warning`` (Uvicorn has no ``warn``) and a typo as ``info``.
             log_level=getattr(args, "log_level", None)
-            or _env("ATLAN_LOG_LEVEL")
-            or _env("LOG_LEVEL", "INFO"),
+            or _resolve_log_level(warn=False),
             health_port=_health_port_arg
             if (_health_port_arg := getattr(args, "health_port", None)) is not None
             else _env_int("ATLAN_HEALTH_PORT", 8081),

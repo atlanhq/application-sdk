@@ -678,3 +678,62 @@ def test_deployment_name_identity_default_is_local_environment(
 
     monkeypatch.delenv("ATLAN_DEPLOYMENT_NAME", raising=False)
     assert _env.deployment_name() == constants.LOCAL_ENVIRONMENT == "local"
+
+
+class TestResolveLogLevel:
+    """FND-6143: ``LOG_LEVEL`` is normalised once, and never raises."""
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("DEBUG", "DEBUG"),
+            ("debug", "DEBUG"),
+            (" INFO ", "INFO"),
+            ("WARNING", "WARNING"),
+            ("WARN", "WARNING"),
+            ("warn", "WARNING"),
+            ("ERROR", "ERROR"),
+            ("CRITICAL", "CRITICAL"),
+            ("FATAL", "CRITICAL"),
+        ],
+    )
+    def test_known_names_and_aliases(
+        self, monkeypatch: pytest.MonkeyPatch, value: str, expected: str
+    ):
+        monkeypatch.setenv("ATLAN_LOG_LEVEL", value)
+        assert constants._resolve_log_level() == expected
+
+    @pytest.mark.parametrize("value", ["TRACE", "bogus", "NOTSET", "METRIC"])
+    def test_unknown_value_warns_and_falls_back_to_info(
+        self, monkeypatch: pytest.MonkeyPatch, value: str
+    ):
+        monkeypatch.setenv("ATLAN_LOG_LEVEL", value)
+        with pytest.warns(RuntimeWarning, match=f"ATLAN_LOG_LEVEL='{value}'"):
+            assert constants._resolve_log_level() == "INFO"
+
+    def test_unknown_value_is_silent_when_asked(
+        self, monkeypatch: pytest.MonkeyPatch, recwarn: pytest.WarningsRecorder
+    ):
+        monkeypatch.setenv("ATLAN_LOG_LEVEL", "bogus")
+        assert constants._resolve_log_level(warn=False) == "INFO"
+        assert not [w for w in recwarn if "bogus" in str(w.message)]
+
+    def test_falls_back_to_log_level_and_names_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("ATLAN_LOG_LEVEL", "  ")
+        monkeypatch.setenv("LOG_LEVEL", "warn")
+        assert constants._resolve_log_level() == "WARNING"
+        monkeypatch.setenv("LOG_LEVEL", "TRACE")
+        with pytest.warns(RuntimeWarning, match="LOG_LEVEL='TRACE'"):
+            assert constants._resolve_log_level() == "INFO"
+
+    def test_atlan_log_level_wins(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("ATLAN_LOG_LEVEL", "ERROR")
+        monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+        assert constants._resolve_log_level() == "ERROR"
+
+    def test_unset_is_info(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.delenv("ATLAN_LOG_LEVEL", raising=False)
+        monkeypatch.delenv("LOG_LEVEL", raising=False)
+        assert constants._resolve_log_level() == "INFO"

@@ -10,6 +10,8 @@ import contextvars
 import gc
 import gzip
 import os
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable, Generator
@@ -1330,3 +1332,66 @@ class TestCorrelationContextIntegration:
                 assert self.WORKFLOW_NODE_HEADER in kwargs
         finally:
             set_execution_context(ExecutionContext())
+
+
+class TestLogLevelAtImport:
+    """FND-6143: ``ATLAN_LOG_LEVEL=WARN`` (daprd's spelling), ``TRACE`` or a typo
+    used to raise ``KeyError`` while the logger module imported, before any
+    startup-error handling, so the pod crash-looped.
+
+    A fresh interpreter, because the level is fixed when the module imports.
+    """
+
+    _PROBE = (
+        "import logging\n"
+        "from application_sdk.observability.console_sink import flush_console_logs\n"
+        "from application_sdk.observability.logger_adaptor import get_logger\n"
+        "log = get_logger('fnd6143-probe')\n"
+        "log.info('fnd6143-info-canary')\n"
+        "log.warning('fnd6143-warning-canary')\n"
+        "flush_console_logs()\n"
+        "print('ROOT_LEVEL', logging.getLogger().level)\n"
+    )
+
+    def _run(self, value: str) -> "subprocess.CompletedProcess[str]":
+        # Drop every inherited OTEL_* setting: a remote OTEL_EXPORTER_OTLP_ENDPOINT
+        # turns the primary exporter on even with ENABLE_OTLP_LOGS off, and the
+        # canary records would be flushed to a real collector at shutdown.
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in {"ATLAN_LOG_LEVEL", "LOG_LEVEL"} and not k.startswith("OTEL_")
+        }
+        env["ATLAN_LOG_LEVEL"] = value
+        env["ENABLE_OBSERVABILITY_STORE_SINK"] = "false"
+        env["ENABLE_OTLP_LOGS"] = "false"
+        env["ENABLE_OTLP_WORKFLOW_LOGS"] = "false"
+        env["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://localhost:4317"
+        return subprocess.run(
+            [sys.executable, "-c", self._PROBE],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+            timeout=120,
+        )
+
+    @pytest.mark.parametrize(
+        ("value", "levelno"),
+        [("WARN", 30), ("TRACE", 20), ("bogus", 20)],
+    )
+    def test_import_succeeds(self, value: str, levelno: int) -> None:
+        result = self._run(value)
+        assert result.returncode == 0, result.stderr
+        assert f"ROOT_LEVEL {levelno}" in result.stdout
+
+    def test_warn_gates_at_warning(self) -> None:
+        result = self._run("WARN")
+        output = result.stdout + result.stderr
+        assert "fnd6143-warning-canary" in output
+        assert "fnd6143-info-canary" not in output
+
+    @pytest.mark.parametrize("value", ["TRACE", "bogus"])
+    def test_unknown_value_is_reported(self, value: str) -> None:
+        result = self._run(value)
+        assert f"ATLAN_LOG_LEVEL={value!r} is not a log level" in result.stderr

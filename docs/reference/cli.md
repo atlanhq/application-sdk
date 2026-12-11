@@ -52,7 +52,7 @@ application-sdk --mode {worker,handler,combined} --app MODULE:CLASS [options]
 | Flag | Env var | Default | Description |
 |------|---------|---------|-------------|
 | `--mode` | `ATLAN_APP_MODE` | `combined` | Execution mode: `worker`, `handler`, or `combined`. Falls back to `APPLICATION_MODE` (v2 legacy, case-insensitive; `LOCAL`/`WORKER`/`SERVER` or the v3 names; anything else warns and runs `combined`). Default is resolved by `AppConfig`, so `--help` shows no default. |
-| `--log-level` | `ATLAN_LOG_LEVEL` | `INFO` | Uvicorn (handler HTTP server) log level: `DEBUG`, `INFO`, `WARNING`, `ERROR`. It does not change the SDK logger, which reads `ATLAN_LOG_LEVEL` (falling back to `LOG_LEVEL`). (`CRITICAL` is not a recommended level per ADR-0011.) |
+| `--log-level` | `ATLAN_LOG_LEVEL` | `INFO` | Uvicorn (handler HTTP server) log level: `DEBUG`, `INFO`, `WARNING`, `ERROR`. It does not change the SDK logger, which reads `ATLAN_LOG_LEVEL` (falling back to `LOG_LEVEL`). Without the flag, the env value is resolved as the SDK logger resolves it: `WARN` becomes `WARNING`, and an unknown value becomes `INFO`. (`CRITICAL` is not a recommended level per ADR-0011.) |
 | `--service-name` | — | — | **Deprecated, removed in v4.0.0.** Ignored, with a startup warning, and hidden from `--help`. Telemetry's `service.name` is `OTEL_SERVICE_NAME` (default `atlan-application-sdk`), unless `OTEL_RESOURCE_ATTRIBUTES` sets `service.name`. |
 
 ---

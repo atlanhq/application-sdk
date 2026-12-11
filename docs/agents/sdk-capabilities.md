@@ -3337,7 +3337,7 @@ Import-time configuration read from env vars once at import — paths, Dapr comp
 #### `LOG_LEVEL`
 
 - **Import:** `from application_sdk.constants import LOG_LEVEL`
-- **Signature:** `LOG_LEVEL`
+- **Signature:** `LOG_LEVEL: str`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/constants.py`
 
