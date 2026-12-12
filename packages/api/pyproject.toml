@@ -20,7 +20,7 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    "fastapi>=0.165.0,<0.166.0",
+    "fastapi>=0.166.0,<0.167.0",
     "pydantic>=2.10.6,<3.0.0",
     # application_sdk/contracts/{base,types}.py import it; same pin as the SDK.
     "typing-extensions>=4.12.2,<5",
@@ -37,7 +37,7 @@ dependencies = [
     # Not imported here: FastAPI pulls it in. Capped below 1.46, whose
     # get_logger() breaks FastAPI 0.165's native telemetry, so every request
     # answers 500 (FND-5913). Same cap as the SDK.
-    "opentelemetry-api>=1.45.0,<1.46.0",
+    "opentelemetry-api>=1.46.1,<1.47.0",
 ]
 
 # Same extras, same pins, as atlan-application-sdk: a handler that uses the SQL

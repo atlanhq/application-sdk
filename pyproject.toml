@@ -30,7 +30,7 @@ dependencies = [
     # Capped below 1.46: its get_logger() breaks FastAPI 0.165's native
     # telemetry, so every request answers 500 (FND-5913). Lift with a
     # compatible FastAPI or opentelemetry release.
-    "opentelemetry-api>=1.45.0,<1.46.0",
+    "opentelemetry-api>=1.46.1,<1.47.0",
     "opentelemetry-sdk>=1.45.0,<2.0.0",
     "opentelemetry-exporter-prometheus>=0.66b0,<0.67",
     "opentelemetry-instrumentation-fastapi>=0.66b0,<0.67",
@@ -40,7 +40,7 @@ dependencies = [
     # python-multipart parses the object-store upload route's form. The rest of
     # [standard] (fastapi-cli, jinja2, email-validator, pydantic-settings, ...)
     # was never imported and shipped in every connector image.
-    "fastapi>=0.165.0,<0.166.0",
+    "fastapi>=0.166.0,<0.167.0",
     "uvicorn[standard]>=0.30.0,<1.0.0",
     "pyatlan>=11.10.0,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
     "httpx>=0.29.0,<1",
