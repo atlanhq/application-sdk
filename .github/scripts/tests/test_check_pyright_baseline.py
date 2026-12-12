@@ -121,17 +121,18 @@ class TestPins:
             "github.event.merge_group.base_sha }}"
         )
 
-    def test_workflow_job_name_is_the_required_context(self) -> None:
-        # The job name is the status-check context the `main` ruleset requires;
-        # renaming it would leave the ruleset waiting on a check that never runs.
+    def test_ci_script_tests_does_not_run_a_second_copy(self) -> None:
+        # FND-5740: the pyright-scripts-baseline hook in the required
+        # `Pre-commit Checks` job is the check; a `CI script tests` job ran the
+        # same command against the same base a second time.
         wf = yaml.safe_load(
             (REPO_ROOT / ".github/workflows/scripts-tests.yaml").read_text()
         )
-        job = wf["jobs"]["pyright"]
-        assert job["name"] == "pyright .github/scripts"
-        runs = [s.get("run", "") for s in job["steps"]]
-        assert any(".github/scripts/check_pyright_baseline.py" in r for r in runs)
-        assert not any("--update" in r for r in runs)
+        runs = [
+            str(s.get("run", "")) for job in wf["jobs"].values() for s in job["steps"]
+        ]
+        assert runs
+        assert not [r for r in runs if "check_pyright_baseline.py" in r]
 
     @pytest.mark.parametrize("scope", sorted(cpb.SCOPES))
     def test_committed_baseline_is_in_canonical_form(self, scope: str) -> None:
@@ -169,18 +170,6 @@ class TestPins:
         ):
             assert pyright[rule] == "error", rule
         assert pyright["enableTypeIgnoreComments"] is False
-
-    def test_workflow_passes_the_pr_base_sha(self) -> None:
-        wf = yaml.safe_load(
-            (REPO_ROOT / ".github/workflows/scripts-tests.yaml").read_text()
-        )
-        (step,) = [
-            s
-            for s in wf["jobs"]["pyright"]["steps"]
-            if "check_pyright_baseline.py" in s.get("run", "")
-        ]
-        assert '--base-sha "$BASE_SHA"' in step["run"]
-        assert step["env"]["BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
 
 
 class TestBuildConfig:

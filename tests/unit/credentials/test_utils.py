@@ -358,7 +358,7 @@ class TestResolveCredentialFile:
 
         mock_create_store.assert_called_once_with(DEPLOYMENT_OBJECT_STORE_NAME)
         mock_download.assert_awaited_once_with(
-            "kerberos/hiveadmin.keytab", result, store=fake_store
+            "kerberos/hiveadmin.keytab", local_path=result, store=fake_store
         )
         _assert_in_call_dir(result, tmp_path / "credential_files", "keytab.keytab")
 
@@ -386,7 +386,7 @@ class TestResolveCredentialFile:
 
         mock_create_store.assert_not_called()
         mock_download.assert_awaited_once_with(
-            "kerberos/krb5.conf", result, store=deployment_store
+            "kerberos/krb5.conf", local_path=result, store=deployment_store
         )
 
     @patch(
@@ -768,7 +768,9 @@ class TestCredentialDir:
         )
         assert result == os.path.join(d, "krb5.conf")
         mock_download.assert_awaited_once_with(
-            "kerberos/krb5.conf", result, store=mock_create_store.return_value
+            "kerberos/krb5.conf",
+            local_path=result,
+            store=mock_create_store.return_value,
         )
 
     async def test_a_failed_write_keeps_the_callers_dir_and_its_files(self, tmp_path):

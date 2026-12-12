@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -183,6 +184,23 @@ class RunLookup:
 
 
 @dataclass(frozen=True)
+class RunSnapshot:
+    """The runs AE listed under a slug at one instant, and that instant.
+
+    Taken just before an action, so what the action starts can be told apart
+    from what already existed: by id, and by a time floor read off the server's
+    clock rather than the runner's.
+    """
+
+    run_ids: frozenset[str]
+    """The ids AE listed, newest page only."""
+
+    server_time: datetime | None = None
+    """The server's clock when AE answered (the response's ``Date``), or
+    ``None`` when the response carried none."""
+
+
+@dataclass(frozen=True)
 class WriteRecovery:
     """What a follow-up read learned about a write whose response was lost.
 
@@ -233,22 +251,42 @@ def parse_run_timestamp(raw: object) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
-def newest_run_since(body: dict[str, Any], floor: datetime) -> str | None:
+def run_listing_rows(body: object) -> list[Any] | None:
+    """The rows of a ``GET /automation/api/v1/runs`` answer, or ``None``.
+
+    The listing is AE's ``BulkResponse[WorkflowRun]``: ``{"data": [...]}``. Only
+    a body that carries that ``data`` list has been read. Any other body — a
+    renamed or nested envelope, a bare object, text — returns ``None``, so a
+    caller treats it as no answer. Reading it as an empty listing would report
+    a change of response shape as proof that no run exists.
+    """
+    if not isinstance(body, dict):
+        return None
+    rows = body.get("data")
+    return rows if isinstance(rows, list) else None
+
+
+def newest_run_since(
+    body: dict[str, Any],
+    floor: datetime,
+    *,
+    exclude: Collection[str] = (),
+) -> str | None:
     """Run id of the newest run in *body* created at or after *floor*.
 
     ``body`` is AE's ``BulkResponse[WorkflowRun]``: ``{"data": [...]}``, newest
     first. A row whose ``created_at`` cannot be parsed is skipped rather than
     assumed recent — adopting the wrong run would make the harness poll a run
-    that is not the one it submitted.
+    that is not the one it submitted. So is a row whose id is in *exclude*.
     """
-    rows = body.get("data")
-    if not isinstance(rows, list):
+    rows = run_listing_rows(body)
+    if rows is None:
         return None
     for row in rows:
         if not isinstance(row, dict):
             continue
         run_id = row.get("guid") or row.get("run_id")
-        if not isinstance(run_id, str) or not run_id:
+        if not isinstance(run_id, str) or not run_id or run_id in exclude:
             continue
         created = parse_run_timestamp(row.get("created_at"))
         if created is not None and created >= floor:

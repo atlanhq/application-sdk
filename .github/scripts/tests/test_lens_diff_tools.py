@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
+import threading
+import zlib
 from pathlib import Path
 from typing import Any, cast
 
@@ -36,21 +39,10 @@ from lens import agent as agent_mod
 from lens import findings as findings_mod
 from lens import review as review_mod
 from lens.agent import BundleResult
-from lens.bundle import group
 from lens.config import Config, load_config, validate
-from lens.diff import (
-    anchor,
-    parse_unified_diff,
-    snippet_in_text,
-)
 from lens.findings import Finding, PRState
 from lens.github import GitHub
-from lens.holistic import build_input
-from lens.index import build_index
-from lens.llm import (
-    Client,
-    Ledger,
-)
+from lens.identity import IDENTITY, LAYOUT
 from lens.review import (
     RunResult,
     plan_bundles,
@@ -58,13 +50,25 @@ from lens.review import (
     run,
 )
 from lens.rules import RuleSet, glob_match, load_rules
-from lens.select import select_files
 from lens.tools import (
     Workspace,
     find_symbol,
     read_file,
     search_code,
 )
+from reviewer_core.bundle import group
+from reviewer_core.diff import (
+    anchor,
+    parse_unified_diff,
+    snippet_in_text,
+)
+from reviewer_core.holistic import build_input
+from reviewer_core.index import build_index
+from reviewer_core.llm import (
+    Client,
+    Ledger,
+)
+from reviewer_core.select import select_files
 
 # ---- diff & anchoring ------------------------------------------------------------
 
@@ -185,7 +189,7 @@ def test_select_skips_lockfiles_and_binaries_and_reviews_deletions():
 
 def test_small_change_is_one_bundle_and_large_change_clusters_with_its_tests():
     files = parse_unified_diff(DIFF)
-    assert len(group(files)) == 1
+    assert len(group(files, LAYOUT)) == 1
 
     def fd(path, n):
         body = "".join(f"+line{i}\n" for i in range(n))
@@ -198,9 +202,9 @@ def test_small_change_is_one_bundle_and_large_change_clusters_with_its_tests():
         + fd("application_sdk/credentials/c.py", 80)
     )
     # Fits one bundle's budget: one bundle, whatever the file count.
-    assert len(group(big)) == 1
+    assert len(group(big, LAYOUT)) == 1
     # Over budget: module clusters, each test with its source.
-    bundles = {b.label: b.paths for b in group(big, max_diff_tokens=1000)}
+    bundles = {b.label: b.paths for b in group(big, LAYOUT, max_diff_tokens=1000)}
     assert set(bundles["storage"]) == {
         "application_sdk/storage/a.py",
         "application_sdk/storage/b.py",
@@ -372,9 +376,21 @@ def test_large_bundle_plans_first_in_the_same_cached_conversation(repo: Path):
         response(content="1. [high] nothing risky → none"),
         response([tool_call("task_done", {"state": "DONE"})]),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
-        client, ws, group(big)[0], RuleSet([], {}), {}, [], agent_mod.AgentLimits()
+        client,
+        ws,
+        group(big, LAYOUT)[0],
+        RuleSet([], {}),
+        {},
+        [],
+        agent_mod.AgentLimits(),
     )
     plan, first = script.requests
     assert res.planned and plan["tool_choice"] == "none"
@@ -388,7 +404,13 @@ def test_large_bundle_plans_first_in_the_same_cached_conversation(repo: Path):
 def test_small_bundle_skips_the_plan(repo: Path):
     ws, bundle = _ws(repo)
     script = Script(response([tool_call("task_done", {"state": "DONE"})]))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client, ws, bundle, RuleSet([], {}), {}, [], agent_mod.AgentLimits()
     )
@@ -462,9 +484,13 @@ def test_no_round_ever_opens_a_review_thread(repo: Path):
 
 def test_temperature_is_omitted_by_default():
     sent = Script(response())
-    Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=sent).complete(
-        "x", [{"role": "user", "content": "hi"}], max_tokens=5
-    )
+    Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=sent,
+    ).complete("x", [{"role": "user", "content": "hi"}], max_tokens=5)
     assert "temperature" not in sent.requests[0]
 
 
@@ -472,7 +498,11 @@ def test_approach_input_is_capped(repo: Path):
     files = parse_unified_diff(DIFF)
     ws = Workspace(root=repo, head_text={}, diffs={}, index=build_index(repo))
     text = build_input(
-        ws, files * 50, {"title": "t", "body": "b" * 50_000}, max_input_tokens=3000
+        ws,
+        files * 50,
+        {"title": "t", "body": "b" * 50_000},
+        max_input_tokens=3000,
+        layout=LAYOUT,
     )
     assert len(text) < 3000 * 4
 
@@ -517,7 +547,13 @@ def test_a_bundle_that_spends_its_share_wraps_up_instead_of_starving_others(repo
         for i in range(10)
     ]
     script = Script(*looping)
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client,
         ws,
@@ -544,10 +580,20 @@ def test_a_partly_failed_run_keeps_what_it_reviewed_and_retries_only_the_rest(
         "application_sdk/credentials", 1, lines=350
     ) + _bundle_files("docs/x", 1, lines=350)
 
+    # The bundles run in parallel and share one consecutive-failure breaker: if
+    # the docs bundle's 503s open it before the credentials bundle has sent its
+    # request, that bundle is (correctly) never sent and nothing is reviewed.
+    # Hold the failures until the credentials request is in, so the test pins
+    # the partly-failed run it is about instead of a thread-scheduling race.
+    credentials_sent = threading.Event()
+
     def by_bundle(body):
         user = body["messages"][2]["content"] if len(body["messages"]) > 2 else ""
         if '<file path="docs/x/f0.py">' in user:  # this bundle's own review set
+            assert credentials_sent.wait(timeout=10)
             return 503, {}, "upstream down"
+        if '<file path="application_sdk/credentials/f0.py">' in user:
+            credentials_sent.set()
         return response([tool_call("task_done", {"state": "DONE"})])
 
     cfg = cfg_for(repo)
@@ -795,17 +841,15 @@ def test_state_from_a_newer_lens_with_unknown_fields_still_decodes():
     )
     body = st.encode()
     raw = json.loads(
-        findings_mod.zlib.decompress(
-            findings_mod.base64.b64decode(
+        zlib.decompress(
+            base64.b64decode(
                 re.search(r"<!-- [^:]+:(\S+) -->", body).group(1)  # pyright: ignore[reportOptionalMemberAccess]
             )
         )
     )
     raw["some_future_field"] = [1]
     raw["findings"][0]["some_future_finding_field"] = "x"  # nested, too
-    blob = findings_mod.base64.b64encode(
-        findings_mod.zlib.compress(json.dumps(raw).encode())
-    ).decode()
+    blob = base64.b64encode(zlib.compress(json.dumps(raw).encode())).decode()
     back = decode_state(f"<!-- {findings_mod.STATE_MARKER}:{blob} -->")
     assert back.round == 2
     assert [f.title for f in back.findings] == ["t"]

@@ -83,7 +83,8 @@ class TestPooling:
         monkeypatch.setattr(httpx.AsyncClient, "request", flaky)
         client = AEClient("https://tenant.example.com", "tok")
         with fake_clock():
-            status, _ = await client._request("GET", "/native-status")
+            response = await client._request("GET", "/native-status")
+            status, _ = response.status, response.body
         assert status == 200
         assert len(counted.built) == 2
         assert counted.built[0].is_closed
@@ -235,7 +236,8 @@ class TestLoopHandoff:
         client = AEClient("https://tenant.example.com", "tok")
 
         asyncio.run(client._request("GET", "/x"))
-        status, _ = asyncio.run(client._request("GET", "/x"))
+        response = asyncio.run(client._request("GET", "/x"))
+        status, _ = response.status, response.body
 
         assert status == 200
         assert len(counted.built) == 2

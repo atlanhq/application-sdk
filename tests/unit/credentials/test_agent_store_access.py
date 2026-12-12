@@ -659,6 +659,49 @@ class TestCheckSecretStoreAccess:
             "Check that the secret store is running and reachable from the SDR worker."
         )
 
+    @pytest.mark.parametrize(
+        "stored",
+        [
+            pytest.param("not-json{", id="not-json"),
+            pytest.param("USER_REF=realuser", id="key-value-text"),
+            pytest.param(json.dumps(["realuser"]), id="json-array"),
+        ],
+    )
+    async def test_non_json_object_secret_is_a_config_gap_not_an_outage(
+        self, stored: str
+    ) -> None:
+        # The store answered: the secret at secret-path exists but is not a
+        # JSON object. That is the user's config (PRECONDITION), never a
+        # retryable store outage blamed on a store that is reachable.
+        from application_sdk.errors import FailureCategory, PreconditionError
+        from application_sdk.execution._temporal.sdr import _secret_store_check_row
+
+        class Store:
+            async def get(self, name: str) -> str:
+                return stored
+
+        r = await check_secret_store_access(self._spec(), Store())  # type: ignore[arg-type]
+        assert r.passed is False
+        assert r.store_down is False
+        assert r.fatal is True
+        assert r.resolved is None
+        assert r.message == (
+            "Configured secret store is accessible, but the secret at "
+            "secret-path is not a JSON object."
+        )
+        assert "not accessible" not in r.message
+        assert r.suggested_action is not None
+        assert "JSON object" in r.suggested_action
+
+        row = _secret_store_check_row(r)
+        assert row.passed is False
+        # The row carries the wire form of a PreconditionError, not the
+        # SourceUnavailableError an outage maps to.
+        assert row.error is not None
+        assert row.error.category is FailureCategory.PRECONDITION
+        assert row.error.code == PreconditionError.code
+        assert row.error.retryable is False
+
     async def test_fails_when_nothing_resolves(self) -> None:
         class EmptyStore:
             async def get(self, name: str) -> str:

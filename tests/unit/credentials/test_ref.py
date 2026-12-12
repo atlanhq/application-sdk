@@ -129,10 +129,10 @@ class TestGuidRouteDoesNotWarn:
             ref = CredentialRef.resolve(src)
         assert ref == _guid_credential_ref("g-1")
 
-    def test_resolve_or_none_fallback_does_not_warn(self):
+    def test_resolve_or_none_direct_mode_does_not_warn(self):
         import warnings
 
-        src = ExtractionInput(extraction_method="bogus", credential_guid="g-1")
+        src = ExtractionInput(extraction_method="query_history", credential_guid="g-1")
         with warnings.catch_warnings():
             warnings.simplefilter("error", DeprecationWarning)
             ref = CredentialRef.resolve_or_none(src)
@@ -208,17 +208,28 @@ class TestCredentialRefResolve:
         with pytest.raises(CredentialRoutingError):
             CredentialRef.resolve(inp)
 
-    def test_resolve_or_none_ae_placeholder_falls_back_to_guid(self):
+    def test_resolve_or_none_refuses_agent_mode_with_ae_placeholder(self):
+        # FND-6133: an agent run whose spec is only the AE placeholder is
+        # refused, not silently extracted with the vault GUID.
         spec = AgentCredentialSpec.model_validate({"agent-name": "agent-name"})
         inp = ExtractionInput(
             extraction_method="agent",
             agent_json=spec,
             credential_guid="real-guid",
         )
+        with pytest.raises(CredentialRoutingError):
+            CredentialRef.resolve_or_none(inp)
+
+    def test_resolve_or_none_ae_placeholder_on_direct_run_routes_the_guid(self):
+        # AE replays the placeholder onto direct runs: not an agent signal.
+        spec = AgentCredentialSpec.model_validate({"agent-name": "agent-name"})
+        inp = ExtractionInput(
+            extraction_method="direct",
+            agent_json=spec,
+            credential_guid="real-guid",
+        )
         ref = CredentialRef.resolve_or_none(inp)
-        assert ref is not None
-        assert ref.credential_guid == "real-guid"
-        assert ref.agent_spec is None
+        assert ref == _guid_credential_ref("real-guid")
 
     def test_resolve_direct_with_guid(self):
         inp = ExtractionInput(
@@ -281,13 +292,16 @@ class TestResolveOrNone:
         assert ref is not None
         assert ref.credential_guid == "g-1"
 
-    def test_routing_error_with_guid_falls_back_to_legacy(self):
-        # B1 regression: resolve() raises CredentialRoutingError (method=agent
-        # but no populated agent spec). The catch must be the right type so the
-        # legacy-GUID fallback actually fires instead of escaping.
+    def test_routing_error_with_guid_propagates(self):
+        # FND-6133: resolve() raises CredentialRoutingError (method=agent but no
+        # populated agent spec); resolve_or_none lets it propagate instead of
+        # falling back to the GUID.
         src = ExtractionInput(extraction_method="agent", credential_guid="g-1")
         with pytest.raises(CredentialRoutingError):
-            CredentialRef.resolve(src)  # confirms resolve raises this type
-        ref = CredentialRef.resolve_or_none(src)
-        assert ref is not None
-        assert ref.credential_guid == "g-1"
+            CredentialRef.resolve_or_none(src)
+
+    def test_placeholder_spec_without_guid_names_no_credential(self):
+        # The AE placeholder on a direct run with no GUID is no credential.
+        spec = AgentCredentialSpec.model_validate({"agent-name": "agent-name"})
+        src = ExtractionInput(agent_json=spec)
+        assert CredentialRef.resolve_or_none(src) is None

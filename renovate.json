@@ -273,8 +273,5 @@
       ],
       "enabled": false
     }
-  ],
-  "ignorePaths": [
-    "contract-toolkit/examples/**"
   ]
 }

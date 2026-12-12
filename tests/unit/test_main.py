@@ -249,16 +249,76 @@ class TestAppConfigFromArgsAndEnv:
         config = AppConfig.from_args_and_env(args)
         assert config.temporal_host == "temporal.prod:7233"
 
-    def test_service_name_derived_when_not_provided(
+    @pytest.mark.parametrize(
+        ("flag", "atlan_env"),
+        [
+            (None, None),
+            ("flag-name", None),
+            (None, "env-name"),
+            ("flag-name", "env-name"),
+        ],
+    )
+    def test_service_name_is_the_name_telemetry_carries(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        flag: str | None,
+        atlan_env: str | None,
+    ) -> None:
+        """``service_name`` is the OTel resource's ``service.name``, whatever
+        ``--service-name``, ``ATLAN_SERVICE_NAME`` or the ``--app`` class say.
+        Those never reached telemetry, so the startup log line printed a name
+        no trace, metric or log carried (FND-6142)."""
+        from application_sdk.observability.utils import build_otel_resource
+
+        monkeypatch.setenv("ATLAN_APP_MODE", "worker")
+        monkeypatch.setenv("ATLAN_APP_MODULE", "pkg:MyApp")
+        if atlan_env is None:
+            monkeypatch.delenv("ATLAN_SERVICE_NAME", raising=False)
+        else:
+            monkeypatch.setenv("ATLAN_SERVICE_NAME", atlan_env)
+        config = AppConfig.from_args_and_env(self._make_args(service_name=flag))
+
+        resource_name = build_otel_resource().attributes["service.name"]
+        assert config.service_name == resource_name
+        assert config.service_name not in {"flag-name", "env-name", "my-app"}
+
+    def test_service_name_follows_a_resource_attribute_override(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``service.name`` in ``OTEL_RESOURCE_ATTRIBUTES`` wins on the OTel
+        resource, so ``service_name`` reports it too, not ``OTEL_SERVICE_NAME``."""
+        from application_sdk.observability.utils import build_otel_resource
+
+        monkeypatch.setenv("ATLAN_APP_MODE", "worker")
+        monkeypatch.setenv("ATLAN_APP_MODULE", "pkg:MyApp")
+        monkeypatch.setattr(
+            "application_sdk.observability.utils.OTEL_RESOURCE_ATTRIBUTES",
+            "deployment.environment=test,service.name=custom-name",
+        )
+        config = AppConfig.from_args_and_env(self._make_args())
+
+        assert config.service_name == "custom-name"
+        assert build_otel_resource().attributes["service.name"] == "custom-name"
+
+    def test_service_name_flag_warns_that_it_is_ignored(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("ATLAN_APP_MODE", "worker")
         monkeypatch.setenv("ATLAN_APP_MODULE", "pkg:MyApp")
-        monkeypatch.delenv("ATLAN_SERVICE_NAME", raising=False)
-        monkeypatch.delenv("OTEL_SERVICE_NAME", raising=False)
-        args = self._make_args()
-        config = AppConfig.from_args_and_env(args)
-        assert config.service_name == "my-app"
+        with patch("application_sdk.main.logger") as mock_logger:
+            AppConfig.from_args_and_env(self._make_args(service_name="flag-name"))
+        (fmt, *_), _ = mock_logger.warning.call_args
+        assert "--service-name is ignored" in fmt
+        assert "OTEL_SERVICE_NAME" in fmt
+
+    def test_no_service_name_warning_without_the_flag(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ATLAN_APP_MODE", "worker")
+        monkeypatch.setenv("ATLAN_APP_MODULE", "pkg:MyApp")
+        with patch("application_sdk.main.logger") as mock_logger:
+            AppConfig.from_args_and_env(self._make_args())
+        mock_logger.warning.assert_not_called()
 
     def test_default_temporal_host(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("ATLAN_APP_MODE", "worker")
@@ -353,6 +413,25 @@ class TestAppConfigFromArgsAndEnv:
         args = self._make_args()
         config = AppConfig.from_args_and_env(args)
         assert config.log_level == "WARNING"
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("WARN", "WARNING"),
+            ("fatal", "CRITICAL"),
+            ("TRACE", "INFO"),
+            ("bogus", "INFO"),
+        ],
+    )
+    def test_env_log_level_is_normalised_like_the_sdk_logger(
+        self, monkeypatch: pytest.MonkeyPatch, value: str, expected: str
+    ) -> None:
+        """FND-6143: Uvicorn has no ``warn`` level, so the raw value used to
+        fail in Uvicorn; it now resolves as ``constants.LOG_LEVEL`` does."""
+        monkeypatch.setenv("ATLAN_APP_MODULE", "pkg:App")
+        monkeypatch.setenv("ATLAN_LOG_LEVEL", value)
+        config = AppConfig.from_args_and_env(self._make_args())
+        assert config.log_level == expected
 
     def test_v2_temporal_tls_enabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Customer chart predating the v3 rename still sets the v2 name —
@@ -570,6 +649,19 @@ class TestParseArgs:
         args = parse_args()
         assert args.mode is None
         assert args.app is None
+
+    def test_deprecated_service_name_still_parses_but_is_hidden(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A command that still passes ``--service-name`` must not fail to
+        parse before v4.0.0, but ``--help`` must not advertise it."""
+        monkeypatch.setattr("sys.argv", ["prog", "--service-name", "x"])
+        assert parse_args().service_name == "x"
+
+        monkeypatch.setattr("sys.argv", ["prog", "--help"])
+        with pytest.raises(SystemExit):
+            parse_args()
+        assert "--service-name" not in capsys.readouterr().out
 
 
 class TestInstallGracefulSignalHandlers:

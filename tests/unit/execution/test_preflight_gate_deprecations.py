@@ -49,9 +49,6 @@ from application_sdk.execution._temporal.preflight_gate import (
 
 # Transcribed from application_sdk/execution/_temporal/preflight_gate.py at v3.35.0.
 _V3_35_CLASSIFICATION_VERDICT = "verdict"
-_V3_35_CLASSIFICATION_GATE_BROKEN = "gate_broken"
-_V3_35_CLASSIFICATION_SOURCE_UNVERIFIABLE = "source_unverifiable"
-_V3_35_UNVERIFIABLE_CHECK_NAME = "preflightVerdict"
 _V3_35_GATE_BROKEN_CATEGORIES = frozenset(
     {
         FailureCategory.DEPENDENCY_UNAVAILABLE,
@@ -64,6 +61,12 @@ _V3_35_GATE_BROKEN_CATEGORIES = frozenset(
 _DEPRECATED_CONSTANT_NAMES = (
     "_GATE_BROKEN_CATEGORIES",
     "CLASSIFICATION_VERDICT",
+)
+
+# Removed in FND-4111: no consumer used them (FND-4110's audit), so they went
+# before the rest of the 3.40.0 set. ``UNVERIFIABLE_CHECK_NAME`` lives on in
+# ``handler.contracts``; only the ``preflight_gate`` alias is gone.
+_REMOVED_CONSTANT_NAMES = (
     "CLASSIFICATION_GATE_BROKEN",
     "CLASSIFICATION_SOURCE_UNVERIFIABLE",
     "GATE_RETRY",
@@ -74,19 +77,11 @@ _DEPRECATED_CONSTANT_NAMES = (
 class TestDeprecatedConstantValues:
     """Each alias still holds exactly what 3.35.0 held."""
 
-    def test_classification_constants_keep_their_wire_values(self) -> None:
+    def test_classification_verdict_keeps_its_wire_value(self) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
             assert (
                 preflight_gate.CLASSIFICATION_VERDICT == _V3_35_CLASSIFICATION_VERDICT
-            )
-            assert (
-                preflight_gate.CLASSIFICATION_GATE_BROKEN
-                == _V3_35_CLASSIFICATION_GATE_BROKEN
-            )
-            assert (
-                preflight_gate.CLASSIFICATION_SOURCE_UNVERIFIABLE
-                == _V3_35_CLASSIFICATION_SOURCE_UNVERIFIABLE
             )
 
     def test_classification_aliases_are_the_str_value_not_the_enum(self) -> None:
@@ -109,19 +104,21 @@ class TestDeprecatedConstantValues:
                 preflight_gate._GATE_BROKEN_CATEGORIES == _V3_35_GATE_BROKEN_CATEGORIES
             )
 
-    def test_unverifiable_check_name_survives_its_move_to_contracts(self) -> None:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            assert (
-                preflight_gate.UNVERIFIABLE_CHECK_NAME == _V3_35_UNVERIFIABLE_CHECK_NAME
-            )
 
-    def test_gate_retry_matches_the_policy_3_35_shipped(self) -> None:
+class TestRemovedConstants:
+    """The aliases FND-4111 removed are gone, not silently served."""
+
+    @pytest.mark.parametrize("name", _REMOVED_CONSTANT_NAMES)
+    def test_removed_alias_raises_attribute_error(self, name: str) -> None:
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            policy = preflight_gate.GATE_RETRY
-        assert policy.maximum_attempts == 2
-        assert policy.backoff_coefficient == 2
+            warnings.simplefilter("error", DeprecationWarning)
+            with pytest.raises(AttributeError, match="no attribute"):
+                getattr(preflight_gate, name)
+
+    def test_unverifiable_check_name_stays_in_contracts(self) -> None:
+        from application_sdk.handler.contracts import UNVERIFIABLE_CHECK_NAME
+
+        assert UNVERIFIABLE_CHECK_NAME == "preflightVerdict"
 
 
 class TestDeprecationNudge:
@@ -380,12 +377,19 @@ class TestResolveGateEnforcementShim:
 
     def test_it_tracks_the_enum_rather_than_reimplementing_it(self) -> None:
         """The shim must not drift from the posture the gate actually applies."""
+        from application_sdk.app.base import App
         from application_sdk.execution._temporal.preflight_gate import resolve_gate_mode
         from application_sdk.execution._temporal.worker import _resolve_gate_enforcement
 
         for mode in ("hard", "soft", "nonsense", None):
-            app = self._app(mode)
-            assert _resolve_gate_enforcement(app) is resolve_gate_mode(app).enforces
+            # A real App subclass: resolve_gate_mode reads the posture the
+            # class builds from the deprecated ClassVar, the shim the ClassVar.
+            with pytest.warns(DeprecationWarning, match="preflight_gate_mode"):
+                app = type("_App", (App,), {"preflight_gate_mode": mode})
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                enforces = _resolve_gate_enforcement(app)
+            assert enforces is resolve_gate_mode(app).enforces
 
 
 class TestResolveGateEnforcementEnvLever:
@@ -462,3 +466,152 @@ class TestResolveGateEnforcementEnvLever:
 
         assert _resolve_gate_enforcement(self._app("hard")) is True
         assert _resolve_gate_enforcement(self._app("soft")) is False
+
+
+# The ``handler._preflight_outcome`` names ``preflight_gate`` re-exported as
+# ``X as X`` after FND-3280 moved them (FND-4122). Listed by hand, not read from
+# the module, so a name dropped from the shim fails here instead of vanishing.
+_OUTCOME_REEXPORT_NAMES = (
+    "_CLIENT_FAULT_CATEGORIES",
+    "_INTERACTIVE_ROW_IS_LOUD",
+    "_LOG_ROW_IS_ONLY_CHANNEL",
+    "EMPTY_CHECK_MATRIX",
+    "FAILURE_AUDIENCE_KEY",
+    "FAILURE_CHECK_KEY",
+    "FAILURE_MESSAGE_KEY",
+    "FAILURE_SUGGESTED_ACTION_KEY",
+    "GATE_BLOCKING_CATEGORIES",
+    "GATE_RETRIED_CATEGORIES",
+    "INTERACTIVE_RAISE_OUTCOMES",
+    "PREFLIGHT_FALLBACK_CODE",
+    "PreflightRowOutcome",
+    "PreflightSurface",
+    "_attributed_check",
+    "_check_matrix_json",
+    "_failure_fields",
+    "_fallback_failure",
+    "_fallback_message",
+    "_is_client_fault",
+    "_log_row_is_only_channel",
+    "_primary_failure",
+    "_proceeded_failure",
+    "_stamped",
+    "emit_preflight_check_outcome",
+    "emit_preflight_crash_outcome",
+    "rows_outside_tiers",
+    "warn_if_partial",
+)
+_OUTCOME_REEXPORT_REMOVED_IN = "3.65.0"
+# Where each notice sends a caller, when it is not the name's
+# ``handler._preflight_outcome`` home: the two category sets have a public home.
+_OUTCOME_REEXPORT_TARGETS = {
+    "GATE_BLOCKING_CATEGORIES": "application_sdk.preflight.policy.BLOCKING",
+    "GATE_RETRIED_CATEGORIES": "application_sdk.preflight.policy.RETRIED",
+}
+# The attribution helpers have no replacement to import: the notice tells a
+# caller what to assert on instead.
+_OUTCOME_REEXPORT_MIGRATIONS = {
+    "_attributed_check": "assert on your handler's own PreflightOutput instead",
+    "_primary_failure": "assert on your handler's own PreflightOutput instead",
+}
+# The four names apps still use keep the v4.0.0 horizon instead of 3.65.0: the
+# category sets' public home first ships in 3.64.0, and nothing public replaces
+# the two attribution helpers yet.
+_OUTCOME_REEXPORT_REMOVED_IN_OVERRIDES = {
+    "GATE_BLOCKING_CATEGORIES": "4.0.0",
+    "GATE_RETRIED_CATEGORIES": "4.0.0",
+    "_attributed_check": "4.0.0",
+    "_primary_failure": "4.0.0",
+}
+
+
+class TestDeprecatedOutcomeReexports:
+    """The ``_preflight_outcome`` re-exports still import, and each one warns."""
+
+    @pytest.mark.parametrize("name", _OUTCOME_REEXPORT_NAMES)
+    def test_access_returns_the_object_from_its_home(self, name: str) -> None:
+        """The same object, not a copy, so a patch at the home reaches it."""
+        from application_sdk.handler import _preflight_outcome
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            served = getattr(preflight_gate, name)
+        assert served is getattr(_preflight_outcome, name)
+
+    @pytest.mark.parametrize("name", _OUTCOME_REEXPORT_NAMES)
+    def test_access_warns_with_target_and_its_own_removal(self, name: str) -> None:
+        """B002's two parts, and each name's own horizon, not the older aliases' 3.40.0."""
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            getattr(preflight_gate, name)
+        assert len(caught) == 1
+        assert issubclass(caught[0].category, DeprecationWarning)
+        message = str(caught[0].message)
+        assert message.startswith(f"{preflight_gate.__name__}.{name} is deprecated;")
+        target = _OUTCOME_REEXPORT_TARGETS.get(
+            name, f"application_sdk.handler._preflight_outcome.{name}"
+        )
+        removed_in = _OUTCOME_REEXPORT_REMOVED_IN_OVERRIDES.get(
+            name, _OUTCOME_REEXPORT_REMOVED_IN
+        )
+        migration = _OUTCOME_REEXPORT_MIGRATIONS.get(name, f"use {target} instead")
+        assert migration in message
+        assert message.endswith(f"removed in v{removed_in}.")
+
+    @pytest.mark.parametrize("name", sorted(_OUTCOME_REEXPORT_TARGETS))
+    def test_the_category_sets_are_their_public_policy_sets(self, name: str) -> None:
+        """The notice's target holds the very object the alias serves."""
+        import importlib
+
+        module, _, attr = _OUTCOME_REEXPORT_TARGETS[name].rpartition(".")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            served = getattr(preflight_gate, name)
+        assert served is getattr(importlib.import_module(module), attr)
+
+    @pytest.mark.parametrize("name", _OUTCOME_REEXPORT_NAMES)
+    def test_from_import_warns_at_the_importing_line(self, name: str) -> None:
+        """The form every consumer in the audit used: ``from ... import X``."""
+        consumer = compile(
+            f"from application_sdk.execution._temporal.preflight_gate import {name}",
+            "<consumer>",
+            "exec",
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            # A fixed import statement, run as a consumer module would run it.
+            exec(consumer, {})
+        assert len(caught) == 1
+        # Attributed to the consumer's own line, not to the shim or importlib.
+        assert caught[0].filename == "<consumer>"
+
+    @pytest.mark.parametrize("name", _OUTCOME_REEXPORT_NAMES)
+    def test_the_name_is_not_bound_on_the_module(self, name: str) -> None:
+        """A real binding would resolve before ``__getattr__`` and never warn."""
+        assert name not in vars(preflight_gate)
+
+    def test_the_gate_itself_reaches_none_of_them(self) -> None:
+        """The SDK's own import of the gate must not trip its own shim.
+
+        A fresh import under ``error`` fails if any module-level code reads a
+        deprecated name through ``preflight_gate``.
+        """
+        import importlib
+        import sys
+
+        from application_sdk.execution import _temporal
+
+        # The fresh import rebinds the parent package's attribute as well as
+        # sys.modules. Restore both, or ``from ..._temporal import
+        # preflight_gate`` in a later test gets a second module object whose
+        # classes are not the ones the dotted import returns.
+        saved = sys.modules.pop(preflight_gate.__name__)
+        saved_attr = _temporal.preflight_gate
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", DeprecationWarning)
+                importlib.import_module(preflight_gate.__name__)
+        finally:
+            sys.modules[preflight_gate.__name__] = saved
+            _temporal.preflight_gate = saved_attr
+        assert _temporal.preflight_gate is sys.modules[preflight_gate.__name__]

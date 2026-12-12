@@ -12,6 +12,8 @@ completions. What has to hold:
 * a recorded pass is never overwritten, so a late duplicate event cannot
   flip it; a recorded failure gives way to `success` only once a re-run of
   what failed has passed, read from a request the bot posted (FND-4331);
+* every `gate-check` row is read and written as the fleet App, never as
+  github-actions[bot], which any workflow on a PR branch posts as (FND-5707);
 * an unknown request time settles nothing (lens F-3dd6c5, F-387afb);
 * once final, the newest Release Gate run is re-run unless its latest attempt
   started after the verdict — idempotent, so every later callback retries a
@@ -35,6 +37,12 @@ REPO = "atlanhq/atlan-example-app"
 SHA = "a96a27b0000000000000000000000000000000aa"
 EXPECTED = ["tests.yaml", "checks.yml"]
 REQUESTED = datetime(2026, 10, 13, 12, 30, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _status_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``main`` posts the verdict with the App token the caller minted."""
+    monkeypatch.setenv("STATUS_TOKEN", "app-token")
 
 
 def _iso(minute: int) -> str:
@@ -168,12 +176,15 @@ class FakeApi:
         rerun_fails: bool = False,
         history: list[dict[str, Any]] | None = None,
         arrives_before_write: list[dict[str, Any] | None] | None = None,
+        on_top: list[dict[str, Any]] | None = None,
     ) -> None:
         self.status = status
         self.status_created_at = status_created_at
         self.status_url = COMMAND_URL
         # Older `gate-check` rows under the current one, newest first.
         self.history = history or []
+        # Rows someone else posted, newer than the current one (FND-5707).
+        self.on_top = on_top or []
         # Rows another workflow posts just before each of this driver's status
         # writes lands, in write order (a racing `/gate-check force`).
         self.arrives_before_write = list(arrives_before_write or [])
@@ -214,7 +225,7 @@ class FakeApi:
         if path.endswith("/status"):
             body: Any = {"statuses": current}
         elif "/statuses?" in path:
-            rows = current + self.history
+            rows = self.on_top + current + self.history
             body = [rows] if "--paginate" in args else rows
         elif "/actions/workflows/" in path:
             workflow = path.split("/workflows/")[1].split("/")[0]
@@ -244,7 +255,9 @@ class FakeApi:
         )
 
 
-BOT = "github-actions[bot]"
+#: The fleet App: the only `gate-check` author trusted (FND-5707).
+BOT = "atlan-app-fleet[bot]"
+ACTIONS_BOT = "github-actions[bot]"
 #: The command run that posted a `/gate-check` request: one per request.
 COMMAND_URL = "https://example.invalid/command/1"
 
@@ -462,6 +475,19 @@ class TestRerunAfterFailure:
         api = self._api(tests_run)
         verdict = gcv.settle(GitHub(REPO, api), SHA)
         assert (verdict.final, verdict.state) == (True, "failure")
+        assert api.writes == []
+
+    def test_a_github_actions_request_is_ignored(self) -> None:
+        """FND-5707: a workflow on the PR branch posts as github-actions[bot];
+        its forged request must not be settled into an App-signed pass."""
+        forged = _status_row(
+            "pending",
+            "running: tests.yaml checks.yml",
+            created=_iso(30),
+            creator=ACTIONS_BOT,
+        )
+        api = self._api(_run(1), request=forged)
+        assert gcv.settle(GitHub(REPO, api), SHA).state == "failure"
         assert api.writes == []
 
     def test_a_request_not_posted_by_the_bot_is_ignored(self) -> None:
@@ -801,6 +827,60 @@ class TestRerunReleaseGate:
         )
         assert gcv.rerun_release_gate(GitHub(REPO, api), SHA, VERDICT_AT)
         assert [p for p, _ in api.writes] == [f"repos/{REPO}/actions/runs/9/rerun"]
+
+
+class TestVerdictIdentity:
+    def test_the_verdict_is_posted_with_the_app_token(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[str] = []
+
+        def fake_settle(github: GitHub, sha: str, *, branch: str = "") -> gcv.Verdict:
+            seen.append(str(github.dispatches_as_app))
+            return gcv.Verdict(False, reason="x")
+
+        monkeypatch.setattr(gcv, "settle", fake_settle)
+        assert gcv.main(["--repo", REPO, "--head-sha", SHA]) == 0
+        assert seen == ["True"]
+
+    def test_no_app_token_posts_nothing_and_fails(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A verdict as github-actions[bot] is one Release Gate ignores, so the
+        driver refuses to write one rather than leave a dead status."""
+        monkeypatch.delenv("STATUS_TOKEN")
+        monkeypatch.setattr(gcv, "settle", lambda *a, **k: pytest.fail("settled"))
+        assert gcv.main(["--repo", REPO, "--head-sha", SHA]) == 1
+        assert "STATUS_TOKEN" in capsys.readouterr().err
+
+    def test_a_github_actions_row_neither_settles_nor_masks_the_request(
+        self,
+    ) -> None:
+        """A newer `success` from github-actions[bot] over the App's pending
+        request: the driver still settles the App's request, and writes it."""
+        forged = _status_row(
+            "success", "passed: x", created=_iso(35), creator=ACTIONS_BOT
+        )
+        api = FakeApi(
+            status=("pending", "running: tests.yaml checks.yml"),
+            on_top=[forged],
+            runs={
+                "tests.yaml": [[_run(1)]],
+                "checks.yml": [[_run(2)]],
+                gcv.RELEASE_GATE_WORKFLOW: [[_gate(8, started=41)]],
+            },
+        )
+        verdict = gcv.settle(GitHub(REPO, api), SHA)
+        assert (verdict.final, verdict.state) == (True, "success")
+        assert api.writes[0][1]["state"] == "success"
+
+    def test_newest_verdict_row_skips_github_actions(self) -> None:
+        rows = [
+            _status_row("success", "x", created=_iso(40), creator=ACTIONS_BOT),
+            _status_row("failure", "y", created=_iso(39)),
+        ]
+        row = gcv.newest_verdict_row(rows)
+        assert row is not None and row["state"] == "failure"
 
 
 class TestMain:

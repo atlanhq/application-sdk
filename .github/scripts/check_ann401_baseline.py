@@ -40,7 +40,7 @@ tree can.
 
 Usage:
     python .github/scripts/check_ann401_baseline.py                  # check (local)
-    python .github/scripts/check_ann401_baseline.py --base-sha SHA   # check (CI)
+    python .github/scripts/check_ann401_baseline.py --base-sha SHA   # check vs a base (CI: $ANN401_BASELINE_BASE_SHA)
     python .github/scripts/check_ann401_baseline.py --update         # rewrite baseline
 """
 
@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 from collections import Counter
@@ -72,6 +73,11 @@ from _baseline_gate import (
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BASELINE_REL = ".github/scripts/ann401_baseline.json"
+#: Read when ``--base-sha`` is not given, so the pre-commit hook (whose arguments
+#: are fixed) is still held to the base revision's baseline in CI's required
+#: ``Pre-commit Checks`` job. Empty (a push to main, a local run) means no base
+#: comparison.
+BASE_SHA_ENV = "ANN401_BASELINE_BASE_SHA"
 SOURCE_DIR = "application_sdk"
 RULE = "ANN401"
 #: ``--isolated`` reads no config, so the target version is passed explicitly.
@@ -236,7 +242,10 @@ def main(
     )
     parser.add_argument(
         "--base-sha",
-        help="base revision whose baseline this PR's baseline may not exceed",
+        help=(
+            "base revision whose baseline this PR's baseline may not exceed "
+            f"(default: ${BASE_SHA_ENV}, when set and non-empty)"
+        ),
     )
     args = parser.parse_args(argv)
 
@@ -258,8 +267,11 @@ def main(
 
     baseline = parse_baseline(baseline_path.read_text(encoding="utf-8"))
     failed = False
-    if args.base_sha is not None:
-        failed = check_base(args.base_sha, baseline, git, measure_tree)
+    base_sha: str | None = args.base_sha
+    if base_sha is None:
+        base_sha = os.environ.get(BASE_SHA_ENV) or None
+    if base_sha is not None:
+        failed = check_base(base_sha, baseline, git, measure_tree)
     above, below = compare(baseline, actual)
     print(
         f"{RULE} in {SOURCE_DIR}/: {sum(actual.values())} sites "

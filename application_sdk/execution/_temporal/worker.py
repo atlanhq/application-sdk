@@ -53,6 +53,7 @@ from application_sdk.contracts.events import (
     EventTypes,
     WorkerStartEventData,
 )
+from application_sdk.errors.categories import FailureCategory
 from application_sdk.execution._temporal._activity_errors import (
     WorkerActivityNameCollisionError,
     WorkerInterceptorDuplicateError,
@@ -81,6 +82,7 @@ from application_sdk.execution.settings import (
 from application_sdk.infrastructure.bindings import BindingUnavailableError
 from application_sdk.observability.cgroup import memory_limit_bytes
 from application_sdk.observability.logger_adaptor import get_logger
+from application_sdk.preflight import policy as _gate_policy
 from application_sdk.storage._observability_sink import (
     install_observability_store_sink,
 )
@@ -278,11 +280,28 @@ async def _log_worker_fatal_error(exc: BaseException) -> None:
     )
 
 
+def _category_prose(categories: frozenset[FailureCategory]) -> str:
+    """The categories as ``"auth, permission, not found"``, in declaration order."""
+    return ", ".join(
+        category.name.lower().replace("_", " ")
+        for category in FailureCategory
+        if category in categories
+    )
+
+
+#: The hard-mode boot log's category lists, rendered from the gate policy so the
+#: line a worker prints at startup cannot restate a different policy than the
+#: one it enforces.
+_HARD_GATE_DETERMINISTIC_PROSE = _category_prose(_gate_policy.DETERMINISTIC_BLOCKING)
+_HARD_GATE_RETRIED_PROSE = _category_prose(_gate_policy.RETRIED)
+
+
 def _resolve_verify_storage(app_cls: type | None) -> bool:
     """Whether this app opted the gate into verifying its artifact storage.
 
-    Reads :attr:`App.preflight_verify_storage` directly rather than through a
-    ``getattr`` default: the base class declares it, so a default here could
+    Reads :attr:`App.preflight_posture` (its ``verify_storage``, which the class
+    builds from the deprecated ``preflight_verify_storage`` when an app still
+    declares that) directly rather than through a ``getattr`` default: the base class declares it, so a default here could
     only paper over the SDK renaming its own attribute — the one failure worth
     surfacing loudly at boot.
 
@@ -299,7 +318,7 @@ def _resolve_verify_storage(app_cls: type | None) -> bool:
     """
     if app_cls is None:
         return False
-    return bool(app_cls.preflight_verify_storage)
+    return bool(app_cls.preflight_posture.verify_storage)
 
 
 class AppWorker:
@@ -428,7 +447,6 @@ class AppWorker:
         self._pusher = PushGatewayClient(
             url=PROMETHEUS_PUSHGATEWAY_URL,
             job=f"{self._primary_app_name or 'application-sdk'}-worker",
-            task_queue=self._task_queue,
             interval_s=PROMETHEUS_PUSHGATEWAY_INTERVAL_SECONDS,
             delete_on_shutdown=PROMETHEUS_PUSHGATEWAY_DELETE_ON_SHUTDOWN,
             sweep_stale_on_start=PROMETHEUS_PUSHGATEWAY_SWEEP_STALE_ON_START,
@@ -476,6 +494,9 @@ class AppWorker:
     async def __aenter__(self) -> Worker:
         await _emit_worker_start_event(**self._start_event_params)
         # Metrics is best-effort: never block the worker on a metrics failure.
+        # start() returns without touching the gateway; the stale-group sweep
+        # runs in the background, so a degraded gateway cannot delay the
+        # first poll.
         try:
             await self._start_metrics_push()
         except Exception:
@@ -508,6 +529,9 @@ class AppWorker:
         """For callers that use worker.run() directly."""
         await _emit_worker_start_event(**self._start_event_params)
         # Metrics is best-effort: never block the worker on a metrics failure.
+        # start() returns without touching the gateway; the stale-group sweep
+        # runs in the background, so a degraded gateway cannot delay the
+        # first poll.
         try:
             await self._start_metrics_push()
         except Exception:
@@ -777,8 +801,14 @@ def build_interceptors(
 
     all_interceptors.extend(interceptors or [])
 
-    if interceptor_settings.enable_output_interceptor:
-        all_interceptors.append(OutputInterceptor())
+    # Always registered: it also persists skipped-record and fetch-failure
+    # parts, feeds the run-end merges and checks activity results decode. The
+    # setting gates only merging the UI metrics into the workflow result.
+    all_interceptors.append(
+        OutputInterceptor(
+            merge_outputs_into_result=interceptor_settings.enable_output_interceptor
+        )
+    )
 
     all_interceptors.append(
         EventInterceptor(activity_events=interceptor_settings.enable_event_interceptor)
@@ -908,6 +938,9 @@ def create_worker(
     from application_sdk.execution._temporal.preflight_transport import (  # noqa: PLC0415 — lazy: loaded with the gate machinery above
         InProcessPreflightTransport,
     )
+    from application_sdk.handler._dispatch import (  # noqa: PLC0415 — lazy: loaded with the gate machinery above
+        _discover_handler_fn,
+    )
     from application_sdk.handler._warmup import (  # noqa: PLC0415 — lazy: loaded with the gate machinery above
         warmup_ceiling_seconds,
         warmup_probe_timeout_seconds,
@@ -933,6 +966,12 @@ def create_worker(
         resolved_app_name
     ]
     name_to_app_cls = {m.name: m.app_cls for m in sdr_registered_apps}
+    # The version workflow registration serves (AppRegistry.get: the latest),
+    # not whichever version list_all() happens to yield last.
+    name_to_entrypoints = {
+        name: list(sdr_registry.get(name).entry_points)
+        for name in dict.fromkeys(m.name for m in sdr_registered_apps)
+    }
 
     # Every app gets the warmup poll activity (FND-3039): whether an app has a
     # warmup is its handler's answer at run time (Handler.warmup's default
@@ -1007,7 +1046,7 @@ def create_worker(
 
         mode = resolve_gate_mode(app_cls)
         budget_seconds, budget_complaint = gate_budget_seconds(
-            None if app_cls is None else app_cls.preflight_gate_timeout_seconds
+            None if app_cls is None else app_cls.preflight_posture.gate_timeout_seconds
         )
         if budget_complaint:
             logger.warning(
@@ -1016,7 +1055,7 @@ def create_worker(
                 budget_seconds,
             )
         attempts, attempts_complaint = gate_attempts(
-            None if app_cls is None else app_cls.preflight_gate_max_attempts
+            None if app_cls is None else app_cls.preflight_posture.gate_max_attempts
         )
         if attempts_complaint:
             logger.warning(
@@ -1033,18 +1072,21 @@ def create_worker(
             logger.info(
                 "Preflight gate is HARD for app %r — the run WILL abort before "
                 "extraction on a NOT_READY verdict or an unverifiable source "
-                "whose failure the customer can act on (auth, permission, "
-                "invalid input, precondition, not found, a source still "
-                "unavailable or rate-limited on the final attempt). Anything else — a probe "
+                "whose failure the customer can act on (%s; on the gate's final "
+                "attempt also %s). Anything else — a probe "
                 "overrunning the %ds budget, a handler crash — is reported and "
                 "the run proceeds, as do gate "
                 "plumbing failures. This is the per-app opt-in; the default "
                 "posture is soft (report only, never block).",
                 name,
+                _HARD_GATE_DETERMINISTIC_PROSE,
+                _HARD_GATE_RETRIED_PROSE,
                 budget_seconds,
             )
         ceiling, ceiling_complaint = warmup_ceiling_seconds(
-            None if app_cls is None else app_cls.preflight_warmup_ceiling_seconds
+            None
+            if app_cls is None
+            else app_cls.preflight_posture.warmup_ceiling_seconds
         )
         if ceiling_complaint:
             logger.warning(
@@ -1053,7 +1095,9 @@ def create_worker(
                 ceiling,
             )
         probe_timeout, probe_complaint = warmup_probe_timeout_seconds(
-            None if app_cls is None else app_cls.preflight_warmup_probe_timeout_seconds,
+            None
+            if app_cls is None
+            else app_cls.preflight_posture.warmup_probe_timeout_seconds,
             ceiling,
         )
         if probe_complaint:
@@ -1070,6 +1114,9 @@ def create_worker(
                 budget_seconds=budget_seconds,
                 attempts=attempts,
                 verify_storage=_resolve_verify_storage(app_cls),
+                one_workflow_per_connection=(
+                    None if app_cls is None else app_cls.one_workflow_per_connection
+                ),
             )
         )
         gate_activities.append(
@@ -1079,7 +1126,14 @@ def create_worker(
                 probe_timeout_seconds=probe_timeout,
                 # The default Handler.warmup answers READY; knowing that here
                 # spares every app without a warmup a credential read per run.
-                has_warmup=type(gate_handler).warmup is not Handler.warmup,
+                # An entry point's module hook (app.<segment>.handler.warmup)
+                # is a warmup too: the transport resolves it, as /check does.
+                has_warmup=type(gate_handler).warmup is not Handler.warmup
+                or any(
+                    _discover_handler_fn(ep, "app", "warmup") is not None
+                    for ep in name_to_entrypoints.get(name, ())
+                    if ep
+                ),
             )
         )
     task_activities = [*task_activities, *gate_activities]

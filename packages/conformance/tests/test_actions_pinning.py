@@ -8,9 +8,11 @@ from pathlib import Path
 import pytest
 
 from conformance.suite.checks.actions_pinning import (
+    discover,
     is_violation,
     iter_uses,
     main,
+    scan_path,
     scan_text,
 )
 from conformance.suite.rules import get_rule
@@ -208,3 +210,30 @@ def test_main_c001_result_is_failing(tmp_path: Path) -> None:
     ]
     assert len(failing) == 1
     assert failing[0].rule_id == "C001"
+
+
+# ── discover(): composite actions ─────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("filename", ["action.yml", "action.yaml"])
+def test_discover_scans_composite_action_unpinned_uses(
+    tmp_path: Path, filename: str
+) -> None:
+    """An unpinned ``uses:`` in a composite action under ``.github/actions/`` is
+    found through the same ``discover`` + ``scan_path`` the runner uses.
+
+    Guards the ``actions/**/action.y*ml`` globs: dropping one leaves the
+    composite action unscanned and this test red.
+    """
+    action_dir = tmp_path / ".github" / "actions" / "x"
+    action_dir.mkdir(parents=True)
+    action = action_dir / filename
+    action.write_text(
+        "runs:\n  using: composite\n  steps:\n    - uses: actions/checkout@v4\n"
+    )
+
+    paths = discover(tmp_path)
+    assert paths == [action]
+
+    findings = [f for p in paths for f in scan_path(p, tmp_path)]
+    assert [(f.rule_id, f.line) for f in findings] == [("C001", 4)]

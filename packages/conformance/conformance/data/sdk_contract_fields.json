@@ -56,6 +56,16 @@
         "active"
       ],
       [
+        "fetch_failures_path",
+        "str",
+        "active"
+      ],
+      [
+        "fetch_failure_count",
+        "int",
+        "active"
+      ],
+      [
         "connection_qualified_name",
         "str",
         "active"
@@ -322,6 +332,16 @@
       ],
       [
         "error",
+        "str",
+        "active"
+      ],
+      [
+        "fetch_failure_count",
+        "int",
+        "active"
+      ],
+      [
+        "fetch_failures_path",
         "str",
         "active"
       ],
@@ -1497,6 +1517,16 @@
       ],
       [
         "error",
+        "str",
+        "active"
+      ],
+      [
+        "fetch_failure_count",
+        "int",
+        "active"
+      ],
+      [
+        "fetch_failures_path",
         "str",
         "active"
       ],

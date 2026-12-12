@@ -106,12 +106,14 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
 - [`examples/card-split/`](examples/card-split/) — two entrypoints where only one is a visible tile: `extract` pins its ID with `packageId`, `extract-lineage` sets `marketplaceCard = false` and stays routable.
 - [`examples/behind-the-scenes/`](examples/behind-the-scenes/) — single-entrypoint app with `marketplaceCard = false`: routable, no visible tile, and it keeps its default `package_id`. Also sets root `e2eOverrides` (`connectionType` / `connectionCategory`) for an app with no `connector`.
+- [`examples/dag-required-nodes/`](examples/dag-required-nodes/) — bundle entrypoints with no `extract` or `publish` step: a single-node DAG whose node is required, a multi-node DAG naming its required node in `e2eOverrides.requiredDagNodes`, and one declaring nothing (`()` plus a comment).
 - [`examples/system-app/`](examples/system-app/) — `type = "system"`: an in-tenant app started by other apps' DAG nodes. No `entrypoints` block, no card, no credential config, no manifest. Typed `inputs` (string, number, enum, bounded list/map, nested object) render `_input.py` without a `uiConfig`. They also render `contract/generated/input.pkl`, the typed DAG node for callers. Its planned toolkit home, `src/system/<name>.pkl`, does not exist yet, so callers cannot import it through the toolkit today.
 - [`examples/system-bundle/`](examples/system-bundle/) — `type = "system"` with two entrypoints, each a UI-less system sub-contract with its own `inputs`. Each renders `app/generated/<entrypoint_snake>/` (importable), `contract/generated/<entrypoint>/input.pkl`, and an `_e2e_base.py` extending `SystemAppE2ETest`.
 - [`examples/system-triggers/`](examples/system-triggers/) — `type = "system"` bundle whose entrypoints declare `schedules` and streaming `events`. `atlan.yaml` renders an `entrypoints` block listing those entrypoints (`type: utility`, `marketplace_card: false`), so Local Marketplace reconciles the triggers and no card appears.
 - [`examples/deploy/`](examples/deploy/) — single-pool deployment: KEDA, resources, env, and per-pool `overrides` under `deploy.pools["default"]`.
 - [`examples/pools/`](examples/pools/) — `pools` map (preferred): named hot/cold worker pools with per-pool KEDA `cooldownPeriod` and resources.
 - [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget, `pipeline.publish = null`.
+- [`examples/connection-tree/`](examples/connection-tree/) — `ConnectionTreeSelector` widget: connections picked from a tree grouped by connector, with and without its optional settings.
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
@@ -273,19 +275,14 @@ The SDK names `App.pkl` needs to render `_input.py` without shadowing the SDK: t
 
 The module also holds the e2e and artifact names `App.pkl` copies from the SDK. `mustacheSubstitutionFields` and `sqlMustacheSubstitutionFields` are the fields of the SDK's two substitution parents, which a generated `_e2e_substitutions.py` never redeclares; CI checks they equal the SDK models' fields. `e2eBaseAttributes` are the class attributes a generated `_e2e_base.py` may assign: `App.pkl` refuses to emit any other, CI checks each is declared on `BaseE2ETest`, and it checks every name a generated base assigns is declared on its SDK base class. `e2eConnectionCategoryDefault` is `BaseE2ETest.connection_category`'s default, which the base leaves out. `artifactFieldTypes`, `artifactFieldTypesExtended` and `artifactFormats` must equal the SDK's `ARTIFACT_FIELD_TYPES`, `ARTIFACT_FIELD_TYPES_EXTENDED` and `ARTIFACT_FORMATS`, and `tests/artifact_schemas_test.pkl` checks the `ArtifactFieldType`, `ArtifactFieldTypeExtended` and `ArtifactFormat` typealiases accept exactly these.
 
-### Legacy modules (reference only)
+### Removed in 1.0.0
 
-The following modules are frozen and are not used by new contracts. They remain resolvable so existing apps on `NativeApp.pkl` continue to work without changes during the v0.10.x transition period.
+app-contract-toolkit 1.0.0 removes the five legacy modules (`NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`, `Credential.pkl`, `Renderers.pkl`) and `App.pkl`'s `emitEntrypoints` property. On 1.0.0:
 
-**Removal plan.** The legacy family will be deleted once no app imports it. Each remaining app moves to `App.pkl` with the `baseline-app` skill; conformance rules K001 and K002 flag every app still on a legacy module. Fix legacy behaviour here only for backward compatibility: `NativeApp.pkl` keeps its own frozen copy of the base-class field list and does not follow `SdkNames.pkl`.
+- A contract that amends or imports a legacy module fails `pkl eval` with `Cannot find module …/NativeApp.pkl` (or the module it names). Move it to `App.pkl` with the `baseline-app` skill; conformance rules K001 and K002 flag every app still on a legacy module.
+- A contract that sets `emitEntrypoints` fails `pkl eval` because the property no longer exists. Delete the line. On a non-system app, or a system bundle with trigger-bearing entrypoints, the toolkit then renders the `entrypoints:` block, controlled by `packageId` and `marketplaceCard` (see "Marketplace Tiles" in `docs/reference.md`). A `type = "system"` app with no trigger-bearing entrypoint renders no block either way.
 
-| Module | Status |
-|---|---|
-| `NativeApp.pkl` | Legacy — superseded by `App.pkl` |
-| `NativeAppBundle.pkl` | Legacy — bundle support now built into `App.pkl` |
-| `Config.pkl` | Legacy — widget catalog superseded by `Widgets.pkl` |
-| `Credential.pkl` | Legacy — Argo-era credential module |
-| `Renderers.pkl` | Legacy — Argo-era output renderers |
+The 0.x releases still ship the legacy modules. They print a `pkl: WARN:` deprecation line when a contract evaluates `NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl` or `Credential.pkl`, or sets `emitEntrypoints`. `Renderers.pkl` has no output of its own, so it prints nothing.
 
 ## Pipeline Block
 
@@ -552,10 +549,27 @@ See [`examples/system-bundle/`](examples/system-bundle/).
 - `schedules` / `events` on the system app's own root contract (single-entrypoint or bundle root): its `atlan.yaml` carries no root entrypoint, so they would never be reconciled. Declare them on an entrypoint's `contract`. Checked when `atlan.yaml` renders (or from `output` when `emitAtlanYaml = false`), so the same system sub-contract is accepted inside a bundle. A sub-contract that itself sets `emitAtlanYaml = false` and declares triggers is refused too.
 - Triggers on an entrypoint whose contract renders no `manifest.json` (no `uiConfig`): triggers render only into the manifest, so they would be dropped.
 - A trigger-bearing entrypoint whose `type` is `system` (GM and CI publish reject it) or `connector` (the default): set `type = "utility"` or another allowed non-connector type (`miner`, `orchestrator`, `custom`).
-- `emitAtlanYaml = false` or `emitEntrypoints = false` with trigger-bearing entrypoints: the block that carries them would be suppressed.
+- `emitAtlanYaml = false` with trigger-bearing entrypoints: the block that carries them would be suppressed.
 - `emitGeneratedArtifacts = false` with trigger-bearing entrypoints: their `manifest.json` files would not be emitted, so Local Marketplace could not fetch them.
 
 See [`examples/system-triggers/`](examples/system-triggers/).
+
+### Required DAG nodes
+
+`required_dag_nodes` (the nodes that must succeed for an e2e run to pass; the harness refuses an empty tuple) is derived as `extract` and/or `publish` when the pipeline has them. With neither, a single-node DAG requires its one node (`notifications = true` adds a node). With neither and several nodes, nothing can be derived: the base keeps `()` with a comment, and the suite fails at setup until you name the nodes, either in the suite or, preferably, in the contract:
+
+```pkl
+new Entrypoint {
+  name = "asset-export"
+  e2eOverrides {
+    // fetch → post_fetch → notify; notify may legitimately be Skipped.
+    requiredDagNodes { "post_fetch" }
+  }
+  contract = AssetExport
+}
+```
+
+Every name must be a node of that entrypoint's generated DAG (a key of its `manifest.json` `dag`), listed once, and the listing may not be empty; otherwise eval fails. It replaces the derived value, so it can also narrow or change a crawler's `("extract", "publish")`. Refused on a contract with no `uiConfig`, which generates no manifest. The harness reads it only when `expect_lineage` is False (with lineage it requires every node), and refuses `()` only from the SDK release that ships FND-6185. See [`examples/dag-required-nodes/`](examples/dag-required-nodes/).
 
 ## E2E Harness Overrides
 
@@ -568,7 +582,9 @@ e2eOverrides {
 }
 ```
 
-At a single-entrypoint root only `connectorShortName`, `connectionType` and `connectionCategory` apply; it changes only `_e2e_base.py`. The Argo names come from the root `argoPackageNames` and `argoTemplateName`. `connector_config_name` is emitted only for a `connectorShortName` alias on an app that generates a primary credential config; an alias on an app whose only credential configs are `additionalCredentialConfigs` is refused. Bundles declare `e2eOverrides` per `Entrypoint` (see above).
+At a single-entrypoint root only `connectorShortName`, `connectionType`, `connectionCategory` and `requiredDagNodes` apply; it changes only `_e2e_base.py`. The Argo names come from the root `argoPackageNames` and `argoTemplateName`. `connector_config_name` is emitted only for a `connectorShortName` alias on an app that generates a primary credential config; an alias on an app whose only credential configs are `additionalCredentialConfigs` is refused. Bundles declare `e2eOverrides` per `Entrypoint` (see above).
+
+A single-entrypoint base names no `required_dag_nodes` unless `e2eOverrides.requiredDagNodes` is set, so the harness default `("extract", "publish")` applies. Set it when the DAG lacks `extract` or `publish`; every name must be a node of the generated DAG. It is refused on a contract with no `uiConfig` (no manifest, so nothing to check it against).
 
 ## Widget Types
 
@@ -628,8 +644,17 @@ placeholders when migrating it. See `docs/reference.md`.
 | `Widgets.ConnectionCreator` | `connection` | `Connection \| None` |
 | `Widgets.ConnectionSelector` | `connectionSelector` | `str` |
 | `Widgets.ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` |
+| `Widgets.ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` |
 | `Widgets.CredentialInput` | `credential` | `str` |
 | `Widgets.APITokenSelector` | `apiTokenSelect` | `str` |
+
+`ConnectionTreeSelector` picks existing connections from a tree with one parent
+node per connector. It takes optional `connectorNames` (which connectors the
+tree shows), `restrictToSingleConnector` (once a connection is checked, other
+connectors' connections become uncheckable) and `placeholderText`; each renders
+into `ui` only when set. The value is a JSON-encoded array of qualified names,
+typed `str` in `_input.py`. See `docs/reference.md` and the
+[`connection-tree`](examples/connection-tree/) example.
 
 ### Trees & Filters
 

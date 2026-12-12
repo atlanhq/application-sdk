@@ -5,7 +5,7 @@ joins on qualifiedName, and classifies each asset as ADDED, REMOVED,
 MODIFIED, or UNCHANGED.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +61,57 @@ def strip_volatile(obj: Any, fields: Collection[str] | None = None) -> Any:
     if isinstance(obj, list):
         return [strip_volatile(item, fields) for item in obj]
     return obj
+
+
+def _json_type(value: object) -> str:
+    """The JSON type *value* would serialise as, for :func:`_strictly_equal`.
+
+    ``bool`` is checked before ``int`` because ``bool`` subclasses ``int``. A
+    list and a tuple are both a JSON array. Anything that is not a JSON value
+    is tagged by its Python type, so it only ever equals its own kind.
+    """
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "float"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, (list, tuple)):
+        return "array"
+    if isinstance(value, Mapping):
+        return "object"
+    return f"{type(value).__module__}.{type(value).__qualname__}"
+
+
+def _strictly_equal(left: object, right: object) -> bool:
+    """``==`` that also requires the same JSON type, at every depth.
+
+    The test kit's one definition of "equal" for connector output: the golden
+    diff (:mod:`application_sdk.testing.golden`) and the harness
+    :class:`~application_sdk.testing.harness.expectations.Exactly` matcher both
+    use it. Python's ``==`` says ``True == 1``, ``False == 0`` and ``1.0 == 1``,
+    and recurses into lists and dicts with the same rule; in the Atlas wire
+    format each of those pairs is two different payloads. Here ``bool`` is not
+    an ``int`` and ``float`` is not an ``int``, inside lists and mappings as
+    well as at the top. Mappings are equal only with the same keys, so an
+    explicit null never equals a missing key.
+    """
+    left_type = _json_type(left)
+    if left_type != _json_type(right):
+        return False
+    if isinstance(left, Mapping) and isinstance(right, Mapping):
+        return left.keys() == right.keys() and all(
+            _strictly_equal(left[name], right[name]) for name in left
+        )
+    if isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)):
+        return len(left) == len(right) and all(
+            _strictly_equal(a, b) for a, b in zip(left, right, strict=True)
+        )
+    return bool(left == right)
 
 
 def get_qualified_name(asset: dict[str, Any]) -> str:

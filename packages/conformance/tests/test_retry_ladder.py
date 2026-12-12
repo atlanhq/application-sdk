@@ -152,6 +152,148 @@ def test_nested_loops_report_each_sleep_once() -> None:
 # ── Silent ───────────────────────────────────────────────────────────────────
 
 
+# ── Fires: retry on a value (FND-5718) ───────────────────────────────────────
+
+
+def test_fires_on_value_retry_ladder_over_literal_delays() -> None:
+    """The credential-vault shape: re-read until the result has data, sleeping
+    a literal step between reads, with no try/except anywhere in the loop."""
+    fs = _rule(
+        """\
+        import asyncio
+
+        async def read_config():
+            for delay in (2.0, 5.0, 10.0, None):
+                response = await fetch()
+                if response is not None and response.data is not None:
+                    return response.data
+                if delay is not None:
+                    await asyncio.sleep(delay)
+        """
+    )
+    assert [f.line for f in fs] == [9]
+    assert "call's result" in fs[0].message
+
+
+def test_fires_on_sync_value_retry_and_walrus_and_annotated_binding() -> None:
+    fs = _rule(
+        """\
+        import time
+
+        def a():
+            for _ in range(3):
+                ok = check()
+                if ok:
+                    return
+                time.sleep(1)
+
+        def b():
+            while True:
+                if (row := lookup()) is not None:
+                    return row
+                time.sleep(1)
+
+        def c():
+            while True:
+                status: str = get_status()
+                if status == "ready":
+                    return
+                time.sleep(1)
+        """
+    )
+    assert [f.line for f in fs] == [8, 14, 21]
+
+
+def test_fires_on_if_that_awaits_directly() -> None:
+    fs = _rule(
+        """\
+        import asyncio
+
+        async def wait_ready():
+            while True:
+                if await probe():
+                    return
+                await asyncio.sleep(1)
+        """
+    )
+    assert [f.line for f in fs] == [7]
+
+
+def test_value_retry_sleep_before_the_check_is_silent() -> None:
+    """A fixed-cadence loop that sleeps first and then acts on a result is a
+    periodic task, not a ladder: the sleep does not follow the check."""
+    assert not _rule(
+        """\
+        import asyncio
+
+        async def tick():
+            while True:
+                await asyncio.sleep(30)
+                batch = await drain()
+                if batch:
+                    await publish(batch)
+        """
+    )
+
+
+def test_value_retry_silent_on_deadline_and_local_predicate_checks() -> None:
+    """A plain sync call in the test (a clock read, a filesystem probe) is a
+    deadline or a local predicate, not a call result: no finding."""
+    assert not _rule(
+        """\
+        import os
+        import time
+
+        def spin(deadline):
+            while busy():
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(0.001)
+
+        def remove(path):
+            while True:
+                rmtree(path)
+                if not os.path.exists(path):
+                    return True
+                time.sleep(0.05)
+        """
+    )
+
+
+def test_value_retry_ignores_binding_in_nested_def() -> None:
+    assert not _rule(
+        """\
+        import asyncio
+
+        async def f():
+            while True:
+                def helper():
+                    result = get()
+                    return result
+                if result:
+                    pass
+                await asyncio.sleep(1)
+        """
+    )
+
+
+def test_value_retry_suppressed_inline() -> None:
+    fs = _rule(
+        """\
+        import asyncio
+
+        async def wait():
+            while True:
+                state = await read()
+                if state.done:
+                    return
+                await asyncio.sleep(1)  # conformance: ignore[P060] single-caller harness poll
+        """
+    )
+    assert len(fs) == 1
+    assert fs[0].suppressed
+
+
 def test_silent_on_sleep_zero() -> None:
     assert not _rule(
         """\

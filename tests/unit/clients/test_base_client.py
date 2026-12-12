@@ -89,7 +89,11 @@ class TestBaseClient:
         expected_headers = Headers(base_client.http_headers)
         expected_headers.update(headers)
         mock_client_instance.get.assert_called_once_with(
-            url, headers=expected_headers, params=params, auth=httpx.USE_CLIENT_DEFAULT
+            url,
+            headers=expected_headers,
+            params=params,
+            auth=httpx.USE_CLIENT_DEFAULT,
+            follow_redirects=False,
         )
 
     @patch("application_sdk.clients.base.httpx.AsyncClient")
@@ -124,7 +128,11 @@ class TestBaseClient:
         expected_headers = Headers(base_client.http_headers)
         expected_headers.update(method_headers)
         mock_client_instance.get.assert_called_once_with(
-            url, headers=expected_headers, params=None, auth=httpx.USE_CLIENT_DEFAULT
+            url,
+            headers=expected_headers,
+            params=None,
+            auth=httpx.USE_CLIENT_DEFAULT,
+            follow_redirects=False,
         )
 
     @patch("application_sdk.clients.base.httpx.AsyncClient")
@@ -182,7 +190,11 @@ class TestBaseClient:
 
         assert result == mock_response
         mock_client_instance.get.assert_called_once_with(
-            url, headers=Headers(base_client.http_headers), params=None, auth=auth
+            url,
+            headers=Headers(base_client.http_headers),
+            params=None,
+            auth=auth,
+            follow_redirects=False,
         )
 
     @patch("application_sdk.clients.base.httpx.AsyncClient")
@@ -221,7 +233,7 @@ class TestBaseClient:
             params=None,
             cookies=None,
             auth=httpx.USE_CLIENT_DEFAULT,
-            follow_redirects=True,
+            follow_redirects=False,
         )
 
     @patch("application_sdk.clients.base.httpx.AsyncClient")
@@ -257,7 +269,7 @@ class TestBaseClient:
             params=None,
             cookies=None,
             auth=httpx.USE_CLIENT_DEFAULT,
-            follow_redirects=True,
+            follow_redirects=False,
         )
 
     @patch("application_sdk.clients.base.httpx.AsyncClient")

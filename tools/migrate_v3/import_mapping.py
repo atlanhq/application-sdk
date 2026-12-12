@@ -241,6 +241,55 @@ SYMBOL_MAP: dict[tuple[str, str], RewriteTarget] = {
             "Remove this import and the decorator. See migration guide Step 11."
         ),
     ),
+    (
+        "application_sdk.activities.common.utils",
+        "send_periodic_heartbeat_sync",
+    ): RewriteTarget(
+        "application_sdk.app",
+        "task",
+        structural=True,
+        note=(
+            "send_periodic_heartbeat_sync is removed — heartbeating is built into "
+            "@task(auto_heartbeat_seconds=...). Remove this import and its calls. "
+            "See migration guide Step 11."
+        ),
+    ),
+    # ── Activity utils (public re-exports in application_sdk.execution) ────
+    ("application_sdk.activities.common.utils", "build_output_path"): RewriteTarget(
+        "application_sdk.execution",
+        "build_output_path",
+    ),
+    (
+        "application_sdk.activities.common.utils",
+        "get_object_store_prefix",
+    ): RewriteTarget(
+        "application_sdk.execution",
+        "get_object_store_prefix",
+    ),
+    # No public successor: the SDK keeps these private. Keep the name so the
+    # ImportError surfaces alongside the TODO.
+    ("application_sdk.activities.common.utils", "get_workflow_id"): RewriteTarget(
+        "application_sdk.execution",
+        "get_workflow_id",
+        structural=True,
+        note=(
+            "get_workflow_id has no public v3 import. Read input.workflow_id from "
+            "the task's typed Input contract instead, and remove this import."
+        ),
+    ),
+    (
+        "application_sdk.activities.common.utils",
+        "get_workflow_run_id",
+    ): RewriteTarget(
+        "application_sdk.execution",
+        "get_workflow_run_id",
+        structural=True,
+        note=(
+            "get_workflow_run_id has no public v3 import. Read the run ID from "
+            "self.run_id (or self.context.run_id) inside the App, not "
+            "input.workflow_id, which is shared across runs. Remove this import."
+        ),
+    ),
     # ── Atlan clients ──────────────────────────────────────────────────────
     ("application_sdk.clients.atlan", "get_async_client"): RewriteTarget(
         "application_sdk.credentials.atlan_client",
@@ -375,12 +424,13 @@ MODULE_MAP: dict[str, tuple[str, bool, str]] = {
         "",
     ),
     "application_sdk.activities.common.utils": (
-        "application_sdk.execution._temporal.activity_utils",
+        "application_sdk.execution",
         True,
-        "auto_heartbeater removed — heartbeating built into @task. See migration guide Step 11.",
+        "application_sdk.execution re-exports build_output_path and "
+        "get_object_store_prefix only. See the v3 upgrade guide, Activities table.",
     ),
     "application_sdk.activities.lock_management": (
-        "application_sdk.execution._temporal.lock_activities",
+        "application_sdk.execution",
         True,
         "Remove this import — v3 does not wire distributed locks: create_worker never registers these activities, and they are deprecated (removed in v4.0.0).",
     ),
@@ -463,7 +513,9 @@ MODULE_MAP: dict[str, tuple[str, bool, str]] = {
         False,
         "",
     ),
-    # Interceptors
+    # Interceptors. The modules below models map to themselves: v3 has no
+    # replacement to rewrite to, so the rewriter leaves the import as it is and
+    # adds the TODO once (a second run finds it there and changes nothing).
     "application_sdk.interceptors.models": (
         "application_sdk.contracts.events",
         False,
@@ -515,21 +567,64 @@ MODULE_MAP: dict[str, tuple[str, bool, str]] = {
 # Convenience set — used by the rewriter to quickly skip non-deprecated modules.
 DEPRECATED_MODULES: frozenset[str] = frozenset(MODULE_MAP)
 
-# v2 module roots that do not exist in v3. An import from a root, or from any
-# module under it, is v2 code. check_migration fails on these (wider than
+# v2 symbol names the rewriter renames, old → new. The rewriter renames the
+# uses of a non-structural rename, but leaves a structural rename's uses for a
+# human, so the old name can be left unbound; check_migration fails on a use
+# of one of these names that nothing in the module binds.
+RENAMED_V2_SYMBOLS: dict[str, str] = {
+    old_symbol: target.new_symbol
+    for (_old_module, old_symbol), target in SYMBOL_MAP.items()
+    if target.new_symbol is not None and target.new_symbol != old_symbol
+}
+
+# SDK module roots that do not exist in v3. An import from a root, or from any
+# module under it, fails at import. check_migration fails on these (wider than
 # MODULE_MAP: a v2 submodule the rewriter has no entry for still fails);
 # every MODULE_MAP / SYMBOL_MAP source module sits under one of them.
+#
+# Covers every module conformance B009 records as removed
+# (REMOVED_SDK_MODULES in
+# packages/conformance/conformance/suite/checks/deprecation/_removed_imports.py):
+# an import B009 warns on must not pass check_migration. check_migration runs
+# without conformance installed, so this is a copy, not an import;
+# tests/unit/tools/test_import_mapping.py fails when a B009 module is under no
+# root here, or when the two tables name different successors for one module.
 DEPRECATED_MODULE_ROOTS: tuple[str, ...] = (
-    "application_sdk.application",
-    "application_sdk.worker",
-    "application_sdk.workflows",
     "application_sdk.activities",
-    "application_sdk.handlers",
-    "application_sdk.services",
+    "application_sdk.application",
+    "application_sdk.clients.async_atlan",
     "application_sdk.clients.atlan",
     "application_sdk.clients.atlan_auth",
     "application_sdk.clients.temporal",
+    "application_sdk.clients.utils",
     "application_sdk.clients.workflow",
+    "application_sdk.common.credential_utils",
+    "application_sdk.common.dataframe_utils",
+    "application_sdk.common.exc_utils",
+    "application_sdk.common.incremental.state.ancestral_merge",
+    "application_sdk.common.logger_adaptors",
+    "application_sdk.common.sql_utils",
+    "application_sdk.decorators",
+    "application_sdk.docgen",
+    "application_sdk.events",
+    "application_sdk.handlers",
+    "application_sdk.inputs",
     "application_sdk.interceptors",
+    "application_sdk.observability.app_vitals",
+    "application_sdk.observability.error_classifier",
+    "application_sdk.outputs.iceberg",
+    "application_sdk.outputs.json",
+    "application_sdk.outputs.objectstore",
+    "application_sdk.outputs.secretstore",
+    "application_sdk.outputs.statestore",
+    "application_sdk.server.fastapi.middleware.logmiddleware",
+    "application_sdk.server.fastapi.middleware.metrics",
+    "application_sdk.server.fastapi.routers.server",
+    "application_sdk.server.middleware.metrics",
+    "application_sdk.services",
     "application_sdk.test_utils",
+    "application_sdk.testing.e2e.deployer",
+    "application_sdk.testing.e2e.pods",
+    "application_sdk.worker",
+    "application_sdk.workflows",
 )

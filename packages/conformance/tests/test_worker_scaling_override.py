@@ -48,7 +48,7 @@ def _discs(findings: list[Finding]) -> list[str | None]:
 def test_rule_metadata() -> None:
     rule = get_rule(_RULE)
     assert rule.name == "WorkerScalingOverride"
-    assert rule.tier is EnforcementTier.WARN
+    assert rule.tier is EnforcementTier.BLOCK
     assert rule.scope is RuleScope.APP
     assert rule.category == "contract-toolkit"
     assert rule.autofixable is False

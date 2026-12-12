@@ -187,7 +187,7 @@ async def _download_files(
             # are naturally excluded by the suffix filter.
             prefix = normalize_key(path)
             keys = await _list_keys(
-                prefix, resolved, suffix=file_extension, normalize=False
+                prefix, store=resolved, suffix=file_extension, normalize=False
             )
             for key in keys:
                 local_file = _Path(isolated_tmp) / key

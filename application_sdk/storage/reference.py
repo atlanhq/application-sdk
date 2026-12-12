@@ -50,7 +50,11 @@ from typing import TYPE_CHECKING
 
 from application_sdk._runtime.offload import run_in_thread
 from application_sdk._runtime.progress import current_progress_tracker
-from application_sdk._storage_keys import has_unsafe_segment
+from application_sdk._storage_keys import (
+    has_unsafe_segment,
+    normalize_key,
+    require_non_root_key,
+)
 from application_sdk.common._listing import safe_list_directory
 from application_sdk.common.atomic import atomic_write
 from application_sdk.contracts.types import FileReference
@@ -75,7 +79,7 @@ if TYPE_CHECKING:
     from obstore.store import ObjectStore
 
     from application_sdk.storage.batch import DataObject
-    from application_sdk.storage.ops import BoundStore
+    from application_sdk.storage.ops import BoundStore, ObjectMeta
 
 from application_sdk.contracts.types import StorageTier
 from application_sdk.errors._legacy_codes import STORAGE_HANDOFF_INCOMPLETE
@@ -302,6 +306,79 @@ def _make_storage_prefix(ref: FileReference, *, output_path: str | None = None) 
     )
 
 
+def _canonical_storage_path(value: str, *, field: str) -> str:
+    """Return a ref's caller-supplied *value* as the key the store holds.
+
+    The same normalisation ``App.upload`` and ``App.download`` apply
+    (:func:`~application_sdk._storage_keys.normalize_key`): a leading ``/``,
+    the ``./local/tmp`` staging prefix and backslashes go, so persist,
+    materialize, upload and download agree on which key one ``storage_path``
+    means. A trailing ``/`` is kept: it marks a directory prefix, and
+    callers that know the ref names a single file strip it.
+
+    Raises:
+        StorageRootKeyError: *value* names the store root (``"/"``, the
+            staging root): as a key or prefix that is every object in the
+            store. Shared guard: :func:`~application_sdk._storage_keys.require_non_root_key`.
+    """
+    key = require_non_root_key(value, field=field)
+    return key + "/" if value.endswith(("/", "\\")) else key
+
+
+def _canonical_pin(key: str | None, storage_path: str | None) -> str | None:
+    """The canonical persist pin: explicit *key*, else the ref's *storage_path*.
+
+    ``None`` and ``""`` are both unset, as they always were here, and leave
+    the key to the generated fallback. A set value is canonicalised by
+    :func:`_canonical_storage_path`, which refuses the store root.
+    """
+    if key:
+        return _canonical_storage_path(key, field="key")
+    if storage_path:
+        return _canonical_storage_path(storage_path, field="storage_path")
+    return None
+
+
+def _persist_target(ref: FileReference) -> str | None:
+    """The store key or prefix persist will write *ref* to, if *ref* pins one.
+
+    The pinned key :func:`persist_file_reference` uses with no explicit
+    ``key``, in the form persist writes it: a file pinned to ``a/out/`` lands
+    at the key ``a/out``, and a directory pinned to ``a/out`` lands under the
+    prefix ``a/out/``. Those are different objects, so the two targets differ
+    too. Whether *ref* is a directory is read from its ``local_path``, the
+    same ``is_dir`` check persist makes. ``None`` means persist generates a
+    fresh key, which no other ref can share.
+
+    Raises:
+        StorageRootKeyError: The pin names the store root, as persist itself
+            would raise.
+    """
+    pinned = _canonical_pin(None, ref.storage_path)
+    if not pinned:
+        return None
+    key = pinned.rstrip("/")
+    is_dir = ref.local_path is not None and os.path.isdir(ref.local_path)
+    return key + "/" if is_dir else key
+
+
+def _with_storage_path(ref: FileReference, storage_path: str) -> FileReference:
+    """*ref* with *storage_path*, copied only when it differs."""
+    if ref.storage_path == storage_path:
+        return ref
+    return ref.model_copy(update={"storage_path": storage_path})
+
+
+def _materialize_dedup_key(storage_path: str) -> str:
+    """The canonical form of *storage_path*, for comparing two refs' paths.
+
+    Unlike :func:`_canonical_storage_path` it never raises: a root path
+    compares as ``""`` here, and materialize itself refuses it.
+    """
+    key = normalize_key(storage_path)
+    return key + "/" if storage_path.endswith(("/", "\\")) and key else key
+
+
 def _require_run_scoped_pin(
     ref: FileReference, pinned: str, output_path: str | None
 ) -> None:
@@ -479,7 +556,7 @@ async def _persist_file(
             if (
                 hashed.stable
                 and remote_digest == local_digest
-                and (data_present or await exists(key, store, normalize=False))
+                and (data_present or await exists(key, store=store, normalize=False))
             ):
                 await run_in_thread(
                     _write_local_sidecar, str(local), local_digest, local_fp
@@ -488,7 +565,8 @@ async def _persist_file(
         # The upload streams and hashes the file; the stat bracket around it
         # ties the marker's fingerprint to the bytes that were hashed.
         uploaded = await fingerprinted(
-            str(local), lambda: upload_file(key, local, store, normalize=False)
+            str(local),
+            lambda: upload_file(key, local_path=local, store=store, normalize=False),
         )
         sha256, uploaded_fp = uploaded.value, uploaded.fingerprint
         # compute_hash defaults to True, so the digest is always returned here.
@@ -520,7 +598,7 @@ async def _list_target_objects(
     )
 
     try:
-        objects = await list_data_objects(prefix, store, normalize=False)
+        objects = await list_data_objects(prefix, store=store, normalize=False)
     except StorageError:
         logger.warning(
             "Could not list upload target prefix '%s' — falling back to "
@@ -722,7 +800,7 @@ async def persist_file_reference(
         # prefix is safe only because of the manifest the engine writes
         # last: a consumer reads exactly the manifest's entries, so leftovers
         # from an earlier attempt under the same prefix are inert (FND-3762).
-        pinned = key or ref.storage_path
+        pinned = _canonical_pin(key, ref.storage_path)
         if pinned:
             _require_run_scoped_pin(ref, pinned, output_path)
         prefix = (
@@ -807,8 +885,13 @@ async def persist_file_reference(
         #      transform that produced the file.
         #   3. ``_make_storage_path`` fallback (UUID-based, for refs that
         #      don't have a meaningful entity-type key).
+        # A pin is a single-file key here: a trailing "/" would leave the data
+        # at the stripped key but its sidecar at "{key}/.sha256" (FND-6124).
+        pinned = _canonical_pin(key, ref.storage_path)
         storage_path = (
-            key or ref.storage_path or _make_storage_path(ref, output_path=output_path)
+            pinned.rstrip("/")
+            if pinned
+            else _make_storage_path(ref, output_path=output_path)
         )
         _file_size = local.stat().st_size
         _log = logger.info if _file_size >= _INFO_LOG_THRESHOLD else logger.debug
@@ -928,6 +1011,12 @@ async def materialize_file_reference(
     if not ref.is_durable or ref.storage_path is None:
         return ref  # nothing to materialise
 
+    # Read the key the way upload and download do (FND-6124): "/a/f.json" and
+    # "./local/tmp/a/f.json" name the object at "a/f.json". "", "/" and the
+    # staging root name the whole store and are refused before any listing.
+    storage_path = _canonical_storage_path(ref.storage_path, field="storage_path")
+    ref = _with_storage_path(ref, storage_path)
+
     if ref.manifest_path is not None:
         # The producer named exactly which objects the hand-off covers, so the
         # prefix is not listed: retry leftovers and late writes under it are
@@ -944,7 +1033,7 @@ async def materialize_file_reference(
     # The listing records which objects carry a ``{key}.sha256`` sidecar, so
     # the per-file integrity check below the transfer call costs no extra
     # existence probe (FND-306).
-    data_objects = await list_data_objects(ref.storage_path, store)
+    data_objects = await list_data_objects(storage_path, store=store)
 
     if data_objects:
         # No manifest, so the listing is all there is. It is a lower bound
@@ -988,7 +1077,7 @@ async def materialize_file_reference(
     # the range GETs — so it is made once here and handed down. Only the
     # empty-prefix path, which until now crashed, pays a round trip it did not
     # pay before.
-    remote_meta = await get_file_meta(ref.storage_path, store, normalize=False)
+    remote_meta = await get_file_meta(storage_path, store=store, normalize=False)
 
     # A HEAD that finds 0 bytes does not prove a single file either. Object
     # stores have no directories, so an empty one is represented by a 0-byte
@@ -1013,7 +1102,7 @@ async def materialize_file_reference(
     # to carry one.
     local = Path(ref.local_path) if ref.local_path is not None else None
 
-    if remote_meta is None or remote_meta[0] == 0:
+    if remote_meta is None or remote_meta.size == 0:
         # Nothing under the prefix, and at the exact key either no object at all
         # or only a marker's zero bytes. A ref whose ``local_path`` is a
         # directory is a directory-backed ref over an empty prefix — exactly the shape ``download()`` hands back for a prefix with
@@ -1058,6 +1147,9 @@ async def materialize_file_reference(
         # path is wrong, or the credentials lack list/read permission here), and
         # with a 0-byte object it materialises those zero bytes as before.
 
+    # Routed as a single file: a trailing "/" no longer names a prefix, and
+    # left on, it would point the sidecar check at "{key}/.sha256".
+    ref = _with_storage_path(ref, storage_path.rstrip("/"))
     if ref.local_path is None:
         out, _ = await _materialize_single_file(
             store, ref, local_dir, remote_meta=remote_meta
@@ -1233,7 +1325,7 @@ async def _materialize_single_file(
     ref: FileReference,
     local_dir: str | None,
     *,
-    remote_meta: tuple[int, str | None] | None = None,
+    remote_meta: ObjectMeta | None = None,
     reuse: _Reuse = _Reuse.VERIFIED,
 ) -> tuple[FileReference, int]:
     """Materialise one durable single-file ref (see ``materialize_file_reference``).
@@ -1246,7 +1338,7 @@ async def _materialize_single_file(
     duplicate download.
 
     Args:
-        remote_meta: The ``(size, etag)`` HEAD on ``ref.storage_path`` that the
+        remote_meta: The :class:`ObjectMeta` HEAD on ``ref.storage_path`` that the
             dispatcher already made to route here, handed down so the same
             round trip is not made twice. ``None`` means "not supplied" and the
             HEAD is made below — the dispatcher never passes ``None``, because
@@ -1335,7 +1427,8 @@ async def _materialize_single_file(
         remote_meta = await _get_file_meta_confirmed(
             ref.storage_path, store, normalize=False
         )
-    remote_size, remote_etag = remote_meta if remote_meta is not None else (None, None)
+    remote_size = remote_meta.size if remote_meta is not None else None
+    remote_etag = remote_meta.etag if remote_meta is not None else None
     if remote_size is None:
         raise StorageNotFoundError(
             f"FileReference path '{ref.storage_path}' resolved to no "
@@ -1394,8 +1487,8 @@ async def _materialize_single_file(
         if _is_chunked:
             sha256 = await download_file_chunked(
                 ref.storage_path,
-                out_path,
-                store,
+                local_path=out_path,
+                store=store,
                 chunk_size_bytes=FILE_REF_CHUNK_SIZE_BYTES,
                 max_concurrent_chunks=FILE_REF_CHUNK_CONCURRENCY,
                 compute_hash=True,
@@ -1416,8 +1509,8 @@ async def _materialize_single_file(
         else:
             sha256 = await download_file(
                 ref.storage_path,
-                out_path,
-                store,
+                local_path=out_path,
+                store=store,
                 compute_hash=True,
                 normalize=False,
                 expected_sha256=stored_hash,
@@ -1622,8 +1715,8 @@ async def _materialize_directory(
         # overall-request timeout.
         sha256 = await download_file_chunked(
             key,
-            dest,
-            store,
+            local_path=dest,
+            store=store,
             chunk_size_bytes=FILE_REF_CHUNK_SIZE_BYTES,
             max_concurrent_chunks=FILE_REF_CHUNK_CONCURRENCY,
             compute_hash=True,

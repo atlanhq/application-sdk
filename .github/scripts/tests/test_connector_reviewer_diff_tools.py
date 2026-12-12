@@ -31,26 +31,11 @@ from _connector_reviewer_support import (
     tool_call,
 )
 from connector_reviewer import agent as agent_mod
-from connector_reviewer import bundle as bundle_mod
-from connector_reviewer import (
-    holistic,
-)
 from connector_reviewer import review as review_mod
 from connector_reviewer.agent import BundleResult
-from connector_reviewer.bundle import group
 from connector_reviewer.config import Config, load_config, validate
-from connector_reviewer.diff import (
-    anchor,
-    parse_unified_diff,
-    snippet_in_text,
-)
 from connector_reviewer.findings import PRState
-from connector_reviewer.holistic import build_input
-from connector_reviewer.index import Index, build_index
-from connector_reviewer.llm import (
-    Client,
-    Ledger,
-)
+from connector_reviewer.identity import IDENTITY, LAYOUT
 from connector_reviewer.principles import (
     PrincipleSet,
 )
@@ -60,13 +45,26 @@ from connector_reviewer.review import (
     render_summary,
     run,
 )
-from connector_reviewer.select import select_files
 from connector_reviewer.tools import (
     Workspace,
     find_symbol,
     read_file,
     search_code,
 )
+from reviewer_core import bundle as bundle_mod
+from reviewer_core.bundle import group
+from reviewer_core.diff import (
+    anchor,
+    parse_unified_diff,
+    snippet_in_text,
+)
+from reviewer_core.holistic import build_input
+from reviewer_core.index import Index, build_index
+from reviewer_core.llm import (
+    Client,
+    Ledger,
+)
+from reviewer_core.select import select_files
 
 # ---- diff & anchoring ------------------------------------------------------------
 
@@ -183,7 +181,7 @@ def test_select_skips_lockfiles_and_binaries_and_reviews_deletions():
 
 def test_small_change_is_one_bundle_and_large_change_clusters_with_its_tests():
     files = parse_unified_diff(DIFF)
-    assert len(group(files)) == 1
+    assert len(group(files, LAYOUT)) == 1
 
     def fd(path, n):
         body = "".join(f"+line{i}\n" for i in range(n))
@@ -196,9 +194,9 @@ def test_small_change_is_one_bundle_and_large_change_clusters_with_its_tests():
         + fd("app/credentials/c.py", 80)
     )
     # Fits one bundle's budget: one bundle, whatever the file count.
-    assert len(group(big)) == 1
+    assert len(group(big, LAYOUT)) == 1
     # Over budget: module clusters, each test with its source.
-    bundles = {b.label: b.paths for b in group(big, max_diff_tokens=1000)}
+    bundles = {b.label: b.paths for b in group(big, LAYOUT, max_diff_tokens=1000)}
     assert set(bundles["storage"]) == {
         "app/storage/a.py",
         "app/storage/b.py",
@@ -231,7 +229,7 @@ def test_small_change_is_one_bundle_and_large_change_clusters_with_its_tests():
     ],
 )
 def test_module_keys_follow_the_connector_app_layout(path, key):
-    assert bundle_mod._module_key(path) == key
+    assert bundle_mod._module_key(path, LAYOUT) == key
 
 
 # ---- index & tools --------------------------------------------------------------------
@@ -384,7 +382,7 @@ def test_shipped_config_excludes_what_an_app_repo_never_needs_reviewed():
 def test_the_prompts_describe_a_connector_app_and_what_a_bad_merge_costs():
     from connector_reviewer import prompts  # noqa: PLC0415
 
-    for prompt in (prompts.REVIEW_SYSTEM, holistic.SYSTEM):
+    for prompt in (prompts.REVIEW_SYSTEM, review_mod.APPROACH.system):
         flat = " ".join(prompt.split())
         assert "an Atlan connector app" in flat
         assert "built on the Atlan Application SDK v3" in flat
@@ -453,9 +451,21 @@ def test_large_bundle_plans_first_in_the_same_cached_conversation(repo: Path):
         response(content="1. [high] nothing risky → none"),
         response([tool_call("task_done", {"state": "DONE"})]),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
-        client, ws, group(big)[0], PrincipleSet(), {}, [], agent_mod.AgentLimits()
+        client,
+        ws,
+        group(big, LAYOUT)[0],
+        PrincipleSet(),
+        {},
+        [],
+        agent_mod.AgentLimits(),
     )
     plan, first = script.requests
     assert res.planned and plan["tool_choice"] == "none"
@@ -469,7 +479,13 @@ def test_large_bundle_plans_first_in_the_same_cached_conversation(repo: Path):
 def test_small_bundle_skips_the_plan(repo: Path):
     ws, bundle = _ws(repo)
     script = Script(response([tool_call("task_done", {"state": "DONE"})]))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client, ws, bundle, PrincipleSet(), {}, [], agent_mod.AgentLimits()
     )
@@ -543,9 +559,13 @@ def test_no_round_ever_opens_a_review_thread(repo: Path):
 
 def test_temperature_is_omitted_by_default():
     sent = Script(response())
-    Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=sent).complete(
-        "x", [{"role": "user", "content": "hi"}], max_tokens=5
-    )
+    Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=sent,
+    ).complete("x", [{"role": "user", "content": "hi"}], max_tokens=5)
     assert "temperature" not in sent.requests[0]
 
 
@@ -553,7 +573,11 @@ def test_approach_input_is_capped(repo: Path):
     files = parse_unified_diff(DIFF)
     ws = Workspace(root=repo, head_text={}, diffs={}, index=build_index(repo))
     text = build_input(
-        ws, files * 50, {"title": "t", "body": "b" * 50_000}, max_input_tokens=3000
+        ws,
+        files * 50,
+        {"title": "t", "body": "b" * 50_000},
+        max_input_tokens=3000,
+        layout=LAYOUT,
     )
     assert len(text) < 3000 * 4
 
@@ -732,7 +756,13 @@ def test_a_bundle_that_spends_its_share_wraps_up_instead_of_starving_others(repo
         for i in range(10)
     ]
     script = Script(*looping)
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client,
         ws,
@@ -816,7 +846,7 @@ def test_a_long_file_gets_a_bundle_of_its_own_and_is_shown_whole():
     rendered whole; files that fit still share one bundle, capped as before."""
     path = "app/storage/big.py"
     files = parse_unified_diff(DIFF + _long_new_file(path, 1000))
-    bundles = group(files)
+    bundles = group(files, LAYOUT)
     assert [(b.label, b.paths, b.whole) for b in bundles] == [
         ("change", ["app/storage/fetch.py"], False),
         (f"whole/{path}", [path], True),

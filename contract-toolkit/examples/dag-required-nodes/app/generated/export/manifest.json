@@ -1,0 +1,62 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "fetch": {
+      "node_type": "activity",
+      "activity_name": "fetch_entities",
+      "activity_display_name": "Fetch Assets",
+      "app_name": "automation-engine",
+      "inputs": {
+        "input": {
+          "sql_input_file": "artifacts/apps/dag-required-nodes/queries/asset.sql",
+          "engine": "duckdb"
+        }
+      }
+    },
+    "post_fetch": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Export",
+      "app_name": "dag-required-nodes",
+      "inputs": {
+        "workflow_type": "dag-required-nodes:export",
+        "app_name": "dag-required-nodes",
+        "task_queue": "atlan-dag-required-nodes-{deployment_name}",
+        "args": {
+          "asset_path": "$.fetch.outputs.output_path",
+          "metadata": {
+            "qn-prefix": "{{qn-prefix}}"
+          },
+          "app_name": "dag-required-nodes"
+        }
+      },
+      "depends_on": {
+        "node_id": "fetch",
+        "tag": "success"
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    },
+    "notify": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Notify",
+      "app_name": "dag-required-nodes",
+      "inputs": {
+        "workflow_type": "dag-required-nodes:notify",
+        "app_name": "dag-required-nodes",
+        "task_queue": "atlan-dag-required-nodes-{deployment_name}",
+        "args": {
+          "export_path": "$.post_fetch.outputs.export_path",
+          "app_name": "dag-required-nodes"
+        }
+      },
+      "depends_on": {
+        "node_id": "post_fetch",
+        "tag": "success"
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    }
+  }
+}

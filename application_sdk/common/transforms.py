@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 from application_sdk.observability.logger_adaptor import get_logger
@@ -79,13 +80,17 @@ def expand_dotted_keys(flat: dict[str, Any]) -> dict[str, Any]:
     Keys without dots are copied as-is. If a dotted key's parent
     conflicts with a non-dict value at that root, the existing value
     wins and the dotted key is dropped with a debug log.
+
+    Returns a new structure that shares no mutable objects with *flat*;
+    *flat* is not modified.
     """
     out: dict[str, Any] = {}
 
-    # Pass 1: non-dotted keys first.
+    # Pass 1: non-dotted keys first, deep-copied so every dict pass 2 merges
+    # into belongs to the result, not the caller.
     for key, value in flat.items():
         if "." not in key:
-            out[key] = value
+            out[key] = copy.deepcopy(value)
 
     # Pass 2: dotted keys, merging into existing dicts.
     for key, value in flat.items():
@@ -111,7 +116,7 @@ def expand_dotted_keys(flat: dict[str, Any]) -> dict[str, Any]:
                 ok = False
                 break
         if ok:
-            cursor[parts[-1]] = value
+            cursor[parts[-1]] = copy.deepcopy(value)
 
     return out
 

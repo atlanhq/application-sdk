@@ -20,6 +20,7 @@ from application_sdk.execution._temporal.sdr import (
     _secret_store_check_row,
     build_sdr_activities,
 )
+from application_sdk.execution.errors import ApplicationError
 from application_sdk.handler.base import Handler
 from application_sdk.handler.contracts import (
     AuthInput,
@@ -217,7 +218,15 @@ class TestBuildSdrActivities:
         result = await preflight(input_obj)
 
         assert result.status == PreflightStatus.READY
-        assert handler.preflight_input is input_obj
+        # FND-4114: on the runner the handler gets the request's own input,
+        # told what is left of the run's budget (the request's 60s default,
+        # floored to whole seconds by the runner).
+        seen = handler.preflight_input
+        assert seen is not None
+        assert seen.model_dump(exclude={"timeout_seconds"}) == input_obj.model_dump(
+            exclude={"timeout_seconds"}
+        )
+        assert seen.timeout_seconds in (59, 60)
         with pytest.raises(AppContextError):
             _ = handler.context
 
@@ -301,9 +310,11 @@ class TestBuildSdrActivities:
         preflight = by_name[SDR_PREFLIGHT_ACTIVITY]
         with (
             mock.patch("application_sdk.execution._temporal.sdr.logger") as ml,
-            pytest.raises(RuntimeError, match="boom"),
+            pytest.raises(ApplicationError, match="boom") as exc_info,
         ):
             await preflight(PreflightInput(credentials=[]))
+        # FND-6126: the crash leaves as the redacted ApplicationError, not raw.
+        assert exc_info.value.type == "RuntimeError"
         event = next(
             c.kwargs
             for c in ml.error.call_args_list
@@ -329,9 +340,10 @@ class TestBuildSdrActivities:
         }
         with (
             mock.patch("application_sdk.execution._temporal.sdr.logger") as ml,
-            pytest.raises(AuthError),
+            pytest.raises(ApplicationError) as exc_info,
         ):
             await by_name[SDR_PREFLIGHT_ACTIVITY](PreflightInput(credentials=[]))
+        assert exc_info.value.type == "AuthError"
         event = next(
             c.kwargs
             for c in ml.error.call_args_list
@@ -354,11 +366,12 @@ class TestBuildSdrActivities:
                 side_effect=RuntimeError("store probe exploded"),
             ),
             mock.patch("application_sdk.execution._temporal.sdr.logger") as ml,
-            pytest.raises(RuntimeError, match="store probe exploded"),
+            pytest.raises(ApplicationError, match="store probe exploded") as exc_info,
         ):
             await by_name[SDR_PREFLIGHT_ACTIVITY](
                 PreflightInput(agent_json={"agent-name": "acme", "secret-path": "p"})
             )
+        assert exc_info.value.type == "RuntimeError"
         event = next(
             c.kwargs
             for c in ml.error.call_args_list
@@ -446,8 +459,9 @@ class TestBuildSdrActivities:
         }
         test_auth = by_name[SDR_TEST_AUTH_ACTIVITY]
 
-        with pytest.raises(RuntimeError, match="boom"):
+        with pytest.raises(ApplicationError, match="boom") as exc_info:
             await test_auth(AuthInput(credentials=[]))
+        assert exc_info.value.type == "RuntimeError"
 
         with pytest.raises(AppContextError):
             _ = handler.context
@@ -755,10 +769,11 @@ class TestSdrAgentJsonResolution:
             "application_sdk.execution._temporal.sdr.get_infrastructure",
             return_value=fake_infra,
         ):
-            with pytest.raises(DependencyUnavailableError):
+            with pytest.raises(ApplicationError) as exc_info:
                 await auth(
                     AuthInput(agent_json={"agent-name": "acme", "secret-path": "p"})
                 )
+        assert exc_info.value.type == DependencyUnavailableError.__name__
         assert handler.auth_input is None
 
     async def test_resolver_returning_none_yields_empty_credentials(self) -> None:
@@ -1166,16 +1181,32 @@ class TestSdrPreflightObjectStoreChecks:
         assert result.message == "Configured object store is not accessible."
         assert result.resolved_message == "Configured object store is not accessible."
 
-    async def test_failed_check_does_not_upgrade_partial(self) -> None:
-        """A handler PARTIAL/NOT_READY verdict is left untouched on failure."""
+    @pytest.mark.parametrize("status", ["PARTIAL", "NOT_READY"])
+    async def test_failed_check_downgrades_partial_but_keeps_a_not_ready_reason(
+        self, status: str
+    ) -> None:
+        """One storage rule for every surface (FND-4116): PARTIAL proceeds like
+        READY, so a failed store downgrades it to NOT_READY with the banner on
+        the store. A handler NOT_READY keeps its own reason.
+
+        Before FND-4116 SDR left PARTIAL untouched while the gate downgraded
+        it; this test pinned the old SDR half."""
+        from application_sdk.errors.leaves import PreconditionError
         from application_sdk.storage.preflight import ObjectStoreCheckResult
 
-        class _PartialHandler(_StubHandler):
+        own = PreconditionError(message="handler's own reason").to_failure_details()
+
+        class _VerdictHandler(_StubHandler):
             async def preflight_check(self, input: PreflightInput) -> PreflightOutput:
                 self.preflight_input = input
-                return PreflightOutput(status=PreflightStatus.PARTIAL, checks=[])
+                return PreflightOutput(
+                    status=PreflightStatus[status],
+                    message="handler's own reason",
+                    error=own,
+                    checks=[],
+                )
 
-        handler = _PartialHandler()
+        handler = _VerdictHandler()
         preflight = self._preflight(handler)
 
         results = [
@@ -1195,10 +1226,15 @@ class TestSdrPreflightObjectStoreChecks:
         ):
             result = await preflight(PreflightInput(credentials=[]))
 
-        # PARTIAL is preserved — the downgrade only fires from READY.
-        assert result.status == PreflightStatus.PARTIAL
+        assert result.status == PreflightStatus.NOT_READY
         # Reachable marker + the failed probe row.
         assert len(result.checks) == 2
+        if status == "PARTIAL":
+            assert result.error == result.checks[1].error
+            assert result.message == "Configured object store is not accessible."
+        else:
+            assert result.error == own
+            assert result.message == "handler's own reason"
 
     async def test_augmentation_never_breaks_handler_result(self) -> None:
         """An unexpected error in the object-store check is a no-op."""

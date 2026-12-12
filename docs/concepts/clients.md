@@ -5,7 +5,7 @@ This module provides the necessary abstractions (clients) for interacting with v
 ## Core Concepts
 
 1.  **`ClientInterface` (`application_sdk.clients`)**:
-    *   **Purpose:** An abstract base class defining the minimal contract for all clients. It requires implementing an `async def load()` method for connection/setup and provides an optional `async def close()` for cleanup.
+    *   **Purpose:** An abstract base class defining the minimal contract for all clients. It requires implementing `async def load(self, credentials: dict[str, Any] | None = None)` for connection/setup and provides an optional `async def close()` for cleanup. Pass `credentials` alone; an override takes it as its first parameter and, when it is `None`, falls back to the credentials given to the constructor. `AzureClient` takes exactly this. Until v4.0.0, `BaseSQLClient` and `AsyncBaseSQLClient` still require `credentials`, and `BaseClient.load` is still declared `load(self, **kwargs)`, so a `BaseClient` override reads `kwargs.get("credentials")` (the examples below). The signature also carries `*args` and `**kwargs`, which are deprecated and will be removed in v4.0.0; they only keep existing overrides written as `load(self, **kwargs)` type-compatible.
     *   **Lifecycle:** Every client is an async context manager. `async with MyClient() as client:` calls `close()` when the block exits, including on an exception. `__aenter__` does not call `load()`, so call it inside the block with credentials. A subclass that overrides `close()` must call `super().close()`.
     *   **Extensibility:** Any class interacting with an external service should ideally inherit from this interface.
 
@@ -150,6 +150,9 @@ The `BaseClient` class is typically **subclassed** for specific non-SQL data sou
     *   **`execute_http_get_request()`:** Performs HTTP GET requests with configurable headers, parameters, and authentication.
     *   **`execute_http_post_request()`:** Performs HTTP POST requests with support for various data formats (JSON, form data, files, etc.).
     *   Pass `raise_on_error=True`. A request the source did not answer (network failure, timeout, dropped connection) then raises `HttpClientSourceUnavailableError` (a `SourceUnavailableError`, code `SOURCE_UNAVAILABLE_HTTP_CLIENT`) with the httpx error as `cause`; other errors, such as `httpx.PoolTimeout` (the client's own pool running dry) or an unsupported URL scheme, propagate unchanged, and the return type is `httpx.Response` rather than `httpx.Response | None`. Without it, the helpers log the error and return `None`, and emit a `DeprecationWarning`; the default becomes `True` in v4.0. Either way, any HTTP response, 4xx and 5xx included, is returned for you to check.
+    *   Redirects: both helpers return a 301, 302 or 303 response as is. A GET follows redirects only with `follow_redirects=True`. A POST follows only a 307 or 308, which resend it with its body; it never follows a 301, 302 or 303, which would resend it as a GET without the body.
+    *   Either helper follows a redirect only when it stays on the same host (any port) and does not go from HTTPS down to `http://`. A redirect to another host, or a downgrade, is returned as is and logged as a warning. httpx would otherwise forward every header except `Authorization`, and a 307 or 308 body, to the new target.
+    *   Pass every argument after `url` by keyword. Positional use emits a `DeprecationWarning`, and those parameters become keyword-only in v4.0.
 
 4.  **Closing (`close` method):**
     *   All requests on one client share `http_retry_transport` and its connection pool, so concurrent requests (for example under `asyncio.gather`) do not close each other's connections.
@@ -171,7 +174,10 @@ from application_sdk.clients import BaseClient
 class MyApiClient(BaseClient):
     async def load(self, **kwargs: Any) -> None:
         """Initialize the client with credentials and set up HTTP headers."""
-        credentials = kwargs.get("credentials", {})
+        # Called as load(credentials=...); else use the constructor's credentials.
+        credentials = kwargs.get("credentials")
+        if credentials is None:
+            credentials = self.credentials
 
         # Set up authentication headers
         self.http_headers = {
@@ -220,8 +226,11 @@ For applications requiring advanced retry logic (e.g., status code-based retries
 ```python
 class MyApiClient(BaseClient):
     async def load(self, **kwargs: Any) -> None:
+        credentials = kwargs.get("credentials")
+        if credentials is None:
+            credentials = self.credentials
         # Set up headers
-        self.http_headers = {"Authorization": f"Bearer {kwargs.get('token')}"}
+        self.http_headers = {"Authorization": f"Bearer {credentials.get('token')}"}
 
         # Install httpx-retries: pip install httpx-retries
         import httpx

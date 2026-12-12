@@ -21,11 +21,13 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import approve, report, trace
+from reviewer_core.llm import Client, register_secret
+
+from . import approve, report
 from .config import load_config, validate
-from .event import USAGE_ERRORS, decide
+from .event import decide
 from .github import GitHub
-from .llm import Client, register_secret
+from .identity import IDENTITY, trace
 from .lock import BUSY_NOTE, WORKFLOW_FILE, older_active_run
 from .review import dismiss, recheck, render_summary, run, to_json
 from .rules import load_rules
@@ -63,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     # First thing with a key in reach: an error raised before a client exists is
     # masked too.
-    register_secret(os.environ.get("LENS_GATEWAY_KEY", ""))
+    register_secret(os.environ.get(IDENTITY.gateway_key_env, ""))
     if args.cmd == "approve":
         return approve.run_step(args.repo, args.decision)
 
@@ -72,11 +74,13 @@ def main(argv: list[str] | None = None) -> int:
     rechecking = None
     if args.event_name:
         event = json.loads(Path(args.event_path).read_text()) if args.event_path else {}
-        d = decide(args.event_name, event, args.repo)
+        # Who may ask is decided from the commenter's live permission on the
+        # repository (event.py), not from the comment's author_association.
+        gh = GitHub(args.repo)
+        d = decide(args.event_name, event, args.repo, can_push=gh.can_push)
         if not d.run:
             print(f"lens: not running — {d.reason}")
-            if d.reason in USAGE_ERRORS and d.comment_id and not args.dry_run:
-                gh = GitHub(args.repo)
+            if d.reply and d.comment_id and not args.dry_run:
                 gh.comment(d.pr, f"lens: {d.reason}")
                 gh.react(d.comment_id, "confused")
             return 0
@@ -86,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
         args.verify_budget = args.verify_budget or d.verify_budget
         args.large_files = args.large_files or d.large_files
         trace.line(
-            f"trigger: {args.event_name} on PR #{d.pr}"
+            f"trigger: {args.event_name} on PR #{d.pr} by @{d.actor or '?'}"
             + (" (force)" if d.force else "")
             + (" (verify-budget)" if d.verify_budget else "")
             + (" (large-files)" if d.large_files else "")
@@ -139,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def client_factory(ledger):  # noqa: ANN001, ANN202
         client = Client(
+            identity=IDENTITY,
             model=cfg.model,
             price=cfg.price,
             ledger=ledger,
@@ -183,6 +188,7 @@ def main(argv: list[str] | None = None) -> int:
             dismissal.dismiss_reason,
             actor=dismissal.actor,
             pr_author=dismissal.pr_author,
+            policy=cfg.dismiss_blocking,
             post=live,
             run_url=run_url,
         )

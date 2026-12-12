@@ -35,6 +35,7 @@ from _lens_support import (
     _verdict,
     _ws,
     cfg_for,
+    decide,
     decode_state,
     fake_github,
     response,
@@ -46,19 +47,10 @@ from lens import findings as findings_mod
 from lens import prompts as prompts_mod
 from lens import review as review_mod
 from lens.config import Config
-from lens.diff import (
-    parse_unified_diff,
-)
-from lens.event import (
-    decide,
-)
+from lens.event import RECHECK_USAGE
 from lens.findings import Finding, PRState
 from lens.github import GitHub
-from lens.index import build_index
-from lens.llm import (
-    Client,
-    Ledger,
-)
+from lens.identity import IDENTITY
 from lens.review import (
     SUMMARY_MARKER,
     RunResult,
@@ -68,6 +60,15 @@ from lens.rules import load_rules
 from lens.tools import (
     Workspace,
 )
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.index import build_index
+from reviewer_core.llm import (
+    Client,
+    Ledger,
+)
+from reviewer_core.rest import RATE_LIMITED
 
 # ---- /lens recheck ----------------------------------------------------------------------
 
@@ -367,7 +368,7 @@ def test_the_cli_routes_recheck_without_a_review_round(
     assert (
         cli.main([*argv, "--event-path", _event_file(tmp_path, "/lens recheck")]) == 0
     )
-    assert _CliGitHub.comments == [f"lens: {cli.USAGE_ERRORS[1]}"]
+    assert _CliGitHub.comments == [f"lens: {RECHECK_USAGE}"]
     assert _CliGitHub.reactions == ["confused"]
 
 
@@ -720,6 +721,7 @@ def _check_new(repo: Path, transport, findings: list[Finding], cap: float = 1.0)
     ws, _ = _ws(repo)
     res = RunResult("reviewed")
     client = Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=Ledger(cap_usd=cap),
@@ -978,13 +980,41 @@ def test_github_repo_visibility_reads_the_api_and_never_raises():
             return 200, json.dumps({"visibility": "public"})
         if path == "/repos/o/odd":
             return 200, "not json"
+        if path == "/repos/o/busy":
+            return 403, '{"message": "API rate limit exceeded for installation."}'
+        if path == "/repos/o/slowdown":
+            return 429, '{"message": "You have exceeded a secondary rate limit."}'
         return 404, '{"message": "Not Found"}'
 
     gh = GitHub("o/r", token="t", transport=transport)
     assert gh.repo_visibility("o/pub") == "public"
     assert gh.repo_visibility("o/hidden") is None
     assert gh.repo_visibility("o/odd") is None
-    assert calls == ["GET /repos/o/pub", "GET /repos/o/hidden", "GET /repos/o/odd"]
+    assert gh.repo_visibility("o/busy") == RATE_LIMITED
+    assert gh.repo_visibility("o/slowdown") == RATE_LIMITED
+    assert calls == [
+        "GET /repos/o/pub",
+        "GET /repos/o/hidden",
+        "GET /repos/o/odd",
+        "GET /repos/o/busy",
+        "GET /repos/o/slowdown",
+    ]
+
+
+def test_a_rate_limited_checkout_target_lookup_says_to_recheck_later():
+    """F-b0b86b: a rate-limited lookup is not stated as a plain failure, which
+    reads the same as a repo the token cannot see."""
+    seen: dict[str, str | None] = {"o/busy": RATE_LIMITED, "o/hidden": None}
+    facts = review_mod.checkout_target_facts(
+        ".github/workflows/ci.yml",
+        ["      repository: o/busy\n      repository: o/hidden"],
+        seen.get,
+    )
+    assert facts == [
+        "checkout target o/busy: visibility unknown (the GitHub API rate limit"
+        " refused the lookup; a later recheck can read it)",
+        "checkout target o/hidden: visibility unknown (the GitHub API lookup failed)",
+    ]
 
 
 # ---- /lens recheck: the code the author's reason cites -------------------------------------

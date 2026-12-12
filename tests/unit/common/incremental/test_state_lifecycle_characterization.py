@@ -234,12 +234,12 @@ async def test_retry_after_partial_upload_sees_a_consistent_previous_state(
     real_upload_file = batch.upload_file
     landed: list[str] = []
 
-    async def _fail_after_first(key, path, *args, **kwargs):
+    async def _fail_after_first(key, **kwargs):
         if "/current-state/" in key:
             if landed:
                 raise StorageError(f"injected upload failure: {key}")
             landed.append(key)
-        return await real_upload_file(key, path, *args, **kwargs)
+        return await real_upload_file(key, **kwargs)
 
     with patch.object(batch, "upload_file", _fail_after_first):
         with pytest.raises(StorageError):

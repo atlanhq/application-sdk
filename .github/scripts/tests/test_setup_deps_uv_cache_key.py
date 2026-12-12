@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 
+import pytest
 from _workflows import ACTIONS, REPO_ROOT, load_workflow, steps
 
 ACTION = ACTIONS / "setup-deps" / "action.yaml"
@@ -30,8 +31,8 @@ def _installed_version() -> str:
     return str(step["with"]["version"])
 
 
-def _cache_key() -> str:
-    return str(_step(lambda s: s.get("id") == "cache-uv-bin")["with"]["key"])
+def _cache_key(step_id: str = "cache-uv-bin") -> str:
+    return str(_step(lambda s: s.get("id") == step_id)["with"]["key"])
 
 
 def _uv_key_manager() -> dict:
@@ -50,6 +51,16 @@ def _uv_key_manager() -> dict:
 
 def test_cache_key_names_the_installed_uv_version():
     assert _cache_key().endswith(f"-{_installed_version()}")
+
+
+@pytest.mark.parametrize("step_id", ["cache-uv-bin", "cache-venv"])
+def test_cache_key_names_the_runner_arch(step_id):
+    # Both entries hold architecture-specific binaries (the uv executable; the
+    # venv's compiled native wheels). Without runner.arch, an ARM job and an
+    # x64 job on the same OS (and Python patch) share a key, and the restored
+    # native extensions fail at import with an error that never names the cache.
+    key = _cache_key(step_id)
+    assert "${{ runner.arch }}" in key, key
 
 
 def test_renovate_regex_manager_tracks_the_key_under_the_install_dep_name():

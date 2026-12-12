@@ -1,0 +1,66 @@
+/// Setup-form widgets become `_input.py` (and `_e2e_substitutions.py`)
+/// attributes with their help text as the docstring. A widget key Python
+/// cannot use as a name is refused at eval, naming the key; help text that
+/// needs escaping renders a docstring that parses back to the text as written.
+///
+/// `scripts/check-ruff-stable.py` also evaluates
+/// `fixtures/python_escapes/app.pkl` and requires every generated module to
+/// parse and be ruff-stable.
+amends "pkl:test"
+
+import "../examples/minimal/app.pkl" as minimalApp
+import "../src/Widgets.pkl"
+import "fixtures/python_escapes/app.pkl" as escapesApp
+
+local function withKey(key: String, included: Boolean): Module = (minimalApp) {
+  uiConfig {
+    tasks {
+      ["Configuration"] {
+        inputs {
+          [key] = new Widgets.TextInput { title = "Field"; includeInInput = included }
+        }
+      }
+    }
+  }
+}
+
+local function err(m: Module): String? =
+  module.catchOrNull(() -> m.output.files.toMap().mapValues((_, f) -> f.text))
+
+local inputPy: String = escapesApp.output.files["app/generated/_input.py"].text
+local subsPy: String = escapesApp.output.files["app/generated/_e2e_substitutions.py"].text
+
+facts {
+  ["a Python keyword as a widget key is refused, naming the key"] {
+    err(withKey("class", true))!!.contains("uiConfig property `class` is not a valid Python field name")
+  }
+  ["a widget key starting with a digit is refused, naming the key"] {
+    err(withKey("2fa", true))!!.contains("uiConfig property `2fa` is not a valid Python field name")
+  }
+  ["a key that only becomes a keyword once leading underscores are dropped is refused"] {
+    err(withKey("__class", true))!!.contains("uiConfig property `__class`")
+  }
+  ["control: the same key is accepted when the widget is not in the input"] {
+    err(withKey("class", false)) == null
+  }
+  ["control: dashes and leading underscores still map to a valid name"] {
+    err(withKey("my-field", true)) == null
+    err(withKey("__enable_ssl", true)) == null
+    withKey("__enable_ssl", true).output.files["app/generated/_input.py"].text.contains("    enable_ssl: str = \"\"\n")
+  }
+  ["backslashes in help text are doubled, so \\U, \\N and \\n stay literal"] {
+    inputPy.contains(#"    """Path like C:\\new\\Users\\Name or say "quoted\""""#)
+    inputPy.contains(#"    """Format: domain\\username""""#)
+  }
+  ["a trailing quote run is escaped before the closing delimiter"] {
+    inputPy.contains(#"    """Ends in \""""#)
+    inputPy.contains(#"    """Ends in a triple \"\"\""""#)
+  }
+  ["a trailing backslash cannot escape the closing delimiter"] {
+    inputPy.contains(#"    """Ends in a backslash \\""""#)
+  }
+  ["string defaults go through the one shared escaper in both modules"] {
+    inputPy.contains(#"    windows_path: str = 'C:\\new\\"x"'"#)
+    subsPy.contains(#"windows_path: str = Field(default='C:\\new\\"x"', alias="{{windows_path}}")"#)
+  }
+}

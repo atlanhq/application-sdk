@@ -1,4 +1,4 @@
-"""K003–K010 — generated-artifact freshness and toolkit hygiene.
+"""K003–K010 and K035 — generated-artifact freshness and toolkit hygiene.
 
 A repo-level (``scan_all``) check under the **K** series that guards the *outputs*
 of ``pkl eval`` (``atlan.yaml``, ``app/generated/**``) and the toolkit dependency
@@ -29,6 +29,10 @@ What each rule catches — all **deterministic, no pkl toolchain required**:
   runtime tokens are intentional and excluded.
 * **K010 E2EScaffoldingMissing** — a single-entrypoint app is missing the
   generated ``app/generated/_e2e_base.py`` the toolkit always emits for it.
+* **K035 ToolkitBelowFloor** — the toolkit dependency resolves (per the lock) to
+  a version below :data:`TOOLKIT_FLOOR` (1.0.0, the release that removed the
+  legacy contract modules).  A fixed floor, not the baseline: K007 follows the
+  latest release, K035 never moves with it.
 
 K007/K008 read the canonical base + latest version from the baked-in
 ``data/toolkit_baseline.json`` (``_toolkit_baseline``): the SDK's toolkit source
@@ -44,7 +48,7 @@ excludes ``contract/`` from the scan.
 Suppression
 -----------
 Rules anchored on pkl source (``PklProject`` / ``app.pkl``: K003/K004/K007/K008/
-K010) reuse the ``// conformance: ignore[...]`` parser from ``legacy_contract``.
+K010/K035) reuse the ``// conformance: ignore[...]`` parser from ``legacy_contract``.
 Rules anchored on the artifact file (K005/K009) use the ``# conformance:
 ignore[...] <reason>`` form (both ``.yaml`` and ``.py`` use ``#``).
 """
@@ -333,12 +337,77 @@ def _resolved_toolkit_version(root: Path, base: str) -> str | None:
     return lock.get(base)
 
 
+#: The lowest toolkit version a repo may resolve (K035).  1.0.0 removed
+#: NativeApp.pkl, NativeAppBundle.pkl, Config.pkl, Credential.pkl, Renderers.pkl
+#: and emitEntrypoints (FND-5564).  Deliberately a constant, not
+#: ``baseline.latest_version``: the floor is a policy, and must not rise with
+#: every toolkit release the way K007's comparison does.
+TOOLKIT_FLOOR = "1.0.0"
+
+#: A SemVer prerelease: a ``-`` straight after the leading numeric release
+#: (``"1.0.0-rc.1"``).  Build metadata (``"1.0.0+build.5"``) is not one.
+_SEMVER_PRERELEASE_RE = re.compile(r"\s*[vV]?\d+(?:\.\d+)*-")
+
+
+def _is_below_floor(resolved: str, floor: tuple[int, ...]) -> bool | None:
+    """True when *resolved* sorts below *floor* under SemVer; ``None`` when it
+    cannot be parsed.
+
+    :func:`parse_version` drops any suffix, so ``"1.0.0-rc.1"`` reads as
+    ``(1, 0, 0)``.  A prerelease sorts *before* its release, so one whose
+    numeric part equals the floor is still below it.
+    """
+    current = parse_version(resolved)
+    if current is None:
+        return None
+    if not version_reached(floor, current):
+        return True
+    return version_reached(current, floor) and bool(
+        _SEMVER_PRERELEASE_RE.match(resolved)
+    )
+
+
+def _below_floor_finding(
+    resolved: str, lineno: int, text: str, rel: str
+) -> Finding | None:
+    """K035 — a finding when *resolved* is below :data:`TOOLKIT_FLOOR`.
+
+    *text* is the ``PklProject`` source, read for a ``K035`` directive.
+    """
+    floor = parse_version(TOOLKIT_FLOOR)
+    if floor is None or not _is_below_floor(resolved, floor):
+        return None
+    suppressed, justification = _make_pkl_finding_suppressed(
+        rule_id="K035", line=lineno, directives=_parse_pkl_directives(text)
+    )
+    return Finding(
+        rule_id="K035",
+        file=rel,
+        line=lineno,
+        column=1,
+        message=(
+            f"app-contract-toolkit resolves to '{resolved}', below the "
+            f"{TOOLKIT_FLOOR} floor. Toolkit {TOOLKIT_FLOOR} removed "
+            f"NativeApp.pkl, NativeAppBundle.pkl, Config.pkl, Credential.pkl, "
+            f"Renderers.pkl and emitEntrypoints: move the contract to App.pkl "
+            f"(clear any K001/K002 finding first), bump the pin in "
+            f"contract/PklProject to {TOOLKIT_FLOOR} or later, run 'pkl project "
+            f"resolve', then regenerate with the repo's generate task. "
+            f"Suppress with: // conformance: ignore[K035] <reason>"
+        ),
+        snippet=None,
+        suppressed=suppressed,
+        suppression_justification=justification,
+    )
+
+
 def _scan_toolkit_dependency(
     root: Path, present: set[str], baseline: ToolkitBaseline | None
 ) -> list[Finding]:
-    """K007/K008 — the app's toolkit dependency must come from the canonical
-    source (K008) and be at/above the latest published version (K007)."""
-    if baseline is None or "contract/PklProject" not in present:
+    """K007/K008/K035 — the app's toolkit dependency must come from the
+    canonical source (K008), be at/above the latest published version (K007),
+    and never resolve below the fixed floor (K035)."""
+    if "contract/PklProject" not in present:
         return []
     pkl_project = root / "contract" / "PklProject"
     try:
@@ -353,6 +422,21 @@ def _scan_toolkit_dependency(
 
     directives = _parse_pkl_directives(text)
     rel = "contract/PklProject"
+
+    # Resolved lock = the version actually in use.  A missing/stale lock is K003's
+    # concern, so K007 and K035 stay quiet rather than guessing from a broad pin
+    # (e.g. ``@0``).  The floor applies whatever the source: a fork pinned to a
+    # 0.x toolkit still carries the removed modules.
+    resolved = _resolved_toolkit_version(root, base)
+    floor = (
+        _below_floor_finding(resolved, lineno, text, rel)
+        if resolved is not None
+        else None
+    )
+    floor_findings = [floor] if floor is not None else []
+
+    if baseline is None:
+        return floor_findings
 
     if base != baseline.canonical_base:
         suppressed, justification = _make_pkl_finding_suppressed(
@@ -376,14 +460,12 @@ def _scan_toolkit_dependency(
                 suppressed=suppressed,
                 suppression_justification=justification,
             )
-        ]
+        ] + floor_findings
 
-    # Canonical source: use the resolved lock as the ground truth for the version
-    # actually in use.  A missing/stale lock is K003's concern, so K007 stays quiet
-    # rather than guessing from a broad pin (e.g. ``@0``).
-    resolved = _resolved_toolkit_version(root, base)
-    if resolved is None:
-        return []
+    # Below the floor, K035 already names the bump; a K007 on the same line
+    # would only repeat it.
+    if resolved is None or floor_findings:
+        return floor_findings
     current = parse_version(resolved)
     latest = parse_version(baseline.latest_version)
     if current is None or latest is None or version_reached(latest, current):

@@ -31,15 +31,15 @@ from _connector_reviewer_support import (
 from connector_reviewer import facts as facts_mod
 from connector_reviewer import review as review_mod
 from connector_reviewer.config import load_config, validate
-from connector_reviewer.diff import (
-    parse_unified_diff,
-)
 from connector_reviewer.github import GitHubError
 from connector_reviewer.principles import (
     PrincipleSet,
 )
 from connector_reviewer.review import (
     run,
+)
+from reviewer_core.diff import (
+    parse_unified_diff,
 )
 
 # ---- regression and history facts, computed in code (FND-5312) ------------------------------------
@@ -597,9 +597,7 @@ def test_the_review_hands_the_facts_to_the_line_review_and_shows_them(
     assert gh.history_reads == ["app/storage/fetch.py", "c0aaaaaaa"]
 
     # A dismissal re-renders the summary from the state: the lines stay.
-    review_mod.dismiss(
-        gh, 1, [st.findings[0].id], "ok", actor="lead", pr_author="author"
-    )
+    review_mod.dismiss(gh, 1, [st.findings[0].id], "ok", actor="lead")
     assert "**Regression** — 1 changed function(s)" in gh.comments[0]["body"]
 
 

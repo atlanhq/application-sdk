@@ -42,6 +42,14 @@ from pathlib import Path
 #: than run to the job's 15-minute cap and report ``cancelled`` (FND-4238).
 TEST_TIMEOUT_SECONDS = 120
 
+#: How long before :data:`TEST_TIMEOUT_SECONDS` the Windows leg dumps every
+#: thread's stack through faulthandler. The thread timeout method writes its
+#: own dump to the worker's captured stderr, which xdist never shows, so a
+#: timed-out test left only "crashed while running" (FND-5898). faulthandler
+#: writes to the stderr it duplicated before capture began, which reaches the
+#: job log.
+FAULTHANDLER_LEAD_SECONDS = 10
+
 #: What a healthy runner should take for the whole pytest step, start-up
 #: included (FND-4304). Over budget is a warning, never a failure: a slow
 #: runner is not a broken suite, and a red leg for it would be a flake.
@@ -168,11 +176,18 @@ def build_command(
 
     # SIGALRM interrupts the hung test and the worker carries on. Windows has
     # no SIGALRM, so it gets the thread method, which dumps every stack and
-    # kills the xdist worker; xdist reports the test failed and starts another.
+    # kills the xdist worker. The root addopts' --max-worker-restart=0 then
+    # ends the run with the test named as crashed: a replaced worker hangs
+    # --dist loadgroup until the job's timeout on pytest-xdist 3.8.0 (FND-5898).
     argv += [
         f"--timeout={TEST_TIMEOUT_SECONDS}",
         f"--timeout-method={'thread' if windows else 'signal'}",
     ]
+    if windows:
+        argv += [
+            "-o",
+            f"faulthandler_timeout={TEST_TIMEOUT_SECONDS - FAULTHANDLER_LEAD_SECONDS}",
+        ]
 
     argv += ["--durations=25", "--durations-min=1.0"]
 

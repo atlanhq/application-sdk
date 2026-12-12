@@ -20,13 +20,14 @@
 # this repo, so they reach this composite by its `./` path and run the PR's
 # copy of it.
 #
-# Not callers, because they run in OTHER repos: the trivy-container composite
-# (called by the deprecated trivy-container.yaml from connector repos) and the
-# build-and-scan.yaml reusable. Inside a consumer's job `./.github/actions/...`
-# names the consumer's tree, and `atlanhq/application-sdk/...@main` cannot
-# resolve a composite that only exists on this PR's branch. They therefore
-# carry the same recipe inline, and test_trivy_image_scan.py holds their
-# setup-trivy SHA and CLI version to this file's.
+# Not callers: the build-and-scan.yaml reusable runs in OTHER repos. Inside a
+# consumer's job `./.github/actions/...` names the consumer's tree, and
+# `atlanhq/application-sdk/...@main` cannot resolve a composite that only
+# exists on this PR's branch, so it carries the same recipe inline. The
+# trivy-container composite also still carries an inline copy, from when the
+# retired trivy-container.yaml reusable ran it in connector repos; it now runs
+# only in this repo's pull_request.yaml. test_trivy_image_scan.py holds both
+# copies' setup-trivy SHA and CLI version to this file's.
 #
 # Every `run:` block below is straight-line. Optional behaviour is gated by a
 # step-level `if:` (docs/standards/ci.md).

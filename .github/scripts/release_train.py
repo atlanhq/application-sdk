@@ -12,6 +12,12 @@ script; the copies were 81% identical, carried their own "breaking change"
 regex, and that regex disagreed with the one ``release.py`` uses for the SDK.
 "Breaking" is now decided by :mod:`conventional_breaking` for every package.
 
+On ``0.x`` a breaking change bumps the minor (semver §4) unless the train sets
+``zero_major_breaking_bumps_minor=False``; ``contract-toolkit`` does
+(FND-5563), so its next breaking change cuts 1.0.0. Only a ``!`` in the PR
+title counts: squash-merge drops the PR body, so a ``BREAKING CHANGE:`` footer
+there never reaches the commit. See docs/standards/release-flow.md.
+
 Usage:
     python release_train.py bump <train>          # release workflow
     python release_train.py publish-meta <train>  # publish workflow
@@ -60,6 +66,10 @@ class Train:
     pathspec: tuple[str, ...]
     changelog: str
     release_notes_file: str
+    #: Semver §4: while the major is 0, a breaking change bumps the MINOR.
+    #: True (the default) keeps that. A train that sets it False lets a
+    #: breaking change on 0.x cut 1.0.0 — see :func:`bump_version`.
+    zero_major_breaking_bumps_minor: bool = True
 
     def release_tag(self, version: str) -> str:
         return f"{self.tag_prefix}{version}"
@@ -109,6 +119,12 @@ CONTRACT_TOOLKIT = Train(
     pathspec=("contract-toolkit/**",),
     changelog="contract-toolkit/CHANGELOG.md",
     release_notes_file="/tmp/contract-toolkit-release-notes.md",
+    # FND-5563: the toolkit graduates to 1.0.0 through its next breaking
+    # change (the M5 `feat(contract-toolkit)!:` PR), not through a manual
+    # version override. Only the `!` in the PR title counts: squash-merge
+    # drops the PR body, so a `BREAKING CHANGE:` footer there never reaches
+    # the commit this script reads.
+    zero_major_breaking_bumps_minor=False,
 )
 
 TRAINS: dict[str, Train] = {t.name: t for t in (CONFORMANCE, CONTRACT_TOOLKIT)}
@@ -213,17 +229,22 @@ def compute_bump(commits: Sequence[Commit]) -> str:
     return "patch"
 
 
-def bump_version(current: str, bump: str) -> str:
+def bump_version(
+    current: str, bump: str, *, zero_major_breaking_bumps_minor: bool = True
+) -> str:
     major, minor, patch = (int(x) for x in current.split("."))
     if bump == "major":
         # Semver §4: while the major version is zero the public API is not
         # declared stable, so a breaking change bumps the MINOR, not the major.
         # Cutting 1.0.0 is a deliberate stability declaration about the whole
         # package and must stay a human decision — never a side effect of one
-        # `feat!:` commit landing. The changelog still files the change under
-        # "Breaking changes" (categorize() reads the commits, not this bump),
-        # so the signal survives the smaller version bump.
-        if major == 0:
+        # `feat!:` commit landing. Once that decision is made for a train, it
+        # is recorded in review as zero_major_breaking_bumps_minor=False on
+        # that Train, and the train's next breaking change cuts 1.0.0. The
+        # changelog still files the change under "Breaking changes"
+        # (categorize() reads the commits, not this bump), so the signal
+        # survives the smaller version bump.
+        if major == 0 and zero_major_breaking_bumps_minor:
             return f"0.{minor + 1}.0"
         return f"{major + 1}.0.0"
     if bump == "minor":
@@ -341,7 +362,11 @@ def bump(train: Train, repo: str) -> None:
         return
 
     kind = compute_bump(commits)
-    new_version = bump_version(current, kind)
+    new_version = bump_version(
+        current,
+        kind,
+        zero_major_breaking_bumps_minor=train.zero_major_breaking_bumps_minor,
+    )
     new_tag = train.release_tag(new_version)
 
     # The PR that fired this run may have merged into a *parent feature branch*

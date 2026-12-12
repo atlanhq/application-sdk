@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import os
 import secrets
+import uuid
 import warnings
 
 import pytest
@@ -129,8 +130,12 @@ async def test_large_payload_round_trip(tmp_path):
             written += len(block)
     src_sha, src_size = h.hexdigest(), written
 
-    cs_key = "integ-large/cloudstore.bin"
-    ops_key = "integ-large/ops-chunked.bin"
+    # Per-run prefix: the bucket is shared by every PR and nightly storage leg,
+    # so fixed keys would let one run's cleanup delete the object another run
+    # is still downloading. Guarded by tests/unit/test_storage_integration_key_guard.py.
+    run_prefix = f"integ-large/{uuid.uuid4().hex}"
+    cs_key = f"{run_prefix}/cloudstore.bin"
+    ops_key = f"{run_prefix}/ops-chunked.bin"
     try:
         # CloudStore single PUT/GET.
         assert await cs.upload(local_path=src, key=cs_key) == src_size

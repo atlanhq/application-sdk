@@ -176,6 +176,99 @@ def test_flush_times_out_while_stream_is_stalled() -> None:
     assert stream.lines == ["stuck\n"]
 
 
+def test_stop_drains_the_queue_and_ends_the_thread() -> None:
+    writer = ConsoleWriter()
+    stream = _GatedStream()
+    writer.put(stream, "first\n")
+    assert stream.entered.wait(timeout=5.0)
+    writer.put(stream, "second\n")
+    thread = writer._thread
+    assert thread is not None
+
+    stream.release.set()
+    assert writer.stop(timeout_seconds=5.0) is True
+
+    assert not thread.is_alive()
+    assert stream.lines == ["first\n", "second\n"]
+
+
+def test_put_after_stop_writes_on_the_calling_thread() -> None:
+    """A record logged after stop() must not wait on a thread that exit can freeze."""
+    writer = ConsoleWriter()
+    stream = _GatedStream()
+    stream.release.set()
+    writer.put(stream, "queued\n")
+    assert writer.stop(timeout_seconds=5.0)
+    writer_thread = writer._thread
+    write_threads: list[threading.Thread] = []
+    original = stream.write
+
+    def recording_write(text: str) -> int:
+        write_threads.append(threading.current_thread())
+        return original(text)
+
+    stream.write = recording_write  # type: ignore[method-assign]
+    writer.put(stream, "late\n")
+
+    assert stream.lines == ["queued\n", "late\n"]
+    assert write_threads == [threading.current_thread()]
+    assert writer._thread is writer_thread  # no new writer thread started
+
+
+def test_stop_without_a_writer_thread_returns_at_once() -> None:
+    writer = ConsoleWriter()
+    assert writer.stop(timeout_seconds=0.0) is True
+    stream = _GatedStream()
+    stream.release.set()
+    writer.put(stream, "direct\n")
+    assert writer._thread is None
+    assert stream.lines == ["direct\n"]
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+def test_stop_in_a_forked_child_stops_the_childs_writer() -> None:
+    """A forked child inherits the exit handler. Its stop() must leave later
+    records on the logging thread, not start a writer thread at exit."""
+    writer = ConsoleWriter()
+    stream = _GatedStream()
+    stream.release.set()
+    writer.put(stream, "parent\n")
+    assert writer.flush(timeout=5.0)
+    read_fd, write_fd = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - runs in the child
+        os.close(read_fd)
+        ok = writer.stop(timeout_seconds=1.0)
+        child_stream = _GatedStream()
+        child_stream.release.set()
+        writer.put(child_stream, "late\n")
+        result = ok and writer._thread is None and child_stream.lines == ["late\n"]
+        os.write(write_fd, b"1" if result else b"0")
+        os._exit(0)
+    os.close(write_fd)
+    try:
+        assert os.read(read_fd, 1) == b"1"
+    finally:
+        os.close(read_fd)
+        os.waitpid(pid, 0)
+    writer.stop(timeout_seconds=5.0)
+
+
+def test_stop_times_out_while_stream_is_stalled() -> None:
+    writer = ConsoleWriter()
+    stream = _GatedStream()
+    writer.put(stream, "stuck\n")
+    assert stream.entered.wait(timeout=5.0)
+
+    assert writer.stop(timeout_seconds=0.05) is False
+
+    stream.release.set()
+    assert writer._thread is not None
+    writer._thread.join(timeout=5.0)
+    assert not writer._thread.is_alive()
+    assert stream.lines == ["stuck\n"]
+
+
 def test_formatting_runs_on_the_logging_thread() -> None:
     """The format callable must run where contextvars are set, not on the writer thread."""
     writer = ConsoleWriter()

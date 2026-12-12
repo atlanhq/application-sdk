@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from conformance.suite.checks.dockerfile_conformance import (
     _env_vars,
     _final_stage_start_idx,
@@ -112,6 +114,31 @@ def test_i001_fires_on_wrong_digest_prefix() -> None:
         f"FROM registry.atlan.com/public/app-runtime-base:2@sha256:{digest}\n"
         "ENV ATLAN_APP_MODULE=myapp:MyApp\n"
     )
+    assert "I001" in _ids(src)
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "latest",
+        "sha256:" + "a" * 63,  # one hex digit short
+        "sha256:" + "g" * 64,  # not hex
+        "md5:" + "a" * 64,  # wrong algorithm
+    ],
+)
+@pytest.mark.parametrize(
+    "base",
+    [
+        "registry.atlan.com/public/app-runtime-base:3",
+        "ghcr.io/atlanhq/app-runtime-base:3",
+    ],
+)
+def test_i001_fires_on_approved_base_with_non_digest_suffix(
+    base: str, suffix: str
+) -> None:
+    # The right base followed by '@' and anything other than a sha256 digest
+    # is not a digest pin and must not pass as the approved base.
+    src = f"FROM {base}@{suffix}\nENV ATLAN_APP_MODULE=myapp:MyApp\n"
     assert "I001" in _ids(src)
 
 

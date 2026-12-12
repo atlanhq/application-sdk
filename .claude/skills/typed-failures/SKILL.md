@@ -218,6 +218,15 @@ Typing an unreachable source as DEPENDENCY_UNAVAILABLE lets the run start
 anyway and fail later on the same fault. Conformance rule E021 flags this
 pattern.
 
+**In a preflight handler, raise a transient; return everything else.** When a
+check the run needs could not ask the source (no answer, a 429, an overrun),
+raise a retryable SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf from
+`preflight_check`; do not return it as a verdict. A definitive source state
+(bad credentials, a missing grant) is returned as `NOT_READY` with the typed
+error on the failed check, a failed advisory check stays a row on `READY`,
+and cold compute goes to `Handler.warmup`. F008 enforces this; the full rule
+is in `docs/concepts/apps.md` under "How a handler signals a transient".
+
 **The deliberate override pattern:** override `audience` only when no SDK
 leaf's default fits your leaf's actual locus. Example: a query against the
 source that exceeds its time budget is an `AppTimeoutError`. That leaf

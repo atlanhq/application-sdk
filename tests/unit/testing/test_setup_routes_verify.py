@@ -309,6 +309,44 @@ class TestCardlessEntrypoints:
             read_entrypoints(tmp_path)
 
 
+class TestCardlessSoleContract:
+    """A single generated contract whose only entrypoint opts out of a card.
+
+    The shape of a UI-only app (atlan-launchpad-app): one contract at the
+    generated root, and an `atlan.yaml` entrypoint with `marketplace_card: false`.
+    """
+
+    @staticmethod
+    def _flat_with_entrypoint(root: Path, card: str) -> None:
+        _write_flat(root)
+        (root / "atlan.yaml").write_text(
+            f"name: mysql\nentrypoints:\n- name: mysql\n  type: app\n{card}"
+        )
+
+    def test_all_cardless_is_a_skip_not_a_failure(self, tmp_path: Path) -> None:
+        self._flat_with_entrypoint(tmp_path, "  marketplace_card: false\n")
+        routes = _FakeRoutes([[]], {})
+
+        with pytest.raises(RouteCheckSkipped, match="marketplace_card: false"):
+            verify(tmp_path, routes, wait_seconds=0)
+
+        assert routes.catalog_reads == 0
+
+    def test_a_carded_entrypoint_is_still_checked(self, tmp_path: Path) -> None:
+        self._flat_with_entrypoint(tmp_path, "  marketplace_card: true\n")
+
+        assert [(e.name, e.is_sole) for e in read_entrypoints(tmp_path)] == [
+            ("mysql", True)
+        ]
+
+    def test_absent_key_is_still_checked(self, tmp_path: Path) -> None:
+        self._flat_with_entrypoint(tmp_path, "")
+
+        assert [(e.name, e.is_sole) for e in read_entrypoints(tmp_path)] == [
+            ("mysql", True)
+        ]
+
+
 class TestCatalogTruncation:
     """A truncated catalog read reports "not installed" — a silent wrong answer.
 

@@ -158,7 +158,7 @@ _SERIES_META: list[SeriesMeta] = [
         ),
         output_filename="prescriptions.md",
         checker=(
-            "`suite.checks.prescriptions` (P001–P003, P008–P015, P059; "
+            "`suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; "
             "P068 gated on the app's locked SDK), "
             "`suite.checks.orchestration` (P004–P007, scans test files too), "
             "`suite.checks.entrypoint_alignment` (P016), "
@@ -189,8 +189,8 @@ _SERIES_META: list[SeriesMeta] = [
         output_filename="preflight.md",
         checker=(
             "`suite.checks.preflight` (cross-file AST over the preflight handler, "
-            "its helpers and the entrypoint contracts; F015 also reads deployment "
-            "manifests, and F016 reads the scenario registrations under `tests/unit/`). "
+            "its helpers and the entrypoint contracts; F016 also reads the scenario "
+            "registrations under `tests/unit/`). "
             "No rule executes tests: F016 checks the scenario matrix is defined, "
             "and the test gate checks it passes."
         ),
@@ -278,7 +278,8 @@ _SERIES_META: list[SeriesMeta] = [
         output_filename="contract-toolkit.md",
         checker=(
             "`suite.checks.legacy_contract` (K001–K002, pkl-source regex, scans "
-            "``contract/**/*.pkl``), "
+            "``contract/**/*.pkl`` and every directory whose ``PklProject`` "
+            "depends on the toolkit), "
             "`suite.checks.generated_freshness` (K003–K005, scans "
             "``contract/PklProject``, ``contract/PklProject.deps.json``, "
             "``atlan.yaml``, ``app.yaml``, and ``app/generated/**``), "

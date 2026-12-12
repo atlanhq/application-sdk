@@ -123,6 +123,58 @@ def test_flagged(tmp_path: Path, src: str, fragment: str) -> None:
     assert fragment in messages[0]
 
 
+_OTEL_DECLARED = """
+[project]
+name = "atlan-application-sdk-api"
+version = "0.0.0"
+dependencies = ["opentelemetry-api>=1.45"]
+"""
+
+
+def _otel_messages(tmp_path: Path, base_py: str) -> list[str]:
+    root = _tree(
+        tmp_path, {**_BASE, "application_sdk/handler/base.py": base_py}, _LISTED
+    )
+    (root / "packages/api/pyproject.toml").write_text(_OTEL_DECLARED)
+    return [p.message for p in surface.check(root)]
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "from opentelemetry import metrics\n",
+        "from opentelemetry.metrics import Observation\n",
+        "import opentelemetry.trace\n",
+        "from opentelemetry._logs import get_logger\n",
+    ],
+)
+def test_opentelemetry_api_subpackages_are_provided(tmp_path: Path, src: str) -> None:
+    assert _otel_messages(tmp_path, src) == []
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "import opentelemetry.sdk.metrics\n",
+        "from opentelemetry.sdk.metrics import MeterProvider\n",
+        "from opentelemetry import sdk\n",
+        "from opentelemetry.exporter.otlp.proto.grpc import trace_exporter\n",
+    ],
+)
+def test_opentelemetry_sdk_side_is_not_provided_by_the_api_dist(
+    tmp_path: Path, src: str
+) -> None:
+    """opentelemetry is a namespace split across distributions (lens F-0e7fa4).
+
+    Declaring opentelemetry-api must not let an api file import the SDK half,
+    which the api wheel does not install.
+    """
+    messages = _otel_messages(tmp_path, src)
+    assert len(messages) == 1, messages
+    assert "does not declare" in messages[0]
+    assert "opentelemetry." in messages[0]
+
+
 def test_unlisted_parent_package(tmp_path: Path) -> None:
     root = _tree(
         tmp_path,

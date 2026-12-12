@@ -54,6 +54,7 @@ from application_sdk.storage._ops_errors import (
     _is_precondition,
 )
 from application_sdk.storage._ops_seam import _log_storage_event, _past_gateway_no_route
+from application_sdk.storage._positional import keyword_only_after
 from application_sdk.storage._telemetry import _log_transfer_progress
 
 if TYPE_CHECKING:
@@ -542,13 +543,14 @@ def _handle_chunk_failure(
     ) from exc
 
 
+@keyword_only_after("key")
 async def download_file_chunked(
     key: str,
     local_path: str | Path,
     store: BoundStore | ObjectStore | None = None,
     *,
-    chunk_size_bytes: int = 16 * 1024 * 1024,
-    max_concurrent_chunks: int = 4,
+    chunk_size_bytes: int | None = None,
+    max_concurrent_chunks: int | None = None,
     compute_hash: bool = False,
     normalize: bool = True,
     file_size: int | None = None,
@@ -611,9 +613,12 @@ async def download_file_chunked(
         key: Source object key.  Normalised by default.
         local_path: Destination path (created / overwritten).
         store: Source store, or ``None`` to use the infrastructure store.
-        chunk_size_bytes: Size of each range-GET chunk (default 16 MiB).
-        max_concurrent_chunks: Maximum number of in-flight chunk requests
-            (default 4).
+        chunk_size_bytes: Size of each range-GET chunk. ``None`` (default)
+            reads ``ATLAN_FILE_REF_CHUNK_SIZE_BYTES`` (16 MiB unset) at call
+            time.
+        max_concurrent_chunks: Maximum number of in-flight chunk requests.
+            ``None`` (default) reads ``ATLAN_FILE_REF_CHUNK_CONCURRENCY``
+            (4 unset) at call time.
         compute_hash: When ``True``, compute and return a SHA-256 digest over
             the completed file. Default ``False`` (matches
             :func:`~application_sdk.storage.ops.download_file`) — hashing
@@ -658,11 +663,34 @@ async def download_file_chunked(
         StorageIntegrityError: If the completed file does not match the digest
             its producer recorded.
         ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
+        StorageConfigError: If *chunk_size_bytes* or *max_concurrent_chunks*
+            is passed below ``1``: a zero chunk size cannot split the object
+            and a zero chunk limit would wait forever.
     """
+    from application_sdk.storage import (  # noqa: PLC0415 — circular: ops imports this module at top level
+        _settings,
+    )
+    from application_sdk.storage.errors import (  # noqa: PLC0415 — matches the local imports above
+        StorageConfigError,
+    )
     from application_sdk.storage.ops import (  # noqa: PLC0415 — circular: ops re-exports download_file_chunked for back-compat
         _resolve_store,
         normalize_key,
     )
+
+    if chunk_size_bytes is None:
+        chunk_size_bytes = _settings.file_ref_chunk_size_bytes()
+    if max_concurrent_chunks is None:
+        max_concurrent_chunks = _settings.file_ref_chunk_concurrency()
+    # The settings readers already refuse a value below 1; an explicit argument
+    # is checked here, before it reaches ``range(0, size, 0)`` or a
+    # ``Semaphore(0)`` that never releases.
+    if chunk_size_bytes < 1 or max_concurrent_chunks < 1:
+        raise StorageConfigError(
+            "download_file_chunked() needs chunk_size_bytes >= 1 and "
+            f"max_concurrent_chunks >= 1, got {chunk_size_bytes} and "
+            f"{max_concurrent_chunks}."
+        )
 
     resolved = _resolve_store(store)
     if normalize:
@@ -778,8 +806,8 @@ async def _download_chunked_locked(
             _discard_transfer_state(path)
             return await download_file(
                 key,
-                path,
-                resolved,
+                local_path=path,
+                store=resolved,
                 compute_hash=compute_hash,
                 normalize=False,
                 # Resolved above — pass through so the delegate does not

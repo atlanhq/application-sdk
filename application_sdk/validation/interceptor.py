@@ -716,6 +716,11 @@ async def _model_report(
     activity for it. Contrast the ``absent`` that
     :func:`_no_local_artifact` returns for a declared field with nothing to read,
     which *is* about the hand-off and does block.
+
+    The report is pickled back from the child into the worker whole. That is safe
+    because it is bounded: both of its failure lists are capped samples, with the
+    rest only counted (FND-6146), so a drift that fails every record costs the
+    worker the cap rather than the artifact.
     """
     from application_sdk._runtime.offload import (  # noqa: PLC0415 — circular: _runtime loads observability which loads constants
         run_best_effort,

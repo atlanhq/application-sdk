@@ -347,6 +347,16 @@ PREFLIGHT_RESULTS_ENDPOINT = env_str(
 PREFLIGHT_RESULTS_TIMEOUT_SECONDS = env_float(
     "ATLAN_PREFLIGHT_RESULTS_TIMEOUT_SECONDS", 30.0
 )
+#: The tenant automation engine's workflow-list route, read by
+#: ``other_published_workflows``. The whole URL, path included, for the same
+#: reason as ``PREFLIGHT_RESULTS_ENDPOINT``: the route belongs to the automation
+#: engine, so the SDK must not compose it from a base address and a path of its
+#: own. Overridable so the SDK can point at a stub off-cluster.
+AE_WORKFLOWS_ENDPOINT = env_str(
+    "ATLAN_AE_WORKFLOWS_ENDPOINT",
+    "http://automation-engine.automation-engine-app.svc.cluster.local:8000"
+    "/api/v1/workflows",
+)
 #: Bound on a SQL client's ``load()``: building the connection string (an STS
 #: AssumeRole for IAM-role auth) plus the first connect. Also handed to drivers
 #: with no connect timeout of their own, so a hung connect frees its thread.
@@ -719,7 +729,9 @@ PROMETHEUS_PUSHGATEWAY_SHUTDOWN_DELETE_DELAY_SECONDS = env_float(
 # REMOVED: MAX_CONCURRENT_ACTIVITIES — unused, see ExecutionSettings.max_concurrent_activities
 
 #: Maximum concurrent object-store transfers (uploads / downloads)
-MAX_CONCURRENT_STORAGE_TRANSFERS = env_int("ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS", 4)
+MAX_CONCURRENT_STORAGE_TRANSFERS = env_int(
+    "ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS", 4, minimum=1
+)
 
 # FileReference chunked-download configuration
 #: File size threshold above which downloads use parallel range GETs (default 32 MiB)
@@ -727,9 +739,11 @@ FILE_REF_CHUNKED_THRESHOLD_BYTES = env_int(
     "ATLAN_FILE_REF_CHUNKED_THRESHOLD_BYTES", 32 * 1024 * 1024
 )
 #: Size of each range-GET chunk in a chunked download (default 16 MiB)
-FILE_REF_CHUNK_SIZE_BYTES = env_int("ATLAN_FILE_REF_CHUNK_SIZE_BYTES", 16 * 1024 * 1024)
+FILE_REF_CHUNK_SIZE_BYTES = env_int(
+    "ATLAN_FILE_REF_CHUNK_SIZE_BYTES", 16 * 1024 * 1024, minimum=1
+)
 #: Maximum concurrent range-GET chunks per file (default 4)
-FILE_REF_CHUNK_CONCURRENCY = env_int("ATLAN_FILE_REF_CHUNK_CONCURRENCY", 4)
+FILE_REF_CHUNK_CONCURRENCY = env_int("ATLAN_FILE_REF_CHUNK_CONCURRENCY", 4, minimum=1)
 
 #: Interval (seconds) between in-progress heartbeat logs during a long upload or
 #: download. A GB-class transfer at slow egress can run for minutes; without a
@@ -1239,14 +1253,57 @@ DEPLOYMENT_SECRET_STORE_NAME = env_str(
 )
 
 # Logger Constants
-#: Log level for the application (DEBUG, INFO, WARNING, ERROR, CRITICAL).
+#: Level names the SDK logger gates on. Both the stdlib root logger and the
+#: loguru sinks are indexed by the resolved name, so it must be one of these.
+_LOG_LEVEL_NAMES: frozenset[str] = frozenset(
+    {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+)
+#: Other spellings of the same levels. ``warn`` is daprd's (and Go logrus's)
+#: spelling, and charts or sidecars that set the generic ``LOG_LEVEL`` use it.
+_LOG_LEVEL_ALIASES: dict[str, str] = {"WARN": "WARNING", "FATAL": "CRITICAL"}
+_LOG_LEVEL_FALLBACK = "INFO"
+
+
+def _resolve_log_level(*, warn: bool = True) -> str:
+    """The SDK logger's level name, from ``ATLAN_LOG_LEVEL`` then ``LOG_LEVEL``.
+
+    Case-insensitive, with ``WARN`` read as ``WARNING`` and ``FATAL`` as
+    ``CRITICAL``. Any other value is not a level: it warns (when *warn*) and
+    resolves to ``INFO`` rather than raising, because this runs while the SDK is
+    importing, before any startup-error handling exists, and a pod that cannot
+    import crash-loops on a traceback that names neither variable.
+
+    ``constants`` warns once, at import. Other readers that re-resolve the same
+    variables (the Dapr log forwarder, ``AppConfig``) pass ``warn=False``.
+    """
+    key = "ATLAN_LOG_LEVEL" if env_str("ATLAN_LOG_LEVEL", "") else "LOG_LEVEL"
+    raw = env_str(key, _LOG_LEVEL_FALLBACK)
+    name = _LOG_LEVEL_ALIASES.get(raw.upper(), raw.upper())
+    if name in _LOG_LEVEL_NAMES:
+        return name
+    if warn:
+        warn_rejected(
+            f"{key}={raw!r} is not a log level (one of "
+            f"{sorted(_LOG_LEVEL_NAMES | _LOG_LEVEL_ALIASES.keys())}); "
+            f"using {_LOG_LEVEL_FALLBACK!r}"
+        )
+    return _LOG_LEVEL_FALLBACK
+
+
+#: Log level for the application (DEBUG, INFO, WARNING, ERROR, CRITICAL), from
+#: ``ATLAN_LOG_LEVEL``, falling back to ``LOG_LEVEL``. ``WARN`` reads as
+#: ``WARNING`` and ``FATAL`` as ``CRITICAL``; an unknown value warns and
+#: resolves to ``INFO``, so the value is always a key of both the stdlib level
+#: mapping and ``SEVERITY_MAPPING``.
 #: Used by logger_adaptor.py at module level (logging.basicConfig runs at
-#: import time, before AppConfig exists). AppConfig.log_level is the runtime
-#: equivalent for code that has access to the config instance.
-LOG_LEVEL = env_str("ATLAN_LOG_LEVEL", env_str("LOG_LEVEL", "INFO")).upper()
+#: import time, before AppConfig exists). AppConfig.log_level is Uvicorn's
+#: level and does not drive the SDK logger.
+LOG_LEVEL: str = _resolve_log_level()
 #: Service name for OpenTelemetry.
-#: Used by traces_adaptor.py and metrics_adaptor.py at module level for
-#: tracer/meter initialization. AppConfig.service_name is the runtime equivalent.
+#: Used at import time by the OTel resource (unless OTEL_RESOURCE_ATTRIBUTES
+#: sets service.name), tracer, meter and OTLP logger. AppConfig.service_name
+#: reports the resolved name (observability.utils.resolve_service_name);
+#: nothing after import can change it.
 SERVICE_NAME: str = env_str("OTEL_SERVICE_NAME", "atlan-application-sdk")
 
 

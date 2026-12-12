@@ -185,7 +185,7 @@ class GitHubConnector(App):
             finally:
                 pass  # tmp file written, upload below
 
-        await upload_file(output_file, tmp_path)
+        await upload_file(output_file, local_path=tmp_path)
         os.unlink(tmp_path)
 
         return RepoFetchOutput(output_path=output_file, record_count=record_count)

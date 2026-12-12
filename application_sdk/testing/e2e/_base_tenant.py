@@ -18,6 +18,7 @@ import httpx
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.testing.e2e._errors import (
     AmbiguousDAGRunError,
+    EmptyRequiredDAGNodesError,
     MissingHarnessClassAttrError,
     MissingHarnessEnvError,
     ProgressWatchdogUnreachableError,
@@ -275,9 +276,17 @@ class _E2ETenantMixin(_E2EConfig):
           over it" — there is exactly one such workflow, so it cannot express N
           different DAGs.
 
+        Every declared run (the class's own run when none are declared) is
+        resolved here too, so a declaration :meth:`resolve_dag` rejects — an
+        empty ``required_dag_nodes``, a malformed lineage edge — fails
+        ``setup_method`` instead of the first read of :attr:`_dag` mid-leg.
+
         Raises:
             AmbiguousDAGRunError: Either of the above.
+            EmptyRequiredDAGNodesError: A run resolves with no required node.
         """
+        for spec in self.dag_runs or (None,):
+            self.resolve_dag(spec)
         if len(self.dag_runs) < 2:
             return
         if self.ae_workflow_slug:
@@ -589,8 +598,29 @@ class _E2ETenantMixin(_E2EConfig):
 
         Returns:
             The values this run is submitted and graded with.
+
+        Raises:
+            EmptyRequiredDAGNodesError: ``required_dag_nodes`` resolves empty.
+                The skip-tolerant gate would then pass a DAG none of whose nodes
+                ever ran.
         """
         spec = spec or DAGSpec()
+        required_dag_nodes = tuple(
+            self.required_dag_nodes
+            if spec.required_dag_nodes is None
+            else spec.required_dag_nodes
+        )
+        if not required_dag_nodes:
+            raise EmptyRequiredDAGNodesError(
+                message=(
+                    f"{type(self).__name__} resolves a DAG run"
+                    f"{f' {spec.label!r}' if spec.label else ''} with an empty "
+                    "required_dag_nodes. With nothing required, the DAG gate "
+                    "passes a run whose nodes never started. Name at least one "
+                    "node of this DAG that must succeed (a system app's own "
+                    "node, not the connector default extract/publish)."
+                ),
+            )
         manifest_path = (
             self.manifest_path if spec.manifest_path is None else spec.manifest_path
         )
@@ -615,11 +645,7 @@ class _E2ETenantMixin(_E2EConfig):
                 if spec.require_nonempty_assets is None
                 else spec.require_nonempty_assets
             ),
-            required_dag_nodes=(
-                tuple(self.required_dag_nodes)
-                if spec.required_dag_nodes is None
-                else tuple(spec.required_dag_nodes)
-            ),
+            required_dag_nodes=required_dag_nodes,
             expected_min_asset_counts=dict(
                 self.expected_min_asset_counts
                 if spec.expected_min_asset_counts is None

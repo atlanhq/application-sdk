@@ -9,9 +9,9 @@ from __future__ import annotations
 import inspect
 import os
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any, get_type_hints
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar, get_type_hints
 
 from temporalio import workflow
 
@@ -20,8 +20,9 @@ from application_sdk.app.entrypoint import (
     EntryPointContractError,  # noqa: F401 — deprecated name kept importable from this module (shipped surface); removed with the class in v4.0
     EntryPointDeclarationError,
     EntryPointMetadata,
+    UnresolvableEntrypointAnnotationsError,
     get_entrypoint_metadata,
-    is_entrypoint,
+    is_entrypoint,  # noqa: F401 — importable from this module at the last release; the Symbol Removal Check keeps it
 )
 from application_sdk.app.registry import (
     AppMetadata,
@@ -33,7 +34,7 @@ from application_sdk.app.task import (
     TaskDeclarationError,
     TaskMetadata,
     get_task_metadata,
-    is_task,
+    is_task,  # noqa: F401 — importable from this module at the last release; the Symbol Removal Check keeps it
 )
 from application_sdk.common.build_identity import build_identity
 from application_sdk.contracts.base import Input, Output
@@ -70,19 +71,68 @@ def _collect_tasks(cls: type) -> list[TaskMetadata]:
             Overriding an inherited @task under its own attribute name, and
             binding one function to two attributes, stay legal.
     """
-    by_name: dict[str, tuple[str, object, TaskMetadata]] = {}
+
+    def collision(name: str, first: str, second: str) -> TaskDeclarationError:
+        return TaskDeclarationError(
+            message=(
+                f"{cls.__qualname__}: two methods declare the task name "
+                f"'{name}': {first} and {second}. Tasks dispatch "
+                f"by name, so only one would be registered and calls to the "
+                f"other would run it. Give one of them a different "
+                f"@task(name=...)."
+            )
+        )
+
+    return list(_scan_named(cls, get_task_metadata, collision).values())
+
+
+class _Named(Protocol):
+    """Declaration metadata that dispatches by ``name``."""
+
+    @property
+    def name(self) -> str: ...
+
+
+_MetaT = TypeVar("_MetaT", bound=_Named)
+
+
+def _scan_named(
+    cls: type,
+    get_meta: Callable[[object], _MetaT | None],
+    collision: Callable[[str, str, str], Exception],
+) -> dict[str, _MetaT]:
+    """Collect the declarations of ``cls`` that ``get_meta`` finds, one per name.
+
+    The single home of the duplicate-name rule shared by @task and
+    @entrypoint: two distinct functions declaring one name is a collision,
+    whether both are on ``cls`` or one is inherited. Overriding an inherited
+    declaration under its own attribute name (``dir()`` sees one attribute) and
+    binding one function to two attributes (the same object twice) stay legal.
+
+    Args:
+        cls: The class to scan.
+        get_meta: Returns an attribute's declaration metadata, or ``None`` when
+            the attribute is not a declaration of this kind.
+        collision: Builds the error to raise from the colliding name and the
+            two defining qualnames, in sorted attribute-name order.
+
+    Returns:
+        The metadata keyed by declared name, in ``dir(cls)`` order.
+
+    Raises:
+        Exception: Whatever ``collision`` returns, on the first collision.
+    """
+    by_name: dict[str, tuple[str, object, _MetaT]] = {}
     for attr_name in dir(cls):
         if attr_name.startswith("_"):
             continue
         attr = getattr(cls, attr_name, None)
-        if attr is None or not is_task(attr):
+        meta = get_meta(attr)
+        if meta is None:
             continue
-        task_meta = get_task_metadata(attr)
-        if task_meta is None:
-            continue
-        seen = by_name.get(task_meta.name)
+        seen = by_name.get(meta.name)
         if seen is None:
-            by_name[task_meta.name] = (attr_name, attr, task_meta)
+            by_name[meta.name] = (attr_name, attr, meta)
             continue
         seen_attr_name, seen_attr, _ = seen
         if seen_attr is attr:
@@ -93,16 +143,8 @@ def _collect_tasks(cls: type) -> list[TaskMetadata]:
                 (attr_name, _defining_qualname(cls, attr_name)),
             )
         )
-        raise TaskDeclarationError(
-            message=(
-                f"{cls.__qualname__}: two methods declare the task name "
-                f"'{task_meta.name}': {first[1]} and {second[1]}. Tasks dispatch "
-                f"by name, so only one would be registered and calls to the "
-                f"other would run it. Give one of them a different "
-                f"@task(name=...)."
-            )
-        )
-    return [meta for _, _, meta in by_name.values()]
+        raise collision(meta.name, first[1], second[1])
+    return {name: meta for name, (_, _, meta) in by_name.items()}
 
 
 def _defining_qualname(cls: type, attr_name: str) -> str:
@@ -134,6 +176,35 @@ def _register_tasks(cls: type, app_name: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _resolve_run_hints(cls: type) -> dict[str, Any]:
+    """Resolve ``cls.run``'s annotations, failing on names that do not resolve.
+
+    Resolves the same way ``@entrypoint`` and ``@task`` do. Dropping run()
+    instead would leave a run()-only app with no workflow, and in a mixed app
+    let the alphabetically first ``@entrypoint`` silently become the default.
+
+    Raises:
+        UnresolvableEntrypointAnnotationsError: If a string annotation on run()
+            cannot be resolved.
+    """
+    try:
+        return get_type_hints(cls.run)
+    except NameError:
+        raw: dict[str, Any] = getattr(cls.run, "__annotations__", {})
+        unresolvable = [k for k, v in raw.items() if isinstance(v, str)]
+        if unresolvable:
+            raise UnresolvableEntrypointAnnotationsError(
+                message=(
+                    f"run() on {cls.__name__} has unresolvable annotations for "
+                    f"{unresolvable}. Check the names for typos, and import "
+                    "Input/Output types at runtime rather than only under "
+                    "TYPE_CHECKING. With 'from __future__ import annotations', "
+                    "define them at module level."
+                ),
+            ) from None
+        return raw
+
+
 def _collect_implicit_ep(
     cls: type,
     app_run_stub: object,
@@ -146,10 +217,13 @@ def _collect_implicit_ep(
             the subclass has a concrete override.
 
     Returns:
-        An ``EntryPointMetadata`` for run(), or ``None`` when run() is absent,
-        abstract, or has unresolvable annotations.
+        An ``EntryPointMetadata`` for run(), or ``None`` when run() is absent
+        or abstract.
 
     Raises:
+        UnresolvableEntrypointAnnotationsError: If run()'s string annotations
+            cannot be resolved (a misspelt name, or a type imported only under
+            ``TYPE_CHECKING``).
         EntryPointDeclarationError: If run() annotations are present but invalid.
     """
     if "run" in cls.__dict__:
@@ -162,17 +236,7 @@ def _collect_implicit_ep(
     if run_method is None or getattr(run_method, "__isabstractmethod__", False):
         return None
 
-    try:
-        hints = get_type_hints(cls.run)
-    except Exception:
-        _logger.warning(
-            "Skipping run() as entry point for %s: get_type_hints failed "
-            "to resolve annotations (likely an unresolved forward reference "
-            "or missing import). run() will not be included as an entry point.",
-            cls.__name__,
-            exc_info=True,
-        )
-        return None
+    hints = _resolve_run_hints(cls)
 
     input_type = hints.get("input")
     output_type = hints.get("return")
@@ -236,39 +300,19 @@ def _scan_entrypoints(cls: type) -> dict[str, EntryPointMetadata]:
             attribute name, and binding one function to two attributes, stay
             legal.
     """
-    by_name: dict[str, tuple[str, object, EntryPointMetadata]] = {}
-    for attr_name in dir(cls):
-        if attr_name.startswith("_"):
-            continue
-        attr = getattr(cls, attr_name, None)
-        if attr is None or not is_entrypoint(attr):
-            continue
-        ep_meta = get_entrypoint_metadata(attr)
-        if ep_meta is None:
-            continue
-        seen = by_name.get(ep_meta.name)
-        if seen is None:
-            by_name[ep_meta.name] = (attr_name, attr, ep_meta)
-            continue
-        seen_attr_name, seen_attr, _ = seen
-        if seen_attr is attr:
-            continue
-        first, second = sorted(
-            (
-                (seen_attr_name, _defining_qualname(cls, seen_attr_name)),
-                (attr_name, _defining_qualname(cls, attr_name)),
-            )
-        )
-        raise EntryPointDeclarationError(
+
+    def collision(name: str, first: str, second: str) -> EntryPointDeclarationError:
+        return EntryPointDeclarationError(
             message=(
                 f"{cls.__qualname__}: two methods declare the entry point name "
-                f"'{ep_meta.name}': {first[1]} and {second[1]}. Entry points "
+                f"'{name}': {first} and {second}. Entry points "
                 f"dispatch by name, so only one would be registered and "
-                f"?entrypoint={ep_meta.name} would always run it. Give one of "
+                f"?entrypoint={name} would always run it. Give one of "
                 f"them a different @entrypoint(name=...)."
             )
         )
-    return {name: meta for name, (_, _, meta) in sorted(by_name.items())}
+
+    return dict(sorted(_scan_named(cls, get_entrypoint_metadata, collision).items()))
 
 
 # ---------------------------------------------------------------------------

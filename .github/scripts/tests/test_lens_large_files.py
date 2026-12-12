@@ -23,6 +23,7 @@ from _lens_support import (
     _review_script,
     _ws,
     cfg_for,
+    decide,
     decode_state,
     fake_github,
     response,
@@ -33,25 +34,25 @@ from lens import agent as agent_mod
 from lens import approve as approve_mod
 from lens import findings as findings_mod
 from lens import review as review_mod
-from lens import select as select_mod
-from lens.bundle import group
-from lens.diff import (
-    parse_unified_diff,
-)
 from lens.event import (
     LENS_USAGE,
-    decide,
 )
 from lens.findings import PRState
 from lens.github import GitHub
-from lens.llm import (
-    Client,
-    Ledger,
-)
+from lens.identity import IDENTITY, LAYOUT
 from lens.review import (
     run,
 )
 from lens.rules import RuleSet, load_rules
+from reviewer_core import select as select_mod
+from reviewer_core.bundle import group
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.llm import (
+    Client,
+    Ledger,
+)
 
 # ---- a bundle the context ceiling stops early is a shallow review (FND-5316) ------------------
 
@@ -60,7 +61,13 @@ def test_a_bundle_the_context_ceiling_stops_before_turn_4_is_shallow(repo: Path)
     ws, bundle = _ws(repo)
     lim = agent_mod.AgentLimits(context_limit_tokens=10, plan=0)
     script = Script(response([tool_call("task_done", {"state": "DONE"})]))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(client, ws, bundle, RuleSet([], {}), {}, [], lim)
     assert (res.ceiling_turn, res.shallow) == (1, True)
     assert not agent_mod.BundleResult("b", ceiling_turn=4).shallow
@@ -312,6 +319,29 @@ def test_large_files_is_bounded_and_not_offered_past_its_ceiling(repo: Path):
     assert "large-files`" not in gh.comments[0]["body"]  # it could not help
 
 
+def test_a_default_run_does_not_offer_large_files_past_its_ceiling(repo: Path):
+    """A file already past the opt-in ceiling is named as over it on a plain
+    run too, so the summary does not offer an opt-in that would skip it again."""
+    lines = select_mod.LARGE_FILES_MAX_CHANGED_LINES + 1
+    huge = (
+        f"diff --git a/{BIG_PATH} b/{BIG_PATH}\n"
+        f"new file mode 100644\n--- /dev/null\n+++ b/{BIG_PATH}\n"
+        f"@@ -0,0 +1,{lines} @@\n" + "".join(f"+    x{i} = {i}\n" for i in range(lines))
+    )
+    gh = fake_github(diffs={("b0", "h1"): DIFF + huge})
+    res = run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=RuleSet([], {}),
+        client_factory=_factory(_clean_script()),
+    )
+    assert state_of(res).unread == {BIG_PATH: "over 6000 changed lines"}
+    assert gh.statuses[-1]["state"] == "error"
+    assert "large-files`" not in gh.comments[0]["body"]
+
+
 def test_a_file_past_the_bundle_cap_is_unread_and_withdraws_the_approval():
     st = PRState(
         reviewed_head="h1",
@@ -341,7 +371,7 @@ def test_a_long_file_gets_a_bundle_of_its_own_and_is_shown_whole():
         f"@@ -0,0 +1,1000 @@\n{long}"
     )
     files = parse_unified_diff(DIFF + diff)
-    bundles = group(files)
+    bundles = group(files, LAYOUT)
     assert [(b.label, b.paths, b.whole) for b in bundles] == [
         ("change", ["application_sdk/storage/fetch.py"], False),
         (f"whole/{BIG_PATH}", [BIG_PATH], True),

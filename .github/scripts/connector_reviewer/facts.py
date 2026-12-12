@@ -36,10 +36,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, TypeVar
 
-from . import context
-from .diff import FileDiff, Line, parse_unified_diff
+from reviewer_core import context
+from reviewer_core.diff import FileDiff, Line, parse_unified_diff
+from reviewer_core.inert import inert
+from reviewer_core.typed import EMPTY, objects
+
 from .tools import Workspace
-from .typed import EMPTY, objects
 
 # What the history and churn checks are measured with. Tests replace them.
 _now: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731
@@ -618,8 +620,9 @@ def _path(path: str) -> str:
 
 
 def _code(text: str) -> str:
-    """A code line as data: it cannot end the facts block it sits in."""
-    return text.replace("</", "‹/")
+    """A code line as data: it cannot end the facts block it sits in, nor open
+    or close any other tag the line review's prompt holds."""
+    return inert(text).replace("</", "‹/")
 
 
 @dataclass

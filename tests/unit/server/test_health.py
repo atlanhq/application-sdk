@@ -13,7 +13,22 @@ from unittest.mock import patch
 
 import pytest
 
-from application_sdk.server.health import HealthStatus, WorkerHealthServer, _utc_now
+from application_sdk.server.health import (
+    HealthStatus,
+    WorkerHealthServer,
+    _monotonic,
+    _utc_now,
+)
+
+_MONO = "application_sdk.server.health._monotonic"
+_WALL = "application_sdk.server.health._utc_now"
+
+
+def _stamp_activity(server: WorkerHealthServer, seconds_ago: float) -> None:
+    """Back-date the last activity on both clocks (the window reads monotonic)."""
+    server._last_activity = _utc_now() - timedelta(seconds=seconds_ago)
+    server._last_activity_mono = _monotonic() - seconds_ago
+
 
 # ---------------------------------------------------------------------------
 # HealthStatus
@@ -65,14 +80,15 @@ class TestCheckLive:
     async def test_idle_window_disabled_by_default(self):
         """Even with a stale last_activity, no configured window means healthy."""
         server = WorkerHealthServer(host="127.0.0.1", port=0)
-        server._last_activity = _utc_now() - timedelta(hours=1)
+        _stamp_activity(server, 3600)
         status = await server.check_live()
         assert status.healthy is True
 
     async def test_idle_window_unhealthy_when_stale(self):
         server = WorkerHealthServer(host="127.0.0.1", port=0, max_idle_seconds=30)
-        stale = _utc_now() - timedelta(seconds=120)
-        server._last_activity = stale
+        _stamp_activity(server, 120)
+        stale = server._last_activity
+        assert stale is not None
         status = await server.check_live()
         assert status.healthy is False
         assert status.details["idle_seconds"] > 30
@@ -95,10 +111,11 @@ class TestCheckLive:
         """Equality is healthy: production compares with a strict ``>``, so
         idle_seconds == max_idle_seconds must not fail the probe."""
         server = WorkerHealthServer(host="127.0.0.1", port=0, max_idle_seconds=30)
-        now = _utc_now()
-        server._last_activity = now - timedelta(seconds=30)
+        now = _monotonic()
+        server._last_activity = _utc_now()
+        server._last_activity_mono = now - 30
         # Freeze "now" so idle_seconds is exactly 30, not 30 + test elapsed time.
-        with patch("application_sdk.server.health._utc_now", return_value=now):
+        with patch(_MONO, return_value=now):
             status = await server.check_live()
         assert status.healthy is True
 
@@ -131,7 +148,7 @@ class TestCheckLive:
             host="127.0.0.1", port=0, max_idle_seconds=bad_window
         )
         assert server._max_idle_seconds is None
-        server._last_activity = _utc_now() - timedelta(hours=1)
+        _stamp_activity(server, 3600)
         assert (await server.check_live()).healthy is True
 
 
@@ -262,8 +279,8 @@ class TestLivePollLoopChecks:
         server.record_worker_fatal(RuntimeError("Activity worker failed"))
         assert (await server.check_live()).healthy is True
 
-        later = _utc_now() + timedelta(seconds=601)
-        with patch("application_sdk.server.health._utc_now", return_value=later):
+        later = _monotonic() + 601
+        with patch(_MONO, return_value=later):
             status = await server.check_live()
 
         assert status.healthy is False
@@ -278,8 +295,8 @@ class TestLivePollLoopChecks:
         server.record_worker_fatal(RuntimeError("Activity worker failed"))
         server.record_poller_counts(self._POLLING)
 
-        later = _utc_now() + timedelta(seconds=601)
-        with patch("application_sdk.server.health._utc_now", return_value=later):
+        later = _monotonic() + 601
+        with patch(_MONO, return_value=later):
             status = await server.check_live()
 
         assert status.healthy is True
@@ -295,8 +312,8 @@ class TestLivePollLoopChecks:
         server.record_worker_fatal(RuntimeError("Activity worker failed"))
         server.record_poller_counts(reading)
 
-        later = _utc_now() + timedelta(seconds=601)
-        with patch("application_sdk.server.health._utc_now", return_value=later):
+        later = _monotonic() + 601
+        with patch(_MONO, return_value=later):
             assert (await server.check_live()).healthy is False
 
     async def test_activity_heartbeat_is_not_recovery(self):
@@ -307,27 +324,21 @@ class TestLivePollLoopChecks:
         server.record_worker_fatal(RuntimeError("Activity worker failed"))
         server.record_activity()
 
-        later = _utc_now() + timedelta(seconds=601)
-        with patch("application_sdk.server.health._utc_now", return_value=later):
+        later = _monotonic() + 601
+        with patch(_MONO, return_value=later):
             assert (await server.check_live()).healthy is False
 
     async def test_repeat_fatal_keeps_the_first_deadline(self):
         """A crash loop that never recovers must not keep pushing the bound out."""
-        start = _utc_now()
+        start = _monotonic()
         server = WorkerHealthServer(
             host="127.0.0.1", port=0, fatal_recovery_seconds=600
         )
-        with patch("application_sdk.server.health._utc_now", return_value=start):
+        with patch(_MONO, return_value=start):
             server.record_worker_fatal(RuntimeError("first"))
-        with patch(
-            "application_sdk.server.health._utc_now",
-            return_value=start + timedelta(seconds=500),
-        ):
+        with patch(_MONO, return_value=start + 500):
             server.record_worker_fatal(RuntimeError("second"))
-        with patch(
-            "application_sdk.server.health._utc_now",
-            return_value=start + timedelta(seconds=601),
-        ):
+        with patch(_MONO, return_value=start + 601):
             assert (await server.check_live()).healthy is False
 
     @pytest.mark.parametrize("bad", [0, -1, math.inf, math.nan])
@@ -339,9 +350,77 @@ class TestLivePollLoopChecks:
         )
         server.record_worker_fatal(RuntimeError("Activity worker failed"))
 
-        later = _utc_now() + timedelta(days=1)
-        with patch("application_sdk.server.health._utc_now", return_value=later):
+        later = _monotonic() + 86400
+        with patch(_MONO, return_value=later):
             assert (await server.check_live()).healthy is True
+
+
+class TestLiveWindowsIgnoreWallClockSteps:
+    """``/live`` windows are measured on the monotonic clock (FND-5719).
+
+    A wall-clock step (VM resume, a time-sync correction) must neither fail a
+    healthy pod early nor keep a dead one alive. Each test moves only
+    ``_utc_now``; the monotonic clock is left real.
+    """
+
+    async def test_forward_wall_step_does_not_trip_fatal_window(self):
+        server = WorkerHealthServer(
+            host="127.0.0.1", port=0, fatal_recovery_seconds=600
+        )
+        server.record_worker_fatal(RuntimeError("Activity worker failed"))
+
+        with patch(_WALL, return_value=_utc_now() + timedelta(minutes=11)):
+            assert (await server.check_live()).healthy is True
+
+    async def test_backward_wall_step_does_not_extend_fatal_window(self):
+        start = _monotonic()
+        server = WorkerHealthServer(
+            host="127.0.0.1", port=0, fatal_recovery_seconds=600
+        )
+        with patch(_MONO, return_value=start):
+            server.record_worker_fatal(RuntimeError("Activity worker failed"))
+
+        with (
+            patch(_WALL, return_value=_utc_now() - timedelta(hours=1)),
+            patch(_MONO, return_value=start + 601),
+        ):
+            assert (await server.check_live()).healthy is False
+
+    async def test_forward_wall_step_does_not_trip_idle_window(self):
+        server = WorkerHealthServer(host="127.0.0.1", port=0, max_idle_seconds=30)
+        server.record_activity()
+
+        with patch(_WALL, return_value=_utc_now() + timedelta(hours=1)):
+            assert (await server.check_live()).healthy is True
+
+    async def test_backward_wall_step_does_not_extend_idle_window(self):
+        # A fixed, exactly representable reading, not the live clock: the
+        # assertion below is exact, and (t + 31) - t is not 31 in floating
+        # point for an arbitrary uptime t.
+        start = 1000.0
+        server = WorkerHealthServer(host="127.0.0.1", port=0, max_idle_seconds=30)
+        with patch(_MONO, return_value=start):
+            server.record_activity()
+
+        with (
+            patch(_WALL, return_value=_utc_now() - timedelta(hours=1)),
+            patch(_MONO, return_value=start + 31),
+        ):
+            status = await server.check_live()
+        assert status.healthy is False
+        assert status.details["idle_seconds"] == 31
+
+    async def test_payload_still_serves_wall_clock_iso(self):
+        """The ISO fields stay on the wall clock: operators read them as times."""
+        wall = _utc_now() - timedelta(days=3)
+        server = WorkerHealthServer(host="127.0.0.1", port=0)
+        with patch(_WALL, return_value=wall):
+            server.record_activity()
+            server.record_worker_fatal(RuntimeError("Activity worker failed"))
+
+        details = (await server.check_live()).details
+        assert details["last_activity"] == wall.isoformat()
+        assert details["fatal_unrecovered_since"] == wall.isoformat()
 
 
 class TestBuildWorkerHealthServer:

@@ -39,6 +39,10 @@ def _deprecated_symbols() -> list[dict[str, object]]:
     return orjson.loads(_MANIFEST.read_bytes())["symbols"]
 
 
+def _under(module: str, roots: tuple[str, ...]) -> bool:
+    return any(module == r or module.startswith(r + ".") for r in roots)
+
+
 def _is_deprecated(module: str, symbol: str) -> bool:
     """True if ``from <module> import <symbol>`` reaches a deprecated name.
 
@@ -95,16 +99,95 @@ def test_no_note_recommends_a_deprecated_template() -> None:
     assert named == set()
 
 
+def _private_targets() -> set[str]:
+    targets = {t.new_module for t in SYMBOL_MAP.values()} | {
+        module for module, _, _ in MODULE_MAP.values()
+    }
+    return {m for m in targets if any(seg.startswith("_") for seg in m.split("."))}
+
+
+def test_no_target_is_an_sdk_private_module() -> None:
+    """The rewriter must not move an app onto an ``_``-prefixed module the SDK
+    may move without a deprecation cycle (conformance P005)."""
+    assert _private_targets() == set()
+
+
+def test_no_symbol_target_is_a_private_name() -> None:
+    names = {
+        t.new_symbol
+        for t in SYMBOL_MAP.values()
+        if t.new_symbol is not None and t.new_symbol.startswith("_")
+    }
+    assert names == set()
+
+
+def test_every_unstructured_symbol_target_is_importable() -> None:
+    """A non-structural rewrite carries no TODO, so its target must import."""
+    import importlib
+
+    missing = {
+        (t.new_module, t.new_symbol)
+        for t in SYMBOL_MAP.values()
+        if not t.structural
+        and t.new_symbol is not None
+        and not hasattr(importlib.import_module(t.new_module), t.new_symbol)
+    }
+    assert missing == set()
+
+
 def test_every_mapped_module_is_under_a_deprecated_root() -> None:
     """check_migration fails on DEPRECATED_MODULE_ROOTS; a v2 module the
     rewriter maps but the checker would pass is a gap between the two."""
     sources = set(MODULE_MAP) | {module for module, _ in SYMBOL_MAP}
+    uncovered = {m for m in sources if not _under(m, DEPRECATED_MODULE_ROOTS)}
+    assert uncovered == set()
+
+
+def test_every_b009_removed_module_is_under_a_deprecated_root() -> None:
+    """Conformance B009 and check_migration read two copies of the removed-module
+    list (check_migration runs without conformance installed). A module B009
+    warns on that check_migration passes reports broken code as migrated
+    (FND-5731), so every B009 entry must sit under a check_migration root."""
+    from conformance.suite.checks.deprecation._removed_imports import (
+        REMOVED_SDK_MODULES,
+    )
+
     uncovered = {
-        m
-        for m in sources
-        if not any(m == r or m.startswith(r + ".") for r in DEPRECATED_MODULE_ROOTS)
+        m for m in REMOVED_SDK_MODULES if not _under(m, DEPRECATED_MODULE_ROOTS)
     }
     assert uncovered == set()
+
+
+def test_every_deprecated_root_is_a_b009_module_or_holds_one() -> None:
+    """The reverse direction: a check_migration root B009 knows nothing about
+    is a removal recorded in one place only."""
+    from conformance.suite.checks.deprecation._removed_imports import (
+        REMOVED_SDK_MODULES,
+    )
+
+    unknown = {
+        root
+        for root in DEPRECATED_MODULE_ROOTS
+        if not any(_under(m, (root,)) for m in REMOVED_SDK_MODULES)
+    }
+    assert unknown == set()
+
+
+def test_b009_and_module_map_name_the_same_successor() -> None:
+    """Where both tables name a successor for one removed module, it is the
+    same module: an app is not told two different places to move to."""
+    from conformance.suite.checks.deprecation._removed_imports import (
+        REMOVED_SDK_MODULES,
+    )
+
+    differ = {
+        module: (MODULE_MAP[module][0], entry.replacement)
+        for module, entry in REMOVED_SDK_MODULES.items()
+        if module in MODULE_MAP
+        and entry.replacement is not None
+        and MODULE_MAP[module][0] != entry.replacement
+    }
+    assert differ == {}
 
 
 def test_sdk_app_base_names_match_conformance_and_the_sdk() -> None:

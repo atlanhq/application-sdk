@@ -25,6 +25,8 @@ from application_sdk._env import (
 )
 
 __all__ = [
+    "file_ref_chunk_concurrency",
+    "file_ref_chunk_size_bytes",
     "lock_wait_progress_seconds",
     "max_concurrent_storage_transfers",
     "progress_log_interval_seconds",
@@ -45,7 +47,23 @@ def max_concurrent_storage_transfers() -> int:
     """``ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS`` (default 4)."""
     return sdk_constant(
         "MAX_CONCURRENT_STORAGE_TRANSFERS",
-        lambda: env_int("ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS", 4),
+        lambda: env_int("ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS", 4, minimum=1),
+    )
+
+
+def file_ref_chunk_size_bytes() -> int:
+    """``ATLAN_FILE_REF_CHUNK_SIZE_BYTES`` (default 16 MiB)."""
+    return sdk_constant(
+        "FILE_REF_CHUNK_SIZE_BYTES",
+        lambda: env_int("ATLAN_FILE_REF_CHUNK_SIZE_BYTES", 16 * 1024 * 1024, minimum=1),
+    )
+
+
+def file_ref_chunk_concurrency() -> int:
+    """``ATLAN_FILE_REF_CHUNK_CONCURRENCY`` (default 4)."""
+    return sdk_constant(
+        "FILE_REF_CHUNK_CONCURRENCY",
+        lambda: env_int("ATLAN_FILE_REF_CHUNK_CONCURRENCY", 4, minimum=1),
     )
 
 

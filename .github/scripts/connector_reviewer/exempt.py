@@ -57,6 +57,15 @@ VERSION_BUMP_BRANCHES = ("bump-version",)
 # other file or anyone else's commit, is reviewed (FND-5648).
 VERSION_BUMP_BOTS = ("atlan-app-fleet[bot]", "atlan-ci")
 VERSION_BUMP_FILES = ("pyproject.toml", "uv.lock", "CHANGELOG.md")
+# Who else may add commits to the release bump without costing it the
+# exemption: the release train brings a bump branch that is behind `main` up to
+# date (GitHub's update-branch), which writes a "Merge branch 'main'" commit
+# as the train's App. That commit brings only what `main` already has, and the
+# changed-files rule still holds over the whole diff, so the pull request is
+# still only the version, lock and changelog. Without this, every bump the
+# train refreshed lost its exemption and the Release Gate wanted a connector
+# review (FND-6216: tableau, teradata, cassandra-dse in W50). Never opens one.
+VERSION_BUMP_UPDATERS = ("atlan-connectivity-release-train[bot]",)
 # What `atlan-application-sdk-conformance bootstrap` writes, removes or merges
 # into in a connector repo (packages/conformance/conformance/bootstrap:
 # render.py for the lists, command.py for the single files). A workflow is
@@ -153,6 +162,9 @@ class ExemptConfig:
     version_bump_files: list[str] = field(
         default_factory=lambda: list(VERSION_BUMP_FILES)
     )
+    version_bump_updaters: list[str] = field(
+        default_factory=lambda: list(VERSION_BUMP_UPDATERS)
+    )
 
 
 @dataclass(frozen=True)
@@ -229,8 +241,8 @@ def classify(
     if (
         author in cfg.version_bump_bots
         and head_ref.startswith(tuple(cfg.version_bump_branches))
-        and by
-        and by <= set(cfg.version_bump_bots)
+        and by & set(cfg.version_bump_bots)
+        and by <= set(cfg.version_bump_bots) | set(cfg.version_bump_updaters)
         and paths
         and all(p in cfg.version_bump_files for p in paths)
     ):

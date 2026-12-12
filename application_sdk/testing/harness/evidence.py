@@ -17,8 +17,11 @@ can get wrong.
 **Two filters, because one of them cannot see enough.**
 
 *By key name.* A credential in structured data is a value under a
-credential-shaped key, so :data:`SECRET_KEY_FRAGMENTS` is matched as a
-case-insensitive substring of the key and the value is replaced wholesale. In
+credential-shaped key, so a key that
+:func:`~application_sdk.errors.base.is_secret_name` calls secret, or that
+contains one of :data:`SECRET_KEY_FRAGMENTS` (case-insensitive), has its value
+replaced wholesale. The fragments only ever add to the SDK rule, never subtract
+from it. In
 text this is the ``key=value`` / ``key: value`` / ``"key": "value"`` forms, all
 three of which appear in the same container log.
 
@@ -68,7 +71,7 @@ from pathlib import Path
 
 import orjson
 
-from application_sdk.errors.base import redact_secrets
+from application_sdk.errors.base import is_secret_name, redact_secrets
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.testing.harness.cluster.kube import KubernetesReader
 from application_sdk.testing.harness.expectations import Finding
@@ -331,7 +334,18 @@ def _redact_value(value: object, *, secrets: Sequence[str]) -> object:
 
 
 def _is_secret_key(key: str) -> bool:
-    """Is *key* credential-shaped? Case-insensitive substring match."""
+    """Is *key* credential-shaped?
+
+    The union of the SDK's own rule, :func:`~application_sdk.errors.base.is_secret_name`,
+    and a case-insensitive substring match on :data:`SECRET_KEY_FRAGMENTS`.
+    The SDK rule comes first so a name it learns (``account_key``,
+    ``encryption_key``, ``sas_key``) is redacted here too without a second list
+    to keep in step; the fragments stay because this output is uploaded and
+    retained, so the kit deliberately masks more (``certificate``,
+    ``passphrase``, ``session_id``, anything merely *containing* ``token``).
+    """
+    if is_secret_name(key):
+        return True
     lowered = key.lower()
     return any(fragment in lowered for fragment in SECRET_KEY_FRAGMENTS)
 
@@ -348,8 +362,9 @@ def secrets_from_environment(
     filter that catches it is one that knows the value.
 
     Every variable whose *name* is credential-shaped contributes its *value*, so
-    the two filters share one definition of what looks like a credential and a
-    fragment added to :data:`SECRET_KEY_FRAGMENTS` strengthens both at once.
+    the two filters share one definition of what looks like a credential: a
+    name :func:`~application_sdk.errors.base.is_secret_name` learns, or a
+    fragment added to :data:`SECRET_KEY_FRAGMENTS`, strengthens both at once.
 
     Args:
         environ: Environment to read. Passed in rather than read from

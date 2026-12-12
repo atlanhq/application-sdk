@@ -213,8 +213,8 @@ async def upload_file(
     """
     return await _upload_file(
         key,
-        local_path,
-        store,
+        local_path=local_path,
+        store=store,
         chunk_size=chunk_size,
         normalize=normalize,
         retain_local_copy=retain_local_copy,

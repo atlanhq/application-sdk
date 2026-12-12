@@ -365,3 +365,81 @@ def test_every_catalog_reference_yields_a_claim() -> None:
         if not vcr.verify_reference(rule_id, reference, roots)[0]
     ]
     assert not silent, f"canonical_reference with no checkable claim: {silent}"
+
+
+# ── SDK-only (FND-5721) ──────────────────────────────────────────────────────
+
+
+def _sdk_failures(reference: str, roots: dict[str, Path]) -> list[str]:
+    claims, failures = vcr.verify_reference(
+        "X001", reference, {vcr.SDK: roots[vcr.SDK]}
+    )
+    _, failures = vcr.only_repo(vcr.SDK, claims, failures)
+    return [f"{f.claim.kind}:{f.claim.value}" for f in failures]
+
+
+def test_sdk_only_catches_a_deleted_sdk_symbol(roots: dict[str, Path]) -> None:
+    # The two nightlies this was filed for: an SDK PR removed a symbol a
+    # reference citing only SDK files names, and nothing on the PR noticed.
+    ref = "application_sdk/clients/sql.py — `BaseSQLClient` builds the engine."
+    assert _sdk_failures(ref, roots) == []
+    _write(
+        roots[vcr.SDK], "application_sdk/clients/sql.py", "class Renamed:\n    ...\n"
+    )
+    assert _sdk_failures(ref, roots) == ["symbol:BaseSQLClient"]
+
+
+def test_sdk_only_checks_sdk_paths_and_modules(roots: dict[str, Path]) -> None:
+    ref = (
+        "atlan-mysql-app app/handler.py subclasses "
+        "application_sdk.clients.sql.BaseSQLClient; see application_sdk/clients/gone.py."
+    )
+    assert _sdk_failures(ref, roots) == ["path:application_sdk/clients/gone.py"]
+    _write(
+        roots[vcr.SDK], "application_sdk/clients/sql.py", "class Renamed:\n    ...\n"
+    )
+    assert _sdk_failures(ref, roots) == [
+        "path:application_sdk/clients/gone.py",
+        "module:application_sdk.clients.sql.BaseSQLClient",
+    ]
+
+
+def test_sdk_only_skips_symbols_of_a_reference_that_cites_an_app(
+    roots: dict[str, Path],
+) -> None:
+    # `fetch_metadata` lives in the mysql file this run cannot see; looking
+    # for it in the SDK file alone would fail every SDK PR.
+    ref = (
+        "application_sdk/clients/sql.py and atlan-mysql-app app/handler.py — "
+        "`fetch_metadata` re-raises."
+    )
+    assert _sdk_failures(ref, roots) == []
+    claims, _ = vcr.verify_reference("X001", ref, roots)
+    assert any(c.kind == "symbol" for c in claims)
+
+
+def test_main_sdk_only_needs_no_app(
+    roots: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    sdk_only = ["--sdk-root", str(roots[vcr.SDK]), "--sdk-only"]
+    refs = [
+        ("X001", "atlan-mysql-app app/gone.py — gone, but not this run's concern."),
+        ("X002", "application_sdk/clients/sql.py — `BaseSQLClient`."),
+    ]
+    monkeypatch.setattr(vcr, "_catalog_references", lambda: refs)
+    assert vcr.main(sdk_only) == 0
+    assert vcr.main(_argv(roots)) == 1
+
+    _write(
+        roots[vcr.SDK], "application_sdk/clients/sql.py", "class Renamed:\n    ...\n"
+    )
+    capsys.readouterr()
+    assert vcr.main(sdk_only) == 1
+    out = capsys.readouterr().out
+    assert "X002: application_sdk symbol 'BaseSQLClient'" in out
+    assert "X001" not in out
+
+    with pytest.raises(SystemExit):
+        vcr.main([*_argv(roots), "--sdk-only"])

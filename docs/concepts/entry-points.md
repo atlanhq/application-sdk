@@ -164,6 +164,8 @@ class SnowflakeApp(App):
 - Return type extending `Output`
 - Input/Output Pydantic models must be defined at module level — not inside functions or under `from __future__ import annotations`
 
+An annotation that does not resolve when the class is defined (a misspelt name, or a type imported only under `TYPE_CHECKING`) raises `UnresolvableEntrypointAnnotationsError`. That holds for an `@entrypoint` method and for a `run()` override alike: the class statement fails, rather than the app registering without that entry point.
+
 ### Workflow naming
 
 | App shape | Temporal workflow name |
@@ -263,6 +265,8 @@ The SDK resolves which entry point to invoke when `?entrypoint=` is omitted, fol
 | Multiple `@entrypoint`s, one `default=True` | that one is the default |
 | Multiple `@entrypoint`s, multiple `default=True` | error at class definition time |
 | `run()` + `@entrypoint`(s) | `run()` is always the default; `@entrypoint(default=True)` raises |
+
+A `run()` override always counts, even when its annotations are broken: those raise at class definition instead of dropping `run()`, so the alphabetical rule never takes over a mixed app's default.
 
 The `default=True` flag on `@entrypoint` is only meaningful when the app has multiple `@entrypoint` methods and no `run()` override. Mark it explicitly if you want a specific non-alphabetical entry point to be the default:
 

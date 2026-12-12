@@ -14,6 +14,12 @@ Exits 0 when every claim holds, 1 when any is stale, and 2 when a reference
 names an app with no ``--app`` checkout.  Run on a schedule by
 ``.github/workflows/canonical-reference-check.yaml``.
 
+``--sdk-only`` needs no app checkout and checks only the claims about this
+repo: ``application_sdk/…`` paths, dotted ``application_sdk.x.y`` modules, and
+backticked symbols in a reference that cites nothing outside the SDK.  It runs
+on every PR that changes ``application_sdk/``, so a PR that deletes or renames
+a cited SDK symbol fails there instead of turning the nightly red (FND-5721).
+
 Why
 ---
 A ``canonical_reference`` is the file a remediation agent mirrors a fix from.
@@ -304,6 +310,9 @@ class _ReferenceCheck:
     failures: list[Failure] = field(default_factory=list)
     files: list[Path] = field(default_factory=list)
     dirs: dict[str, list[Path]] = field(default_factory=dict)
+    partial: bool = False
+    """The reference cites a repo with no checkout, so the files it cites are
+    not all known and its symbols cannot be looked for."""
 
     def _claim(self, repo: str, kind: str, value: str) -> Claim:
         claim = Claim(self.rule_id, repo, kind, value)
@@ -336,6 +345,7 @@ class _ReferenceCheck:
             claim = self._claim(repo, "absent-path", token)
             root = self.roots.get(repo)
             if root is None:
+                self.partial = True
                 self._fail(claim, "no checkout supplied")
             elif _resolve(root, token, ()) is not None:
                 self._fail(claim, "now exists; the reference says it does not")
@@ -344,6 +354,8 @@ class _ReferenceCheck:
         claim = self._claim(repo, "path", token)
         root = self.roots.get(repo)
         hit = _resolve(root, token, self.dirs.get(repo, ())) if root else None
+        if root is None:
+            self.partial = True
         if hit is None:
             self._fail(claim, "does not exist" if root else "no checkout supplied")
             return
@@ -390,6 +402,10 @@ class _ReferenceCheck:
         # "`X` in app/a.py, as app/b.py does" names X in either file.
         # With nothing cited there is nowhere to look for a symbol, and the
         # failed path claim already says so; an absence still gets its claim.
+        # With a cited repo missing (``--sdk-only``) the symbol may live in
+        # the file not seen, so neither kind is claimed.
+        if self.partial:
+            return
         cited = [*self.files, *(d for ds in self.dirs.values() for d in ds)]
         repos = "+".join(sorted(_repos_of(cited, self.roots))) or "?"
         spans = (
@@ -427,6 +443,20 @@ def verify_reference(
     check.modules(reference)
     check.symbols(reference)
     return check.claims, check.failures
+
+
+def only_repo(
+    repo: str, claims: Iterable[Claim], failures: Iterable[Failure]
+) -> tuple[list[Claim], list[Failure]]:
+    """The claims about *repo* alone, and those of them that failed.
+
+    A claim about a repo with no checkout fails with "no checkout supplied";
+    dropping it here is what lets ``--sdk-only`` run without the apps.
+    """
+    return (
+        [c for c in claims if c.repo == repo],
+        [f for f in failures if f.claim.repo == repo],
+    )
 
 
 def _repos_of(files: Iterable[Path], roots: Mapping[str, Path]) -> set[str]:
@@ -485,12 +515,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="NAME=PATH",
         help="checkout of a reference app (repeatable)",
     )
+    parser.add_argument(
+        "--sdk-only",
+        action="store_true",
+        help="check only the claims about this repo; no --app checkout needed",
+    )
     args = parser.parse_args(argv)
+    if args.sdk_only and args.app:
+        parser.error("--sdk-only checks no app; drop --app")
 
     roots: dict[str, Path] = {SDK: args.sdk_root, **dict(args.app)}
     missing = [
         r
-        for r in (*REFERENCE_APPS, SDK)
+        for r in ((SDK,) if args.sdk_only else (*REFERENCE_APPS, SDK))
         if not roots.get(r, Path("/nonexistent")).is_dir()
     ]
     if missing:
@@ -498,6 +535,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     claims, failures = verify_catalog(_catalog_references(), roots)
+    if args.sdk_only:
+        claims, failures = only_repo(SDK, claims, failures)
     rules = len({c.rule_id for c in claims})
     for failure in failures:
         print(failure.render())

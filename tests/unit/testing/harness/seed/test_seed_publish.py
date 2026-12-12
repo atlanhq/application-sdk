@@ -292,7 +292,7 @@ def _wire(
     """Patch the three collaborators a seed reaches for, recording each."""
     uploaded: list[tuple[str, str]] = []
 
-    async def _record_upload(key: str, local_path: str, _store: object) -> str:
+    async def _record_upload(key: str, *, local_path: str, store: object) -> str:
         uploaded.append((key, Path(local_path).name))
         return "sha"
 

@@ -440,7 +440,7 @@ class TestWriterUploadFile:
 
         mock_upload.assert_awaited_once_with(
             local,
-            local,
+            local_path=local,
             retain_local_copy=False,
         )
         assert writer.current_buffer_size_bytes == 0
@@ -457,7 +457,7 @@ class TestWriterUploadFile:
             await writer._upload_file(local)
         mock_upload.assert_awaited_once_with(
             local,
-            local,
+            local_path=local,
             retain_local_copy=False,
         )
 

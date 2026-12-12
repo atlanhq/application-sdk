@@ -45,9 +45,17 @@ _ALLOWED_ROOTS: dict[str, str] = {
     "application_sdk.execution._temporal.preflight_gate._TransientWarmupRaise": (
         "an internal signal the warmup wait absorbs; it never escapes"
     ),
+    "application_sdk.execution._temporal.sdr._SecretStoreUnusable": (
+        "an internal signal from SDR's credential source to its preflight "
+        "activity, which turns it into a NOT_READY verdict; it never escapes"
+    ),
     "application_sdk.infrastructure._dapr.http._ReplayableSecretAnswer": (
         "an internal signal that makes the HTTP transport replay a 500; it "
         "never escapes"
+    ),
+    "application_sdk.infrastructure._dapr.credential_vault._ConfigNotYetReadError": (
+        "an internal signal that makes the credential-config re-read ladder "
+        "retry; its give-up hook replaces it, so it never escapes"
     ),
 }
 

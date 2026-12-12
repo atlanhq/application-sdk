@@ -254,4 +254,6 @@ def test_the_worker_refuses_a_router_that_redefines_a_workflow_route() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
         with pytest.raises(ValueError, match="redefines POST /workflows/v1/start"):
-            create_app_handler_service(_Hijack(), app_name="parity")
+            create_app_handler_service(
+                _Hijack(), app_name="parity", serve_workflow_start=True
+            )

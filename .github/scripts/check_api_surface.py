@@ -46,11 +46,45 @@ PROVIDED_BY = {
     "pydantic_core": "pydantic",
     "starlette": "fastapi",
     "dotenv": "python_dotenv",
-    "opentelemetry": "opentelemetry_sdk",
     "certifi": "httpx",
     "botocore": "boto3",
     "pyatlan_v9": "pyatlan",
 }
+
+#: ``opentelemetry`` is a namespace package split across distributions, so its
+#: provider is decided per subpackage, never by the root name. These are the
+#: subpackages opentelemetry-api ships (the distribution the api package
+#: declares, FND-5913); any other one (``opentelemetry.sdk``, an exporter, an
+#: instrumentation) belongs to a distribution the api wheel does not install.
+OTEL_API_SUBPACKAGES = frozenset(
+    {
+        "_logs",
+        "attributes",
+        "baggage",
+        "context",
+        "environment_variables",
+        "metrics",
+        "propagate",
+        "propagators",
+        "trace",
+        "util",
+        "version",
+    }
+)
+
+
+def provider_of(name: str) -> tuple[str, str]:
+    """Return (distribution, import name to report) for a third-party import."""
+    parts = name.split(".")
+    root_name = parts[0]
+    if root_name != "opentelemetry":
+        return PROVIDED_BY.get(root_name, root_name).lower(), root_name
+    # The bare namespace (``from opentelemetry import metrics`` yields it before
+    # ``opentelemetry.metrics``) holds nothing itself; its children are checked.
+    if len(parts) == 1 or parts[1] in OTEL_API_SUBPACKAGES:
+        return "opentelemetry_api", root_name
+    sub = ".".join(parts[:2])
+    return sub.replace(".", "_").lower(), sub
 
 
 @dataclass(frozen=True)
@@ -254,7 +288,7 @@ def check(root: Path) -> list[Problem]:
                 continue
             if root_name in sys.stdlib_module_names or root_name == "__future__":
                 continue
-            provider = PROVIDED_BY.get(root_name, root_name).lower()
+            provider, shown = provider_of(name)
             if provider in declared:
                 continue
             if not top and provider in optional:
@@ -268,7 +302,7 @@ def check(root: Path) -> list[Problem]:
                     Problem(
                         rel,
                         node.lineno,
-                        f"imports {root_name} at module level; it is reached from seed "
+                        f"imports {shown} at module level; it is reached from seed "
                         f"group(s) {', '.join(sorted(reached_by))}, whose extra does not "
                         "declare it",
                     )
@@ -280,7 +314,7 @@ def check(root: Path) -> list[Problem]:
                     Problem(
                         rel,
                         node.lineno,
-                        f"imports {root_name}, which {API_DIR}/pyproject.toml does not declare",
+                        f"imports {shown}, which {API_DIR}/pyproject.toml does not declare",
                     )
                 )
             if len(problems) > before:

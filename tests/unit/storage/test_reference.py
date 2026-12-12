@@ -13,7 +13,7 @@ from application_sdk.contracts.types import FileReference, StorageTier
 from application_sdk.storage import ops
 from application_sdk.storage._local_marker import read_local_marker
 from application_sdk.storage.errors import StorageError, StorageNotFoundError
-from application_sdk.storage.ops import _get_bytes, _put, get_file_meta
+from application_sdk.storage.ops import ObjectMeta, _get_bytes, _put, get_file_meta
 from application_sdk.storage.reference import (
     _materialize_single_file,
     _write_local_sidecar,
@@ -97,11 +97,11 @@ class TestConcurrentMaterialize:
 
         calls = 0
 
-        async def slow_download(key, out_path, st, **kw):
+        async def slow_download(key, *, local_path, store, **kw):
             nonlocal calls
             calls += 1
             await asyncio.sleep(0.05)
-            Path(out_path).write_bytes(content)
+            Path(local_path).write_bytes(content)
             return digest
 
         with patch("application_sdk.storage.ops.download_file", new=slow_download):
@@ -445,7 +445,9 @@ class TestMaterializeFileReference:
         directory markers.
         """
         await _put("k/emptydir", b"", store, normalize=False)  # the marker
-        assert await get_file_meta("k/emptydir/", store, normalize=False) == (
+        meta = await get_file_meta("k/emptydir/", store, normalize=False)
+        assert meta is not None
+        assert (meta.size, meta.etag) == (
             0,
             '"0"',
         ), "premise: HEAD on the slash-terminated key finds the bare-key marker"
@@ -646,14 +648,15 @@ class TestMaterializeFileReference:
         )
 
         real_get_file_meta = ops.get_file_meta
+        target = store
         calls: list[str] = []
 
-        async def _counting_get_file_meta(key, store_=None, *args, **kwargs):
+        async def _counting_get_file_meta(key, *, store=None, **kwargs):
             # The patch is process-wide: a transfer an earlier test on this
             # worker left running HEADs through it too. Count this store only.
-            if store_ is store:
+            if store is target:
                 calls.append(key)
-            return await real_get_file_meta(key, store_, *args, **kwargs)
+            return await real_get_file_meta(key, store=store, **kwargs)
 
         with patch.object(ops, "get_file_meta", _counting_get_file_meta):
             result = await materialize_file_reference(store, ref)
@@ -958,7 +961,9 @@ class TestMaterializeFileReference:
         with (
             patch(
                 "application_sdk.storage.batch.list_keys_with_meta",
-                new=AsyncMock(return_value=[("dirkey/../../canary.txt", 10, None)]),
+                new=AsyncMock(
+                    return_value=[ObjectMeta("dirkey/../../canary.txt", 10, None)]
+                ),
             ),
             pytest.raises(StorageError, match="Path traversal"),
         ):

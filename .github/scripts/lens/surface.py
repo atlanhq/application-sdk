@@ -36,8 +36,7 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 import check_symbol_removals as csr
-
-from .diff import FileDiff
+from reviewer_core.diff import FileDiff
 
 PACKAGE = csr.DEFAULT_PACKAGE
 UNAVAILABLE = "release baseline unavailable"

@@ -87,6 +87,10 @@ from typing_extensions import deprecated
 # inherits (FND-4267), not here, but were importable from this module in past
 # releases, so they stay bound (docs/standards/symbols.md).
 from application_sdk import _deprecation
+
+# The module, not ``TEMPORARY_PATH``: read when called, so a redirect of
+# ``constants.TEMPORARY_PATH`` (the testing kit's ``temporary_path``) applies.
+from application_sdk import constants as _constants
 from application_sdk._runtime.offload import raise_if_offload_abandoned, run_in_thread  # noqa: F401
 from application_sdk._runtime.progress import current_progress_tracker  # noqa: F401
 from application_sdk.app._app_config_validation import warn_config_problem
@@ -112,7 +116,6 @@ from application_sdk.common.sql_filters import (
     safe_substitute_placeholders,  # noqa: F401
     strip_sql_block_comments,  # noqa: F401
 )
-from application_sdk.constants import TEMPORARY_PATH as _TEMPORARY_PATH
 from application_sdk.constants import _run_prefix
 from application_sdk.contracts.base import OutputStatus  # noqa: F401
 from application_sdk.contracts.storage import VerifyRefsInput  # noqa: F401
@@ -778,7 +781,7 @@ class SqlApp(_SqlPrimeAuthMixin, _SqlFinalizeMixin, App):
         else:
             info = _temporal_workflow.info()
             resolved_base = os.path.join(
-                _TEMPORARY_PATH,
+                _constants.TEMPORARY_PATH,
                 _run_prefix(
                     AppRegistry.resolve_running_app_name(prefer=self._app_name),
                     info.workflow_id,
@@ -844,9 +847,13 @@ class SqlApp(_SqlPrimeAuthMixin, _SqlFinalizeMixin, App):
         routing ever changes.
 
         Delegates to :meth:`CredentialRef.resolve_or_none` — prefers the input's
-        own ``credential_ref``, routes direct (credential_guid) / agent
-        (agent_json) modes, and degrades to a GUID ref or ``None`` on a
-        routing edge case.
+        own ``credential_ref``, then routes direct (credential_guid) / agent
+        (agent_json) modes through the strict :meth:`CredentialRef.resolve`,
+        the reader :func:`~application_sdk.credentials.routing.route_credentials`
+        uses too. A misrouted input (``extraction_method="agent"`` with an empty
+        or placeholder ``agent_json``, or an unknown ``extraction_method``)
+        raises :class:`~application_sdk.credentials.errors.CredentialRoutingError`;
+        it is never sent to the vault GUID.
 
         When the input names no credential at all (no GUID, pre-built ref,
         declared named refs or agent signal), falls back to the connection's
@@ -854,6 +861,10 @@ class SqlApp(_SqlPrimeAuthMixin, _SqlFinalizeMixin, App):
         gate uses, so a miner input that reuses a crawler's connection resolves
         the same credential in both places. Before this fallback such an input
         returned ``None`` here.
+
+        Raises:
+            CredentialRoutingError: The input names a credential that cannot be
+                routed.
         """
         ref = CredentialRef.resolve_or_none(input)
         if ref is not None:
