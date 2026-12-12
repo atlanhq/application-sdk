@@ -28,6 +28,8 @@ from temporalio.worker import (
     Interceptor,
 )
 
+from application_sdk import storage
+from application_sdk.execution._temporal import activity_utils
 from application_sdk.observability.lineage import _collector
 from application_sdk.observability.lineage._task import part_key
 from application_sdk.observability.lineage.recorder import CoverageRecorder
@@ -121,15 +123,9 @@ class _LineageCoverageActivityInboundInterceptor(ActivityInboundInterceptor):
             )
 
     async def _save(self, recorder: CoverageRecorder, info: activity.Info) -> None:
-        from application_sdk.execution._temporal.activity_utils import (  # noqa: PLC0415 — cold path: only when something was recorded
-            build_output_path,
-        )
-        from application_sdk.storage import (  # noqa: PLC0415 — cold path: only when something was recorded
-            upload_bytes,
-        )
 
-        key = part_key(build_output_path(), info.activity_id)
-        await upload_bytes(key, _part_bytes(recorder, info), compute_hash=False)
+        key = part_key(activity_utils.build_output_path(), info.activity_id)
+        await storage.upload_bytes(key, _part_bytes(recorder, info), compute_hash=False)
 
 
 class LineageCoverageInterceptor(Interceptor):

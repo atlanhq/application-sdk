@@ -26,10 +26,14 @@ from typing import TYPE_CHECKING, Any, cast
 
 import orjson
 
+from application_sdk import constants, storage
+from application_sdk._runtime.offload import run_best_effort, run_in_thread
 from application_sdk.contracts.lineage_coverage import (
     LineageCoverageInput,
     LineageCoverageOutput,
 )
+from application_sdk.execution._temporal import activity_utils
+from application_sdk.execution.settings import load_interceptor_settings
 from application_sdk.observability.lineage.recorder import CoverageRecorder
 from application_sdk.observability.lineage.run import (
     ASSETS_FILE,
@@ -80,10 +84,6 @@ def coverage_enabled() -> bool:
     """Whether lineage coverage is on for this worker
     (``APPLICATION_SDK_ENABLE_LINEAGE_COVERAGE``). Never raises."""
     try:
-        from application_sdk.execution.settings import (  # noqa: PLC0415 — cold path; execution imports app.base
-            load_interceptor_settings,
-        )
-
         return bool(load_interceptor_settings().enable_lineage_coverage)
     except Exception:  # noqa: BLE001
         return False
@@ -197,14 +197,10 @@ def _local_dir(prefix: str) -> str | None:
 async def _fetch(prefix: str, local_dir: str, store: ObjectStore | None) -> int:
     """Download everything under ``prefix`` into ``local_dir``. Never raises;
     returns how many objects landed."""
-    from application_sdk.storage import (  # noqa: PLC0415 — circular: storage loads modules that import app.base
-        download_prefix,
-        normalize_key,
-    )
 
     try:
-        files = await download_prefix(
-            normalize_key(prefix),
+        files = await storage.download_prefix(
+            storage.normalize_key(prefix),
             local_dir,
             store,
             strip_prefix=True,
@@ -279,10 +275,6 @@ async def _classify(
 ) -> dict[str, Any]:
     """Classify in a child process with a timeout; a FAILED summary if the
     child died, timed out or could not start. Never raises."""
-    from application_sdk._runtime.offload import (  # noqa: PLC0415 — cold path
-        run_best_effort,
-        run_in_thread,
-    )
 
     app_cls = type(app)
     args = (
@@ -313,16 +305,6 @@ async def _classify(
 
 
 async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
-    from application_sdk import (  # noqa: PLC0415 — deferred-constant import, read at call time so tests can patch it
-        constants,
-    )
-    from application_sdk._runtime.offload import (  # noqa: PLC0415 — cold path
-        run_in_thread,
-    )
-    from application_sdk.storage import (  # noqa: PLC0415 — circular: storage loads modules that import app.base
-        normalize_key,
-        upload_prefix,
-    )
 
     app_cls = type(app)
     if app_cls.lineage_coverage is None or not coverage_enabled():
@@ -383,8 +365,8 @@ async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
         # that status, so a reader of the store sees the gap.
         store_status, store_error = await _store_rows(app, coverage_dir, summary)
         try:
-            await upload_prefix(
-                coverage_dir, normalize_key(coverage_prefix), deployment
+            await storage.upload_prefix(
+                coverage_dir, storage.normalize_key(coverage_prefix), deployment
             )
         except Exception as exc:
             logger.warning(
@@ -423,10 +405,6 @@ async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
 def _run_prefix() -> str:
     """The current run's object-store prefix; empty outside a workflow."""
     try:
-        from application_sdk.execution._temporal.activity_utils import (  # noqa: PLC0415 — cold path
-            build_output_path,
-        )
-
-        return build_output_path().rstrip("/")
+        return activity_utils.build_output_path().rstrip("/")
     except Exception:  # noqa: BLE001
         return ""

@@ -115,6 +115,7 @@ from application_sdk.handler.contracts import PreflightGateMode
 from application_sdk.observability.events import (  # noqa: F401
     ASSET_VALIDATION_EVENT,
 )
+from application_sdk.observability.lineage import _task as _lineage_task
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.observability.observability import AtlanObservability
 from application_sdk.outputs import Metric, get_outputs
@@ -2244,10 +2245,6 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         Never raises: ``coverage_status`` is ``OK``, ``DEGRADED``, ``FAILED`` or
         ``SKIPPED`` (no spec, or lineage coverage is off).
         """
-        from application_sdk.observability.lineage import (  # noqa: PLC0415 — cold path: only an app with lineage coverage pays the import
-            _task as _lineage_task,
-        )
-
         return await _lineage_task.run_lineage_coverage(self, input)
 
     async def run_lineage_coverage(
