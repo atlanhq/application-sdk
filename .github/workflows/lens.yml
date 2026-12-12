@@ -13,8 +13,8 @@ run-name: >-
 
 # lens — the fixed-cost PR reviewer (.github/scripts/lens, config in .github/lens).
 #
-# lens reviews only when asked: a `/lens` comment from an owner/member/collaborator, or a
-# manual dispatch. A push never triggers it. Each run continues from the last one.
+# lens reviews only when asked: a `/lens` comment from someone with Write, Maintain or Admin
+# on this repository (read live; `author_association` is not trusted), or a manual dispatch. A push never triggers it. Each run continues from the last one.
 #
 # Security shape (review this before enabling):
 #   * `issue_comment` runs THIS file from the default branch, with secrets. That is safe
@@ -22,7 +22,9 @@ run-name: >-
 #     the base branch, and lens reads the PR's diff and head-side file text through the REST
 #     API as data. Do not add a step that checks out the PR head.
 #   * Who may trigger is decided in lens/event.py (tested), not in shell here, per
-#     docs/standards/ci.md. Bots and non-collaborators cannot trigger it.
+#     docs/standards/ci.md: the commenter's live repository permission (Write or higher),
+#     fail-closed, never `author_association` (MEMBER includes Read-only org members, and a
+#     `/lens dismiss` leads to the code-owner approval below). Bots cannot trigger it.
 #   * lens acts on GitHub as atlan-app-fleet[bot], with a token minted per run and scoped to
 #     contents:read, pull-requests/issues/statuses:write and actions:read. It cannot push.
 #     The job's own GITHUB_TOKEN is contents:read and only checks out the base branch.

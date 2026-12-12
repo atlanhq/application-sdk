@@ -70,7 +70,9 @@ jobs:
     permissions:
       contents: read # the PR branch's workflow files, through the API
       actions: write # dispatch the requested runs; re-run Release Gate
-      statuses: write # the `gate-check` status
+      # Read only: the `gate-check` request and verdict are posted with the
+      # fleet App token, the only author Release Gate trusts (FND-5707).
+      statuses: read # the head commit's statuses
       issues: write # reply to the comment
       pull-requests: write # the PR's head commit and branch; the sticky comment
     uses: atlanhq/application-sdk/.github/workflows/test-commands-reusable.yaml@main

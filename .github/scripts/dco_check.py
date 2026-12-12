@@ -17,6 +17,10 @@ Who is checked, decided from the ``pull_request`` event payload:
   (``user.type == "Bot"``), passes without looking at its commits. Bots such as
   ``renovate[bot]`` report ``CONTRIBUTOR``, so the type check is what exempts
   them.
+* So does a PR whose head branch is in this repository rather than a fork.
+  An org member whose membership is private gets ``CONTRIBUTOR`` in the
+  payload, and ``GITHUB_TOKEN`` cannot read private membership; but pushing a
+  branch here needs write access, which an outside contributor does not have.
 * Otherwise each commit is checked, except one whose GitHub-resolved author is
   a bot, or is a login other than the PR author that has write or admin
   permission on this repo: a maintainer's follow-up commit pushed onto a fork
@@ -29,7 +33,7 @@ seen no commit, so it has nothing to pass.
 
 ``dco.yaml`` runs this script only for ``pull_request`` events, and checks it
 out from the PR's base commit, so a PR cannot change the copy that judges it.
-It also skips the script for the exempt authors above (``EXEMPT_ASSOCIATIONS``
+It also skips the script for the exempt PRs above (``EXEMPT_ASSOCIATIONS``
 must match the workflow's list; a test holds them equal) and passes
 ``merge_group`` without it: the queue only admits a PR whose required checks
 passed on its head.
@@ -108,20 +112,29 @@ class PullRequest:
     author_login: str
     author_association: str
     author_is_bot: bool
+    from_base_repo: bool
 
     @classmethod
-    def from_event(cls, event: JSON) -> PullRequest:
-        """The ``pull_request`` object of a ``pull_request`` event payload."""
+    def from_event(cls, event: JSON, repo: str) -> PullRequest:
+        """The ``pull_request`` object of a ``pull_request`` event payload.
+
+        ``from_base_repo`` is true when the head branch is in ``repo``; a
+        deleted fork leaves ``head.repo`` null, which counts as a fork.
+        """
         pull_request = _obj(_obj(event).get("pull_request"))
         number = pull_request.get("number")
         if not isinstance(number, int):
             raise ValueError("event payload has no pull_request.number")
         user = _obj(pull_request.get("user"))
+        head_repo = _str(
+            _obj(_obj(pull_request.get("head")).get("repo")).get("full_name")
+        )
         return cls(
             number=number,
             author_login=_str(user.get("login")),
             author_association=_str(pull_request.get("author_association")),
             author_is_bot=user.get("type") == "Bot",
+            from_base_repo=head_repo == repo,
         )
 
 
@@ -143,10 +156,11 @@ def parse_commit(item: dict[str, JSON]) -> Commit:
 
 
 def is_exempt_author(pull_request: PullRequest) -> bool:
-    """True when the PR's author is an org member, collaborator, or a bot."""
+    """True for an org member, collaborator or bot author, or a same-repo branch."""
     return (
         pull_request.author_association in EXEMPT_ASSOCIATIONS
         or pull_request.author_is_bot
+        or pull_request.from_base_repo
     )
 
 
@@ -239,7 +253,12 @@ def check_pull_request(repo: str, pull_request: PullRequest) -> int:
     number = pull_request.number
     pr_author = pull_request.author_login
     if is_exempt_author(pull_request):
-        kind = " (bot)" if pull_request.author_is_bot else ""
+        if pull_request.author_is_bot:
+            kind = " (bot)"
+        elif pull_request.from_base_repo:
+            kind = f" (branch in {repo})"
+        else:
+            kind = ""
         append_summary(
             f"DCO sign-off not required: PR #{number} author `{pr_author}` "
             f"is `{pull_request.author_association}`{kind}.\n"
@@ -303,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     event: JSON = json.loads(args.event_path.read_text(encoding="utf-8"))
-    return check_pull_request(args.repo, PullRequest.from_event(event))
+    return check_pull_request(args.repo, PullRequest.from_event(event, args.repo))
 
 
 if __name__ == "__main__":

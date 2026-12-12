@@ -60,7 +60,10 @@ from application_sdk.errors import (
     DaprSidecarUnreachableError,
     redact_secrets,
 )
-from application_sdk.errors.leaves import DependencyUnavailableError
+from application_sdk.errors.leaves import (
+    DependencyUnavailableError,
+    InvalidInputError,
+)
 from application_sdk.infrastructure import (
     DAPR_SECRET_STORE_COMPONENT,
     retry_past_dapr_cold_start,
@@ -759,6 +762,8 @@ async def check_secret_store_access(
        contacted.
     3. **Secret-path not found** (``fatal`` only) — the store is reachable but the
        configured ``secret-path`` doesn't exist, so credentials can't resolve.
+       The same holds when the secret at ``secret-path`` exists but is not a
+       JSON object: the store answered, so it is the user's config to fix.
     4. **Nothing resolved** (neither flag) — the store is reachable but not a
        single ref-key was substituted, so every credential field falls back to
        its literal value. A likely misconfiguration (surfaced as a failed row),
@@ -822,6 +827,26 @@ async def check_secret_store_access(
             substituted=0,
             message="Configured secret store is accessible, but secret-path is not found.",
             suggested_action="Check that secret-path matches where the secrets are stored.",
+        )
+    except InvalidInputError:
+        # Store reachable and the secret is there, but it is not a JSON object
+        # (a plain string, key=value text): CredentialParseError. Matched before
+        # the outage tuple below, which it would otherwise hit as a
+        # CredentialError. The store is fine, so this is the user's config
+        # (PRECONDITION), not a retryable outage.
+        return SecretStoreCheckResult(
+            passed=False,
+            store_down=False,
+            fatal=True,
+            substituted=0,
+            message=(
+                "Configured secret store is accessible, but the secret at "
+                "secret-path is not a JSON object."
+            ),
+            suggested_action=(
+                "Store the secret at secret-path as a JSON object of secret "
+                'keys to values, such as {"key": "value"}.'
+            ),
         )
     except (
         DependencyUnavailableError,

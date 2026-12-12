@@ -37,12 +37,14 @@ The configuration settings in the table below are checked when the class is defi
 
 | Setting | Accepted |
 |---|---|
-| `preflight_gate_mode`, `artifact_validation_mode` | `"hard"` or `"soft"` (or `PreflightGateMode`). Anything else resolves to soft. |
-| `preflight_gate_timeout_seconds` | `int`, 5-300 |
-| `preflight_gate_max_attempts` | `int`, 1-3 |
-| `preflight_warmup_ceiling_seconds` | `int`, at least 30 |
-| `preflight_warmup_probe_timeout_seconds` | `int`, 1 up to the ceiling |
-| `preflight_verify_storage` | `bool` (`"no"` is truthy) |
+| `preflight_posture` | a `Posture`. Its `gate_timeout_seconds` is an `int` 5-300, `gate_max_attempts` 1-3, `warmup_ceiling_seconds` at least 30, `warmup_probe_timeout_seconds` 1 up to the ceiling, and `verify_storage` a `bool`. `Posture` itself refuses a mode that is not a `PreflightGateMode`. Declared alongside a deprecated `preflight_*` setting with a different value, that setting is ignored and reported. |
+| `artifact_validation_mode` | `"hard"` or `"soft"` (or `PreflightGateMode`). Anything else resolves to soft. |
+| `preflight_gate_mode` (deprecated) | `"hard"` or `"soft"` (or `PreflightGateMode`). Anything else resolves to soft. |
+| `preflight_gate_timeout_seconds` (deprecated) | `int`, 5-300 |
+| `preflight_gate_max_attempts` (deprecated) | `int`, 1-3 |
+| `preflight_warmup_ceiling_seconds` (deprecated) | `int`, at least 30 |
+| `preflight_warmup_probe_timeout_seconds` (deprecated) | `int`, 1 up to the ceiling |
+| `preflight_verify_storage` (deprecated) | `bool` (`"no"` is truthy) |
 | `name` | `str` of letters, digits, `.`, `_`, `-` |
 | `version`, `description` | `str` |
 | `tags` | `dict[str, str]` or `None` |
@@ -454,7 +456,7 @@ Interactive SDR preflight (`sdr:preflight_check`) maps those buckets onto existi
 | Deployment store, `connectivity / unknown` | `SourceUnavailableError` | USER | yes |
 | Upstream Atlan upload proxy, `connectivity / unknown` | `DependencyUnavailableError` | PLATFORM | yes |
 
-Customer-facing `suggested_action` is kept on every leaf. When a READY handler is downgraded because an object-store probe failed, the aggregate `PreflightOutput.error` / `message` banner is pinned to that object-store row — not the first failed check overall, which can be a non-fatal secret-store row.
+Customer-facing `suggested_action` is kept on every leaf. A failed object-store probe downgrades a `READY` or `PARTIAL` verdict to `NOT_READY`, the same rule the preflight gate applies, and pins the aggregate `PreflightOutput.error` / `message` banner to that object-store row — not the first failed check overall, which can be a non-fatal secret-store row. A verdict the handler already returned `NOT_READY` keeps its own reason and banner.
 
 **Timeout override:**
 
@@ -555,8 +557,8 @@ runtime; `start_to_close` is the correct in-flight bound.
 Distinct from the SDR object-store preflight above, a connector can run a `preflight_check`
 handler at the start of every extraction workflow, before any of its own tasks. Enforcement is a **gate** property,
 not a handler property: the handler always returns the honest verdict, and the gate decides what
-to do with a `NOT_READY` verdict. The posture is set per app via the `preflight_gate_mode`
-`ClassVar`:
+to do with a `NOT_READY` verdict. The posture is the `gate_mode` of the app's declared
+`preflight_posture` (see [Declaring the posture](#declaring-the-posture)):
 
 - **soft** (default): never blocks — a `NOT_READY` verdict lets the run proceed and is emitted as
   `outcome="would_block"` (with `gate_mode="soft"` and the per-check `check_matrix`) on the gate
@@ -567,9 +569,59 @@ to do with a `NOT_READY` verdict. The posture is set per app via the `preflight_
   opt-in for apps whose checks are trusted to gate real runs.
 
 ```python
+from application_sdk.handler.contracts import PreflightGateMode
+from application_sdk.preflight.policy import Posture
+
+
 class MyConnector(App):
-    preflight_gate_mode = "hard"   # checks are trusted to block runs
+    preflight_posture = Posture(gate_mode=PreflightGateMode.HARD)  # checks are trusted to block runs
 ```
+
+#### Declaring the posture
+
+Every per-app preflight setting is one field of a single `Posture`
+(`application_sdk.preflight.policy`), declared as `preflight_posture`. Each field defaults to the
+SDK default, so an app names only what it changes. The same value is what the gate's decision,
+`gate_action()`, reads.
+
+| `Posture` field | Default | Replaces the deprecated ClassVar |
+|---|---|---|
+| `gate_mode` | `PreflightGateMode.SOFT` | `preflight_gate_mode` |
+| `warmup_mode` | `PreflightGateMode.SOFT` | `preflight_warmup_mode` |
+| `gate_timeout_seconds` | `150` (clamped 5-300) | `preflight_gate_timeout_seconds` |
+| `gate_max_attempts` | `2` (clamped 1-3) | `preflight_gate_max_attempts` |
+| `warmup_ceiling_seconds` | `600` (floor 30, no cap) | `preflight_warmup_ceiling_seconds` |
+| `warmup_probe_timeout_seconds` | `10` (floor 1, at most the ceiling) | `preflight_warmup_probe_timeout_seconds` |
+| `verify_storage` | `False` | `preflight_verify_storage` |
+
+The seven ClassVars still work until v4.0.0. A class that sets one gets a `DeprecationWarning`,
+and its posture is the one it inherits with those fields replaced. A class that declares
+`preflight_posture` gets the seven names set from it, so code that reads
+`MyConnector.preflight_gate_mode` still sees the declared mode. Migrating is mechanical:
+
+```python
+# Before (deprecated)
+class MyConnector(App):
+    preflight_gate_mode = "hard"
+    preflight_gate_timeout_seconds = 250
+    preflight_gate_max_attempts = 1
+
+# After
+class MyConnector(App):
+    preflight_posture = Posture(
+        gate_mode=PreflightGateMode.HARD,
+        gate_timeout_seconds=250,
+        gate_max_attempts=1,
+    )
+```
+
+Declare one form per class, not both: when both are declared, `preflight_posture` wins and a
+deprecated setting with a different value is reported at class definition. A subclass that
+declares nothing keeps its parent's posture.
+
+`one_workflow_per_connection` is not part of the posture: it maps entrypoints to the automation
+engine's app names, and it blocks in every posture, so the gate's decision never reads it (see
+[One published workflow per connection](#one-published-workflow-per-connection)).
 
 #### What hard mode covers
 
@@ -578,39 +630,83 @@ Hard mode applies to every outcome the gate can attribute to the **source**, not
 a platform blip must not fail a healthy run. The gate stamps which of the two happened as
 `gate_classification` on the outcome event, so the two are separable downstream.
 
+Every outcome row the gate decided on also says what it did with the run: `gate_decision` is
+`blocked` or `proceeded`, and `gate_decision_reason` names why (`soft_posture`,
+`blocking_category`, `non_blocking_category`, `warmup_posture`, `gate_broken`, and so on). A
+`NOT_READY` verdict reads the same whether the run stopped or went on, so read the decision rather
+than the verdict. Only the worker gate writes these two keys: `/check` and the SDR test-connection
+return the handler's verdict and decide no run.
+
 Among source-attributed outcomes, hard mode blocks only on a failure the customer can act on: the
 attributed `FailureDetails.category` (`details[0]`, the failure the row's `reason` names) must be
-`AUTH`, `PERMISSION`, `INVALID_INPUT`, `PRECONDITION`, `NOT_FOUND`, `SOURCE_UNAVAILABLE` or
-`RATE_LIMITED` (`GATE_BLOCKING_CATEGORIES`). Anything else is reported as `would_block` and the run
-proceeds, as in soft mode. Hard mode **never** blocks on `TIMEOUT` or the three remaining pre-3.35
-fail-open categories (`GATE_NEVER_BLOCKING_CATEGORIES`): waiting or the platform fixes those, not
-the customer. An
+one of <!-- gate-policy:blocking -->`AUTH`, `PERMISSION`, `NOT_FOUND`, `INVALID_INPUT`, `PRECONDITION`, `RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy --> (`policy.BLOCKING`). Anything else
+is reported as `would_block` and the run proceeds, as in soft mode. Hard mode **never** blocks on
+<!-- gate-policy:never-blocking -->`CANCELLED`, `TIMEOUT`, `DEPENDENCY_UNAVAILABLE`, `RESOURCE_EXHAUSTED`<!-- /gate-policy --> (`policy.NEVER_BLOCKING`): waiting
+or the platform fixes those, not the customer. An
 untyped `NOT_READY` verdict is attributed to `PRECONDITION`, so it still blocks.
 
-`SOURCE_UNAVAILABLE` and `RATE_LIMITED` block only on the gate's **final attempt**
-(`GATE_RETRIED_CATEGORIES`), each under its own reason: an outage is for the source's operator to
+<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy --> block only on the gate's
+**final attempt** (`policy.RETRIED`), each under its own reason: an outage is for the source's operator to
 fix, an exhausted rate limit for whoever is spending it. On an earlier attempt a hard gate raises
 the retryable `PreflightNoVerdict` marker instead and emits no row, so a source that was
 unreachable or rate-limited for a moment gets the next attempt
-(`App.preflight_gate_max_attempts`, default 2) to answer `READY`. Soft mode never retries, because it
+(`Posture.gate_max_attempts`, default 2) to answer `READY`. Soft mode never retries, because it
 never blocks. A source that is **cold** rather than down (a paused warehouse, a queued cluster)
 must not raise `SOURCE_UNAVAILABLE` for that: it reports `COLD`, `WARMING` or `QUEUED` from
 `Handler.warmup`, which the gate polls and the warmup posture decides (see
 [Waiting for a warmup](#waiting-for-a-warmup-opt-in)).
 
 When a verdict has several failed checks and no aggregate `result.error`, `details[0]` is the most
-decisive one: the first in a deterministic blocking category (`AUTH`, `PERMISSION`, ...), else the
-first `SOURCE_UNAVAILABLE` or `RATE_LIMITED`, else the first typed error. So an unreachable or timed-out row listed
+decisive one: the first in a deterministic blocking category
+(<!-- gate-policy:deterministic-blocking -->`AUTH`, `PERMISSION`, `NOT_FOUND`, `INVALID_INPUT`, `PRECONDITION`<!-- /gate-policy -->), else the first in
+<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->, else the first typed error. So an unreachable or timed-out row listed
 ahead of a failed login cannot let a run proceed on bad credentials. An aggregate `result.error` is
 always the attributed failure. HTTP `/check` and SDR attribute the same failure.
+
+The category policy is data, in `application_sdk.preflight.policy`: the sets above and
+`policy.describe()`, which gives each category's behaviour in every posture. The table below is
+generated from it (`uv run python -m application_sdk.preflight._policy_docs`), and a unit test
+fails when it is stale. It covers an attributed failure, whether returned or raised; the outcome
+table after it covers the gate's other exits.
+
+Both tables are one decision: `policy.gate_action(verdict, posture, attempt)`, a pure function that
+returns `BLOCK`, `PROCEED` or `DEFER` (the `PreflightNoVerdict` retry) and the row that decided
+(`GateReason`). Its rows include the exits that never read a category: an unidentifiable connection
+and a second published workflow block in every posture, the gate's own plumbing and the deprecated
+fail-open raise always proceed, a warmup that is `UNAVAILABLE` or reaches its ceiling follows
+`preflight_warmup_mode` alone, and a failed storage probe retries until the final attempt. It decides
+only whether a started run goes on: the verdict still comes from the handler, and `/check` never
+calls it.
+
+<!-- gate-policy:table -->
+| Category | soft | hard, earlier attempt | hard, final attempt | raised from `warmup` |
+| -- | -- | -- | -- | -- |
+| `AUTH` | report `would_block` | **block** | **block** | ends the wait |
+| `PERMISSION` | report `would_block` | **block** | **block** | ends the wait |
+| `NOT_FOUND` | report `would_block` | **block** | **block** | ends the wait |
+| `INVALID_INPUT` | report `would_block` | **block** | **block** | polled again |
+| `PRECONDITION` | report `would_block` | **block** | **block** | polled again |
+| `RATE_LIMITED` | report `would_block` | retry (`PreflightNoVerdict`) | **block** | polled again |
+| `SOURCE_UNAVAILABLE` | report `would_block` | retry (`PreflightNoVerdict`) | **block** | polled again |
+| `CANCELLED` ¹ | report `would_block` | report `would_block` | report `would_block` | polled again |
+| `TIMEOUT` | report `would_block` | report `would_block` | report `would_block` | polled again |
+| `ALREADY_EXISTS` | report `would_block` | report `would_block` | report `would_block` | polled again |
+| `DEPENDENCY_UNAVAILABLE` ¹ | report `would_block` | report `would_block` | report `would_block` | polled again |
+| `RESOURCE_EXHAUSTED` ¹ | report `would_block` | report `would_block` | report `would_block` | polled again |
+| `DATA_INTEGRITY` | report `would_block` | report `would_block` | report `would_block` | polled again |
+| `INTERNAL` | report `would_block` | report `would_block` | report `would_block` | polled again |
+| `UNIMPLEMENTED` | report `would_block` | report `would_block` | report `would_block` | polled again |
+
+¹ In the pre-3.35 fail-open set: raised from `preflight_check`, it fails open with a deprecation warning (`deprecated_fail_open`) until 3.40.0, and never blocks after.
+<!-- /gate-policy -->
 
 | Gate outcome | `gate_classification` | soft | hard |
 | -- | -- | -- | -- |
 | Verdict `READY` (or the deprecated `PARTIAL`) | — | proceed | proceed |
-| Verdict `NOT_READY` | — | report `would_block` | **block** on a blocking category (`SOURCE_UNAVAILABLE`, `RATE_LIMITED`: final attempt only, earlier attempts retry), else `would_block` |
+| Verdict `NOT_READY` | — | report `would_block` | **block** on a blocking category (<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->: final attempt only, earlier attempts retry), else `would_block` |
 | Probe overran the budget (`TIMEOUT`) | `source_unverifiable` | report `would_block` | report `would_block` |
-| Handler raised any error outside the row below | `source_unverifiable` | report `would_block` | **block** on a blocking category (`SOURCE_UNAVAILABLE`, `RATE_LIMITED`: final attempt only, earlier attempts retry), else `would_block` (an untyped crash is `INTERNAL`) |
-| Handler raised a typed leaf in the pre-3.35 fail-open set (`DEPENDENCY_UNAVAILABLE`, `RESOURCE_EXHAUSTED`, `CANCELLED`; `RATE_LIMITED` left it in FND-3774), until 3.40.0 | `deprecated_fail_open` | fail open, deprecation warning | fail open, deprecation warning |
+| Handler raised any error outside the row below | `source_unverifiable` | report `would_block` | **block** on a blocking category (<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->: final attempt only, earlier attempts retry), else `would_block` (an untyped crash is `INTERNAL`) |
+| Handler raised a typed leaf in the pre-3.35 fail-open set (<!-- gate-policy:deprecated-fail-open -->`CANCELLED`, `DEPENDENCY_UNAVAILABLE`, `RESOURCE_EXHAUSTED`<!-- /gate-policy -->; `RATE_LIMITED` left it in FND-3774), until <!-- gate-policy:removed-in -->3.40.0<!-- /gate-policy --> | `deprecated_fail_open` | fail open, deprecation warning | fail open, deprecation warning |
 | Temporal killed a running attempt that left evidence in an earlier attempt | `source_unverifiable` | report `would_block` | **block** on the evidence's category, else `would_block` |
 | Temporal killed a running attempt that left no evidence (`START_TO_CLOSE`, `HEARTBEAT`; `TIMEOUT`) | `frame_lost` | report `would_block` | report `would_block` |
 | Credential provably absent (the secret store answers not-found, or the object store still has no credential config after its re-read ladder) | `source_unverifiable` | report `would_block` | **block** on the credential error's category, else `would_block` |
@@ -625,27 +721,44 @@ exception in the `deprecated_fail_open` row. Anything that escapes
 `preflight_check` is the handler's statement about the source if typed, or an app fault if not,
 and the mode applies to both — a handler cannot declare its source to be plumbing by raising a
 `DependencyUnavailableError`. A verdict is reached on the attempt the fault happens on, except that
-a hard gate gives `SOURCE_UNAVAILABLE` and `RATE_LIMITED` its remaining attempts first.
+a hard gate gives <!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy --> its
+remaining attempts first.
 
 One exception runs for a single release train. Before 3.35 the gate treated a raised leaf in the
 `DEPENDENCY_UNAVAILABLE`, `RATE_LIMITED`, `RESOURCE_EXHAUSTED` or `CANCELLED` categories as its own
 plumbing and failed open (`RATE_LIMITED` left this train in FND-3774 and now retries, then blocks), and every hard-mode app that predates this rule documents and tests that
-idiom. Until 3.40.0 such a raise still proceeds in both modes, logs a WARNING line (and a
+idiom. Until <!-- gate-policy:removed-in -->3.40.0<!-- /gate-policy --> such a raise still proceeds in both modes, logs a WARNING line (and a
 `DeprecationWarning`, which default filters hide in a worker) naming the app, the leaf and the
 removal version, and stamps `deprecated_fail_open` on the row so the fleet can count which apps
-still rely on it. The row and the log line are the observable signal. From 3.40.0 it is reported
+still rely on it. The row and the log line are the observable signal. From <!-- gate-policy:removed-in -->3.40.0<!-- /gate-policy --> it is reported
 as `source_unverifiable` like any other raise, and it still never blocks: the three remaining
-categories are in the never-block set for good. Migrate by returning `READY` with the failed check as an advisory
-row, as below, which keeps the other checks.
+categories are in the never-block set for good. Migrate by choosing, from the list below, the
+signal that says what actually happened.
 
-A handler signals "I could not verify, and extraction can cope" — a 429, a database still
-resuming — by **returning** `READY` with the failed check carrying the typed retryable error, never
-by raising. `PARTIAL` is deprecated and the gate treats it exactly like `READY`, so it adds nothing
-but a warning. The run proceeds in both modes, the row carries the check's code as `reason`, and
-the check list is preserved. Returning an *untyped* `NOT_READY` for a transient makes hard mode
-fail *closed* on a blip, because it is attributed to `PRECONDITION`; raising it gets the retry (a hard gate
-still blocks a `SOURCE_UNAVAILABLE` or `RATE_LIMITED` that persists to the final attempt) but loses
-every other check.
+**How a handler signals a transient.** There is one answer, and it depends on what the source said:
+
+- **The source answered with a definitive state** (bad credentials, a missing grant, an absent
+  object): **return** `NOT_READY`, with the typed error on the failed mandatory check.
+- **The source could not be asked this time, on a check the run needs** (it did not answer, it
+  answered 429, the probe overran): **raise** a retryable `SourceUnavailableError`,
+  `RateLimitedError` or `AppTimeoutError` leaf. This is not a verdict, so do not return one. The gate
+  records the raise as an unverifiable source (`source_unverifiable`). A hard gate retries
+  SOURCE_UNAVAILABLE and RATE_LIMITED and blocks only if they persist to its final attempt; it never
+  blocks on TIMEOUT. Conformance rule F008 flags any other raise, and a transient returned as the
+  only evidence of a `NOT_READY` verdict.
+- **An advisory check fails**, a transient included: it stays a failed row, carrying its typed
+  error, on a `READY` output. The run proceeds in both modes, the outcome row carries the check's
+  code as `reason`, and the other checks survive.
+- **The source's compute is cold, warming or queued:** report it from `Handler.warmup`, not from
+  `preflight_check` (see [Waiting for a warmup](#waiting-for-a-warmup-opt-in)).
+
+Two shapes are wrong for a transient on a check the run needs. A `READY` that carries it as a failed
+row starts the run against a source nobody verified, which is the failure the final-attempt block
+exists to stop. An *untyped* `NOT_READY` is attributed to `PRECONDITION`, so a hard gate blocks on
+the first attempt and never retries the blip. `PARTIAL` is deprecated and the gate treats it exactly
+like `READY`, so it adds nothing but a warning. Raising a `DEPENDENCY_UNAVAILABLE`,
+`RESOURCE_EXHAUSTED` or `CANCELLED` leaf is the retired fail-open idiom above: those categories
+never block, so a source that is down would not stop the run.
 
 A running attempt that Temporal has to kill is one the gate's own cancel could not end — a probe
 holding the event loop, an uncancellable thread — so the workflow applies the mode from the failure
@@ -747,18 +860,20 @@ open as a deprecated raise. A hard-mode app that raises or returns
 
 #### Sizing the check budget
 
-The handler gets `preflight_gate_timeout_seconds` (default 150, clamped 5-300) to run all its
+The handler gets `Posture.gate_timeout_seconds` (default 150, clamped 5-300) to run all its
 checks, and the SDK **enforces** it — the gate cancels `preflight_check` when it elapses.
-`preflight_gate_max_attempts` (default 2, clamped 1-3) sets the retries for the gate's own
+`Posture.gate_max_attempts` (default 2, clamped 1-3) sets the retries for the gate's own
 retryable plumbing, a store probe or a credential lookup; a handler fault is a verdict on the
 attempt it happens, except that a hard gate defers a `SOURCE_UNAVAILABLE` or `RATE_LIMITED` fault
 to its final attempt (see [Preflight Gate Posture](#preflight-gate-posture)). Both Temporal timeouts derive from the pair:
 
 ```python
 class MyConnector(App):
-    preflight_gate_mode = "hard"
-    preflight_gate_timeout_seconds = 250   # this source's catalog probe is genuinely slow
-    preflight_gate_max_attempts = 1        # a retry cannot rescue a slow check
+    preflight_posture = Posture(
+        gate_mode=PreflightGateMode.HARD,
+        gate_timeout_seconds=250,  # this source's catalog probe is genuinely slow
+        gate_max_attempts=1,  # a retry cannot rescue a slow check
+    )
 ```
 
 The budget bounds the **whole handler call**, not each check, and it is a **deadline, not a
@@ -772,23 +887,25 @@ Some checks cannot run until the source's compute is ready — a suspended wareh
 queue drained. An app marks those checks `tier=CheckTier.WARMUP` and overrides `Handler.warmup`
 (see [Check tiers and warmup](handlers.md#check-tiers-and-warmup)). That is the whole opt-in: an
 app that does not override `warmup` never enters this phase, because the default answers `READY`.
-Three declarations tune it:
+Three `Posture` fields tune it:
 
 ```python
 class MyConnector(App):
-    preflight_warmup_ceiling_seconds = 1800      # default 600, floor 30s, no cap
-    preflight_warmup_probe_timeout_seconds = 10  # default 10, floor 1s, at most the ceiling
-    preflight_warmup_mode = PreflightGateMode.HARD  # default SOFT; no annotation
+    preflight_posture = Posture(
+        warmup_ceiling_seconds=1800,  # default 600, floor 30s, no cap
+        warmup_probe_timeout_seconds=10,  # default 10, floor 1s, at most the ceiling
+        warmup_mode=PreflightGateMode.HARD,  # default SOFT
+    )
 ```
 
 The ceiling is how long the gate waits for `READY`, measured from gate start. The wait holds no
-worker slot, so it can be far longer than `preflight_gate_timeout_seconds`, and the gate uses all
+worker slot, so it can be far longer than `gate_timeout_seconds`, and the gate uses all
 of it only while the source keeps reporting it is not ready. The probe timeout is how long one
 `warmup` call may take on warm compute: it reaches the handler as
 `WarmupInput.probe_timeout_seconds`, is enforced around every probe, and sizes each probe activity
 (the probe timeout plus 10s of credential-resolution and scheduling headroom).
-`preflight_warmup_mode` decides whether a warmup that never got ready blocks the run, independent
-of `preflight_gate_mode` (below).
+`warmup_mode` decides whether a warmup that never got ready blocks the run, independent
+of `gate_mode` (below).
 
 The gate runs it like this:
 
@@ -809,7 +926,8 @@ The gate runs it like this:
 The check activity never calls `warmup`; the tiers it runs are decided by the workflow from the
 probe activities.
 
-A typed AUTH, PERMISSION or NOT_FOUND raise from a probe ends the wait at once. It is a verdict on
+A typed <!-- gate-policy:warmup-terminal -->`AUTH`, `PERMISSION`, `NOT_FOUND`<!-- /gate-policy --> raise from a probe ends
+the wait at once. It is a verdict on
 the source like any handler raise, so `preflight_gate_mode` gates it on its category. When the
 first probe raises it, no check runs at all: the run writes that one row. Any other raise, or a
 probe that overruns its timeout, reads as `WARMING` and is polled again.
@@ -865,7 +983,7 @@ what it recorded. Every new run records the patch marker.
 
 The handler certifies the *source*; nothing certifies the store the run will upload its
 artifacts to — and a run that cannot upload is doomed however healthy the source is. Setting
-`preflight_verify_storage = True` opts the app into probing every configured artifact store
+`verify_storage=True` in the posture opts the app into probing every configured artifact store
 inside the gate, in whatever budget the handler left: a plain write, a HEAD, and a
 **multipart-forced** write. The multipart probe matters because uploads above the writer's part
 size (8 MiB by default; `ATLAN_STORAGE_UPLOAD_PART_SIZE_BYTES`) go out as multipart, and a store
@@ -882,8 +1000,10 @@ evidence (`http_status`, `provider_code`, and a credential-free `target`); see
 
 ```python
 class MyConnector(App):
-    preflight_gate_mode = "hard"
-    preflight_verify_storage = True   # a run that cannot upload should not extract
+    preflight_posture = Posture(
+        gate_mode=PreflightGateMode.HARD,
+        verify_storage=True,  # a run that cannot upload should not extract
+    )
 ```
 
 !!! warning "Deployment prerequisite: abort-incomplete-multipart lifecycle rule"
@@ -898,12 +1018,16 @@ class MyConnector(App):
 
 A failed probe appends a typed, platform-attributed check (`objectStoreAccess:<store>`, with a
 relocation rejection stamped `DEPENDENCY_UNAVAILABLE_STORAGE_RELOCATION`) and downgrades a
-`READY` or `PARTIAL` verdict to `NOT_READY` — so `preflight_gate_mode` still decides whether it
-blocks; soft mode reports it as `would_block`.
+`READY` or `PARTIAL` verdict to `NOT_READY` — so `gate_mode` still decides whether it
+blocks; soft mode reports it as `would_block`. SDR test-connection applies the same rule
+(`application_sdk.preflight.platform.downgrade_on_storage_failure`). Each worker surface has
+its own storage platform check: the gate registers its check with the preflight runner, while
+SDR, which is not on the runner yet, calls its secret-store and storage checks directly after
+the handler answers. The API host has none, since it has no app object store.
 
 The storage floor is reserved out of the budget advertised to the handler
 (`PreflightInput.timeout_seconds`), capped at half of it — the opt-in extra never squeezes out the
-source check the gate exists for, so an app declaring a small `preflight_gate_timeout_seconds`
+source check the gate exists for, so an app declaring a small `gate_timeout_seconds`
 keeps a usable handler budget and simply gets the skip below. Every path that leaves storage
 unmeasured — too little budget, no infrastructure context, a checker that failed — appends a
 failed `objectStoreAccess:skipped` advisory row stamped `OBJECT_STORE_NOT_VERIFIED`, so
@@ -937,13 +1061,32 @@ sizing probes to that field is sizing to the real deadline. Three rules follow:
   event loop cannot be interrupted, so it escapes the budget and also stalls the worker's other
   activities. Run blocking drivers in a thread.
 
-The posture is read from `preflight_gate_mode` alone. There is no deploy-time override: the worker
-bakes the attribute into the gate activity and the workflow reads the same attribute for its own
-rows, so the two can never disagree about whether a run should have been blocked. Any value other
-than the literal `hard` resolves to soft, so a typo never blocks a run by accident. The worker logs
+The posture is read from the app class alone. There is no deploy-time override: the worker
+bakes it into the gate activity and the workflow reads the same class for its own rows, so the two
+can never disagree about whether a run should have been blocked. A deprecated `preflight_gate_mode`
+with any value other than the literal `hard` resolves to soft, so a typo never blocks a run by
+accident; `Posture` refuses anything but a `PreflightGateMode`. The worker logs
 an INFO line per hard app at boot. Start soft, then flip to `hard` once connector-pulse
 `would_block` rows show the checks track real workflow failures. See the `adopt-preflight-gate`
 skill for the full adoption flow.
+
+#### One published workflow per connection
+
+Two published workflows of the same app on one connection share that connection's saved state
+and corrupt it when they save together. An app whose entrypoint keeps such state declares it:
+
+```python
+class MyMiner(App):
+    one_workflow_per_connection = {"miner": "my-miner"}  # entrypoint -> automation-engine app name
+```
+
+For a listed entrypoint the gate asks the automation engine for the connection's other published
+workflows of that app and blocks the run if there is one, naming it. Unlike the posture above this
+blocks in **every** gate mode, and a failed look at the engine is retried and then
+blocks on the final attempt rather than failing open: the check guards data, not source readiness.
+It is skipped on a self-deployed runtime and for a run that names no connection. The setup
+dialog's check is not covered, since `PreflightInput` carries neither a slug nor a connection name;
+an app that wants a dialog row calls `other_published_workflows` from its handler.
 
 ### Skipping a Record on Purpose (`skip_record`)
 
@@ -980,7 +1123,8 @@ The SDK then does the rest:
 
 A run that skips nothing has no artifact, no skip metrics and keeps its status, so the artifact's
 presence alone says there is something to review. `reason` must be a `SkipReason`; put specifics in
-`detail`, which reaches the file only. The file and the per-record warnings are capped at
+`detail`, which reaches the file only, cut to 2 KB of UTF-8 with a `…[truncated N bytes]` marker
+when longer. The file and the per-record warnings are capped at
 `MAX_SKIPPED_RECORDS` (10,000); the counts never are, and `skipped-records-truncated` /
 `skipped-records-unpersisted` account for every skip not in the file. Storage failures fail open.
 
@@ -1066,8 +1210,21 @@ Three rules make the pattern work:
   run where every item failed is an outage and must fail, not end `PARTIAL_SUCCESS`.
 
 `reason` is a closed `FetchFailureReason`: `SOURCE_UNAVAILABLE`, `NOT_FOUND`, `FORBIDDEN`,
-`RATE_LIMITED`. Put specifics in `detail`, and give `endpoint` as a template (`/reports/{id}`), not
-a URL with ids or query strings; both reach the file only.
+`RATE_LIMITED`, `INVALID_REQUEST`. Put specifics in `detail`, and give `endpoint` as a template
+(`/reports/{id}`), not a URL with ids or query strings; both reach the file only. `detail` is cut
+to 2 KB of UTF-8 with a `…[truncated N bytes]` marker, so `detail=str(exc)` is safe even when the
+error carries a whole response body.
+
+When a failure leaves a whole part of the source unfetched (one database, one data model), pass
+`scope=FetchFailureScope(prefix=..., types=None)` (from `application_sdk.outputs`). `prefix` is a
+qualified-name prefix such as `default/snowflake/1700000000/DB1`; `types` optionally limits it to
+some Atlan type names (`("Table", "View")`). The line gets `"scope": {"prefix", "types"}` (else
+`"scope": null`), and the Publish App keeps cached assets whose qualified name is the prefix or
+starts with `prefix + "/"` instead of deleting them, unless the reason is `NOT_FOUND`. Spaces are
+allowed (`.../My DB`); an invalid prefix (empty, `*`, a control character, a `.` or `..` segment, a
+trailing `/`, over 1024 characters) or more than 50 types raises `ValueError`. Scoped lines are never
+lost to `MAX_SKIPPED_RECORDS`: they are kept once per (prefix, types, reason), up to
+`MAX_SCOPED_FETCH_FAILURES` (1,000) distinct per task and per run.
 
 `record_fetch_failure` is a plain function, not a coroutine. It is safe from the event loop, from
 `gather`/`TaskGroup` child tasks, and from a sync function run through `run_in_thread`, which
@@ -1081,6 +1238,17 @@ and uploads its lines. A task that raises records nothing: its retry records its
 result is marked `PARTIAL_SUCCESS`. A run that records nothing is unchanged. Bounding and
 fail-open storage are as for `skip_record`: `MAX_SKIPPED_RECORDS` caps the lines and warnings, and
 `fetch-failures-truncated` / `fetch-failures-unpersisted` account for every failure not in the file.
+The merge writes `{run prefix}/fetch-failures.incomplete.json` = `{"pending": true}` *before* it
+merges, then overwrites it with `{"truncated": N, "unpersisted": M}` when a *scoped* line may be
+missing (past the scoped bound, or in a part that failed to upload), or deletes it otherwise. Lost
+unscoped lines protect nothing, so they stay metrics only. A reader can so tell from storage alone
+whether every scope is in the file; a marker left by a failed merge or delete only makes it keep
+more. A
+`record_fetch_failure` call that lands after its task returned is logged but lost: no metric or
+marker reflects it. On a `PublishInputMixin` result the workflow sets `fetch_failures_path` to the merged file's key
+(`{run prefix}/fetch-failures.ndjson`, where the merge writes, whatever `output_path` is) and
+`fetch_failure_count` to the run's `fetch-failures` count (0 when none; the default `-1` means
+unknown).
 
 Use `skip_record` for a record the app *received* and chose not to emit; use
 `record_fetch_failure` when there is no record because the fetch failed. See

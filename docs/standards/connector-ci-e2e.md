@@ -29,6 +29,7 @@ New suites use `application_sdk.testing.e2e`. Nothing new should be written agai
 | SQL | `application_sdk.testing.e2e.SQLAppE2ETest` |
 | Anything else (BI, API, object-store, agent apps) | the generated `app/generated/_e2e_base.py`, which subclasses `application_sdk.testing.e2e.BaseE2ETest` |
 | A system app (connection-delete, popularity, publish, …) | `application_sdk.testing.e2e.SystemAppE2ETest` — see [System apps](#system-apps) |
+| An entrypoint an event starts (contract `events {}`) | `application_sdk.testing.e2e.EventStartedE2ETest` — see [Event-started runs](#event-started-runs) |
 | An app whose work is an HTTP route on the tenant (a request goes in, the answer comes back, no run) | `application_sdk.testing.e2e.RouteE2ETest` — see [Route suites](#route-suites) |
 
 `BaseE2ETest` is connector-agnostic and is already the base for every scaffolded app. The SQL-shaped parameter rows (`include-filter` / `exclude-filter`) come from `SQLAppE2ETest`, not from the base — so "my connector is not SQL, so I need the old harness" does not follow. If a non-SQL connector genuinely cannot express its manifest tokens through `BaseE2ETest`, that is an SDK gap worth filing, not a reason to start a `full_dag` suite.
@@ -36,6 +37,59 @@ New suites use `application_sdk.testing.e2e`. Nothing new should be written agai
 `application_sdk.testing.full_dag` is deprecated and removed in v4.0. It emits a `DeprecationWarning` on import and on subclassing `BaseFullDAGE2ETest` / `SQLAppE2EFullTest`, and its `client` / `_errors` modules are already thin re-exports of the `testing/e2e` ones. Since FND-4659 every public name in it carries a marker the symbol-removal gate reads (`@deprecated`, or a PEP 562 alias), so it can be deleted in any release after 3.56 without a declared break. Suites still on it (saperp at time of writing) are pinned to released SDKs where it still works; they need migrating before a v4 repin, not preserving as a second supported path.
 
 The `full_dag` package is **frozen** (FND-245): it gets no backports from `application_sdk/testing/harness/` and no drift repair. Its duplicate mustache substitution and its unconditional sleep stay as they are and die with the package at v4.0. Effort that would have gone into collapsing it into re-export shims goes into migrating those suites instead.
+
+### Event-started runs
+
+An entrypoint with an `events {}` block is never submitted in production:
+Automation Engine starts a run of it when a matching event arrives. A submitted
+suite runs the entrypoint's code but not the trigger, so a wrong topic or filter
+rule passes. `EventStartedE2ETest` does the upstream action instead and adopts
+the run it causes. It reuses the base lifecycle, with the event-specific grading
+and teardown described below.
+
+- Declare `connector_short_name`, `trigger_entrypoint` and `required_dag_nodes`,
+  and override `async def send_event()` with the real action: `post_event(path,
+  body)` for the tenant's events gateway, a change in Atlas, or a run on a source
+  that emits the event.
+- Nothing is seeded or published. The run executes the trigger workflow Local
+  Marketplace reconciled when it installed the app, so the app must be installed
+  on the tenant from this PR's build (`install-app-to-tenant`, the default). The
+  suite fails before sending when that workflow does not exist, naming any
+  workflow Local Marketplace manages under a near-matching slug.
+- Only a run created after the send, and not listed just before it, is
+  adopted. A run the trigger started earlier is never taken for the event's.
+  "After the send" is measured on the server's clock (the `Date` header of
+  AE's pre-send run listing), never the CI runner's, so a runner whose clock
+  is off cannot hide the event's run. A listing that cannot be read, or has
+  no `Date`, fails before the send with `EventSendFloorUnknownError`.
+- The trigger workflow belongs to the tenant, not the run. On a dedicated topic
+  the adopted run is the suite's own and is graded like a submitted one. On a
+  shared topic such as `ATLAS_ENTITIES` or a CDC topic, other writes fire the
+  same trigger, so the adopted run may be someone else's. Set
+  `adopted_run_is_own = False` and override `async def assert_event_effect()`
+  to read the effect on a run-scoped object through an API, waiting with
+  `application_sdk.testing.harness.poll_until`. The adopted run's DAG verdict
+  (a failure or a stall) is then logged, not asserted, and the effect is the
+  verdict. The suite fails before sending when it sets the flag without the
+  override.
+- Review an `adopted_run_is_own = False` override as you would a ladder
+  assertion. It turns off the DAG gate, the stall check and the
+  no-run-listed error at once, so `assert_event_effect()` is the only thing
+  that can fail the suite.
+- AE does not list the runs a streaming trigger starts directly, so the harness
+  cannot find them. With `adopted_run_is_own = False` that is logged and the
+  effect decides; with `True` it fails as `EventRunNotStartedError`.
+- Nothing is submitted, so teardown reclaims no connection under the run's own
+  `connection_qualified_name`. Seed the connection an event lands on with
+  `seed_connection` / `seed_assets`, and teardown follows it.
+- `store_expectations()` is not available: the harness cannot append a node to a
+  DAG it does not publish. A suite that returns any fails before sending with
+  `EventStoreExpectationsUnsupportedError`.
+- The class does not pick a tenant pool. A system app lists `SystemAppE2ETest`
+  after it: `class TestX(EventStartedE2ETest, SystemAppE2ETest)`.
+- A batch trigger (one with `ackPaths`) starts a run at most once every ten
+  minutes, which `event_run_timeout_seconds` (default 900) covers. A streaming
+  trigger answers in seconds.
 
 ### System apps
 
@@ -49,6 +103,11 @@ routing, polling, grading and teardown are unchanged.
 - Declare `connector_short_name`, `manifest_path` (the app's generated manifest,
   or a fixture whose top-level `dag` is the graph to run) and
   `required_dag_nodes`. `argo_package_name` / `argo_template_name` are optional.
+  `required_dag_nodes` must name at least one node of the app's own DAG. A
+  system app has no Atlas check after the DAG gate, so setup rejects an empty
+  tuple (`EmptyRequiredDAGNodesError`): with nothing required, a DAG whose nodes
+  never started would grade green. A generated base for an entrypoint with no
+  `extract` or publish step carries `()`; the suite overrides it.
 - Nothing substitutes placeholders on this path except the harness, so give the
   substitutions model an aliased field for every `{{...}}` the DAG carries and
   return it from `_mustache_substitutions()`, as connector suites already do.
@@ -87,8 +146,8 @@ routing, polling, grading and teardown are unchanged.
   - The node reads nothing unless the app's pod has
     `ATLAN_STORE_ASSERT_ENABLED=true`. `e2e_tenant_app.py install` sets it for
     the leased tenant through `deploy.env_overrides`, so it applies only when
-    the run installs the app itself (`install-app-to-tenant`, the default) or
-    you use the E2E Tenant Install workflow. Otherwise the test fails with
+    the run installs the app itself (`install-app-to-tenant`, the default).
+    Otherwise the test fails with
     `StoreAssertDisabledError`, never as a pass.
   - If the DAG spans several task queues, override `store_assert_task_queue()`.
 
@@ -415,8 +474,8 @@ required check.
   with:
     app-name:           # REQUIRED. Connector short name (e.g. "mysql"). Used as the
                         # ATLAN_APPLICATION_NAME and label for log lines + artifacts.
-    app-image-name:     # REQUIRED. GHCR image name (e.g. "atlan-mysql-app"). The
-                        # composite tags as ghcr.io/atlanhq/<name>:sdr-test-<short-sha>.
+    app-image-name:     # DEPRECATED, ignored. The image is always named after the
+                        # calling repo: ghcr.io/<github.repository>:sdr-test-<short-sha>.
     test-path:          # OPTIONAL. pytest target dir. Defaults: tests/sdr/.
     report-title:       # OPTIONAL. Override the auto-derived PR-comment title.
                         # Auto: tests/sdr/ → "SDR Integration Tests (testcontainer)",
@@ -536,8 +595,7 @@ There is no way to derive it client-side — Heracles reads it from the
 `atlan-defaults` ConfigMap key `instance`, and deliberately not from the JWT,
 whose Keycloak realm is `default` for every tenant. So an entry without it cannot
 use the install path, and neither can the single-tenant fallback (which has no
-entry to add the field to); the `E2E Tenant Install` workflow's `tenant_id` input
-covers one-off runs in both cases.
+entry to add the field to).
 
 ### A failed install restores the previous version
 
@@ -631,8 +689,7 @@ Three fields differ from a release, each on purpose:
 `test_prepare_tenant_wiring.py::test_install_step_passes_every_release_field`
 fails when a `PublishRequest` field is neither passed by the install step nor
 listed there with its reason, so a new release field cannot silently go missing
-from the e2e registration. The manual `E2E Tenant Install` workflow is a one-off
-operator tool that takes its fields as dispatch inputs, and is not held to it.
+from the e2e registration.
 
 ### When the FAILED verdict is about somebody else's pod
 
@@ -932,7 +989,7 @@ The SDR composite renders one PR-comment body, writes it to `results/pr-comment-
 
 ## Building the image once
 
-The test image reference is deterministic — `ghcr.io/atlanhq/<app-image-name>:sdr-test-<short-sha>`
+The test image reference is deterministic — `ghcr.io/<github.repository>:sdr-test-<short-sha>`
 — so every cloud leg of a run used to rebuild the identical tag. The build
 sequence (SDK-ref repin → manifest regeneration → buildx → push → interpreter
 assert) therefore lives in its own [`build-app-image`](https://github.com/atlanhq/application-sdk/blob/main/.github/actions/build-app-image/action.yaml)

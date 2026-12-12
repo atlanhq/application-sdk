@@ -223,11 +223,13 @@ class TestStorageVerification:
     async def test_every_dispatch_but_the_warmup_one_verifies_storage(
         self, capture_preflight_outcomes, tiers, verified
     ) -> None:
-        storage = mock.AsyncMock(return_value=False)
+        storage = mock.AsyncMock(return_value=[])
         gate = build_preflight_gate_activity(
             _handler(WarmupState.READY), "myapp", verify_storage=True
         )
-        with mock.patch.object(preflight_gate, "_append_storage_checks", storage):
+        with mock.patch(
+            "application_sdk.storage.preflight.check_run_storage_access", storage
+        ):
             await gate(PreflightGateInput(tiers=tiers))
         assert storage.await_count == (1 if verified else 0)
 
@@ -319,8 +321,9 @@ class TestThePollActivity:
     async def test_a_credential_failure_leaves_as_plumbing(self) -> None:
         handler = _handler(WarmupState.READY)
         with mock.patch.object(
-            preflight_gate,
-            "_resolve_gate_credentials",
+            preflight_gate.GateCredentialSource,
+            "resolve",
+            new_callable=mock.AsyncMock,
             side_effect=DependencyUnavailableError(message="vault down"),
         ):
             with pytest.raises(ApplicationError) as caught:
@@ -336,8 +339,9 @@ class TestThePollActivity:
         handler = _handler(WarmupState.COLD)
         poll = build_preflight_warmup_activity(handler, "myapp", has_warmup=False)
         with mock.patch.object(
-            preflight_gate,
-            "_resolve_gate_credentials",
+            preflight_gate.GateCredentialSource,
+            "resolve",
+            new_callable=mock.AsyncMock,
             side_effect=AssertionError("credentials must not be resolved"),
         ) as resolve:
             result = await poll(PreflightGateInput(entrypoint="crawl"))

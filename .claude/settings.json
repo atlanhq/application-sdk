@@ -7,7 +7,7 @@
           {
             "type": "command",
             "if": "Bash(git commit *)",
-            "command": "root=$(git rev-parse --show-toplevel); staged=$(git -C \"$root\" diff --name-only --cached); for i in 1 2 3; do (cd \"$root\" && uv run pre-commit run) && exit 0; printf '%s\\n' \"$staged\" | while IFS= read -r f; do [ -n \"$f\" ] && git -C \"$root\" add -- \"$f\"; done; done; exit 2",
+            "command": "root=$(git rev-parse --show-toplevel); staged=$(git -C \"$root\" diff --name-only --cached); unstaged=$(git -C \"$root\" diff --name-only); deleted=$(git -C \"$root\" diff --name-only --cached --diff-filter=D); partial=$(printf '%s\\n' \"$staged\" | while IFS= read -r f; do [ -n \"$f\" ] || continue; if printf '%s\\n' \"$unstaged\" | grep -qxF -- \"$f\"; then printf '%s\\n' \"$f\"; elif printf '%s\\n' \"$deleted\" | grep -qxF -- \"$f\" && { [ -e \"$root/$f\" ] || [ -L \"$root/$f\" ]; }; then printf '%s\\n' \"$f\"; fi; done); for i in 1 2 3; do (cd \"$root\" && uv run pre-commit run) && exit 0; printf '%s\\n' \"$staged\" | while IFS= read -r f; do [ -n \"$f\" ] || continue; printf '%s\\n' \"$partial\" | grep -qxF -- \"$f\" && continue; git -C \"$root\" add -- \"$f\"; done; done; if [ -n \"$partial\" ]; then { echo \"pre-commit still fails. These staged files also have unstaged changes, so the hook did not re-stage pre-commit fixes to them (re-adding the whole file would commit the unstaged hunks too):\"; printf '%s\\n' \"$partial\" | sed 's/^/  /'; echo \"Stage the fixes with git add -p, or stash the unstaged hunks, then commit again.\"; } >&2; fi; exit 2",
             "statusMessage": "Running pre-commit checks..."
           }
         ]

@@ -32,7 +32,8 @@ The dev group pins `ruff` to the hook's exact version, so `uv run ruff check --f
 ### Common issues:
 - `E722`: Use `except Exception:` instead of bare `except:`
 - `F541`: Remove `f` prefix from strings without placeholders
-- Unicode characters (emojis like `✓`, `❌`) fail on Windows - use ASCII alternatives
+
+No hook checks for non-ASCII text in `print()` calls; prefer ASCII output anyway (see "Rules No Hook Enforces" in `docs/agents/coding-standards.md`).
 
 ## Running Locally
 
@@ -54,7 +55,7 @@ ls components/
 
 `run_dev_combined()` in Step 4 always starts its own embedded Dapr runtime and in-process Temporal server, so skip this step for it. You need it only for the manual `application-sdk --mode combined` approach below, which expects a standalone Temporal server and Dapr sidecar, as production has. Start them as [Getting Started](../guides/getting-started.md#optional-run-against-external-dapr-temporal) describes: `temporal server start-dev` and the SDK-pinned `daprd`, each in its own terminal. It needs the Temporal CLI but not the Dapr CLI; see the [Setup Overview](../standards/setup.md).
 
-To provision credentials into the local vault without running the full app (useful for standalone handler tests):
+To provision credentials into the local vault without running the full app (useful for standalone handler tests). The server must run with `ATLAN_ENABLE_DEV_LOCAL_VAULT=true` (`run_dev_combined()` sets it) and `ATLAN_DEPLOYMENT_NAME` unset or `local`, or the route answers 404:
 
 ```bash
 uv run poe provision-credentials

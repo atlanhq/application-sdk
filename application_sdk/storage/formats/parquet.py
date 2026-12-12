@@ -831,7 +831,7 @@ class ParquetFileWriter(Writer):
                     # the store (FND-317).
                     await _upload_file(
                         self._published_path(consolidated_file_path),
-                        consolidated_file_path,
+                        local_path=consolidated_file_path,
                     )
                 partitions += 1
 

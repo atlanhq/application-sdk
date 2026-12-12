@@ -742,7 +742,7 @@ async def _resolve_credential_file_content(
             # download_file stages into an mkstemp (0600) file and publishes
             # it over the reservation with os.replace, so the file is
             # owner-only and never partial.
-            await download_file(key, file_path, store=store)
+            await download_file(key, local_path=file_path, store=store)
         except BaseException:
             await run_in_thread(_discard, call_dir, file_path, owned)
             raise

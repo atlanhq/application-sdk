@@ -4,15 +4,9 @@ amends "pkl:test"
 
 import "fixtures/qi_node_placeholders.pkl" as qiNodeFixture
 import "../src/App.pkl" as App
-import "../src/NativeApp.pkl" as NativeApp
 
 local qiNodeManifestJson: String = qiNodeFixture.output.files["app/generated/manifest.json"].text
 local defaultQueryIntelligenceNode = new App.QueryIntelligenceNode {
-  vendorName = "athena"
-  sqlKey = "QUERY_TEXT"
-}
-
-local nativeDefaultQueryIntelligenceNode = new NativeApp.QueryIntelligenceNode {
   vendorName = "athena"
   sqlKey = "QUERY_TEXT"
 }
@@ -54,13 +48,6 @@ local templatedNode = new App.QueryIntelligenceNode {
 }
 
 facts {
-  // Drift guard — the two modules carry separate copies of this node, so an
-  // arg added or renamed in one must land in the other. Values are not
-  // compared: NativeApp.pkl is frozen, so its mineOutputType stays "parquet".
-  ["NativeApp.QueryIntelligenceNode emits the same arg keys as App.QueryIntelligenceNode"] {
-    nativeDefaultQueryIntelligenceNode.args.keys == defaultQueryIntelligenceNode.args.keys
-  }
-
   // Class-level default: precise per-type assertion without manifest noise.
   // Regression guard — QueryIntelligenceNode must route to the query-intelligence
   // app, not DAGNode's "automation-engine" default.

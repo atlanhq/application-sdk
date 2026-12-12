@@ -56,7 +56,6 @@ SDK_DEPENDENCY_UNAVAILABLE_CLASSES: frozenset[str] = frozenset(
         "RedisConnectionError",
         "RedisLockError",
         "RedisProtocolError",
-        "SecretStoreAccessDeniedError",
         "SecretStoreError",
         "SecretStoreTransientError",
         "SecretStoreUnavailableError",
@@ -70,6 +69,7 @@ SDK_DEPENDENCY_UNAVAILABLE_CLASSES: frozenset[str] = frozenset(
         "StorageGatewayNoRouteError",
         "TemporalAuthTokenAcquireError",
         "TemporalConnectError",
+        "WorkflowListUnavailableError",
     }
 )
 

@@ -28,6 +28,7 @@ from application_sdk._context_errors import (
     UpstreamObjectStoreNotConfiguredError,
 )
 from application_sdk._runtime.offload import run_best_effort, run_in_thread
+from application_sdk._storage_keys import StorageRootKeyError, require_non_root_key
 from application_sdk.constants import (
     ASSET_VALIDATION_MAX_ITEMS_PER_AXIS,
     CLEANUP_BASE_PATHS,
@@ -187,15 +188,17 @@ async def _run_validation_isolated(
     stay locked until it has fully exited, so the removal retries for a short
     grace period (:func:`_remove_spill_dir`).
 
-    A caller cancellation propagates past the parent's removal on purpose: the
-    child is still running then, and removing a live RocksDB store from under
-    it would turn the abandoned scan into an I/O failure in a pool other
-    callers share. The child-side wrapper removes ``spill_dir`` itself when
-    the scan finishes, so a cancelled call leaves nothing behind either.
+    A caller cancellation removes it too: ``run_fault_isolated`` kills the
+    child of a cancelled caller, so by the time the cancellation reaches this
+    ``finally`` nothing is writing to the dir, and the same retrying removal
+    applies before the cancellation propagates. (The child-side wrapper also
+    removes ``spill_dir`` when a scan finishes normally.)
 
     Creating the dir is offloaded like its removal, so a slow scratch volume
     cannot stall the event loop. If it cannot be created, the scan is skipped
-    with a warning: this hook never breaks the upload.
+    with a warning: this hook never breaks the upload. A cancel that arrives
+    while the dir is being created leaves it to a background removal, which
+    runs once the creating thread returns.
     """
     from application_sdk import (  # noqa: PLC0415 — deferred-constant import, read at call time so tests can patch it
         constants,
@@ -204,10 +207,18 @@ async def _run_validation_isolated(
         _run_with_spill_parent_dir,
     )
 
+    # Shielded: a cancel arriving while ``mkdtemp`` runs would otherwise drop
+    # the path it creates — the thread cannot be stopped, so it finishes after
+    # this coroutine has gone. The shielded call still completes, and the
+    # cancel path hands it to a background removal.
+    make = asyncio.ensure_future(
+        run_in_thread(_make_validation_spill_dir, constants.TEMPORARY_PATH)
+    )
     try:
-        spill_dir = await run_in_thread(
-            _make_validation_spill_dir, constants.TEMPORARY_PATH
-        )
+        spill_dir = await asyncio.shield(make)
+    except asyncio.CancelledError:
+        _remove_spill_dir_once_made(make)
+        raise
     except (
         Exception
     ):  # best-effort scan: a scratch-dir failure must never break the upload
@@ -217,16 +228,43 @@ async def _run_validation_isolated(
             exc_info=True,
         )
         return None
-    outcome = await run_best_effort(
-        _run_with_spill_parent_dir,
-        spill_dir,
-        func,
-        *args,
-        label="Transformed-asset validation",
-        logger=logger,
-        timeout=constants.VALIDATE_ASSETS_TIMEOUT_SECONDS,
-        **kwargs,
-    )
+    try:
+        return await run_best_effort(
+            _run_with_spill_parent_dir,
+            spill_dir,
+            func,
+            *args,
+            label="Transformed-asset validation",
+            logger=logger,
+            timeout=constants.VALIDATE_ASSETS_TIMEOUT_SECONDS,
+            **kwargs,
+        )
+    finally:
+        await _discard_validation_spill_dir(spill_dir)
+
+
+#: Background removals of spill dirs whose creation outlived a cancelled
+#: caller. Held here so the loop does not garbage-collect a pending task.
+_ORPHANED_SPILL_DIR_REMOVALS: set[asyncio.Task[None]] = set()
+
+
+def _remove_spill_dir_once_made(make: asyncio.Future[str]) -> None:
+    """Remove the dir ``make`` creates, after its cancelled caller has gone."""
+
+    async def _remove() -> None:
+        try:
+            spill_dir = await make
+        except Exception:  # noqa: BLE001 — never created (the caller already skipped the scan on this): nothing to remove
+            return
+        await _discard_validation_spill_dir(spill_dir)
+
+    task = asyncio.ensure_future(_remove())
+    _ORPHANED_SPILL_DIR_REMOVALS.add(task)
+    task.add_done_callback(_ORPHANED_SPILL_DIR_REMOVALS.discard)
+
+
+async def _discard_validation_spill_dir(spill_dir: str) -> None:
+    """Remove a finished or killed scan's spill dir; warn, never raise, on failure."""
     try:
         removed = await run_in_thread(_remove_spill_dir, spill_dir)
     except Exception:  # cleanup of a best-effort scan must never break the upload
@@ -239,7 +277,6 @@ async def _run_validation_isolated(
                 "Validation spill dir still held after %ss; leaving it",
                 _SPILL_DIR_REMOVE_GRACE_SECONDS,
             )
-    return outcome
 
 
 async def _warn_on_invalid_transformed_assets(
@@ -286,7 +323,9 @@ async def _warn_on_invalid_transformed_assets(
     ``ARTIFACT_VALIDATION_EVENT``: one hand-off, one row.
 
     **Only a bounded outcome comes back from the scan** (FND-4088). The full
-    report is unbounded — every failure, twice — so the event's attribute map and
+    report keeps a capped sample of failures on each of its two vocabularies
+    (FND-6146), but the hook needs no per-failure objects at all, so the event's
+    attribute map and
     the capped ``format_report()`` text are built inside the isolated child by
     :func:`~application_sdk.validation.assets.summarize_asset_validation`, and only
     that :class:`~application_sdk.validation.assets.AssetValidationOutcome` is
@@ -539,6 +578,12 @@ async def upload(
         ENABLE_ATLAN_UPLOAD,
     )
 
+    # "/" and the staging root name the bucket root; "" is unset. Refused
+    # here once, before any validation or store leg, so a model_construct'd
+    # input cannot reach a store either.
+    if input.storage_path:
+        require_non_root_key(input.storage_path, field="storage_path")
+
     deployment = app.context.storage
     upstream = app.context.upstream_storage
 
@@ -657,13 +702,17 @@ async def download(
     input: DownloadInput,
 ) -> DownloadOutput:
     """Body of :meth:`App.download`; see its docstring."""
-    store = app.context.upstream_storage or app.context.storage
-    if store is None:
-        raise ObjectStoreNotConfiguredError()
     # Resolve storage_path: explicit field takes precedence over ref.storage_path
     storage_path = input.storage_path
     if not storage_path and input.ref is not None:
         storage_path = input.ref.storage_path or ""
+    # Neither set (an ephemeral ref, or a bare DownloadInput) resolves to the
+    # store root, which as a prefix is the whole bucket: refuse it before any
+    # store is resolved. DownloadInput refuses a root value that is set.
+    require_non_root_key(storage_path, field="storage_path")
+    store = app.context.upstream_storage or app.context.storage
+    if store is None:
+        raise ObjectStoreNotConfiguredError()
 
     # A ref this run produced keeps its tier, so its TRANSIENT output is
     # still cleaned up; any other key is not the run's to delete (FND-3815).
@@ -1057,7 +1106,7 @@ class _StorageSweep:
     async def delete_one(self, key: str) -> bool:
         async with self.sem:
             try:
-                await delete(key, self.store, normalize=False)
+                await delete(key, store=self.store, normalize=False)
                 return True
             except Exception:
                 logger.warning(
@@ -1072,10 +1121,42 @@ class _StorageSweep:
         else:
             self.errors += 1
 
+    def refuse_root(self, path: str, *, field: str) -> bool:
+        """Whether *path* names the store root; if so, count a skip and log it.
+
+        ``""``, ``"/"``, ``"//"`` and the staging root all normalise to the
+        store root, and listing that prefix lists every app's keys in the
+        deployment store. Such a path is never deleted under: the sweep
+        counts one skip and logs at ERROR, since the ref that carried it is
+        malformed.
+        """
+        try:
+            require_non_root_key(path, field=field)
+        except StorageRootKeyError:
+            is_root = True
+        else:
+            is_root = False
+        if is_root:
+            # Logged outside the except: the guard's traceback says nothing
+            # the message does not, and the refusal is the ERROR, not a crash.
+            self.skipped += 1
+            logger.error(
+                "Not deleting under %s: it names the object store root, so the "
+                "delete would reach every app's keys in the deployment store",
+                field,
+            )
+        return is_root
+
     async def delete_listing(self, prefix: str, *, spare_durable: bool) -> int:
-        """Delete every key under *prefix*; return how many durable aliases it spared."""
+        """Delete every key under *prefix*; return how many durable aliases it spared.
+
+        A *prefix* that names the store root is refused (:meth:`refuse_root`)
+        and nothing is listed.
+        """
         import obstore as obs  # noqa: PLC0415 — lazy: heavy Rust ext; keep out of the workflow-sandbox import set
 
+        if self.refuse_root(prefix, field="prefix"):
+            return 0
         aliased = 0
         # async for: each page is fetched off the loop. A plain
         # ``for`` drives the same ListStream synchronously, blocking
@@ -1136,6 +1217,10 @@ class _StorageSweep:
             or getattr(ref, "tier", StorageTier.TRANSIENT) != StorageTier.TRANSIENT
         ):
             self.skipped += 1
+            return
+        # "/" (what transfer.upload and App.download put on a ref made from
+        # the store root) or "//" would list, and delete, the whole store.
+        if self.refuse_root(storage_path, field="storage_path"):
             return
         if storage_path.endswith("/"):
             # Directory ref — stream-and-delete sub-keys.

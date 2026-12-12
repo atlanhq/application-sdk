@@ -84,11 +84,6 @@ facts {
       .contains("emitGeneratedArtifacts = false, but entrypoint(s) List(\"rollup\", \"feed\") declare schedules or events")
   }
 
-  ["Refuses emitEntrypoints = false with trigger-bearing entrypoints"] {
-    module.catch(() -> (systemTriggers) { emitEntrypoints = false }.output.files)
-      .contains("emitEntrypoints = false, but entrypoint(s) List(\"rollup\", \"feed\") declare schedules or events")
-  }
-
   ["A mixed system bundle lists only its trigger-bearing entrypoints"] {
     let (yaml = bundleOf(new Listing {
       nightlyEp

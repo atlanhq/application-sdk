@@ -12,8 +12,6 @@ import "../examples/full/app.pkl" as fullApp
 import "../examples/minimal/app.pkl" as minimalApp
 import "../examples/publish-controls/app.pkl" as publishControlsApp
 import "../src/App.pkl" as App
-import "../src/Config.pkl"
-import "../src/NativeApp.pkl"
 
 local behindTheScenesAtlanYaml: String = behindTheScenesApp.output.files["atlan.yaml"].text
 
@@ -62,29 +60,7 @@ local helpTextOnlyApp = (App) {
     }
   }
 }
-local nativeHelpTextOnlyApp = (NativeApp) {
-  name = "native-helptext-import-token-test"
-  displayName = "Native HelpText Import Token Test"
-  icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
-  workflowTypeOverride = "NativeHelpTextImportTokenTestWorkflow"
-  hasCredentialConfig = false
-  hasPublishStep = false
-
-  uiConfig = new Config.UIConfig {
-    tasks {
-      ["Configuration"] {
-        inputs {
-          ["target"] = new Config.TextInput {
-            title = "Target"
-            helpText = importTokenHelpText
-          }
-        }
-      }
-    }
-  }
-}
 local helpTextOnlyInputPy: String = helpTextOnlyApp.output.files["app/generated/_input.py"].text
-local nativeHelpTextOnlyInputPy: String = nativeHelpTextOnlyApp.output.files["_input.py"].text
 local cardSplitAtlanYaml: String = cardSplitApp.output.files["atlan.yaml"].text
 local poolsAtlanYaml: String = poolsApp.output.files["atlan.yaml"].text
 
@@ -349,18 +325,6 @@ facts {
     !helpTextOnlyInputPy.contains("from application_sdk.contracts.types import")
   }
 
-  ["Help text import tokens do not affect NativeApp.pkl SDK input imports"] {
-    nativeHelpTextOnlyInputPy.contains(importTokenHelpText)
-    nativeHelpTextOnlyInputPy.contains(
-      "from __future__ import annotations\n\n" +
-      "from application_sdk.templates.contracts import ExtractionInput\n\n\n" +
-      "class AppInputContract(ExtractionInput):"
-    )
-    !nativeHelpTextOnlyInputPy.contains("from typing import")
-    !nativeHelpTextOnlyInputPy.contains("from pydantic import")
-    !nativeHelpTextOnlyInputPy.contains("from application_sdk.contracts.types import")
-  }
-
   ["Bundle example hoists shared credential configmap to app/generated root"] {
     bundleApp.output.files.containsKey("app/generated/atlan-connectors-bundle.json")
     // Credential file must NOT appear inside the per-entrypoint subfolder
@@ -440,5 +404,4 @@ facts {
     deployYaml.contains("keda:")
     deployYaml.contains("pools:")
   }
-
 }

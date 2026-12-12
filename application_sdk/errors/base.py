@@ -6,7 +6,9 @@ import dataclasses
 import re
 import traceback
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, cast
+
+from pydantic import AnyUrl, BaseModel, MongoDsn, NatsDsn, PostgresDsn
 
 from application_sdk import _deprecation
 from application_sdk.errors._legacy_codes import ErrorCode, legacy_code_for
@@ -27,11 +29,6 @@ __all__ = [
     "sanitize_cause_repr",
 ]
 
-
-# Fields present on every AppError — excluded from the wire `evidence` dict.
-_BASE_FIELDS: frozenset[str] = frozenset(
-    {"message", "retryable", "cause", "app_name", "run_id", "suggested_action"}
-)
 
 # Cap for the cause string carried on the wire envelope. Sized so a full
 # provider error response survives intact. An object-store error's ``str()`` is
@@ -449,6 +446,12 @@ def redact_wire_value(value: Any, seen: set[int] | None = None, depth: int = 0) 
     structures; other non-string values are left untouched. The recursive
     counterpart to :func:`redact_secrets`, which handles one string.
 
+    A pydantic model or a dataclass instance is walked as the mapping it
+    serialises to (``model_dump()``, or its fields) and comes back as a plain
+    ``dict``: pydantic writes both out field by field, so passing one through
+    opaquely would ship every string field inside it, a ``password`` or a
+    DSN included, verbatim.
+
     Args:
         value: Any value bound for a wire — typically a ``model_dump`` result or
             an evidence mapping.
@@ -463,6 +466,10 @@ def redact_wire_value(value: Any, seen: set[int] | None = None, depth: int = 0) 
     """
     if isinstance(value, str):
         return redact_secrets(value)
+    if isinstance(value, _URL_TYPES):
+        # pydantic writes a URL object out as its string, userinfo included,
+        # so it is redacted as one.
+        return redact_secrets(str(value))
     if isinstance(value, dict):
         if seen is None:
             seen = set()
@@ -481,6 +488,21 @@ def redact_wire_value(value: Any, seen: set[int] | None = None, depth: int = 0) 
         seen.add(id(value))
         try:
             return {k: redact_wire_value(v, seen, depth + 1) for k, v in value.items()}
+        finally:
+            seen.discard(id(value))
+    if isinstance(value, BaseModel) or (
+        dataclasses.is_dataclass(value) and not isinstance(value, type)
+    ):
+        # The mapping is built fresh on every visit, so the cycle guard keys on
+        # the instance itself: a dataclass that points back at itself is
+        # pruned like a self-referential dict.
+        if seen is None:
+            seen = set()
+        if id(value) in seen:
+            return None
+        seen.add(id(value))
+        try:
+            return redact_wire_value(_as_wire_mapping(value), seen, depth)
         finally:
             seen.discard(id(value))
     if isinstance(value, (list, tuple, set, frozenset)):
@@ -514,6 +536,35 @@ def redact_wire_value(value: Any, seen: set[int] | None = None, depth: int = 0) 
             # regardless.
             return tuple(redacted) if isinstance(value, tuple) else redacted
     return value
+
+
+#: pydantic's URL types. Not ``str`` subclasses, so the string redaction would
+#: pass them through, yet pydantic serialises each one as its full URL string,
+#: password included. ``AnyUrl`` is the base of every single-host URL and DSN
+#: type; the multi-host DSNs share only a private base, so they are named.
+_URL_TYPES: tuple[type, ...] = (AnyUrl, PostgresDsn, MongoDsn, NatsDsn)
+
+
+def _as_wire_mapping(value: object) -> dict[str, Any] | str:
+    """The mapping pydantic serialises a model or dataclass instance to.
+
+    A model is dumped in JSON mode, the form it takes on the wire, so every
+    pydantic-specific value inside it (a URL with userinfo, a DSN) is already
+    the string the redaction can see. A dataclass is shallow: nested values
+    are left for :func:`redact_wire_value` to walk, so its cycle and depth
+    guards still apply. A model whose ``model_dump()`` raises would fail the
+    envelope's own serialisation too, so it is replaced by a placeholder
+    naming its type rather than allowed to crash the redaction.
+    """
+    if isinstance(value, BaseModel):
+        try:
+            return value.model_dump(mode="json")
+        except Exception:  # noqa: BLE001 — a connector model's serializer may raise anything; redaction must not
+            return f"<unserialisable {type(value).__name__}>"
+    return {
+        f.name: getattr(value, f.name, None)
+        for f in dataclasses.fields(cast("Any", value))
+    }
 
 
 # ``object_store`` (via obstore) appends a multi-line Rust ``Debug`` dump to
@@ -732,22 +783,51 @@ class AppError(Exception):
         or another consumer reading ``ApplicationError.details`` attaches
         tenant from its own context at ingest time).
         """
-        from application_sdk.errors.wire import FailureDetails  # noqa: PLC0415
+        return self._failure_details_with(self._wire_evidence())
 
-        evidence: dict[str, Any] = {
+    def _wire_evidence(self) -> dict[str, Any]:
+        """Return the fields that travel as ``evidence``, before validation.
+
+        Every dataclass field except :data:`_BASE_FIELDS`. The one source of
+        the evidence dict for :meth:`to_failure_details` and for
+        :func:`~application_sdk.errors.wire.degraded_failure_details`, so a
+        field added to ``AppError`` or a leaf reaches both the same way.
+        """
+        return {
             f.name: getattr(self, f.name)
             for f in dataclasses.fields(self)
             if f.name not in _BASE_FIELDS
         }
+
+    def _wire_cause_repr(self) -> str | None:
+        """Return the envelope's ``cause_repr``: the sanitised cause, if any."""
+        return sanitize_cause_repr(self.cause) if self.cause else None
+
+    def _failure_details_with(self, evidence: dict[str, Any]) -> FailureDetails:
+        """Assemble the envelope from this error's routing and *evidence*.
+
+        Routing is read instance-level (``self.audience``, not
+        ``type(self).audience``) so a leaf that serves it as a property, like
+        the wire reconstruction leaf, is honoured. Raises ``ValidationError``
+        when the envelope refuses *evidence*.
+        """
+        from application_sdk.errors.wire import FailureDetails  # noqa: PLC0415
+
         return FailureDetails(
             category=self.category,
             code=self.code,
             retryable=self.effective_retryable,
-            audience=type(self).audience,
+            audience=self.audience,
             message=self.message,
             suggested_action=self.suggested_action,
             evidence=evidence,
             app_name=self.app_name,
             run_id=self.run_id,
-            cause_repr=sanitize_cause_repr(self.cause) if self.cause else None,
+            cause_repr=self._wire_cause_repr(),
         )
+
+
+#: Fields present on every AppError. They travel as the envelope's own fields,
+#: never as ``evidence``. Derived from the dataclass, so a field added to
+#: ``AppError`` is excluded from evidence on every serialisation path at once.
+_BASE_FIELDS: frozenset[str] = frozenset(f.name for f in dataclasses.fields(AppError))

@@ -33,19 +33,9 @@ from _lens_support import (
     tool_call,
 )
 from lens import agent as agent_mod
-from lens import context as lens_context
-from lens import (
-    holistic,
-)
 from lens import review as review_mod
-from lens.diff import (
-    parse_unified_diff,
-)
 from lens.findings import Finding, PRState, merge_new
-from lens.llm import (
-    Client,
-    Ledger,
-)
+from lens.identity import IDENTITY
 from lens.review import (
     SUMMARY_MARKER,
     RunResult,
@@ -54,6 +44,15 @@ from lens.review import (
     verdict_status,
 )
 from lens.rules import RuleSet, load_rules
+from reviewer_core import context as lens_context
+from reviewer_core import holistic
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.llm import (
+    Client,
+    Ledger,
+)
 
 # ---- findings & state ------------------------------------------------------------------------------
 
@@ -389,9 +388,15 @@ def test_approach_lookups_are_capped_then_a_verdict_is_forced(repo: Path):
         return lookup  # never volunteers a verdict
 
     client = Client(
-        model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=transport
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=transport,
     )
-    ac = holistic.check(client, ws, parse_unified_diff(DIFF), {}, max_lookups=2)
+    ac = holistic.check(
+        client, ws, parse_unified_diff(DIFF), {}, review_mod.APPROACH, max_lookups=2
+    )
     assert len(calls) == 3 and ac.lookups == 2 and not ac.ran
     assert "call approach_verdict now" in calls[-1]["messages"][-1]["content"]
 
@@ -490,7 +495,13 @@ def test_nits_are_capped_in_code_and_higher_levels_are_all_kept(repo: Path):
         ),
         response([tool_call("approve_all_comments", {})]),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client, ws, bundle, RuleSet([], {}), {}, [], agent_mod.AgentLimits(max_nits=3)
     )
@@ -989,7 +1000,13 @@ def test_concerns_alone_still_get_rechecked(repo: Path):
     script = Script(
         response([tool_call("verdicts", {"items": [{"id": "A1", "status": "fixed"}]})])
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     st = PRState(approach=json.loads(json.dumps(_CONCERNS)))
     fixed = review_mod._verify(
         client, ws, [], "--- a.py", review_mod.open_concerns(st)

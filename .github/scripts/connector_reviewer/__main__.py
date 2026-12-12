@@ -83,8 +83,9 @@ from typing import Any
 # `.github/scripts` (on the path as the working directory of `python -m`, and
 # in both reviewer checkouts of connector-reviewer-reusable.yaml).
 import _gha
+from reviewer_core.llm import Client, register_secret
 
-from . import gate, report, trace
+from . import gate, report
 from .config import load_config, validate
 from .event import FORK_REFUSAL, addressed, decide, is_fork
 from .finalize import (
@@ -95,7 +96,7 @@ from .finalize import (
     progress_with_head,
 )
 from .github import GitHub, GitHubError
-from .llm import Client, register_secret
+from .identity import IDENTITY, trace
 from .lock import BUSY_NOTE, WORKFLOW_FILE, older_active_run
 from .principles import (
     PrinciplesError,
@@ -121,6 +122,13 @@ SHIPPED_CONFIG_DIR = Path(__file__).resolve().parents[2] / "connector-reviewer"
 # Where the app's own principles are read from when `--principles-root` is not
 # given: the default-branch checkout in CI. Unset: `--root`.
 PRINCIPLES_ROOT_ENV = "CONNECTOR_REVIEWER_PRINCIPLES_ROOT"
+
+
+# The model client's read timeout. It bounds each read of a stream, not the whole
+# call. A final turn may reason through `final_max_tokens` (64,000: about 5 minutes
+# at the 116 s a live 24,000-token turn took) before its first output event, and
+# past the client's default 300 s that would be a transport error (FND-6218).
+CLIENT_READ_TIMEOUT_S = 600.0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -274,7 +282,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # First thing with a key in reach: an error raised before a client exists is
     # masked too.
-    register_secret(os.environ.get("CONNECTOR_REVIEWER_GATEWAY_KEY", ""))
+    register_secret(os.environ.get(IDENTITY.gateway_key_env, ""))
     root = Path(args.root).resolve()
     cfg_dir = Path(args.config_dir).resolve() if args.config_dir else SHIPPED_CONFIG_DIR
     cfg = load_config(cfg_dir)
@@ -366,11 +374,13 @@ def main(argv: list[str] | None = None) -> int:
 
     def client_factory(ledger):
         client = Client(
+            identity=IDENTITY,
             model=cfg.model,
             price=cfg.price,
             ledger=ledger,
             reasoning_effort=cfg.reasoning_effort,
             api=cfg.api,
+            timeout_s=CLIENT_READ_TIMEOUT_S,
         )
         # Every model request is logged live, as it completes (counts only, no content).
         client.log = lambda event: print(
@@ -394,6 +404,7 @@ def main(argv: list[str] | None = None) -> int:
             args.pr,
             waiving.waive_reason,
             actor=waiving.actor,
+            actor_id=waiving.actor_id,
             post=live,
             run_url=run_url,
         )
@@ -427,6 +438,7 @@ def main(argv: list[str] | None = None) -> int:
             dismissal.dismiss_reason,
             actor=dismissal.actor,
             pr_author=dismissal.pr_author,
+            policy=cfg.dismiss_blocking,
             post=live,
             run_url=run_url,
         )

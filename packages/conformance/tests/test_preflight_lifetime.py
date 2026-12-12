@@ -105,12 +105,39 @@ def test_redacted_exception_message(tmp_path):
     )
 
 
-def test_removed_contract_is_upgrade_warning(tmp_path):
+def test_renamed_gate_helper_is_upgrade_warning(tmp_path):
     result = findings(
-        tmp_path, 'return os.getenv("ATLAN_PREFLIGHT_GATE_MODE")', "import os\n"
+        tmp_path,
+        "return resolve_gate_attempts(2)",
+        "from application_sdk.execution._temporal.preflight_gate import resolve_gate_attempts\n",
     )
     assert [f.rule_id for f in result] == ["F015"]
     assert "#3685" in result[0].message
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "CLASSIFICATION_GATE_BROKEN",
+        "CLASSIFICATION_SOURCE_UNVERIFIABLE",
+        "GATE_RETRY",
+        "UNVERIFIABLE_CHECK_NAME",
+    ],
+)
+def test_alias_the_sdk_removed_does_not_fire(tmp_path, name):
+    """FND-4111 removed these; the import already fails, so F015 stays quiet."""
+    assert not findings(
+        tmp_path,
+        f"return {name}",
+        f"from application_sdk.execution._temporal.preflight_gate import {name}\n",
+    )
+
+
+def test_inert_env_override_is_not_checked(tmp_path):
+    """The env half retired: the worker's removed-env-var warning covers it."""
+    assert not findings(
+        tmp_path, 'return os.getenv("ATLAN_PREFLIGHT_GATE_MODE")', "import os\n"
+    )
 
 
 def test_documenting_removed_name_does_not_fire(tmp_path):
@@ -242,3 +269,50 @@ def test_unrelated_bare_run_in_thread_is_not_an_executor(tmp_path):
         "await run_in_thread(probe)",
         "from somewhere_else import run_in_thread\n",
     )
+
+
+@pytest.mark.parametrize(
+    ("offload", "imports"),
+    [
+        (
+            "run_in_thread(probe, offload_timeout=input.timeout_seconds)",
+            _SDK_RUN_IN_THREAD,
+        ),
+        (
+            "heartbeat.run_in_thread(probe, offload_timeout=remaining)",
+            "from application_sdk.execution import heartbeat\n",
+        ),
+        (
+            "offload(probe, offload_timeout=5)",
+            "from application_sdk.execution.heartbeat import run_in_thread as offload\n",
+        ),
+    ],
+)
+def test_run_in_thread_with_its_own_deadline_is_valid(tmp_path, offload, imports):
+    """FND-4109: the SDK-native fix — ``offload_timeout=`` is a recognised deadline."""
+    assert "F011" not in {
+        f.rule_id for f in findings(tmp_path, f"await {offload}", imports)
+    }
+
+
+@pytest.mark.parametrize(
+    ("offload", "imports"),
+    [
+        # The App / TaskContext wrappers pass every keyword to the callable.
+        ("self.run_in_thread(probe, offload_timeout=5)", ""),
+        ("self.task_context.run_in_thread(probe, offload_timeout=5)", ""),
+        # An explicit ``None`` is no deadline.
+        ("run_in_thread(probe, offload_timeout=None)", _SDK_RUN_IN_THREAD),
+        # A callable's own ``timeout=`` reaches the callable, not the wait.
+        ("run_in_thread(probe, timeout=5)", _SDK_RUN_IN_THREAD),
+        # Someone else's run_in_thread is not the SDK's deadline.
+        (
+            "asyncio.to_thread(probe, offload_timeout=5)",
+            "import asyncio\n",
+        ),
+    ],
+)
+def test_offload_timeout_only_counts_on_the_sdk_function(tmp_path, offload, imports):
+    assert "F011" in {
+        f.rule_id for f in findings(tmp_path, f"await {offload}", imports)
+    }

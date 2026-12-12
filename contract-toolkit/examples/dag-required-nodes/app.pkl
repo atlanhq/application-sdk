@@ -1,0 +1,53 @@
+/// Required-DAG-nodes example — what a bundle entrypoint's generated
+/// `_e2e_base.py` names as `required_dag_nodes` when its DAG has no `extract`
+/// or `publish` step.
+///
+/// The e2e harness refuses an empty `required_dag_nodes`, because its
+/// skip-tolerant DAG gate would otherwise pass a run whose nodes never started.
+/// Three entrypoints show the three outcomes:
+///
+/// - `compute`: one `extraNodes` node, so that node is required: `("compute",)`.
+/// - `export`: several nodes, and `e2eOverrides.requiredDagNodes` names the one
+///   that must succeed: `("post_fetch",)`. Every name is checked against the
+///   generated DAG at eval time.
+/// - `report`: several nodes and nothing declared, so `()` with a comment
+///   asking for `e2eOverrides.requiredDagNodes` (or a suite override).
+///
+/// Generated layout:
+///   atlan.yaml
+///   app.yaml
+///   app/generated/{compute,export,report}/manifest.json
+///   app/generated/{compute,export,report}/_e2e_base.py
+amends "../../src/App.pkl"
+
+import "compute.pkl" as Compute
+import "export.pkl" as Export
+import "report.pkl" as Report
+
+name = "dag-required-nodes"
+displayName = "Required DAG Nodes Example"
+icon = "https://assets.atlan.com/assets/ph-gear-light.svg"
+hasCredentialConfig = false
+
+entrypoints {
+  new Entrypoint {
+    name = "compute"
+    displayName = "Compute"
+    contract = Compute
+  }
+  new Entrypoint {
+    name = "export"
+    displayName = "Export"
+    // `notify` may legitimately be Skipped, and `fetch` alone succeeding
+    // proves nothing was exported, so only `post_fetch` must succeed.
+    e2eOverrides {
+      requiredDagNodes { "post_fetch" }
+    }
+    contract = Export
+  }
+  new Entrypoint {
+    name = "report"
+    displayName = "Report"
+    contract = Report
+  }
+}

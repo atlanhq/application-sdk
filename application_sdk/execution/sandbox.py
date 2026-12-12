@@ -62,6 +62,7 @@ _SDK_PASSTHROUGH_PACKAGES: frozenset[str] = frozenset(
         "observability",
         "outputs",
         "pkl_version",
+        "preflight",
         "server",
         "storage",
         "testing",

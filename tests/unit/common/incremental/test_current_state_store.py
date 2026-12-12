@@ -534,11 +534,11 @@ class TestMaterialize:
 
         real_download = batch_module.download_file_chunked
 
-        async def _download(key, dest_path, *args, **kwargs):
+        async def _download(key, *, local_path, **kwargs):
             if key.endswith("b.json"):
-                await run_in_thread(_abandoned_write, dest_path)
+                await run_in_thread(_abandoned_write, local_path)
             else:
-                await real_download(key, dest_path, *args, **kwargs)
+                await real_download(key, local_path=local_path, **kwargs)
 
         with patch.object(batch_module, "download_file_chunked", _download):
             attempt = asyncio.create_task(state.materialize(snapshot, dest))

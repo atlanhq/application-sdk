@@ -306,7 +306,7 @@ async def seed_assets(
                 ),
                 resource=spec.qualified_name,
                 actual_state=(
-                    f"{report.failed} invalid, {len(report.orphans)} orphaned of "
+                    f"{report.failed} invalid, {report.orphan_count} orphaned of "
                     f"{report.total} record(s)"
                 ),
             )
@@ -314,7 +314,7 @@ async def seed_assets(
         # what a seed writes, and a seed that started writing a second file
         # would break here rather than silently drift from it.
         (key,) = seed_object_keys(root=prefixes.root)
-        await upload_file(key, str(written.path), store)
+        await upload_file(key, local_path=str(written.path), store=store)
 
     logger.info(
         "harness seed: uploaded %d record(s) for %s to %s",

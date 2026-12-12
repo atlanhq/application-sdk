@@ -866,8 +866,8 @@ You do not need to create `DaprClient` instances in your code.
 | `services.statestore.StateStore.get_state(...)` | `await self.context.load_state(key)` |
 | `services.statestore.StateStore.save_state(...)` | `await self.context.save_state(key, value)` |
 | `services.secretstore.SecretStore.get_credentials(...)` | `await self.context.get_secret(name)` |
-| `services.objectstore.ObjectStore.get_content(key)` | `await download_file(key, local_path, self.context.storage)` |
-| `services.objectstore.ObjectStore.upload_file(src, key)` | `await upload_file(key, local_path, self.context.storage)` |
+| `services.objectstore.ObjectStore.get_content(key)` | `await download_file(key, local_path=local_path, store=self.context.storage)` |
+| `services.objectstore.ObjectStore.upload_file(src, key)` | `await upload_file(key, local_path=local_path, store=self.context.storage)` |
 | `services.eventstore.EventStore.publish_event(event)` | Automatic via interceptor |
 
 ### Infrastructure available in handlers
@@ -891,8 +891,8 @@ await ObjectStore.delete_file("output/old.parquet")
 
 # v3 — inside an @task method, use the storage module with self.context.storage:
 from application_sdk.storage import upload_file, download_file
-await upload_file("output/file.parquet", "/local/file.parquet", self.context.storage)
-await download_file("config/settings.json", "/tmp/settings.json", self.context.storage)
+await upload_file("output/file.parquet", local_path="/local/file.parquet", store=self.context.storage)
+await download_file("config/settings.json", local_path="/tmp/settings.json", store=self.context.storage)
 
 # v3 — outside an App (standalone scripts, utilities): use the storage module directly
 from application_sdk.storage import upload_file, download_file, list_keys, delete
@@ -1579,7 +1579,7 @@ All of the following were removed in v3.0.0. They no longer exist — importing 
 | `application_sdk.activities.ActivitiesInterface` | `application_sdk.app.App` with `@task` |
 | `application_sdk.activities.common.models.ActivityStatistics` | `application_sdk.common.models.TaskStatistics` |
 | `application_sdk.activities.common.models.ActivityResult` | `application_sdk.common.models.TaskResult` (itself deprecated, removed in v4.0) |
-| `application_sdk.activities.common.utils` | `application_sdk.execution` (`build_output_path`, `get_object_store_prefix` are re-exported; direct activity internals should be accessed via `Input.workflow_id` instead) |
+| `application_sdk.activities.common.utils` | `application_sdk.execution` re-exports `build_output_path` and `get_object_store_prefix`. `get_workflow_id` and `get_workflow_run_id` have no public import: read `input.workflow_id` from the task's `Input` for the workflow ID, and `self.run_id` inside the App for the run ID (they differ across runs of one workflow). `auto_heartbeater` and `send_periodic_heartbeat_sync` are removed: heartbeating is built into `@task` |
 | `application_sdk.activities.metadata_extraction.base` | `application_sdk.app.App` (non-SQL source); `application_sdk.templates.SqlApp` (SQL source) |
 | `application_sdk.activities.metadata_extraction.sql` | `application_sdk.templates.SqlApp` |
 | `application_sdk.activities.metadata_extraction.incremental` | `application_sdk.templates.SqlApp` (custom `run()`) |

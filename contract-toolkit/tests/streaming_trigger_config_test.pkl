@@ -6,9 +6,6 @@
 // `TriggerConfig`, so the toolkit has to be able to render them — without them an
 // app has no way to opt in from its contract.
 //
-// The feature lives in BOTH schemas (App.pkl and NativeApp.pkl) while the toolkit
-// migrates from NativeApp.pkl to App.pkl, so every fact below is asserted twice.
-//
 // The load-bearing invariant is the last group: a trigger that does NOT opt in must
 // render byte-identically to before this feature existed, so no deployed manifest
 // changes shape on a toolkit bump.
@@ -17,29 +14,22 @@ amends "pkl:test"
 
 import "pkl:json"
 import "../src/App.pkl" as App
-import "../src/NativeApp.pkl" as NativeApp
 import "../src/Connectors.pkl"
-import "../src/Config.pkl"
 
 local parser = new json.Parser { useMapping = true }
 
 // Every assertion below reads the same place: the first (only) event trigger's
-// rendered trigger_config. Factored out so the schema pairs stay readable.
-// App.pkl emits the manifest under app/generated/; NativeApp.pkl emits it at the
-// root — hence the path argument rather than one hard-coded key.
+// rendered trigger_config.
 local function triggerCfgAt(app, path: String) =
   parser.parse(app.output.files!![path].text)["triggers"]["events"][0]["trigger_config"]
 
 local function appCfg(app) = triggerCfgAt(app, "app/generated/manifest.json")
-
-local function nativeCfg(app) = triggerCfgAt(app, "manifest.json")
 
 // The DAG's extract node — where the streaming/batch workflow-type split shows up.
 local function dagAt(app, path: String) =
   parser.parse(app.output.files!![path].text)["dag"]
 
 local function appDag(app) = dagAt(app, "app/generated/manifest.json")
-local function nativeDag(app) = dagAt(app, "manifest.json")
 
 // Forces the `output` block without reading ["dag"] — an extract-less contract has
 // no extract node, which is the case that slipped past the in-node check.
@@ -108,67 +98,7 @@ local appNoStreaming = (App) {
 
 local appRealtimeCfg = appCfg(appStreamingRealtime)
 
-
 local appNoStreamCfg = appCfg(appNoStreaming)
-
-// ── NativeApp.pkl ─────────────────────────────────────────────────────────
-
-// These two fixtures carry empty UI tasks because they pin render shape only.
-// NativeApp's refusals and its `batch-key` collision have their own fixtures in
-// the "NativeApp: …" facts below.
-local nativeStreamingRealtime = (NativeApp) {
-  streamingWorkflowType = "native-app:cdc-stream"
-  name = "native-streaming-realtime"
-  displayName = "Native Streaming Realtime"
-  connector = Connectors.API
-  workflowTypeOverride = "native-test:extract"
-  icon = "https://example.com/icon.svg"
-  hasPublishStep = false
-  hasPublishInputFields = false
-  uiConfig { tasks {} }
-
-  events {
-    new NativeApp.EventTriggerSpec {
-      name = "cdc-user-entity"
-      source = new NativeApp.EventSource {
-        name = "atlan-kafka"
-        topic = "app.cdc.user_entity"
-      }
-      triggerConfig = new NativeApp.EventTriggerConfig {
-        streaming { enabled = true }
-      }
-    }
-  }
-}
-
-local nativeNoStreaming = (NativeApp) {
-  name = "native-no-streaming"
-  displayName = "Native No Streaming"
-  connector = Connectors.API
-  workflowTypeOverride = "native-test:extract"
-  icon = "https://example.com/icon.svg"
-  hasPublishStep = false
-  hasPublishInputFields = false
-  uiConfig { tasks {} }
-
-  events {
-    new NativeApp.EventTriggerSpec {
-      name = "cdc-user-entity"
-      source = new NativeApp.EventSource {
-        name = "atlan-kafka"
-        topic = "app.cdc.user_entity"
-      }
-      triggerConfig = new NativeApp.EventTriggerConfig {
-        ackPaths { "$.extract.outputs.ack_path" }
-      }
-    }
-  }
-}
-
-local nativeRealtimeCfg = nativeCfg(nativeStreamingRealtime)
-
-
-local nativeNoStreamCfg = nativeCfg(nativeNoStreaming)
 
 facts {
   ["App.pkl: streaming.enabled renders streaming_enabled = true"] {
@@ -200,26 +130,6 @@ facts {
 
   ["App.pkl: a non-streaming trigger emits NO streaming keys at all"] {
     appNoStreamCfg.toMap().keys == Set("max_retries", "ack_paths")
-  }
-
-  ["NativeApp.pkl: streaming.enabled renders streaming_enabled = true"] {
-    nativeRealtimeCfg["streaming_enabled"] == true
-  }
-
-  ["NativeApp.pkl: no batch-size or timing keys are rendered at all"] {
-    !nativeRealtimeCfg.containsKey("streaming_batch_size")
-    !nativeRealtimeCfg.containsKey("streaming_batch_wait_seconds")
-    !nativeRealtimeCfg.containsKey("streaming_events_per_signal")
-  }
-
-  ["NativeApp.pkl: streaming suppresses max_retries, keeps ack_paths well-formed"] {
-    !nativeRealtimeCfg.containsKey("max_retries")
-    nativeRealtimeCfg["ack_paths"].length == 1
-    nativeRealtimeCfg["ack_paths"][0] == ""
-  }
-
-  ["NativeApp.pkl: a non-streaming trigger emits NO streaming keys at all"] {
-    nativeNoStreamCfg.toMap().keys == Set("max_retries", "ack_paths")
   }
 
   // The ceiling is a measured cliff, not a style preference: past it the earlier shard
@@ -309,10 +219,6 @@ facts {
     })).contains("no streamingWorkflowType")
   }
 
-  ["both schemas render the same streaming shape"] {
-    appRealtimeCfg == nativeRealtimeCfg
-  }
-
   // ── An entrypoint renders ONE extract node, shared by every trigger on it, so
   // `workflow_type` is a property of the entrypoint. A streaming entrypoint's node
   // dispatches the streaming type and gains `args.batch`; anything else on it starts
@@ -348,8 +254,8 @@ facts {
 
   // `pipeline { extract = null }` is a supported opt-out, and the refusals were
   // forced only inside generateExtractNode — so an extract-less contract rendered
-  // streaming_enabled: true and threw nothing. Both schemas now force the check in
-  // the output block as well. Reported by mothership-ai.
+  // streaming_enabled: true and threw nothing. The check is now also forced in
+  // the output block. Reported by mothership-ai.
   // The mirror of the missing-workflow-type refusal: the type is declared and nothing
   // streams, so the node renders the batch type and the declared value is dropped.
   // Same "declared and inert" class as the batch knobs and ackPaths.
@@ -376,58 +282,6 @@ facts {
     module.catch(() -> forceOutput((appStreamingRealtime) {
       pipeline { extract = null }
     })).contains("no extract node")
-  }
-
-  // No NativeApp equivalent: it has no `pipeline`, so the extract node is not
-  // optional there and the in-node reference always fires. The output-block force is
-  // still applied to both schemas to keep them in lockstep.
-
-  // ── NativeApp has its own validation and arg-rendering code, and every refusal /
-  // collision fact above instantiates App. The NativeApp fixtures also carry
-  // `uiConfig { tasks {} }`, so no NativeApp contract here ever had a property to
-  // collide. These four close that gap — a NativeApp-only regression would
-  // otherwise fail nothing. Reported by lens (F-0fbf55).
-
-  ["NativeApp: streaming without a streaming workflow type is refused"] {
-    module.catch(() -> nativeDag((nativeStreamingRealtime) {
-      streamingWorkflowType = null
-    })).contains("no streamingWorkflowType")
-  }
-
-  ["NativeApp: a streaming workflow type with nothing streaming is refused"] {
-    module.catch(() -> nativeDag((nativeNoStreaming) {
-      streamingWorkflowType = "native-app:cdc-stream"
-    })).contains("no event trigger has streaming.enabled")
-  }
-
-  ["NativeApp: ackPaths together with streaming is refused"] {
-    module.catch(() -> nativeDag((nativeStreamingRealtime) {
-      events {
-        new NativeApp.EventTriggerSpec {
-          name = "cdc-acked"
-          source = new NativeApp.EventSource {
-            name = "atlan-kafka"
-            topic = "app.cdc.acked"
-          }
-          triggerConfig = new NativeApp.EventTriggerConfig {
-            streaming { enabled = true }
-            ackPaths { "$.nodes.apply.output" }
-          }
-        }
-      }
-    })).contains("ackPaths is inert when streaming.enabled")
-  }
-
-  ["NativeApp: a `batch-key` uiConfig property under streaming is refused"] {
-    module.catch(() -> forceOutput((nativeStreamingRealtime) {
-      uiConfig {
-        tasks {
-          ["Configuration"] {
-            inputs { ["batch-key"] = new Config.TextInput { title = "Batch key" } }
-          }
-        }
-      }
-    })).contains("AE's streaming event context owns")
   }
 
   // `batch` collides with a UI property of the same name in the extract-node args
@@ -488,28 +342,19 @@ facts {
       appDag(withBatchProp)["extract"]["inputs"]["args"]["batch"] == "{{batch}}"
   }
 
-  // The parity group above compares trigger_config only, never the extract node —
-  // which is where the workflow-type split actually lands. Each schema renders its
-  // OWN declared override, so the assertion is structural, not string equality.
-  ["both schemas retarget the extract node the same way under streaming"] {
+  // The trigger_config facts above never read the extract node, which is where
+  // the workflow-type split actually lands.
+  ["the extract node is retargeted under streaming"] {
     appDag(appStreamingRealtime)["extract"]["inputs"]["workflow_type"]
       == "example-app:cdc-stream"
-    nativeDag(nativeStreamingRealtime)["extract"]["inputs"]["workflow_type"]
-      == "native-app:cdc-stream"
-    appDag(appStreamingRealtime)["extract"]["inputs"]["args"]["batch"]
-      == nativeDag(nativeStreamingRealtime)["extract"]["inputs"]["args"]["batch"]
-    // Both args, both schemas: a batch that goes over the inline cap arrives as
-    // `batch = null`, so a schema that rendered only `batch` would apply nothing
-    // and report success.
-    appDag(appStreamingRealtime)["extract"]["inputs"]["args"]["batch_key"]
-      == nativeDag(nativeStreamingRealtime)["extract"]["inputs"]["args"]["batch_key"]
+    // Both args: a batch that goes over the inline cap arrives as `batch = null`,
+    // so rendering only `batch` would apply nothing and report success.
+    appDag(appStreamingRealtime)["extract"]["inputs"]["args"].containsKey("batch")
+    appDag(appStreamingRealtime)["extract"]["inputs"]["args"].containsKey("batch_key")
   }
 
-  ["neither schema retargets the extract node without streaming"] {
+  ["the extract node is not retargeted without streaming"] {
     appDag(appNoStreaming)["extract"]["inputs"]["workflow_type"] != "example-app:cdc-stream"
-    nativeDag(nativeNoStreaming)["extract"]["inputs"]["workflow_type"] != "native-app:cdc-stream"
-    !nativeDag(nativeNoStreaming)["extract"]["inputs"]["args"].containsKey("batch")
-    !nativeDag(nativeNoStreaming)["extract"]["inputs"]["args"].containsKey("batch_key")
   }
 
   // The SDK's `Input` drops undeclared keys, so the generated input model is the
@@ -527,15 +372,5 @@ facts {
   }
   ["App.pkl: a non-streaming input model declares neither"] {
     !appNoStreaming.output.files!!["app/generated/_input.py"].text.contains("batch_key")
-  }
-  ["NativeApp.pkl: a streaming input model declares batch_key"] {
-    nativeStreamingRealtime.output.files!!["_input.py"].text
-      .contains("    batch_key: str = \"\"\n")
-  }
-  ["NativeApp.pkl: a streaming input model does not declare an untyped batch"] {
-    !nativeStreamingRealtime.output.files!!["_input.py"].text.contains("    batch:")
-  }
-  ["NativeApp.pkl: a non-streaming input model declares neither"] {
-    !nativeNoStreaming.output.files!!["_input.py"].text.contains("batch_key")
   }
 }

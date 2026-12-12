@@ -57,8 +57,14 @@ The Dapr component name is `statestore` by default (read at module import time f
 from application_sdk.testing import MockStateStore
 
 mock_state = MockStateStore()
-# Supports save/load/delete/list_keys and records all calls for assertions
+# Records all calls for assertions, and answers like DaprStateStore
 ```
+
+`MockStateStore` behaves like `DaprStateStore`, so a test that passes against it does not fail only in production:
+
+- `save` stores a JSON round-tripped copy and `load` returns a fresh copy. Mutating a loaded dict changes nothing until you `save` it.
+- `delete` returns `True` whether or not the key existed.
+- `list_keys` raises `DaprListKeysUnsupportedError`, because Dapr state stores cannot list keys.
 
 ---
 

@@ -20,7 +20,10 @@ from unittest import mock
 import pytest
 
 from application_sdk.app.base import AppContextError
-from application_sdk.credentials.errors import CredentialNotFoundError
+from application_sdk.credentials.errors import (
+    CredentialNotFoundError,
+    CredentialRoutingError,
+)
 from application_sdk.credentials.ref import CredentialRef, CredentialResolvable
 from application_sdk.errors.categories import Audience, FailureCategory
 from application_sdk.errors.leaves import (
@@ -796,7 +799,10 @@ class TestPreflightGateMultiCredential:
         )
         with (
             _infra_patches(resolver),
-            mock.patch(f"{_GATE}.bind_invocation_context") as bind,
+            # The runner binds the handler's invocation context (FND-4113).
+            mock.patch(
+                "application_sdk.preflight.runner.bind_invocation_context"
+            ) as bind,
         ):
             await gate(self._input())
         bound_values = {c.value for c in bind.call_args.args[1]}
@@ -976,14 +982,19 @@ class TestGateFallsBackToConnectionCredentialGuid:
         assert gate_input.credential_guid == ""
         assert gate_input.agent_json is not None
 
-    def test_agent_mode_without_agent_json_is_not_sent_to_the_vault(self) -> None:
+    def test_agent_mode_without_agent_json_is_refused_not_sent_to_the_vault(
+        self,
+    ) -> None:
         inp = self._plain(
             extraction_method="agent",
             connection={"attributes": {"defaultCredentialGuid": "conn-guid"}},
         )
         gate_input = PreflightGateInput.from_extraction_input(inp, "mine")
         assert gate_input.credential_guid == ""
-        assert CredentialRef.resolve_or_none(gate_input) is None
+        # Refused, as the tasks refuse it (FND-6133): not None, which ran the
+        # gate with no credential, and not the connection's vault GUID.
+        with pytest.raises(CredentialRoutingError):
+            CredentialRef.resolve_or_none(gate_input)
 
     def test_declared_named_refs_skip_the_fallback(self) -> None:
         class _MultiInp:
@@ -1092,3 +1103,76 @@ class TestGateFallsBackToConnectionCredentialGuid:
         assert inp.credential_guid == ""
         attrs = inp.model_dump(mode="json", by_alias=True)["connection"]["attributes"]
         assert attrs["defaultCredentialGuid"] == "conn-guid"
+
+
+class TestAMisroutedInputIsAVerdictNotPlumbing:
+    """FND-6133: a ``CredentialRoutingError`` is a fact about the run's input.
+
+    The tasks refuse the same input with the same error, so failing open would
+    only move the failure past the gate. Like a provable credential absence, it
+    blocks in hard mode and reads ``NOT_READY`` in soft mode; the vault is
+    never asked.
+    """
+
+    @staticmethod
+    def _misrouted() -> PreflightGateInput:
+        # Agent mode with no spec, and a GUID that used to be read instead.
+        return PreflightGateInput(extraction_method="agent", credential_guid="g-1")
+
+    async def test_hard_mode_blocks_with_the_routing_error(self) -> None:
+        resolver = _resolver_by_guid({})
+        gate = build_preflight_gate_activity(
+            DefaultHandler(), app_name="myapp", mode=PreflightGateMode.HARD
+        )
+        with _infra_patches(resolver), pytest.raises(ApplicationError) as caught:
+            await gate(self._misrouted())
+        # The deliberate block, not the plumbing error that fails open.
+        assert caught.value.type == "PreflightFailed"
+        assert caught.value.details[0].category is FailureCategory.INVALID_INPUT
+        assert caught.value.details[0].code.endswith(CredentialRoutingError.code)
+        resolver.resolve_raw.assert_not_called()
+
+    async def test_soft_mode_reports_not_ready(self) -> None:
+        resolver = _resolver_by_guid({})
+        gate = build_preflight_gate_activity(
+            DefaultHandler(), app_name="myapp", mode=PreflightGateMode.SOFT
+        )
+        with _infra_patches(resolver):
+            result = await gate(self._misrouted())
+        assert result.status is PreflightStatus.NOT_READY
+        resolver.resolve_raw.assert_not_called()
+
+
+class TestAnUntypedReturnIsAnAppFault:
+    """FND-4113: the runner enforces the handler's typed output.
+
+    A handler that returns something other than a ``PreflightOutput`` used to
+    crash the gate after the call and fail the run open as plumbing. It is the
+    handler's own fault, so it now reads as an unverifiable source, like a
+    handler that raised.
+    """
+
+    async def test_soft_mode_reports_an_unverifiable_source(
+        self, capture_preflight_outcomes
+    ) -> None:
+        from application_sdk.observability.logger_adaptor import (
+            GATE_CLASSIFICATION_KEY,
+        )
+
+        class _Untyped(DefaultHandler):
+            async def preflight_check(self, input: Any) -> Any:
+                return {"status": "READY"}
+
+        gate = build_preflight_gate_activity(
+            _Untyped(), app_name="myapp", mode=PreflightGateMode.SOFT
+        )
+        result = await gate(PreflightGateInput())
+        assert result.status is PreflightStatus.NOT_READY
+        (check,) = result.checks
+        assert check.error is not None
+        assert check.error.category is FailureCategory.INTERNAL
+        assert "not a PreflightOutput" in check.error.message
+        assert (
+            capture_preflight_outcomes.one[GATE_CLASSIFICATION_KEY]
+            == "source_unverifiable"
+        )

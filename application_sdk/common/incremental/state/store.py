@@ -244,7 +244,7 @@ class CurrentStateStore:
                 :attr:`DamagedManifestPolicy.RAISE`.
             StorageError: If the listing or the manifest read fails.
         """
-        listing = await list_data_objects(self._key_prefix, self._store)
+        listing = await list_data_objects(self._key_prefix, store=self._store)
         has_manifest = any(o.key == self.manifest_key for o in listing)
         raw = await _get_bytes(self.manifest_key, self._store) if has_manifest else None
         try:
@@ -359,7 +359,8 @@ class CurrentStateStore:
         objects = list(snapshot._objects)
         if len(objects) != len(snapshot.keys):
             listing = {
-                o.key: o for o in await list_data_objects(self._key_prefix, self._store)
+                o.key: o
+                for o in await list_data_objects(self._key_prefix, store=self._store)
             }
             missing = [k for k in snapshot.keys if k not in listing]
             if missing:
@@ -553,8 +554,8 @@ class CurrentStateStore:
         for key in sorted(missing):
             await upload_file(
                 key,
-                local_dir / key[len(self._key_prefix) :],
-                self._store,
+                local_path=local_dir / key[len(self._key_prefix) :],
+                store=self._store,
                 normalize=False,
             )
 

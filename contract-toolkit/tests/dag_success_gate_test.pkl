@@ -14,17 +14,11 @@ amends "pkl:test"
 
 import "pkl:json"
 import "fixtures/default_pipeline.pkl" as defaultPipelineApp
-import "fixtures/native_app_pipeline.pkl" as nativeAppPipelineApp
 import "../examples/fanin/app.pkl" as faninExampleApp
 
 // App.pkl: default (undeclared) pipeline — publish depends solely on extract.
 local appDag = new json.Parser { useMapping = true }.parse(
   defaultPipelineApp.output.files["app/generated/manifest.json"].text
-)["dag"]
-
-// NativeApp.pkl: same single-parent shape via the legacy native template.
-local nativeAppDag = new json.Parser { useMapping = true }.parse(
-  nativeAppPipelineApp.output.files["manifest.json"].text
 )["dag"]
 
 // Multi-parent fan-in example — regression guard that the 2+-parent path is untouched.
@@ -37,15 +31,6 @@ facts {
 
   ["App.pkl: default publish node's single-parent depends_on gates on success"] {
     appDag["publish"]["depends_on"] == new Mapping {
-      ["node_id"] = "extract"
-      ["tag"] = "success"
-    }
-  }
-
-  // ---- NativeApp.pkl -------------------------------------------------------
-
-  ["NativeApp.pkl: default publish node's single-parent depends_on gates on success"] {
-    nativeAppDag["publish"]["depends_on"] == new Mapping {
       ["node_id"] = "extract"
       ["tag"] = "success"
     }

@@ -1,0 +1,37 @@
+/// `compute` entrypoint of the dag-required-nodes example: a single custom
+/// node and no extract or publish step.
+amends "../../src/App.pkl"
+
+name = "compute"
+displayName = "Compute"
+icon = "https://assets.atlan.com/assets/ph-gear-light.svg"
+hasCredentialConfig = false
+
+pipeline {
+  extract = null
+  publish = null
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Configuration"] {
+      inputs {
+        ["target"] = new TextInput {
+          title = "Target"
+          placeholderText = "example-target"
+        }
+      }
+    }
+  }
+}
+
+extraNodes {
+  ["compute"] = new DAGNode {
+    displayName = "Compute"
+    appName = "dag-required-nodes"
+    workflowType = "dag-required-nodes:compute"
+    args {
+      ["metadata"] = new Mapping { ["target"] = "{{target}}" }
+    }
+  }
+}

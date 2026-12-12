@@ -281,19 +281,19 @@ def _find_broken_metadata_fields(
 
 
 def _find_component(name: str, components_dir: Path | str) -> dict | None:
-    """Return the Dapr Component document named *name*, or ``None``."""
-    import yaml  # noqa: PLC0415 — defensive: keep inline
+    """Return the Dapr Component document named *name*, or ``None``.
 
-    for yaml_file in sorted(Path(components_dir).glob("*.yaml")):
-        with yaml_file.open(encoding="utf-8") as fh:
-            doc = yaml.safe_load(fh)
-        if (
-            doc
-            and doc.get("kind") == "Component"
-            and doc.get("metadata", {}).get("name") == name
-        ):
-            return doc
-    return None
+    Reads the directory the way the Dapr sidecar does (``*.yaml`` and
+    ``*.yml``, multi-document files, a file that does not parse skipped with a
+    warning), so the resolver sees the components the sidecar registered.
+    """
+    # Lazy: importing ``infrastructure`` at module scope would run its package
+    # init on the observability -> storage import path.
+    from application_sdk.infrastructure._components import (  # noqa: PLC0415
+        find_component,
+    )
+
+    return find_component(name, components_dir)
 
 
 @dataclass(frozen=True)

@@ -39,8 +39,7 @@
     "C901": 2
   },
   "conformance/suite/checks/artifact_schema_declared/_check.py": {
-    "C901": 1,
-    "PLR0915": 1
+    "C901": 1
   },
   "conformance/suite/checks/artifact_schema_writer/_declarations.py": {
     "C901": 1
@@ -189,14 +188,8 @@
   "conformance/suite/checks/logging/_traceback.py": {
     "C901": 2
   },
-  "conformance/suite/checks/manifest_contract/_check.py": {
-    "C901": 1
-  },
   "conformance/suite/checks/manifest_contract/_entrypoint_class_names.py": {
     "C901": 2
-  },
-  "conformance/suite/checks/manifest_contract/_filter_string_acceptance.py": {
-    "C901": 1
   },
   "conformance/suite/checks/manifest_contract/_input_fields.py": {
     "C901": 1

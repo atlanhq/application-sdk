@@ -33,6 +33,7 @@ from conformance.suite.checks import (
     asyncio_loop_scope,
     atomic_publish,
     bootstrap_drift,
+    catalog_seam,
     client_lifecycle,
     client_seam,
     coverage_config,
@@ -89,7 +90,6 @@ from conformance.suite.checks._ast_common import (
     parse_failure,
     source_cache,
 )
-from conformance.suite.checks.preflight._lifetime import scan_removed_config
 from conformance.suite.introduced import BaseUnavailable, introduced_since
 from conformance.suite.rules import CATALOG, assert_registry_consistent, get_rule
 from conformance.suite.rules.preflight import RULES as PREFLIGHT_RULES
@@ -180,6 +180,7 @@ _CHECK_MODULES: tuple[ModuleType, ...] = (
     asyncio_loop_scope,
     bootstrap_drift,
     client_seam,
+    catalog_seam,
     client_lifecycle,
     offload_cancel,
     httpx_proxy,
@@ -588,19 +589,6 @@ def _collect(
         f for f in all_findings if not _is_excluded(f.file, excluded_prefixes)
     ]
 
-    selected_rules = {
-        rid
-        for rid, rule in CATALOG.items()
-        if _rule_in_scope(rule.scope, active_scope)
-        and (rule_ids is None or rid in rule_ids)
-        and (series is None or rid[0] in series)
-    }
-    if "F015" in selected_rules:
-        all_findings.extend(
-            finding
-            for finding in scan_removed_config(root)
-            if not _is_excluded(finding.file, excluded_prefixes)
-        )
     # Drop findings for rules outside the active scope.  This is the
     # finding-level counterpart to the series-level skip above: it covers
     # mixed-scope series (e.g. C, where C001 is 'both' but C002/C003 are 'app')

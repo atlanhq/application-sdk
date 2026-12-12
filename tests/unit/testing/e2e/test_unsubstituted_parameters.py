@@ -16,6 +16,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 from application_sdk.testing.e2e.client import AEWorkflowClient
+from application_sdk.testing.harness.automation_engine._response import AEResponse
 from application_sdk.testing.harness.automation_engine.retry import (
     unsubstituted_parameter_tokens as _unsubstituted_parameter_tokens,
 )
@@ -157,7 +158,7 @@ class TestSubmitWarnsOnUnsubstituted:
             {"name": "credential-guid", "value": "{{credentialGuid}}"}
         )
         with (
-            patch.object(client._ae, "_request", return_value=(200, resp)),
+            patch.object(client._ae, "_request", return_value=AEResponse(200, resp)),
             patch(
                 "application_sdk.testing.harness.automation_engine.client.logger"
             ) as log,
@@ -176,7 +177,7 @@ class TestSubmitWarnsOnUnsubstituted:
             {"name": "credential-guid", "value": "a1b2c3d4-dead-beef-0000-111122223333"}
         )
         with (
-            patch.object(client._ae, "_request", return_value=(200, resp)),
+            patch.object(client._ae, "_request", return_value=AEResponse(200, resp)),
             patch(
                 "application_sdk.testing.harness.automation_engine.client.logger"
             ) as log,
@@ -193,7 +194,7 @@ class TestSubmitWarnsOnUnsubstituted:
             {"name": "agent-json", "value": "s3cr3t-should-never-be-logged"},
         )
         with (
-            patch.object(client._ae, "_request", return_value=(200, resp)),
+            patch.object(client._ae, "_request", return_value=AEResponse(200, resp)),
             patch(
                 "application_sdk.testing.harness.automation_engine.client.logger"
             ) as log,
@@ -213,7 +214,7 @@ class TestSubmitWarnsOnUnsubstituted:
             {"name": "credential-guid", "value": "a1b2c3d4-dead-beef-0000-111122223333"}
         )
         with (
-            patch.object(client._ae, "_request", return_value=(200, resp)),
+            patch.object(client._ae, "_request", return_value=AEResponse(200, resp)),
             patch(
                 "application_sdk.testing.harness.automation_engine.client.logger"
             ) as log,
@@ -229,7 +230,7 @@ class TestSubmitWarnsOnUnsubstituted:
         client = _make_client()
         resp = {"data": {"run_id": "run-xyz", "token": "s3cr3t-value"}}
         with (
-            patch.object(client._ae, "_request", return_value=(200, resp)),
+            patch.object(client._ae, "_request", return_value=AEResponse(200, resp)),
             patch(
                 "application_sdk.testing.harness.automation_engine.client.logger"
             ) as log,

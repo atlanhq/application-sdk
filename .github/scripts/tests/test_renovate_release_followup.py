@@ -277,7 +277,7 @@ def test_gh_timeout_is_an_ordinary_failure(monkeypatch, tmp_path):
     # A real hanging `gh` on PATH rather than a patched subprocess.run, which
     # would be process-wide.
     fake = tmp_path / "gh"
-    fake.write_text("#!/bin/sh\nsleep 30\n")
+    fake.write_text("#!/bin/sh\nexec sleep 30\n")
     fake.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(mod, "GH_TIMEOUT_SECONDS", 0.2)

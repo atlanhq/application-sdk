@@ -81,6 +81,8 @@ from application_sdk.observability.logger_adaptor import (
     _KNOWN_EXTRA_KEYS,
     CHECK_MATRIX_KEY,
     GATE_CLASSIFICATION_KEY,
+    GATE_DECISION_KEY,
+    GATE_DECISION_REASON_KEY,
     GATE_MODE_KEY,
     GATE_TIER_KEY,
     WARMUP_DURATION_KEY,
@@ -650,6 +652,10 @@ class TestUnavailable:
         assert row[GATE_TIER_KEY] == "warmup"
         assert row[WARMUP_OUTCOME_KEY] == "unavailable"
         assert "SUSPENDED" in row[FAILURE_MESSAGE_KEY]
+        assert row[GATE_DECISION_KEY] == (
+            "blocked" if outcome == "blocked" else "proceeded"
+        )
+        assert row[GATE_DECISION_REASON_KEY] == "warmup_posture"
         assert activities.tiers == [_PREFLIGHT_ONLY]
 
     async def test_an_unavailable_first_probe_runs_preflight_then_ends(
@@ -715,6 +721,10 @@ class TestTheCeiling:
         assert row[FAILURE_MESSAGE_KEY] == (
             "Source wasn't ready within 30s; last reported: RESUMING"
         )
+        # warmup_exhausted alone does not say whether the run stopped; the
+        # decision does, with no need to know the app's warmup posture.
+        assert row[GATE_DECISION_KEY] == ("blocked" if raises else "proceeded")
+        assert row[GATE_DECISION_REASON_KEY] == "warmup_posture"
         assert clock.slept == [5.0, 10.0, 15.0]
         assert activities.tiers == [_PREFLIGHT_ONLY]
         health.assert_called_with("")
@@ -1008,6 +1018,7 @@ def _row(**kwargs: Any) -> dict[str, Any]:
         duration_ms=1.0,
         budget_seconds=150,
         attempt=1,
+        decision=kwargs.pop("decision", None),
         **kwargs,
     )
 

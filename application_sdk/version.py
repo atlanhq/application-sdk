@@ -58,4 +58,4 @@ def _installed_version() -> str:
 
 
 __version__: str = _installed_version()
-__dapr_version: str = "1.19.2"
+__dapr_version: str = "1.19.3"

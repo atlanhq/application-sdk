@@ -97,7 +97,7 @@ class TestSinkInstalled:
             )
         upload.assert_awaited_once_with(
             "artifacts/apps/observability/logs/k.json.gz",
-            str(local),
+            local_path=str(local),
             store=store,
             write_sidecar=False,
         )

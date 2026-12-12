@@ -88,8 +88,7 @@ def _load_or_skip(path: Path) -> dict[str, Any] | None:
     Kept rather than tightened into an assertion: this sweep's job is the
     label-trigger gate, and failing it on someone else's malformed YAML would
     make it a check born red on unrelated debt — the failure mode that gets a
-    guard disabled instead of fixed (cf. test_e2e_tenant_install_workflow.py
-    scoping its own guard). `test_artifact_upload_retry.py` owns the assertion
+    guard disabled instead of fixed. `test_artifact_upload_retry.py` owns the assertion
     that no new unparseable workflow lands.
     """
     try:

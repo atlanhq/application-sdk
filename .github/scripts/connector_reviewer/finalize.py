@@ -32,8 +32,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from reviewer_core.typed import EMPTY
+
 from .github import STATUS_CONTEXT, GitHub, bot_login, recorded_verdicts
-from .typed import EMPTY
 
 PROGRESS_NOTE = (
     "⏳ **connector-reviewer is reviewing this PR** — [watch the run live]({url}).\n\n"

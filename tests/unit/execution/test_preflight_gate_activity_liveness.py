@@ -34,6 +34,7 @@ from application_sdk.handler.contracts import (
     PreflightOutput,
     PreflightStatus,
 )
+from application_sdk.preflight.outcome import OutcomeRow, PreflightRowOutcome
 from tests.unit.execution._preflight_gate_activity_support import (
     _GATE,
     _outcome_event,
@@ -415,7 +416,13 @@ class TestTheVerdictIsPersisted:
         with mock.patch(f"{_GATE}.persist_check_result") as persist:
             await gate(self._input())
         assert persist.call_count == 1
-        assert persist.call_args.args[1].status is PreflightStatus.READY
+        # The store is handed the logged row itself, and writes its verdict:
+        # the log row and the store row are two views of one OutcomeRow.
+        row = persist.call_args.args[1]
+        assert isinstance(row, OutcomeRow)
+        assert row.verdict is not None
+        assert row.verdict.status is PreflightStatus.READY
+        assert row.outcome is PreflightRowOutcome.PROCEEDED
 
     async def test_a_soft_mode_block_is_persisted(self) -> None:
         out = PreflightOutput(
@@ -528,3 +535,36 @@ class TestPersistenceCanNeverFailTheRun:
         with self._exploding():
             result = await gate(self._input())
         assert result.status is PreflightStatus.NOT_READY
+
+
+class TestACancelledGateCancelsTheHandler:
+    """FND-5716: cancelling the gate must not leave the handler probing.
+
+    Temporal cancels the gate on workflow cancel, heartbeat timeout and worker
+    shutdown. A handler left running holds a source connection and the bound
+    credentials, and the next attempt starts a second probe beside it.
+    """
+
+    async def test_handler_sees_cancelled_error(self) -> None:
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        class _SlowProbe(DefaultHandler):
+            async def preflight_check(self, input: PreflightInput) -> PreflightOutput:
+                started.set()
+                try:
+                    await asyncio.sleep(30)
+                except asyncio.CancelledError:
+                    cancelled.set()
+                    raise
+                return PreflightOutput(status=PreflightStatus.READY)
+
+        gate = build_preflight_gate_activity(
+            _SlowProbe(), app_name="myapp", mode=PreflightGateMode.SOFT
+        )
+        caller = asyncio.ensure_future(gate(PreflightGateInput()))
+        await asyncio.wait_for(started.wait(), timeout=5)
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        await asyncio.wait_for(cancelled.wait(), timeout=5)

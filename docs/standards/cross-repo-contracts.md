@@ -248,7 +248,7 @@ it is read instead of listing the prefix.
 |---|---|
 | **Produced by** | `skip_record` and `merge_run_skips` in `application_sdk/outputs/skipped.py`; scheduled by `App.merge_skipped_records` ([ADR-0022](../adr/0022-skipped-record-capture.md)) |
 | **Layout** | `{run prefix}/skipped-records.ndjson` (merged, one per run) and `{run prefix}/skipped-records/parts/{activity_id}.ndjson`, where the run prefix is `WORKFLOW_OUTPUT_PATH_TEMPLATE` |
-| **Line shape** | `{"record_id", "entity_type", "reason", "detail", "record"}`; `reason` is a `SkipReason` value (`blank_identity`, `missing_required_field`, `malformed_record`, `unsupported_type`) |
+| **Line shape** | `{"record_id", "entity_type", "reason", "detail", "record"}`; `reason` is a `SkipReason` value (`blank_identity`, `missing_required_field`, `malformed_record`, `unsupported_type`); `detail` is a string or `null`, at most 2 KB of UTF-8, and a longer one is cut on a character boundary and ends with `…[truncated N bytes]` |
 | **Run outputs** | artifact `skipped-records`; metrics `skipped-records`, `skipped-records-<reason>` (kebab-case), `skipped-records-truncated`, `skipped-records-unpersisted`; status `partial_success` |
 | **Read by** | Run-output consumers (the Automation Engine UI) and anyone aggregating skips across the fleet |
 | **Pinned by** | `tests/unit/outputs/test_skipped.py`, `TestSkippedRecordsThroughInterceptors` in `tests/unit/execution/_temporal/interceptors/test_output_interceptor.py`, `tests/unit/app/test_merge_skipped_records.py` |
@@ -287,11 +287,11 @@ one changes every app's rate; the pinned list is the place to notice.
 | | |
 |---|---|
 | **Produced by** | `record_fetch_failure` and `persist_activity_fetch_failures` in `application_sdk/outputs/fetch_failures.py`, merged by `merge_run_log`; scheduled by `App.merge_fetch_failures` ([ADR-0022](../adr/0022-skipped-record-capture.md)) |
-| **Layout** | `{run prefix}/fetch-failures.ndjson` (merged, one per run) and `{run prefix}/fetch-failures/parts/{activity_id}.ndjson`, where the run prefix is `WORKFLOW_OUTPUT_PATH_TEMPLATE` |
-| **Line shape** | `{"record_id", "entity_type", "reason", "endpoint", "http_status", "detail"}`; `reason` is a `FetchFailureReason` value (`source_unavailable`, `not_found`, `forbidden`, `rate_limited`) |
-| **Run outputs** | artifact `fetch-failures`; metrics `fetch-failures`, `fetch-failures-<reason>` (kebab-case), `fetch-failures-truncated`, `fetch-failures-unpersisted`; status `partial_success` |
-| **Read by** | Run-output consumers (the Automation Engine UI) and anyone aggregating extraction gaps across the fleet |
-| **Pinned by** | `tests/unit/outputs/test_fetch_failures.py`, `TestFetchFailuresThroughInterceptors` in `tests/unit/execution/_temporal/interceptors/test_output_interceptor.py`, `tests/unit/app/test_merge_fetch_failures.py` |
+| **Layout** | `{run prefix}/fetch-failures.ndjson` (merged, one per run), `{run prefix}/fetch-failures/parts/{activity_id}.ndjson`, and `{run prefix}/fetch-failures.incomplete.json`, written as `{"pending": true}` (plus `"unpersisted"`) before the merge, overwritten with `{"truncated": N, "unpersisted": M}` (scoped lines) when a scoped line may be missing, and deleted otherwise (a present marker means "incomplete"; lost unscoped lines are metrics only); the run prefix is `WORKFLOW_OUTPUT_PATH_TEMPLATE`. the workflow sets `PublishInputMixin.fetch_failures_path` (the merged file's key) and `fetch_failure_count` (the run's `fetch-failures` count; `-1` unknown) on the result |
+| **Line shape** | `{"record_id", "entity_type", "reason", "endpoint", "http_status", "detail", "scope"}`; `reason` is a `FetchFailureReason` value (`source_unavailable`, `not_found`, `forbidden`, `rate_limited`, `invalid_request`); `scope` is `null` or `{"prefix": <qualified-name prefix>, "types": null \| [<type name>, ...]}` (`FetchFailureScope`; spaces allowed; `types` sorted and deduplicated), kept once per (prefix, types, reason) outside the line cap; `detail` is capped as for skipped records (2 KB of UTF-8, `…[truncated N bytes]` marker) |
+| **Run outputs** | artifact `fetch-failures`; metrics `fetch-failures`, `fetch-failures-<reason>` (kebab-case), `fetch-failures-truncated`, `fetch-failures-unpersisted`, `fetch-failures-scoped-truncated`, `fetch-failures-scoped-unpersisted`, `fetch-failures-scoped-duplicates`; status `partial_success` |
+| **Read by** | Run-output consumers (the Automation Engine UI), anyone aggregating extraction gaps across the fleet, and the Publish App (through `fetch_failures_path`, once a connector's AE manifest maps it), which keeps cached assets inside a line's `scope` and skips deletes when the incomplete marker exists |
+| **Pinned by** | `tests/unit/outputs/test_fetch_failures.py`, `TestFetchFailuresThroughInterceptors` in `tests/unit/execution/_temporal/interceptors/test_output_interceptor.py`, `tests/unit/app/test_merge_fetch_failures.py`, `tests/unit/contracts/test_sdr_egress_publish_path_contract.py` |
 
 **Absence means zero**, as for skipped records: a run that recorded no fetch failure has no
 artifact, metric or file. Add `FetchFailureReason` members rather than renaming existing ones.
@@ -407,14 +407,15 @@ than the handler's list, and it is empty on the `frame_lost` block the workflow 
 a killed attempt that left no evidence. A consumer must attribute from `details[0]` and
 treat `checks` as supplementary, never index `checks[0]`.
 
-`details[0]` is `_primary_failure()` in `application_sdk/handler/_preflight_outcome.py`: the
-verdict's aggregate `result.error` when set, else the most decisive failed check (a deterministic
-blocking category such as `AUTH` first, then the first `SOURCE_UNAVAILABLE` or `RATE_LIMITED`
-check, then the first typed error).
+`details[0]` is `_primary_failure()` in `application_sdk/preflight/outcome.py` (re-exported from `application_sdk/handler/_preflight_outcome.py`): the
+verdict's aggregate `result.error` when set, else the most decisive failed check (the first in
+<!-- gate-policy:deterministic-blocking -->`AUTH`, `PERMISSION`, `NOT_FOUND`, `INVALID_INPUT`, `PRECONDITION`<!-- /gate-policy -->, then the first in
+<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->, then the first typed error;
+the sets are `application_sdk.preflight.policy`).
 Before FND-3774 it was the first failed check, so a verdict mixing an unreachable or timed-out row
 with a later `AUTH` row now names the `AUTH` row. Since FND-3774 a hard gate also raises
-`PreflightNoVerdict` on a non-final attempt whose `details[0]` is `SOURCE_UNAVAILABLE` or
-`RATE_LIMITED`, so that
+`PreflightNoVerdict` on a non-final attempt whose `details[0]` is in
+<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->, so that
 marker now appears on ordinary runs, not only with storage verification opted in.
 
 ## Submission-time validation: `/workflows/v1/validate` and `/start`'s 422
@@ -441,7 +442,7 @@ producer. It holds another repo's address, route path and request shape.
 
 | | |
 |---|---|
-| **Produced by** | `PREFLIGHT_RESULTS_ENDPOINT` in `application_sdk/constants.py`; the row is built by `build_check_result()` and sent by `post_check_result()` in `application_sdk/execution/_temporal/preflight_persist.py`, from the injected preflight gate |
+| **Produced by** | `PREFLIGHT_RESULTS_ENDPOINT` in `application_sdk/constants.py`; the row is built by `build_check_result()` from the `verdict` of the gate's `OutcomeRow` (`application_sdk/preflight/outcome.py`), the same object the gate logs, and sent by `post_check_result()` in `application_sdk/execution/_temporal/preflight_persist.py`, from the injected preflight gate |
 | **Sent to** | `POST http://system-workflows.system-workflows-app.svc.cluster.local:8000/continuous-preflight/check-results` — the **whole URL is one constant**, never composed from a base plus a path |
 | **Body** | `PreflightCheckResult`: `workflow_slug`, `origin`, `payload`, `extraction_method`, `connection_qualified_name`, `app_id`, `app_version`. Field names must match the receiver's request model exactly; `origin` and `extraction_method` are validated server-side against closed enums |
 | **Read by** | The `system-workflows` app (`atlanhq/atlan-system-workflows-app`, `app/continuous_preflight/api.py`), which holds the only writer principal for the tenant's `apps.system-workflows` Iceberg namespace and derives the table's own columns from `payload` |
@@ -540,6 +541,34 @@ pass or a failure, and must not branch on `source_state`, which is the
 source's own display label. The strings are shipped values: renaming one is a
 breaking change for the UI and the dashboards, adding one is not.
 
+## The gate row's decision (`gate_decision`, `gate_decision_reason`)
+
+| | |
+|---|---|
+| **Produced by** | `gate_outcome_row()` in `application_sdk/execution/_temporal/preflight_gate.py` (the log view of the gate's `OutcomeRow`; the keys are written by `GateFields` in `application_sdk/preflight/outcome.py`), from the `GateAction` that `gate_action()` returns and the gate enforces (the activity and the workflow frame each call it once per decision); the vocabularies are `GateDecision` and `GateReason` in `application_sdk/preflight/policy.py` |
+| **Shape** | Two keys on the `Preflight gate outcome` log row. `gate_decision` is `blocked` / `proceeded` (`deferred` is in the vocabulary, but a deferring attempt emits no row). `gate_decision_reason` is the `GateReason` value of the `gate_action()` table row that decided: `ready`, `soft_posture`, `blocking_category`, `non_blocking_category`, `unidentifiable_connection`, `duplicate_workflow`, `gate_broken`, `deprecated_fail_open`, `warmup_posture` (`retried_category` and `storage_retry` are deferrals, so no row carries them). Present on every row the worker gate decided on; absent on a `skipped` row, which ran no gate |
+| **Read by** | Dashboards built on the gate row (connector-pulse's preflight boards). Additive: a reader that ignores the keys sees the row it always did |
+| **Pinned by** | `TestTheVocabulary`, `TestTheActivityRow` and `TestTheWorkflowFrameRow` in `tests/unit/execution/test_preflight_gate_decision.py`; the warmup rows in `TestUnavailable` and `TestTheCeiling` in `tests/unit/execution/test_preflight_warmup.py` |
+
+A NOT_READY verdict reads the same whether the gate stopped the run or let it
+go on: soft mode, a hard gate on a category it does not block on, and a
+`warmup_exhausted` row under either warmup posture all carry it. `outcome`
+already says `blocked` or `would_block` for a verdict, but not for
+`warmup_exhausted`, and reading it as a decision needs the category policy.
+`gate_decision` states the decision directly, and `gate_decision_reason` names
+why, so a reader never re-derives the policy.
+
+Only the worker gate writes these keys. The interactive surfaces, HTTP
+`/workflows/v1/check` (including the hosted `/check`) and the SDR
+`sdr:preflight_check` activity, return the handler's verdict and decide no run,
+so their `Preflight check outcome` rows and the `/check` response never carry
+them. The host's SDK version can also differ from the worker's, so a decision
+reported there could disagree with the one the run got.
+
+The strings are shipped values: renaming one is a breaking change for the
+dashboards, adding one is not. The persisted preflight-results row
+(`payload.preflight`, above) does not carry the decision.
+
 ## The streaming event-trigger contract (`trigger_config` keys ↔ `$.event.*` args)
 
 This one runs **both ways**, which is why it is here rather than only in the
@@ -548,7 +577,7 @@ produces the event shape an app's DAG reads through paths the toolkit renders.
 
 | | |
 |---|---|
-| **Produced by (toolkit → AE)** | The `triggers.events[].trigger_config` block rendered by `contract-toolkit/src/App.pkl` and `NativeApp.pkl` from `EventTriggerConfig` |
+| **Produced by (toolkit → AE)** | The `triggers.events[].trigger_config` block rendered by `contract-toolkit/src/App.pkl` from `EventTriggerConfig` |
 | **Produced by (AE → app)** | `event_context` in `automation_engine/workflows/streaming_batch.py`, constructed there and nowhere else; `workflows/executor.py` forwards it unchanged into `$.event.*` |
 | **Key (toolkit → AE)** | `streaming_enabled`, `ack_paths`; `max_retries` is deliberately **not** rendered under streaming |
 | **Key (AE → app)** | Exactly four: `batch_key` (always set), `batch` (the events inline, or `null` above AE's inline cap), `event_count`, `topic` |
@@ -657,6 +686,26 @@ marker rather than dispatching it: an older file would publish an e2e-only run
 under the required `tests / …` checks and override the PR's real results
 (FND-3839). Renaming a context or the dispatch inputs needs the old name
 accepted until every repo has resynced.
+
+## The trigger workflow slug (`EventStartedE2ETest.trigger_workflow_slug`)
+
+| | |
+|---|---|
+| **Produced by** | Local Marketplace: `workflow_slug()` in `src/deployment_orchestrator/schedule_reconciler.py`, over `sanitize_kubernetes_name()` in `src/commons/utils.py` (`atlanhq/atlan-local-marketplace-app`) |
+| **Served at** | The slug of the AE workflow that carries an entrypoint's `triggers.schedules` / `triggers.events` |
+| **Key** | `<app name>-<entrypoint name>`, lower-cased, spaces and underscores to hyphens, anything outside `[a-z0-9.-]` dropped, runs of `-` / `.` collapsed to one `-`, at most 63 characters |
+| **Read by** | the private `_trigger_workflow_slug()` in `application_sdk/testing/e2e/event_started.py`, reached through `EventStartedE2ETest.trigger_workflow_slug()`, which finds the run an event started |
+| **Pinned by** | `test_slug_matches_the_local_marketplace_rule` in `tests/unit/testing/e2e/test_event_started_e2e.py` |
+| **Also read** | the `description` Local Marketplace stamps on the workflows it creates (`_CREATE_DESCRIPTION` in the same file), copied as `_LM_RECONCILER_DESCRIPTION`. Used only to list near-matching slugs when the derived one does not resolve |
+
+This one runs the other way: the SDK reads a value another repo produces, and
+the pinning test checks only this repo's copy. If Local Marketplace changes the
+derivation, every event-started suite fails with `EventTriggerNotInstalledError`
+on a tenant where the app is installed, and the error names the managed
+workflows whose slugs are close to the derived one. A suite can pin
+`ae_workflow_slug` to carry on while the copy here is corrected. The rule is
+private so it can move to one SDK-owned place that Local Marketplace calls as
+well.
 
 ## The e2e routing key (`routeToCommonAPIServerOnTargetedRelease`)
 

@@ -25,6 +25,7 @@ from application_sdk.storage.errors import (
     StorageNotFoundError,
     StoragePermissionError,
 )
+from application_sdk.storage.ops import ObjectMeta
 from tests.unit.private_stdlib import private_stdlib
 from tests.unit.storage._cloud_support import (
     _GCS_VPC_SC_403,
@@ -738,7 +739,7 @@ class TestCloudStoreOps:
         with (
             patch(
                 "application_sdk.storage.ops.get_file_meta",
-                new=_async_return((4, "etag")),
+                new=_async_return(ObjectMeta("k", 4, "etag")),
             ),
             pytest.raises(StorageError, match="Incomplete upload"),
         ):
@@ -1048,7 +1049,7 @@ class TestCloudStorePutAttributes:
             # test here, not the FND-306 readback (covered in test_integrity).
             patch(
                 "application_sdk.storage.ops.get_file_meta",
-                new=_async_return((5, "etag")),
+                new=_async_return(ObjectMeta("k", 5, "etag")),
             ),
         ):
             mock_store = MagicMock()

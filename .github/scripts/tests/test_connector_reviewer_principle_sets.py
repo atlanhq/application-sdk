@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import time
+import zlib
 from pathlib import Path
 from typing import Any, cast
 
@@ -41,14 +43,8 @@ from connector_reviewer import findings as findings_mod
 from connector_reviewer import prompts as prompts_mod
 from connector_reviewer import review as review_mod
 from connector_reviewer.advisory import glob_match
-from connector_reviewer.diff import (
-    parse_unified_diff,
-)
 from connector_reviewer.findings import Finding, PRState
-from connector_reviewer.llm import (
-    Client,
-    Ledger,
-)
+from connector_reviewer.identity import IDENTITY
 from connector_reviewer.principles import (
     Principle,
     PrinciplesError,
@@ -64,6 +60,13 @@ from connector_reviewer.review import (
 )
 from connector_reviewer.tools import (
     COMMENT_ITEM,
+)
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.llm import (
+    Client,
+    Ledger,
 )
 
 # ---- principles ---------------------------------------------------------------------------
@@ -1128,17 +1131,15 @@ def test_state_from_a_newer_reviewer_with_unknown_fields_still_decodes():
     )
     body = st.encode()
     raw = json.loads(
-        findings_mod.zlib.decompress(
-            findings_mod.base64.b64decode(
+        zlib.decompress(
+            base64.b64decode(
                 re.search(r"<!-- [^:]+:(\S+) -->", body).group(1)  # pyright: ignore[reportOptionalMemberAccess]
             )
         )
     )
     raw["some_future_field"] = [1]
     raw["findings"][0]["some_future_finding_field"] = "x"  # nested, too
-    blob = findings_mod.base64.b64encode(
-        findings_mod.zlib.compress(json.dumps(raw).encode())
-    ).decode()
+    blob = base64.b64encode(zlib.compress(json.dumps(raw).encode())).decode()
     back = decode_state(f"<!-- {findings_mod.STATE_MARKER}:{blob} -->")
     assert back.round == 2
     assert [f.title for f in back.findings] == ["t"]
@@ -1269,7 +1270,13 @@ def test_the_line_review_drops_uncited_findings_before_the_fact_check(repo: Path
         ),
         response([tool_call("approve_all_comments", {})]),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client, ws, bundle, principles_of(repo), {}, [], agent_mod.AgentLimits()
     )

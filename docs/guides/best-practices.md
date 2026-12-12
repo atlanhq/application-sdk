@@ -52,5 +52,6 @@ Great [read](https://temporal.io/blog/activity-timeouts) on activity timeouts an
 
 - Set `@task(timeout_seconds=...)` - Maximum task runtime
 - Configure `@task(auto_heartbeat_seconds=...)` - Automatic heartbeat interval
+    - Must be less than `heartbeat_timeout_seconds` (default 60 s); `@task` rejects a beat that cannot land inside the window
     - Essential for long-running tasks
     - Tasks are retried if they fail to heartbeat within the timeout period

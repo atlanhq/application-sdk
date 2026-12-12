@@ -43,6 +43,7 @@ refcount, not a mutex: woken on the first arrival, paused on the last departure.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import sys
@@ -72,10 +73,13 @@ from _gh_refs import (  # noqa: E402
     write_blob,
 )
 from fetch_dataforge_source import (  # noqa: E402
+    REQUEST_TIMEOUT_SECONDS,
+    RETRYABLE_HTTP_STATUS,
     DataforgeSourceError,
     _error_class,
     _exchange_for_service_token,
     _github_oidc_token,
+    _read_retrying,
 )
 
 DEFAULT_BASE_URL = "https://api.dataforge.atlan.dev"
@@ -128,11 +132,32 @@ class DataforgeLifecycleError(RuntimeError):
     """A wake/pause step could not complete. Message is fixed and body-free."""
 
 
+class DataforgeUnreachableError(DataforgeLifecycleError):
+    """DataForge gave no answer of its own: the connection failed, or the ingress
+    in front of the API returned 502/503/504. The call may succeed if repeated,
+    which a rejection from the API (any other status) never does."""
+
+
 # ── DataForge resource HTTP (urllib; the seam tests monkeypatch) ─────────────
 
 
-def _df_request(method: str, url: str, token: str, *, timeout: int = 30) -> dict:
+def _df_request(
+    method: str,
+    url: str,
+    token: str,
+    *,
+    timeout: int = REQUEST_TIMEOUT_SECONDS,
+    retry_until: float | None = None,
+) -> dict:
     """One DataForge API call. Returns the parsed JSON body (``{}`` if empty).
+
+    A transient failure is retried (``_read_retrying``, shared with the fetch).
+    That is safe for the two POSTs as well: DataForge answers a repeated pause
+    (already PAUSING/PAUSED) or resume (already RESUMING/PROVISIONED) with the
+    current state, so a retry after a lost response does not start a second
+    workflow or fail. One that outlasts the retries raises
+    ``DataforgeUnreachableError``, so the wake's poll can keep waiting on it; an
+    answer from the API itself raises the plain ``DataforgeLifecycleError``.
 
     Error bodies are never echoed — only the status plus an allowlisted class
     (shared ``_error_class``/allowlist from fetch_dataforge_source).
@@ -141,15 +166,29 @@ def _df_request(method: str, url: str, token: str, *, timeout: int = 30) -> dict
         url, method=method, headers={"Authorization": f"Bearer {token}"}
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", "replace")
-            return json.loads(raw) if raw.strip() else {}
+        raw = _read_retrying(
+            req,
+            f"dataforge {method} {url.split('?', 1)[0]}",
+            timeout=timeout,
+            retry_until=retry_until,
+        ).decode("utf-8", "replace")
+        return json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as exc:
-        raise DataforgeLifecycleError(
+        error = (
+            DataforgeUnreachableError
+            if exc.code in RETRYABLE_HTTP_STATUS
+            else DataforgeLifecycleError
+        )
+        raise error(
             f"dataforge {method} {url.split('?', 1)[0]} failed: "
             f"HTTP {exc.code} ({_error_class(exc)})"
         ) from exc
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, http.client.HTTPException) as exc:
+        raise DataforgeUnreachableError(
+            f"dataforge {method} {url.split('?', 1)[0]} failed: "
+            f"{type(exc).__name__} — is the VPN up?"
+        ) from exc
+    except json.JSONDecodeError as exc:
         raise DataforgeLifecycleError(
             f"dataforge {method} {url.split('?', 1)[0]} failed: "
             f"{type(exc).__name__} — is the VPN up?"
@@ -164,10 +203,19 @@ class ResourceState(NamedTuple):
     expected_wake_seconds: int = 0
 
 
-def read_resource(base_url: str, token: str, resource_id: str) -> ResourceState:
-    """GET /api/v1/resources/{id} -> status + expected wake time (resource:read)."""
+def read_resource(
+    base_url: str,
+    token: str,
+    resource_id: str,
+    *,
+    retry_until: float | None = None,
+) -> ResourceState:
+    """GET /api/v1/resources/{id} -> status + expected wake time (resource:read).
+
+    ``retry_until`` bounds the retries of a failed read (see ``_read_retrying``).
+    """
     url = f"{base_url}/api/v1/resources/{urllib.parse.quote(resource_id)}"
-    doc = _df_request("GET", url, token)
+    doc = _df_request("GET", url, token, retry_until=retry_until)
     status = doc.get("status") if isinstance(doc, dict) else None
     if not status:
         raise DataforgeLifecycleError(
@@ -183,9 +231,15 @@ def read_resource(base_url: str, token: str, resource_id: str) -> ResourceState:
     return ResourceState(str(status), expected)
 
 
-def resource_status(base_url: str, token: str, resource_id: str) -> str:
+def resource_status(
+    base_url: str,
+    token: str,
+    resource_id: str,
+    *,
+    retry_until: float | None = None,
+) -> str:
     """GET /api/v1/resources/{id} -> status string (resource:read)."""
-    return read_resource(base_url, token, resource_id).status
+    return read_resource(base_url, token, resource_id, retry_until=retry_until).status
 
 
 def ready_deadline_seconds(
@@ -200,10 +254,16 @@ def ready_deadline_seconds(
     return max(ready_timeout_seconds, widened)
 
 
-def resume_resource(base_url: str, token: str, resource_id: str) -> None:
+def resume_resource(
+    base_url: str,
+    token: str,
+    resource_id: str,
+    *,
+    retry_until: float | None = None,
+) -> None:
     """POST /api/v1/resources/{id}/resume (resource:lifecycle)."""
     url = f"{base_url}/api/v1/resources/{urllib.parse.quote(resource_id)}/resume"
-    _df_request("POST", url, token)
+    _df_request("POST", url, token, retry_until=retry_until)
 
 
 def pause_resource(base_url: str, token: str, resource_id: str) -> None:
@@ -212,10 +272,13 @@ def pause_resource(base_url: str, token: str, resource_id: str) -> None:
     _df_request("POST", url, token)
 
 
-def service_token(base_url: str) -> str:
+def service_token(base_url: str, *, retry_until: float | None = None) -> str:
     """Exchange the run's OIDC token for a lifecycle-scoped SERVICE token."""
     return _exchange_for_service_token(
-        base_url, _github_oidc_token(), scope=LIFECYCLE_SCOPE
+        base_url,
+        _github_oidc_token(),
+        scope=LIFECYCLE_SCOPE,
+        retry_until=retry_until,
     )
 
 
@@ -305,12 +368,30 @@ def wake(
     (PAUSED→RESUMING→PROVISIONED, driven by a Temporal workflow): resume is issued
     ONLY from PAUSED, at most once; every other non-ready state is waited out.
 
+    A DataForge that cannot be reached is waited out too. The wait is minutes
+    long and the ingress in front of the API can drop calls for part of it, so a
+    state read or resume that fails with ``DataforgeUnreachableError`` means "not
+    ready yet": the loop polls again until the readiness deadline. A rejection
+    from the API still fails at once. Each poll prints one line, so a long wait
+    shows in the log as a wait and not as a hung step.
+
     ``job_deadline_epoch`` (wall-clock epoch seconds) is when the runner kills
     the job; the readiness wait never runs past it (less a reserve), so a slow
-    source fails with the named timeout error rather than a runner kill.
+    source fails with the named timeout error rather than a runner kill. For the
+    same reason no DataForge call here retries into that deadline: the token
+    exchange stops retrying at the job deadline less the reserve, and the calls
+    inside the wait (state read, resume) at the wait's own deadline, which is
+    never later. Close to the deadline each is one attempt, as it always was.
     """
     create_holder(repo, resource_id, run_id, attempt)
-    token = service_token(base_url)
+    job_retry_until = (
+        None
+        if job_deadline_epoch is None
+        else time.monotonic()
+        + (job_deadline_epoch - wall_clock())
+        - JOB_EXIT_RESERVE_SECONDS
+    )
+    token = service_token(base_url, retry_until=job_retry_until)
 
     started = time.monotonic()
     job_budget = (
@@ -326,45 +407,79 @@ def wake(
     resumed = False
     status = ""
     while True:
-        status, expected_wake = read_resource(base_url, token, resource_id)
-        widened = bounded(ready_deadline_seconds(ready_timeout_seconds, expected_wake))
-        if widened > timeout:
-            print(
-                f"dataforge says this source takes ~{expected_wake // 60} min to wake; "
-                f"waiting up to {widened // 60} min."
+        unreachable: DataforgeUnreachableError | None = None
+        try:
+            status, expected_wake = read_resource(
+                base_url, token, resource_id, retry_until=started + timeout
             )
-            timeout = widened
-        if status == State.PROVISIONED:
-            print(f"dataforge source is {State.PROVISIONED.value} — ready.")
-            return Outcome.READY
-        if status in TERMINAL_BAD_STATES:
-            raise DataforgeLifecycleError(
-                f"pinned dataforge resource is {status}; it cannot be woken. "
-                "Re-provision the CI e2e instance."
+            widened = bounded(
+                ready_deadline_seconds(ready_timeout_seconds, expected_wake)
             )
-        if status == State.PAUSED and not resumed:
-            try:
-                resume_resource(base_url, token, resource_id)
-                print(f"dataforge source was {State.PAUSED.value}; resume requested.")
-            except DataforgeLifecycleError:
-                # A concurrent run may have resumed it between our read and this
-                # call (PAUSED→RESUMING), which the API rejects. If it is no
-                # longer PAUSED that race is benign — keep polling; otherwise the
-                # resume genuinely failed, so re-raise.
-                if resource_status(base_url, token, resource_id) == State.PAUSED:
-                    raise
-                print("dataforge source was resumed by a concurrent run; polling.")
-            resumed = True
-        if time.monotonic() - started >= timeout:
+            if widened > timeout:
+                print(
+                    f"dataforge says this source takes ~{expected_wake // 60} min to "
+                    f"wake; waiting up to {widened // 60} min."
+                )
+                timeout = widened
+            if status == State.PROVISIONED:
+                print(f"dataforge source is {State.PROVISIONED.value} — ready.")
+                return Outcome.READY
+            if status in TERMINAL_BAD_STATES:
+                raise DataforgeLifecycleError(
+                    f"pinned dataforge resource is {status}; it cannot be woken. "
+                    "Re-provision the CI e2e instance."
+                )
+            if status == State.PAUSED and not resumed:
+                try:
+                    resume_resource(
+                        base_url, token, resource_id, retry_until=started + timeout
+                    )
+                    print(
+                        f"dataforge source was {State.PAUSED.value}; resume requested."
+                    )
+                except DataforgeLifecycleError:
+                    # A concurrent run may have resumed it between our read and
+                    # this call (PAUSED→RESUMING), which the API rejects. If it is
+                    # no longer PAUSED that race is benign — keep polling;
+                    # otherwise the resume genuinely failed, so re-raise. A resume
+                    # that never reached DataForge re-raises as unreachable, which
+                    # leaves ``resumed`` unset: the next poll issues it again.
+                    still_paused = (
+                        resource_status(
+                            base_url, token, resource_id, retry_until=started + timeout
+                        )
+                        == State.PAUSED
+                    )
+                    if still_paused:
+                        raise
+                    print("dataforge source was resumed by a concurrent run; polling.")
+                resumed = True
+        except DataforgeUnreachableError as exc:
+            unreachable = exc
+        waited = time.monotonic() - started
+        if waited >= timeout:
             limit = (
                 " — all the wake job had left after setup"
                 if job_budget is not None and timeout == job_budget
                 else ""
             )
+            if unreachable is not None:
+                raise DataforgeLifecycleError(
+                    "dataforge was unreachable when the wait for the pinned resource "
+                    f"ended, after {timeout}s{limit} (last status "
+                    f"{status or 'never read'}). {unreachable}"
+                ) from unreachable
             raise DataforgeLifecycleError(
                 f"pinned dataforge resource did not reach {State.PROVISIONED.value} "
                 f"within {timeout}s{limit} (last status {status}). It may be stuck."
             )
+        progress = f"{int(waited)}s of up to {timeout}s"
+        if unreachable is not None:
+            print(
+                f"dataforge is unreachable; polling again ({progress}). {unreachable}"
+            )
+        else:
+            print(f"dataforge source is {status}; waiting ({progress}).")
         sleep(poll_seconds)
 
 

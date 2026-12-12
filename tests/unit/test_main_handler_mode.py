@@ -149,6 +149,9 @@ class TestRunHandlerMode:
         kwargs = mock_create_svc.call_args.kwargs
         assert kwargs["enable_temporal_core_metrics"] is False
         assert kwargs["prometheus_bind_address"] == "127.0.0.1:9464"
+        # FND-6203: handler mode is the deployed shape; production starts runs
+        # through Automation Engine, so the unauthenticated /start is not served.
+        assert kwargs["serve_workflow_start"] is False
 
     def test_uses_custom_handler_when_loaded(self) -> None:
         """When load_handler_class returns a class, that class is instantiated."""

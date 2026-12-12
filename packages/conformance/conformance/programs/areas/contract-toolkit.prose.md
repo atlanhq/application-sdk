@@ -3,10 +3,14 @@ kind: responsibility
 name: contract-toolkit-area
 description: >
   Maintains the current K-series violation-set and drives remediation of
-  contract-toolkit findings.  K001 (contract amends NativeApp.pkl or
-  NativeAppBundle.pkl instead of App.pkl) and K002 (NativeApp-only APIs present:
-  flatManifestArgs, manifestMetadataArgs, workflowTypeOverride, or legacy
-  Config/Connectors/Credential/Renderers imports) are guided migration fixes.
+  contract-toolkit findings.  K001 (contract built on a legacy module --
+  NativeApp, NativeAppBundle, Config, Credential or Renderers -- by amends,
+  extends, or an imported module used as (X) { ... } / new X { ... }) and K002
+  (an import of any of the five legacy modules) are guided migration fixes;
+  toolkit 1.0.0 removed those modules, so on 1.0.0 or later each shape fails
+  pkl eval with a cannot-find-module error.  K035 (the toolkit dependency
+  resolves below the 1.0.0 floor) is a migration rule (autofixable = false):
+  the bump needs the App.pkl move first, so the lane hands a brief to a human.
   K003 (stale Pkl lock), K004 (missing generated output), and K005 (stripped
   provenance banner) are generated-artifact freshness findings fixed by
   re-resolving / regenerating — all verified by the pkl-eval gate.  K006
@@ -71,7 +75,7 @@ description: >
   K034 (the main worker overrides the platform's keda or vpa defaults) is a
   migration rule (autofixable = false): whether an override is deliberate is
   the app owner's call, so the lane hands a brief to a human.
-  K003, K009, K011, K012, K015 and K032 are
+  K001, K002, K003, K009, K011, K012, K015, K032 and K035 are
   BLOCK-tier (they fail the gate in default mode); the rest of the K-series is WARN.
 ---
 
@@ -85,17 +89,19 @@ findings in the working tree, classified by disposition and remediability.
 The fingerprint-set of all unsuppressed FAILING/WARNING K-series results in the
 current working tree, as reported by `suite.runner --series K`.
 
-All K-series rules are WARN-tier **except K003, K009, K011, K012, K015, and K032 (BLOCK)**.
-So in **default** mode this facet is empty *unless* a K003 (pin/lock drift),
+All K-series rules are WARN-tier **except K001, K002, K003, K009, K011, K012, K015, K032, and K035 (BLOCK)**.
+So in **default** mode this facet is empty *unless* a K001 (contract built on a
+legacy module), K002 (legacy import), K003 (pin/lock drift),
 K009 (unresolved scaffold placeholder), K011 (missing `app_id`), K012
 (missing `generate` poe task), K015 (legacy-alias contract/code drift), or K032
-(`@task(pool=)` naming an undeployed pool) finding is present — those are FAILING results
+(`@task(pool=)` naming an undeployed pool), or K035 (toolkit below the 1.0.0
+floor) finding is present — those are FAILING results
 that fail the gate and must be remediated in default mode.  In **strict** mode
 the fingerprint-set also includes the unsuppressed WARNING results
 (K004/K005/K007/K008/K010/K014/K016/K017/K018/K019/K020/K021/K029/K030/K031/K033/K034), which is where the rest
 of K-series remediation runs.
 
-The active scope decides which rules can appear: K001–K021, K027 and K029–K034 are all `scope=APP`,
+The active scope decides which rules can appear: K001–K021, K027 and K029–K035 are all `scope=APP`,
 so they surface only on consumer app repos.  The runner auto-detects scope, so
 the SDK repo sees 0 findings.
 
@@ -143,11 +149,13 @@ call detect-fix-recheck
 
 _Read by `remediate-finding` when `finding.area == "contract-toolkit"`._
 
-All K-series rules are **WARN-tier except K003, K009, K011, K012, and K015 (BLOCK)** —
-the WARN rules surface only under `--strict` mode, while K003 (pin/lock drift),
+All K-series rules are **WARN-tier except K001, K002, K003, K009, K011, K012, K015, K032, and K035 (BLOCK)** —
+the WARN rules surface only under `--strict` mode, while K001/K002 (legacy
+contract module or import), K003 (pin/lock drift),
 K009 (unresolved scaffold placeholder), K011 (missing `app_id`), K012
-(missing `generate` poe task), and K015 (legacy-alias contract/code drift) are
-FAILING results that must be remediated even
+(missing `generate` poe task), K015 (legacy-alias contract/code drift), and K032
+(`@task(pool=)` naming an undeployed pool), and K035 (toolkit below the 1.0.0
+floor) are FAILING results that must be remediated even
 in default mode.
 Before proposing any edit, read the actual lines around `finding.line` in
 `finding.file`.  **Never hand-edit `atlan.yaml`, `app/generated/`, or any other
@@ -155,7 +163,7 @@ generated artifact directly** — those are outputs of `pkl eval`, and K004/K005
 catch the staleness that hand-editing causes.  The *only* sanctioned way to
 change a generated artifact is to regenerate it from the contract.  After every
 edit to `contract/**/*.pkl`, `contract/PklProject`, or the Pkl lock (K001–K005,
-K007–K011, K013, K016, K017, K029, K030), the `pkl-eval` gate runs `pkl eval` to verify the contract compiled
+K007–K011, K013, K016, K017, K029, K030, K035), the `pkl-eval` gate runs `pkl eval` to verify the contract compiled
 and regenerated cleanly.  **K006 and K012 are the exceptions**: K006's fix is a
 plain Python edit and K012's is a `pyproject.toml` edit (both see below), neither
 involving `.pkl` or generated artifacts, so both are verified by the standard
@@ -181,8 +189,25 @@ rather than hand-editing the artifact.
 
 ---
 
-**K001 ContractAmendsLegacyModule** — the contract file's `amends` line points at
-a legacy module (`NativeApp.pkl` or `NativeAppBundle.pkl`) instead of `App.pkl`.
+**K001 ContractAmendsLegacyModule** — the contract file is built on a legacy
+module (`NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`, `Credential.pkl` or
+`Renderers.pkl`) instead of `App.pkl`.  These modules no longer exist in toolkit
+>=1.0.0: on 1.0.0 or later the contract fails `pkl eval` with a
+cannot-find-module error, and a repo still on 0.x is below the K035 floor.  The
+only fix is to move the contract to `App.pkl`; a suppression does not make a
+1.0.0 contract evaluate.  The finding's message names the shape:
+
+- `amends "…/<legacy>.pkl"` — any spelling, including the
+  `package://…/app-contract-toolkit@<v>#/<legacy>.pkl` URI form;
+- `extends "…/<legacy>.pkl"`;
+- `(X) { … }` or `new X { … }` where `X` is bound by
+  `import "…/NativeApp.pkl" as X` (or by a bare import, which binds the module
+  name) — an entrypoint contract built inline on the legacy base.  Its import
+  line is a separate K002 finding.
+
+The finding may sit in any directory whose `PklProject` depends on the toolkit,
+not only `contract/` (for example reference contracts under `docs/`).  Those
+contracts are migrated the same way; evaluate them with their own `PklProject`.
 `classification = "judgment"` (structural migration; no two contracts are
 identical).  After applying the edit, the `pkl-eval` gate determines whether the
 migration compiled.
@@ -209,6 +234,16 @@ migration compiled.
    bundle entrypoints should be collapsed into App.pkl's typed `entrypoints`
    block.  Each per-entrypoint contract file (`amends "@app-contract-toolkit/
    NativeApp.pkl"`) must also be migrated (K001 will fire for each file separately).
+   An entrypoint built inline as `(NativeApp) { … }` / `new NativeApp { … }`
+   becomes one entry in that `entrypoints` block; once none remain, remove the
+   `import "…/NativeApp.pkl"` line (its K002 finding clears with it).
+
+4a. **Credential base** (K001 on `Credential.pkl`) — a standalone credential
+   contract has no App.pkl base of its own.  Fold it into the app's
+   `contract/app.pkl` through `additionalCredentialConfigs`, then delete the
+   standalone file.  `Config.pkl` / `Renderers.pkl` bases (`amends` or
+   `extends`) migrate to `App.pkl`, with `Config.*` widgets replaced by the
+   `Widgets.*` types App.pkl re-exports.
 
 5. **Stage the `contract/*.pkl` edits** — do NOT run `pkl eval` manually; the
    `pkl-eval` gate does it and captures the result.
@@ -219,17 +254,18 @@ is individually residue-listed for human review.
 
 ---
 
-**K002 LegacyContractApi** — the contract file carries NativeApp-only knobs or
-imports that do not exist in `App.pkl`.  `classification = "judgment"` (each
-knob requires understanding the intent).
+**K002 LegacyContractApi** — the contract file imports a toolkit module that
+no longer exists in toolkit >=1.0.0; on 1.0.0 or later the import fails
+`pkl eval` with a cannot-find-module error.  `classification = "judgment"`
+(each import requires understanding what the contract uses from it).
 
-Read the specific knob(s) named in the `finding.message` and apply:
+K002 no longer reports the NativeApp-only properties (`flatManifestArgs`,
+`manifestMetadataArgs`, `workflowTypeOverride`): on `App.pkl` they fail
+`pkl eval` on their own, and on a legacy base K001 fires.  When the `pkl-eval`
+gate reports one, resolve it as K001 step 2 says (drop `flatManifestArgs` /
+`manifestMetadataArgs`; fold `workflowTypeOverride` into `workflowType`).
 
-- **`flatManifestArgs`** and **`manifestMetadataArgs`** — remove both properties.
-  `App.pkl` always emits flat top-level args; these flags are structural no-ops.
-
-- **`workflowTypeOverride`** — see K001 step 2 above.  Remove the property after
-  resolving it into the `workflowType` field.
+Read the import named in the `finding.message` and apply:
 
 - **`import "…Config.pkl"`** — remove the import.  Switch any `Config.*` widget
   references to the re-exported `Widgets.*` typealiases provided by `App.pkl`
@@ -239,13 +275,17 @@ Read the specific knob(s) named in the `finding.message` and apply:
 - **`import "…Credential.pkl"`** (Argo-era) and **`import "…Renderers.pkl"`**
   (Argo-era) — remove both; these modules are no longer used by App.pkl.
 
+- **`import "…NativeApp.pkl"`** / **`import "…NativeAppBundle.pkl"`** (with or
+  without `as X`) — the import exists to build contracts on the legacy base.
+  Migrate every `(X) { … }` / `new X { … }` that uses it (each is a K001
+  finding, see K001 step 4), then remove the import.
+
   (Note: `import "…Connectors.pkl"` is NOT a K002 finding — the Connectors
   registry is still imported explicitly by App.pkl consumers, so it is not
   flagged and needs no fix.)
 
 If the contract file also has a K001 finding (amends a legacy module), address
-K001 first — many K002 knobs disappear automatically when the module changes
-because App.pkl lacks those properties.
+K001 first — the import usually goes with the base.
 
 ---
 
@@ -388,6 +428,36 @@ published one.  `classification = "mechanical"`; **requires `pkl`**.
 If `pkl` is unavailable, route to residue with a bump-and-resolve-locally note
 (the self-hosted Renovate runner does this automatically on renovate bumps, via
 `postUpgradeTasks`).
+
+---
+
+**K035 ToolkitBelowFloor** — the `app-contract-toolkit` dependency in
+`contract/PklProject` resolves (per the lock) to a version below 1.0.0, the
+release that removed `NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`,
+`Credential.pkl`, `Renderers.pkl` and `emitEntrypoints`.  The floor is fixed;
+it does not follow the latest release (that is K007, which is not reported
+while K035 fires).  `classification = "judgment"`; **requires `pkl`**.
+`autofixable = false`: the lane applies no edit and hands a brief to a human,
+because the bump only evaluates once the contract is on `App.pkl`.
+
+*Brief for the human:*
+
+1. Clear every K001/K002 finding first: move the contract to
+   `amends "@app-contract-toolkit/App.pkl"` (K001 procedure above) and drop the
+   legacy imports.  On a 0.x toolkit the contract still evaluates, so this step
+   can land on its own.
+2. Bump the `@<version>` on the `app-contract-toolkit` `uri` line to 1.0.0 or
+   later (the latest, so K007 stays quiet), run `pkl project resolve` to refresh
+   `contract/PklProject.deps.json`, then regenerate with the repo's own generate
+   task (`uv run poe generate`).  The Renovate toolkit-bump PR does this step;
+   it cannot do step 1.
+3. A suppression (`// conformance: ignore[K035] <reason>` on the `uri` line) is
+   only for a tracked migration that keeps the app on 0.x for now; the reason
+   names the tracking ticket.  Route to residue.
+
+A pull-request or merge-queue run excuses a K035 finding the base branch
+already carries, so an app on 0.x keeps green PRs until it migrates; a PR that
+lowers the pin below 1.0.0 introduces the finding and fails.
 
 ---
 
@@ -1255,6 +1325,10 @@ propose an inline suppression comment — `// conformance: ignore[Kxxx]
 K017 Python, K018, K021, K027,
 K009 text artifact, K014, K029, K030, K031, K033 and K034 `atlan.yaml`, K032 Python; `#` comments) — on the violating line or
 the comment-only
-line directly above it when a legitimate exception exists (e.g. a K001 finding on
-a contract intentionally kept at the legacy module during a phased migration with
-a tracked follow-on ticket).  Route every suppression to residue for human audit.
+line directly above it when a legitimate exception exists (e.g. a K004 finding on
+an artifact the app deliberately hand-maintains).  Route every suppression to
+residue for human audit.  Never propose a suppression as the fix for a K001 or
+K002 finding: both are BLOCK-tier because toolkit 1.0.0 removes the legacy
+modules, so the only fix is the App.pkl migration above.  A K001/K002
+suppression that already exists is a human decision with a tracked migration
+ticket; leave it in place and route the finding to residue.

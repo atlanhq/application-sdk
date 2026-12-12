@@ -93,8 +93,8 @@ async def download_prefix(
     """
     return await _download_prefix(
         prefix,
-        local_dir,
-        store,
+        local_dir=local_dir,
+        store=store,
         suffix=suffix,
         normalize=normalize,
         strip_prefix=strip_prefix,

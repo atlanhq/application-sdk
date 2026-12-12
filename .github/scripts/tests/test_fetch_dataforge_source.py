@@ -11,8 +11,12 @@ exporter).
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -20,6 +24,17 @@ import pytest
 _SCRIPTS_DIR = Path(__file__).resolve().parents[1]
 
 import fetch_dataforge_source as fds
+from _workflows import (
+    ACTIONS,
+    FETCH_DATAFORGE_SOURCE,
+    SDK_SCRIPTS_PATH,
+    Doc,
+    calls_local_action,
+    load_action,
+    load_workflow,
+    step_named,
+    steps,
+)
 
 _REPO_ROOT = _SCRIPTS_DIR.parents[1]
 
@@ -271,29 +286,130 @@ def test_main_stdout_is_pure_json(monkeypatch, capsys):
 
 
 # ── Call-site shape guards ────────────────────────────────────────────────────
-# The credential-safety property lives at the call sites: stdout captured into
+# The credential-safety property lives at the call site: stdout captured into
 # a shell variable (never the log), then export_extra_env.py's mask-first
 # two-pass — whose ordering is audited by test_export_extra_env.py's discovered
-# call-site guard. These pin the capture shape itself, which that guard cannot
-# see (it audits export_extra_env invocations, not what fed them).
+# call-site guard. There is one call site, the fetch-dataforge-source composite
+# the integration and e2e tiers share (FND-6239). These pin the capture shape,
+# which that guard cannot see (it audits export_extra_env invocations, not what
+# fed them), that the composite is the only caller, and how the tiers call it.
 
 _CAPTURE_SHAPE = re.compile(
     r"DF_ENV_JSON=\"\$\((?:python3|python)[^\n]*fetch_dataforge_source\.py"
 )
+_ACTION_DIR = ACTIONS / FETCH_DATAFORGE_SOURCE
+# The tiers tests-reusable.yaml calls that fetch a source (FND-4676).
+_FETCHING_TIERS = ("integration-tests-reusable.yaml", "e2e-tests-reusable.yaml")
+_STEP_NAME = "Fetch connector source credentials from dataforge"
 
 
-@pytest.mark.parametrize(
-    "workflow",
-    # The two tiers tests-reusable.yaml calls that fetch a source (FND-4676).
-    ["integration-tests-reusable.yaml", "e2e-tests-reusable.yaml"],
-)
-def test_tests_reusable_call_site_captures_stdout(workflow: str):
-    text = (_REPO_ROOT / ".github" / "workflows" / workflow).read_text()
-    assert _CAPTURE_SHAPE.search(text), (
-        f"{workflow} must capture the fetch's stdout into DF_ENV_JSON "
-        "via command substitution — echoing it to the log would print every "
-        "credential value unmasked"
+def _composite_step() -> Doc:
+    (step,) = steps(load_action(FETCH_DATAFORGE_SOURCE))
+    return step
+
+
+def _with(step: Doc) -> Doc:
+    found: Doc = step.get("with") or {}
+    return found
+
+
+def test_composite_captures_stdout() -> None:
+    assert _CAPTURE_SHAPE.search(_composite_step()["run"]), (
+        "fetch-dataforge-source must capture the fetch's stdout into "
+        "DF_ENV_JSON via command substitution — echoing it to the log would "
+        "print every credential value unmasked"
     )
+
+
+def test_composite_runs_the_scripts_beside_it() -> None:
+    """The scripts path is relative to the action, so the composite and the
+    scripts come from the same checkout; moving either fails here."""
+    step = _composite_step()
+    relative = "${{ github.action_path }}/"
+    scripts = str(step["env"]["DF_SCRIPTS"])
+    assert scripts.startswith(relative)
+    folder = (_ACTION_DIR / scripts.removeprefix(relative)).resolve()
+    assert (folder / "fetch_dataforge_source.py") == Path(fds.__file__).resolve()
+    assert (folder / "export_extra_env.py").is_file()
+    run = str(step["run"])
+    assert '"$DF_SCRIPTS/fetch_dataforge_source.py"' in run
+    assert run.count('"$DF_SCRIPTS/export_extra_env.py"') == 2
+
+
+def test_composite_inputs_reach_the_shell_through_env() -> None:
+    """Never spliced into the script: `${{ }}` is substituted before bash
+    parses it, so a caller-supplied value would run as code."""
+    action = load_action(FETCH_DATAFORGE_SOURCE)
+    step = _composite_step()
+    assert step["shell"] == "bash"
+    assert step["env"] == {
+        "DF_DATASOURCE": "${{ inputs.datasource }}",
+        "DF_MODE": "${{ inputs.mode }}",
+        "DF_ENV_TIER": "${{ inputs.env-tier }}",
+        "DF_OUTPUT_PREFIX": "${{ inputs.output-prefix }}",
+        "DF_SCRIPTS": "${{ github.action_path }}/../../scripts",
+    }
+    assert set(action["inputs"]) == {"datasource", "mode", "env-tier", "output-prefix"}
+    run = str(step["run"])
+    assert "${{" not in run
+    assert run.splitlines()[0].strip() == "set -euo pipefail"
+    # The resource pin is a secret the tiers set as job env, never an input.
+    assert '--resource-id "$DATAFORGE_RESOURCE_ID"' in run
+
+
+def test_the_composite_is_the_only_caller() -> None:
+    """Any other workflow, action or shell script naming the script outside
+    a comment is a second fetch whose capture shape nothing here pins. Python
+    modules are not scanned: dataforge_source_lifecycle.py imports this one
+    in-process for its token exchange, and prints no env map to capture."""
+    callers: set[str] = set()
+    for pattern in ("*.y*ml", "*.sh"):
+        for path in (_REPO_ROOT / ".github").rglob(pattern):
+            text = path.read_text(encoding="utf-8")
+            if any(
+                "fetch_dataforge_source" in line and not line.lstrip().startswith("#")
+                for line in text.splitlines()
+            ):
+                callers.add(path.relative_to(_REPO_ROOT).as_posix())
+    assert callers == {".github/actions/fetch-dataforge-source/action.yaml"}
+
+
+@pytest.mark.parametrize("workflow", _FETCHING_TIERS)
+def test_tier_fetches_through_the_composite(workflow: str) -> None:
+    jobs: dict[str, Doc] = load_workflow(workflow)["jobs"]
+    holders = [
+        (name, body)
+        for name, body in jobs.items()
+        if any(s.get("name") == _STEP_NAME for s in steps(body))
+    ]
+    assert len(holders) == 1, f"{workflow}: expected one job that fetches"
+    _, body = holders[0]
+    found = steps(body)
+    step = step_named(body, _STEP_NAME)
+    assert calls_local_action(step, FETCH_DATAFORGE_SOURCE), step.get("uses")
+    assert step["if"] == (
+        "inputs.dataforge-datasource != '' && env.E2E_SOURCE_ENV_JSON == ''"
+    )
+    # A failed fetch must not fail the job: the "Resolve ... source" step
+    # after it is the compensating control.
+    assert step["continue-on-error"] is True
+    assert step["with"] == {
+        "datasource": "${{ inputs.dataforge-datasource }}",
+        "mode": "${{ inputs.dataforge-mode }}",
+        "env-tier": "${{ inputs.dataforge-env-tier }}",
+        "output-prefix": "${{ inputs.dataforge-output-prefix }}",
+    }
+    assert body["env"]["DATAFORGE_RESOURCE_ID"] == (
+        "${{ secrets.DATAFORGE_RESOURCE_ID }}"
+    )
+    # The composite runs from the job.workflow_sha sparse checkout, so that
+    # checkout must carry it and come first.
+    (checkout,) = [s for s in found if _with(s).get("path") == SDK_SCRIPTS_PATH]
+    assert checkout["with"]["ref"] == "${{ job.workflow_sha }}"
+    assert ".github/actions/fetch-dataforge-source" in (
+        checkout["with"]["sparse-checkout"].split()
+    )
+    assert found.index(checkout) < found.index(step)
 
 
 # ── OIDC path (DATFORG-88) ────────────────────────────────────────────────────
@@ -593,6 +709,208 @@ def test_exchange_unexpected_response_shape_raises(monkeypatch):
     _exchange_stub(monkeypatch, [{"token_type": "bearer"}])
     with pytest.raises(fds.DataforgeSourceError, match="token exchange failed"):
         fds._exchange_for_service_token("https://api.dataforge.atlan.dev", "oidc")
+
+
+# ── Transient failures (a dropped connection must not fail the job) ────────────
+
+_API = "https://api.dataforge.atlan.dev"
+_TOKEN_URL = f"{_API}/oauth/token"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        urllib.error.URLError("timed out"),
+        TimeoutError("read timed out"),
+        ConnectionResetError("reset by peer"),
+        http.client.IncompleteRead(b""),
+        _http_error(502, b"<html>bad gateway</html>"),
+        _http_error(503, b""),
+        _http_error(504, b""),
+    ],
+    ids=lambda f: f"{type(f).__name__}{getattr(f, 'code', '')}",
+)
+def test_exchange_retries_a_transient_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: Exception,
+):
+    """The ingress stalled or dropped one connection while the API was healthy:
+    the same host answers the next attempt, with no fall-back to the app host."""
+    urls = _exchange_stub(monkeypatch, [failure, {"access_token": "svc"}])
+    assert fds._exchange_for_service_token(_API, "oidc") == "svc"
+    assert urls == [_TOKEN_URL, _TOKEN_URL]
+    err = capsys.readouterr().err
+    assert "dataforge token exchange failed" in err
+    assert "retrying in 2s" in err
+
+
+def _recorded_waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record each backoff, still advancing the clock the suite's sleep moves."""
+    waits: list[float] = []
+    advance = time.sleep
+
+    def _sleep(seconds: float) -> None:
+        waits.append(seconds)
+        advance(seconds)
+
+    monkeypatch.setattr(time, "sleep", _sleep)
+    return waits
+
+
+def test_exchange_gives_up_when_the_api_stays_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """An API that stays unreachable still fails with the same named error."""
+    urls = _exchange_stub(monkeypatch, [urllib.error.URLError("refused")] * 20)
+    with pytest.raises(fds.DataforgeSourceError, match="URLError — is the VPN up"):
+        fds._exchange_for_service_token(_API, "oidc")
+    assert set(urls) == {_TOKEN_URL}
+
+
+def test_failures_that_return_at_once_are_retried_past_an_ingress_restart(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A refused connection or a 503 costs no time, so a fixed three attempts
+    were over in 7s, sooner than an ingress pod restarts. The retries span most
+    of the window and stop inside it."""
+    waits = _recorded_waits(monkeypatch)
+    urls = _exchange_stub(monkeypatch, [ConnectionRefusedError("refused")] * 20)
+    with pytest.raises(ConnectionRefusedError):
+        fds._read_retrying(urllib.request.Request(_TOKEN_URL), "probe")
+    assert 60 <= sum(waits) <= fds.RETRY_WINDOW_SECONDS
+    assert len(urls) == len(waits) + 1
+
+
+def test_a_call_that_stalls_is_not_retried_past_the_window(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Each stalled attempt costs the full request timeout, so the same window
+    allows only three of them.
+
+    The clock starts at zero and moves only when the code sleeps or a call
+    stalls, so each attempt's start time is exact."""
+    clock = [0.0]
+    attempts: list[float] = []
+
+    def _sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    def stalled(req: urllib.request.Request, timeout: int = 0):
+        attempts.append(clock[0])
+        if len(attempts) > 10:
+            # A loop that ignores the window would otherwise spin forever on
+            # this clock; fail with an error pytest.raises does not expect.
+            raise AssertionError("retried past the window")
+        _sleep(timeout)
+        raise TimeoutError("read timed out")
+
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(time, "sleep", _sleep)
+    monkeypatch.setattr(urllib.request, "urlopen", stalled)
+    with pytest.raises(TimeoutError):
+        fds._read_retrying(urllib.request.Request(_TOKEN_URL), "probe")
+    # Each attempt stalls for the 30s timeout, then backs off 2s, then 5s. A
+    # fourth would start at 30 + 2 + 30 + 5 + 30 + 10 = 107s, past the window.
+    assert attempts == [0.0, 32.0, 67.0]
+    assert attempts[-1] <= fds.RETRY_WINDOW_SECONDS
+
+
+def test_exchange_gateway_error_that_persists_names_its_status(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    urls = _exchange_stub(monkeypatch, [_http_error(503, b"")] * 20)
+    with pytest.raises(fds.DataforgeSourceError, match="HTTP 503"):
+        fds._exchange_for_service_token(_API, "oidc")
+    assert len(urls) > 1 and set(urls) == {_TOKEN_URL}
+
+
+def test_a_connection_that_keeps_dying_mid_response_fails_named(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    """IncompleteRead is not an OSError. Once the retries run out it must still
+    end as the named error, from the exchange and from the credentials GET, not
+    as a traceback."""
+    cut = http.client.IncompleteRead(b"")
+    _exchange_stub(monkeypatch, [cut] * 20)
+    with pytest.raises(fds.DataforgeSourceError, match="IncompleteRead"):
+        fds._exchange_for_service_token(_API, "oidc")
+
+    monkeypatch.setattr(fds, "_github_oidc_token", lambda audience="dataforge": "jwt")
+    _exchange_stub(monkeypatch, [{"access_token": "svc"}, *[cut] * 20])
+    assert fds.main(["--datasource", "postgres", "--resource-id", "res-1"]) == 1
+    captured = capsys.readouterr()
+    assert "::error::dataforge credential resolution failed: IncompleteRead" in (
+        captured.err
+    )
+    assert captured.out == ""
+
+
+def test_main_survives_a_dropped_connection_on_each_dataforge_call(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    """End to end: the token exchange and the credentials GET each lose their
+    first connection, and the fetch still resolves. The retry notices go to
+    stderr only, so stdout is still exactly the JSON env map the caller parses."""
+    monkeypatch.setattr(fds, "_github_oidc_token", lambda audience="dataforge": "jwt")
+    dropped = urllib.error.URLError("timed out")
+    urls = _exchange_stub(
+        monkeypatch,
+        [
+            dropped,
+            {"access_token": "svc"},
+            dropped,
+            {"fields": {"host": "h"}, "resolved_id": "res-1"},
+        ],
+    )
+    assert fds.main(["--datasource", "postgres", "--resource-id", "res-1"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["E2E_POSTGRES_HOST"] == "h"
+    assert captured.err.count("retrying in") == 2
+    assert len(urls) == 4
+
+
+def test_retry_notice_never_carries_the_response_body(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    """Same rule as the error path: nothing from a response reaches the log."""
+    secret = "hunter2-do-not-log"
+    _exchange_stub(
+        monkeypatch,
+        [_http_error(502, f'{{"error": "{secret}"}}'.encode()), {"access_token": "t"}],
+    )
+    fds._exchange_for_service_token(_API, "oidc")
+    assert secret not in capsys.readouterr().err
+
+
+def test_no_retry_starts_that_cannot_finish_by_the_callers_deadline(monkeypatch):
+    urls = _exchange_stub(monkeypatch, [urllib.error.URLError("timed out")] * 3)
+    req = urllib.request.Request(_TOKEN_URL)
+    with pytest.raises(urllib.error.URLError):
+        fds._read_retrying(req, "probe", retry_until=time.monotonic() + 10)
+    assert len(urls) == 1
+
+
+def test_exchange_hands_the_callers_deadline_to_the_retry(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The wake exchanges its token before its wait starts, so the exchange must
+    stop retrying at the job deadline it is given."""
+    urls = _exchange_stub(monkeypatch, [urllib.error.URLError("timed out")] * 3)
+    with pytest.raises(fds.DataforgeSourceError, match="URLError"):
+        fds._exchange_for_service_token(_API, "oidc", retry_until=time.monotonic() + 10)
+    assert urls == [_TOKEN_URL]
+
+
+def test_backoff_grows_then_holds_at_its_last_step(monkeypatch: pytest.MonkeyPatch):
+    waits = _recorded_waits(monkeypatch)
+    _exchange_stub(monkeypatch, [urllib.error.URLError("timed out")] * 20)
+    with pytest.raises(urllib.error.URLError):
+        fds._read_retrying(urllib.request.Request(_TOKEN_URL), "probe")
+    steps = list(fds.RETRY_BACKOFF_SECONDS)
+    assert waits[: len(steps)] == steps
+    assert len(waits) > len(steps)
+    assert set(waits[len(steps) :]) == {steps[-1]}
 
 
 # ── Endpoint response-shape validation ─────────────────────────────────────────

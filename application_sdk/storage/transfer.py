@@ -49,13 +49,14 @@ from application_sdk._runtime.progress import current_progress_tracker
 from application_sdk._storage_keys import (
     UnsafeRelativeKeyError,
     has_unsafe_segment,
+    require_non_root_key,
     require_safe_relative_key,
 )
-from application_sdk.constants import MAX_CONCURRENT_STORAGE_TRANSFERS
 from application_sdk.contracts.types import FileReference, StorageTier
 from application_sdk.contracts.types_errors import RunPrefixRequiredError
 from application_sdk.errors import InternalError as _InternalError
 from application_sdk.observability.logger_adaptor import get_logger
+from application_sdk.storage import _settings
 from application_sdk.storage._manifest import MANIFEST_SUFFIX
 
 # The batch key listers are imported at top level, unlike the other
@@ -200,7 +201,9 @@ async def _upload_from_store(
         # came from a listing that is already proven; otherwise one HEAD settles
         # it, and an absent object falls through to the copy path below, which
         # fails with the same not-found error any other leg would raise.
-        if source_listed or await exists(source_key, source_store, normalize=False):
+        if source_listed or await exists(
+            source_key, store=source_store, normalize=False
+        ):
             # Still progress for the heartbeat — one key resolved.
             current_progress_tracker().mark_progress("storage.copy_file")
             return False, "skipped:same_object", None
@@ -231,9 +234,15 @@ async def _upload_from_store(
         # sidecar could never be reused — without this, a failed copy strands
         # a checkpoint in the staging directory until pod restart.
         await download_file_chunked(
-            source_key, tmp, source_store, normalize=False, resume=False
+            source_key,
+            local_path=tmp,
+            store=source_store,
+            normalize=False,
+            resume=False,
         )
-        sha256 = await upload_file(target_key, tmp, target_store, normalize=False)
+        sha256 = await upload_file(
+            target_key, local_path=tmp, store=target_store, normalize=False
+        )
         current_progress_tracker().mark_progress("storage.copy_file")
         return True, "uploaded", sha256
     finally:
@@ -298,8 +307,8 @@ async def _download_one(
     local_file.parent.mkdir(parents=True, exist_ok=True)
     await download_file_chunked(
         store_key,
-        local_file,
-        store,
+        local_path=local_file,
+        store=store,
         normalize=False,
         file_size=file_size,
         etag=etag,
@@ -329,7 +338,8 @@ def _derive_target_key(
     tier or namespace segment) only require one edit.
 
     Args:
-        storage_path: Explicit destination key/prefix — returned as-is when set.
+        storage_path: Explicit destination key/prefix — returned normalised
+            when non-empty. ``None`` and ``""`` both mean unset.
         _app_prefix: Run-scoped prefix injected by ``App.upload()``.
         storage_subdir: Optional subdirectory segment appended after *_app_prefix*.
         leaf_name: Filename for single-file uploads; directory basename when
@@ -343,7 +353,10 @@ def _derive_target_key(
             used as the fallback when neither *storage_path* nor *_app_prefix*
             is available.
     """
-    if storage_path is not None:
+    # A falsy storage_path is unset, as on download and persist: "" used to
+    # normalise to the bucket root. transfer.upload refuses a set value that
+    # names the root ("/", the staging root) before any branch derives a key.
+    if storage_path:
         return normalize_key_fn(storage_path)
     if _app_prefix:
         base = (
@@ -355,6 +368,20 @@ def _derive_target_key(
     # No explicit prefix: fall back to leaf_name only (local branches) or ""
     # (fallback branches — callers must guard against the empty result).
     return leaf_name
+
+
+def _refuse_root_storage_path(storage_path: str | None) -> None:
+    """Refuse a set *storage_path* that names the store root.
+
+    ``"/"`` and the staging root normalise to ``""``, the bucket root: a write
+    there lands outside every run-scoped listing and cleanup. ``None`` and
+    ``""`` are unset (see :func:`_derive_target_key`) and pass.
+
+    Raises:
+        StorageRootKeyError: *storage_path* is non-empty but names the root.
+    """
+    if storage_path:
+        require_non_root_key(storage_path, field="storage_path")
 
 
 def _make_upload_output(
@@ -459,7 +486,9 @@ async def _list_source_objects(
     if has_unsafe_segment(source_norm) or "\x00" in source_storage_path:
         raise UnsafeUploadPathError(unsafe_path=source_storage_path)
     source_dir_prefix = source_norm.rstrip("/") + "/"
-    objects = await list_data_objects(source_dir_prefix, source_store, normalize=False)
+    objects = await list_data_objects(
+        source_dir_prefix, store=source_store, normalize=False
+    )
     return source_dir_prefix, objects
 
 
@@ -494,7 +523,7 @@ async def upload(
     _app_prefix: str = "",
     _tier: StorageTier = StorageTier.RETAINED,
     _output_path: str = "",
-    max_concurrency: int = MAX_CONCURRENT_STORAGE_TRANSFERS,
+    max_concurrency: int | None = None,
 ) -> UploadOutput:
     """Upload a local file or directory to the object store.
 
@@ -547,7 +576,8 @@ async def upload(
     Args:
         local_path: Local file or directory to upload.
         storage_path: Destination key or prefix override.  Takes priority
-            over *storage_subdir* and *_app_prefix* when set.
+            over *storage_subdir* and *_app_prefix* when non-empty; ``""``
+            is unset, like ``None``.
         storage_subdir: Subdirectory name appended to the auto-generated run prefix.
             Ignored when *storage_path* is set.
         skip_if_exists: Skip files whose local SHA-256 matches the stored sidecar
@@ -569,8 +599,9 @@ async def upload(
             upload's manifest under the tier's ``file_refs`` namespace, as
             persist places its own. Without it a ``RETAINED`` directory upload
             writes no manifest, and its ref lists the prefix as before.
-        max_concurrency: Maximum parallel uploads for directory mode
-            (default :data:`~application_sdk.constants.MAX_CONCURRENT_STORAGE_TRANSFERS`).
+        max_concurrency: Maximum parallel uploads for directory mode.
+            ``None`` (default) reads ``ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS``
+            at call time.
 
     Returns:
         :class:`~application_sdk.contracts.storage.UploadOutput`
@@ -582,7 +613,12 @@ async def upload(
         StorageEmptyUploadError: When *raise_on_empty* is ``True`` and
             *local_path* is a directory containing zero files
             (category=DATA_INTEGRITY, audience=APP_OWNER, retryable=False).
+        StorageRootKeyError: *storage_path* is set but names the store root
+            (``"/"``, ``"./local/tmp"``), or a local upload derives no key at
+            all; either would write at the bucket root.
     """
+    if max_concurrency is None:
+        max_concurrency = _settings.max_concurrent_storage_transfers()
     from application_sdk.storage.ops import (  # noqa: PLC0415 — circular: storage/__init__.py loads sibling modules
         _resolve_store,
         normalize_key,
@@ -595,6 +631,9 @@ async def upload(
         _StoreCopy,
         _validate_upload_path,
     )
+
+    # Before any store is resolved.
+    _refuse_root_storage_path(storage_path)
 
     resolved = _resolve_store(store)
     source_resolved = (
@@ -649,13 +688,17 @@ async def upload(
         # deployment); in non-SDR uploads ``_source_store`` is ``None`` / the
         # same store, so local disk stays authoritative and behaviour is
         # unchanged.
-        prefix = _derive_target_key(
-            storage_path,
-            _app_prefix,
-            storage_subdir,
-            src.name,
-            normalize_key,
-            append_leaf=False,
+        # A nameless source (".") with no prefix still derives the root.
+        prefix = require_non_root_key(
+            _derive_target_key(
+                storage_path,
+                _app_prefix,
+                storage_subdir,
+                src.name,
+                normalize_key,
+                append_leaf=False,
+            ),
+            field="storage_path",
         )
         # run_in_thread keeps the blocking fsync + scandir off the event loop,
         # using the dedicated pool rather than asyncio's default executor.
@@ -834,13 +877,16 @@ async def download(
 
     Returns:
         :class:`~application_sdk.contracts.storage.DownloadOutput`
+
+    Raises:
+        StorageRootKeyError: *storage_path* is empty or names the store root
+            (``"/"``, ``"./local/tmp"``); as a prefix that is the whole bucket.
     """
     from application_sdk.contracts.storage import (  # noqa: PLC0415 — circular: storage modules are imported transitively across the SDK
         DownloadOutput,
     )
     from application_sdk.storage.ops import (  # noqa: PLC0415 — circular: storage/__init__.py loads sibling modules
         _resolve_store,
-        normalize_key,
     )
     from application_sdk.storage.reference import (  # noqa: PLC0415 — circular: reference imports storage siblings that import this module
         _default_materialize_dir,
@@ -850,8 +896,10 @@ async def download(
         _Reuse,
     )
 
+    # "", "/" and the staging root all normalise to "", which as a prefix
+    # lists every object in the bucket: refuse it before resolving a store.
+    norm_path = require_non_root_key(storage_path, field="storage_path")
     resolved = _resolve_store(store)
-    norm_path = normalize_key(storage_path)
     # The bytes move through the same engine the interceptor materialises
     # with, so what this leaves on disk — files plus their local ``.sha256``
     # sidecars — is what a later materialise of the returned ref recognises
@@ -867,7 +915,7 @@ async def download(
 
     if not is_prefix:
         # Try listing as exact key to confirm it's a single object.
-        single_keys = await list_keys(norm_path + "/", resolved, normalize=False)
+        single_keys = await list_keys(norm_path + "/", store=resolved, normalize=False)
         # If there are keys under this as a prefix it's actually a directory.
         if single_keys:
             is_prefix = True
@@ -903,7 +951,7 @@ async def download(
     # (FND-306). Sidecars themselves are excluded by the helper. Unlike a
     # materialise, a download declares no file count: an empty prefix is an
     # empty directory, not a failed hand-off.
-    data_objects = await list_data_objects(prefix, resolved, normalize=False)
+    data_objects = await list_data_objects(prefix, store=resolved, normalize=False)
     dest_dir = (
         Path(local_path)
         if local_path is not None

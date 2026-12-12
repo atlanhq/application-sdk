@@ -589,7 +589,8 @@ def read_entrypoints(
 
     Raises:
         RouteCheckSkipped: when the app has generated no contract — there is no
-            setup page for a tree that does not exist.
+            setup page for a tree that does not exist — or every entrypoint it
+            declares carries ``marketplace_card: false``, under either layout.
         SetupRouteError: when a declared entry point has no generated config, or
             its config carries no ``id``. Both mean the committed artifacts are
             incoherent, which is a real failure rather than nothing to check.
@@ -605,22 +606,23 @@ def read_entrypoints(
         )
 
     sole = layout != "multi"
+    carded = read_entrypoint_names(repo_root)
+    # Two different situations that must not share an outcome: an app whose
+    # entrypoints all declare `marketplace_card: false` has nothing to check
+    # (skip, under either layout), while one declaring no entrypoints at all is
+    # checked as a sole contract or, under a bundle layout, is incoherent
+    # (fail). read_entrypoint_names returns an empty list for both.
+    if not carded and _declares_any_entrypoint(repo_root):
+        raise RouteCheckSkipped(
+            f"every entrypoint in {repo_root / 'atlan.yaml'} declares "
+            "marketplace_card: false, so none has a setup page for a user "
+            "to open and there is no route to check."
+        )
     # One pass for a sole contract. `form_configmap` ignores the entrypoint
     # for a non-`multi` layout, and the Entrypoint built below is labelled by
     # its committed config id — so this value names nothing and is never a key.
-    names = ["<sole>"] if sole else read_entrypoint_names(repo_root)
-    if layout == "multi" and not names:
-        # Two different situations that must not share an outcome: an app whose
-        # entrypoints all declare `marketplace_card: false` has nothing to check
-        # (skip), while one declaring no entrypoints at all under a bundle
-        # layout is incoherent (fail). read_entrypoint_names returns an empty
-        # list for both.
-        if _declares_any_entrypoint(repo_root):
-            raise RouteCheckSkipped(
-                f"every entrypoint in {repo_root / 'atlan.yaml'} declares "
-                "marketplace_card: false, so none has a setup page for a user "
-                "to open and there is no route to check."
-            )
+    names = ["<sole>"] if sole else carded
+    if not names:
         raise SetupRouteError(
             f"{generated} has a bundle layout (per-entry-point subdirectories) "
             "but atlan.yaml declares no entrypoints, so no entry point's card "

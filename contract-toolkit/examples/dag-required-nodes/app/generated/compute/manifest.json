@@ -1,0 +1,24 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "compute": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Compute",
+      "app_name": "dag-required-nodes",
+      "inputs": {
+        "workflow_type": "dag-required-nodes:compute",
+        "app_name": "dag-required-nodes",
+        "task_queue": "atlan-dag-required-nodes-{deployment_name}",
+        "args": {
+          "metadata": {
+            "target": "{{target}}"
+          },
+          "app_name": "dag-required-nodes"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    }
+  }
+}

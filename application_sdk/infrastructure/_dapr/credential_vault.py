@@ -15,9 +15,12 @@ from typing_extensions import deprecated
 
 from application_sdk import _deprecation
 from application_sdk._env import dapr_components_path
+from application_sdk.common.backoff import Backoff, Jitter, RetryExhausted, retry_async
+from application_sdk.errors import AppError
 from application_sdk.errors.leaves import (  # noqa: F401 — DaprSidecarUnreachableError is a re-export kept for importers of this module (shipped surface)
     ColdStartRaceError,
     DaprSidecarUnreachableError,
+    InvalidInputError,
 )
 from application_sdk.infrastructure._dapr.client import (
     DaprBinding,
@@ -62,20 +65,59 @@ _SAFE_GUID_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
 #: Azure Blob's binding answers a GET for a missing blob with HTTP 500 and
 #: "blob not found" (or the storage error code ``BlobNotFound``); the AWS S3
 #: binding maps ``NoSuchKey`` to "object not found", and other S3-backed
-#: bindings pass ``NoSuchKey`` through. A 5xx alone cannot tell these apart
-#: from a sidecar that is still starting, so the body decides.
+#: bindings pass ``NoSuchKey`` through. The GCP bucket binding maps a 404 to
+#: "object not found" on current Dapr, but older daprd releases wrap the Go
+#: client's ``storage.ErrObjectNotExist`` ("storage: object doesn't exist"),
+#: and the raw GCS JSON API says "No such object: <bucket>/<key>". A 5xx
+#: alone cannot tell any of these apart from a sidecar that is still
+#: starting, so the body decides. A missing *bucket* or *container* is a
+#: misconfiguration, not a missing key, and deliberately does not match.
 _MISSING_OBJECT_RE = re.compile(
     r"blob not found|object not found|BlobNotFound|NoSuchKey"
-    r"|specified (?:blob|key) does not exist",
+    r"|specified (?:blob|key) does not exist"
+    r"|object doesn'?t exist|object does not exist|No such object",
     re.IGNORECASE,
 )
 
 
-#: Backoff before each re-read of a credential config the object store said
-#: was absent (so ``len`` extra reads, ~17s total). A not-found can be
+#: Nominal backoff before each re-read of a credential config the object store
+#: said was absent (so ``len`` extra reads, ~17s total). A not-found can be
 #: transient, e.g. a gateway pod answering 404 before its routes load, so it
 #: gets a short ladder of its own instead of the cold-start budget.
 _MISSING_CONFIG_RETRY_DELAYS_SECONDS: tuple[float, ...] = (2.0, 5.0, 10.0)
+
+#: The re-read ladder. ``Jitter.SPREAD`` keeps each delay's mean at its step
+#: (the gateway still needs those seconds to load its routes) while spreading
+#: the workers that all hit the same restarting gateway, so they do not
+#: re-read in lockstep. Same shape as the storage layer's handling of that
+#: gateway's "no Route matched" 404.
+_MISSING_CONFIG_BACKOFF = Backoff(
+    steps=_MISSING_CONFIG_RETRY_DELAYS_SECONDS, jitter=Jitter.SPREAD
+)
+
+
+class _ConfigNotYetReadError(Exception):
+    """One read of the credential config came back without data.
+
+    Internal to the re-read ladder: raised so :func:`retry_async` walks it,
+    and never escapes the vault (the give-up hook replaces it).
+    """
+
+
+def _is_vault_outage(exc: AppError) -> bool:
+    """Whether wrapping *exc* in :class:`CredentialVaultUnavailableError` keeps its meaning.
+
+    True only when the wrapper would route the failure the same way: a
+    dependency outage, owned by the platform, that a retry may fix. Anything
+    else (an access denial, a definitive store rejection) must leave the vault
+    as itself, or its caller would retry a denial or blame the platform for it.
+    """
+    wrapper = CredentialVaultUnavailableError
+    return (
+        type(exc).category is wrapper.category
+        and type(exc).audience is wrapper.audience
+        and exc.effective_retryable
+    )
 
 
 def _is_missing_object_error(exc: BaseException) -> bool:
@@ -173,7 +215,22 @@ class DaprCredentialVault:
         4. Returns the merged credential dict.
 
         Raises:
-            CredentialVaultUnavailableError: If any step fails.
+            InvalidInputError: If *credential_guid* contains characters outside
+                ``[a-zA-Z0-9_-]`` (not retryable: the same GUID fails the same
+                way on every attempt).
+            AppError: A failure already classified where it happened that is
+                not a retryable platform outage, raised unchanged so its
+                category, audience and retryability reach the caller: a
+                secret-store access denial
+                (:class:`~application_sdk.infrastructure.secrets.SecretStoreAccessDeniedError`)
+                or a store rejection
+                (a non-retryable :class:`~application_sdk.infrastructure.secrets.SecretStoreError`).
+            CredentialConfigNotFoundError: The object store confirmed the
+                credential config is absent.
+            CredentialVaultUnavailableError: A retryable platform outage (an
+                unreachable store or sidecar, a throttle, a store failure),
+                an empty reply, or an error no layer below classified. A
+                classified outage is its ``cause``, keeping its retryability.
         """
         try:
             credential_config = await self._fetch_credential_config(credential_guid)
@@ -225,10 +282,27 @@ class DaprCredentialVault:
 
         except CredentialVaultUnavailableError:
             raise
-        # conformance: ignore[E004] outer re-raise wraps all failures into CredentialVaultUnavailableError; no logging needed here
-        except Exception as e:
+        except AppError as e:
+            # Already classified where it happened (the secret classifier, the
+            # cold-start retry, the binding). Wrapping it would replace its
+            # category, audience and retryability with this wrapper's class
+            # defaults: a denied fetch would leave as a retryable outage. So
+            # only a failure the wrapper describes truthfully, a retryable
+            # platform dependency outage, is wrapped; everything else leaves
+            # unchanged.
+            if not _is_vault_outage(e):
+                raise
             raise CredentialVaultUnavailableError(
-                message=f"Failed to resolve credentials for {credential_guid}: {e}",
+                message=f"Failed to resolve credentials for {credential_guid}",
+                credential_guid=credential_guid,
+                cause=e,
+            ) from e
+        # conformance: ignore[E004] outer re-raise wraps unclassified failures into CredentialVaultUnavailableError; no logging needed here
+        except Exception as e:
+            # No ``{e}`` in the message: the cause is chained, and an HTTP
+            # error's text can carry the request URL with the raw secret key.
+            raise CredentialVaultUnavailableError(
+                message=f"Failed to resolve credentials for {credential_guid}",
                 credential_guid=credential_guid,
                 cause=e,
             ) from e
@@ -257,8 +331,11 @@ class DaprCredentialVault:
         being retried for the cold-start budget.
 
         Raises:
-            CredentialVaultUnavailableError: If the GUID contains unsafe characters or no
-                config is found in the upstream store.
+            InvalidInputError: If the GUID contains unsafe characters.
+            CredentialConfigNotFoundError: If the object store confirmed no
+                config exists for the GUID.
+            CredentialVaultUnavailableError: If the store returned only empty
+                replies.
         """
         import os  # noqa: PLC0415 — cold path: only on local dev path
 
@@ -274,9 +351,10 @@ class DaprCredentialVault:
 
         # Validate before interpolation to prevent path traversal.
         if not _SAFE_GUID_RE.match(credential_guid):
-            raise CredentialVaultUnavailableError(
+            raise InvalidInputError(
                 message=f"Invalid credential GUID — must match [a-zA-Z0-9_-]+: {credential_guid!r}",
-                credential_guid=credential_guid,
+                field="credential_guid",
+                constraint="[a-zA-Z0-9_-]+",
             )
 
         raw_path = os.path.join(
@@ -318,39 +396,50 @@ class DaprCredentialVault:
                     ) from exc
                 raise
 
-        attempts = 0
         # An empty successful reply also arrives as data=None (DaprBinding
         # maps b"" to None) but is not the store confirming absence, so it
         # keeps the generic, fail-open vault error.
         saw_empty_reply = False
-        for delay in (*_MISSING_CONFIG_RETRY_DELAYS_SECONDS, None):
-            # A transport error or any other 5xx raises out of this loop on
+
+        async def _read_config() -> dict[str, Any]:
+            nonlocal saw_empty_reply
+            # A transport error or any other 5xx raises out of the ladder on
             # the cold-start path; only the not-found answer is re-read here.
             response = await retry_past_dapr_cold_start(
                 _fetch,
                 description=f"Credential-vault config fetch for '{credential_guid}'",
                 component=DAPR_UPSTREAM_BINDING_COMPONENT,
             )
-            attempts += 1
             if response is not None:
                 if response.data is not None:
                     return orjson.loads(response.data)
                 saw_empty_reply = True
-            if delay is not None:
-                await asyncio.sleep(delay)
+            raise _ConfigNotYetReadError(
+                "credential config absent or empty on this read"
+            )
 
-        if saw_empty_reply:
-            raise CredentialVaultUnavailableError(
-                message=f"No credential config read for GUID {credential_guid} from upstream store "
-                f"(empty reply within {attempts} attempts over "
-                f"{sum(_MISSING_CONFIG_RETRY_DELAYS_SECONDS):.0f}s)",
+        def _give_up(exhausted: RetryExhausted) -> Exception:
+            nominal_seconds = sum(_MISSING_CONFIG_RETRY_DELAYS_SECONDS)
+            if saw_empty_reply:
+                return CredentialVaultUnavailableError(
+                    message=f"No credential config read for GUID {credential_guid} from upstream store "
+                    f"(empty reply within {exhausted.attempts} attempts over "
+                    f"{nominal_seconds:.0f}s)",
+                    credential_guid=credential_guid,
+                )
+            return CredentialConfigNotFoundError(
+                message=f"No credential config found for GUID {credential_guid} in upstream store "
+                f"(object store answered not-found on {exhausted.attempts} attempts over "
+                f"{nominal_seconds:.0f}s)",
                 credential_guid=credential_guid,
             )
-        raise CredentialConfigNotFoundError(
-            message=f"No credential config found for GUID {credential_guid} in upstream store "
-            f"(object store answered not-found on {attempts} attempts over "
-            f"{sum(_MISSING_CONFIG_RETRY_DELAYS_SECONDS):.0f}s)",
-            credential_guid=credential_guid,
+
+        return await retry_async(
+            _read_config,
+            backoff=_MISSING_CONFIG_BACKOFF,
+            retry_if=lambda exc: isinstance(exc, _ConfigNotYetReadError),
+            on_giveup=_give_up,
+            sleep=asyncio.sleep,
         )
 
     async def _get_secret(

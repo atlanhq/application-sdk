@@ -34,6 +34,7 @@ from application_sdk.errors.leaves import (
 __all__ = [
     "DeploymentObjectStoreMissingError",
     "ObjectStoreNotProvidedError",
+    "ObjectStorePreflightConfigError",
     "ObjectStorePreflightError",
     "SdrStorageDiskFullError",
     "StorageAuthError",
@@ -49,6 +50,7 @@ __all__ = [
     "StorageHandoffIncompleteError",
     "StorageIntegrityError",
     "StorageNotFoundError",
+    "StorageObjectTooLargeError",
     "StoragePermissionError",
     "UnplaceableDeclaredFileError",
     "UnsafeUploadPathError",
@@ -617,6 +619,65 @@ class StorageEmptyUploadError(DataIntegrityError, StorageError):
 
 
 @dataclass(kw_only=True)
+class StorageObjectTooLargeError(InvalidInputError, StorageError):
+    """An in-memory read met an object larger than its ``max_bytes`` cap.
+
+    Raised by :func:`~application_sdk.storage.ops.get_bytes` and
+    :func:`~application_sdk.storage.ops.get_json` before the body is read,
+    so the object is never held in memory. Those readers are for small
+    objects (markers, configs, sidecars); a file belongs on
+    ``download_file`` / ``download_file_chunked``, which stream to disk under
+    the transfer memory budget.
+
+    The caller's code chose the reader, so it routes to ``APP_OWNER`` and is
+    not retried: the same object fails the same way every time. Categorical
+    parent is ``InvalidInputError``; domain parent is ``StorageError`` so
+    ``except StorageError:`` catch blocks still fire.
+
+    Attributes:
+        key: Object-store key that was read.
+        size: The object's size in bytes, as the store reported it.
+        max_bytes: The cap the call ran with.
+    """
+
+    code: ClassVar[str] = "INVALID_INPUT_STORAGE_OBJECT_TOO_LARGE"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
+    category: ClassVar[FailureCategory] = FailureCategory.INVALID_INPUT
+    default_retryable: ClassVar[bool] = False
+    audience: ClassVar[Audience] = Audience.APP_OWNER
+    _STR_FIELDS: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("size", "size"),
+        ("max_bytes", "max_bytes"),
+    )
+
+    constraint: str | None = "max_bytes"
+    size: int | None = None
+    max_bytes: int | None = None
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        key: str | None = None,
+        size: int | None = None,
+        max_bytes: int | None = None,
+        cause: Exception | None = None,
+        error_code: ErrorCode | None = None,
+    ) -> None:
+        InvalidInputError.__init__(
+            self,
+            message=message,
+            cause=cause,
+            field="max_bytes",
+            constraint="max_bytes",
+            value_summary=None if size is None else f"{size} bytes",
+        )
+        self.size = size
+        self.max_bytes = max_bytes
+        _init_storage_evidence(self, key=key, error_code=error_code)
+
+
+@dataclass(kw_only=True)
 class StorageIntegrityError(DataIntegrityError, StorageError):
     """Transferred bytes do not match the digest recorded for them (FND-306).
 
@@ -704,13 +765,15 @@ class ObjectStorePreflightError(StorageError):
     intended for an operator reading container logs.  ``failure_count`` is
     the number of individual store failures found.
 
-    Because the failure may be due to config, credentials, or connectivity,
-    the categorical parent is ``StorageError`` (``DependencyUnavailableError``)
-    rather than any narrower leaf.
+    Raised as this class (DEPENDENCY_UNAVAILABLE, retryable) when every failed
+    store failed for a reason a later attempt may clear: a probe timeout, an
+    unclassified connectivity failure, or a bucket relocation in progress.
+    When any store failed for a configuration or credential reason,
+    :class:`ObjectStorePreflightConfigError` is raised instead, and
+    ``except ObjectStorePreflightError`` catches both.
     """
 
     code: ClassVar[str] = "DEPENDENCY_UNAVAILABLE_STORAGE_PREFLIGHT"
-    default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.APP_OWNER
     # The message already holds the full per-store report, one line per store.
     _STR_FIELDS: ClassVar[tuple[tuple[str, str], ...]] = ()
@@ -727,6 +790,47 @@ class ObjectStorePreflightError(StorageError):
     ) -> None:
         StorageError.__init__(self, message=message, cause=cause, error_code=error_code)
         self.failure_count = failure_count
+
+
+@dataclass(kw_only=True)
+class ObjectStorePreflightConfigError(PreconditionError, ObjectStorePreflightError):
+    """The SDR boot-time access preflight failed for a configuration reason.
+
+    Raised by ``verify_object_store_access`` in place of
+    :class:`ObjectStorePreflightError` when at least one store failed in a way
+    only a configuration change clears: a missing or unparseable binding, an
+    absent upstream store, a 403 or a 401. That store needs a change whatever
+    the others did, so the whole report is PRECONDITION and not retryable.
+    ``PreconditionError`` comes first, as for
+    :class:`~application_sdk.infrastructure.secrets.SdrSecretStoreAccessDeniedError`;
+    ``ObjectStorePreflightError`` stays a parent so existing ``except`` clauses
+    still catch it.
+    """
+
+    code: ClassVar[str] = "PRECONDITION_STORAGE_PREFLIGHT"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
+    category: ClassVar[FailureCategory] = FailureCategory.PRECONDITION
+    default_retryable: ClassVar[bool] = False
+    audience: ClassVar[Audience] = Audience.APP_OWNER
+    _CATEGORICAL_BASE: ClassVar[type[AppError]] = PreconditionError
+
+    # Restated so the capability manifest and the surface gate read the
+    # signature from this class body (see ``StorageError``).
+    def __init__(
+        self,
+        message: str,
+        *,
+        failure_count: int = 0,
+        cause: Exception | None = None,
+        error_code: ErrorCode | None = None,
+    ) -> None:
+        ObjectStorePreflightError.__init__(
+            self,
+            message,
+            failure_count=failure_count,
+            cause=cause,
+            error_code=error_code,
+        )
 
 
 @dataclass(kw_only=True)

@@ -26,6 +26,7 @@ from pathlib import Path
 import pytest
 import regenerate_contract as regen
 import renovate_pkl_sync as sync
+from pkl_contract_layout import UVX_RUFF
 
 
 def _real_ruff() -> list[str] | None:
@@ -101,7 +102,7 @@ def _fake_run(cmd, *, check=False):
         (gen / "manifest.json").write_text(MANIFEST)
         (gen / "_input.py").write_text(RAW_INPUT_PY)
         return types.SimpleNamespace(returncode=0)
-    if cmd[:2] == ["uvx", "ruff"]:
+    if cmd[:2] == UVX_RUFF:
         cmd = [*REAL_RUFF, *cmd[2:]]
     elif cmd[0] == "ruff":
         cmd = [*REAL_RUFF, *cmd[1:]]

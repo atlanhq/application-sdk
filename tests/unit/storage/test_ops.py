@@ -1,7 +1,7 @@
 """Unit tests for storage ops using MemoryStore.
 
 Covers the core put/get/delete/list/normalize surface, ``upload_file``,
-``upload_bytes``, ``put_json``, ``download_file``/``download_prefix``,
+``upload_bytes``, ``put_json``, ``get_bytes``/``get_json``, ``download_file``/``download_prefix``,
 structured transfer logs, file size/meta lookups, put-attribute resolution
 and upload part-size configuration. Chunked/resumable downloads live in
 ``test_ops_chunked.py``; error classification lives in
@@ -24,17 +24,25 @@ import orjson
 import pytest
 
 from application_sdk import constants
-from application_sdk.errors.leaves import NonJsonValueError
+from application_sdk.errors.categories import Audience, FailureCategory
+from application_sdk.errors.leaves import InvalidInputError, NonJsonValueError
+from application_sdk.storage import ops as ops_mod
 from application_sdk.storage.batch import download_prefix, list_keys
-from application_sdk.storage.errors import StorageError, StorageNotFoundError
+from application_sdk.storage.errors import (
+    StorageError,
+    StorageNotFoundError,
+    StorageObjectTooLargeError,
+)
 from application_sdk.storage.ops import (
     _get_bytes,
     _put,
     delete,
     download_file,
     exists,
+    get_bytes,
     get_file_meta,
     get_file_size,
+    get_json,
     normalize_key,
     put_json,
     upload_bytes,
@@ -61,6 +69,137 @@ class TestPutAndGet:
         await _put("empty", b"", store)
         result = await _get_bytes("empty", store)
         assert result == b""
+
+
+class TestGetBytesAndGetJson:
+    """The public small-object readers (FND-5633)."""
+
+    def test_exported_from_ops_and_storage(self) -> None:
+        import application_sdk.storage as storage_pkg
+
+        for name in ("get_bytes", "get_json"):
+            assert name in ops_mod.__all__
+            assert name in storage_pkg.__all__
+            assert getattr(storage_pkg, name) is getattr(ops_mod, name)
+
+    async def test_put_json_then_get_json_round_trips(self, store) -> None:
+        payload = {"marker": "done", "count": 3, "items": [1, "a", None]}
+        await put_json("markers/run-1.json", payload, store=store)
+        assert await get_json("markers/run-1.json", store=store) == payload
+
+    @pytest.mark.parametrize("value", [[1, 2], "hello", 99, 1.5, True, {}])
+    async def test_get_json_round_trips_every_json_shape(self, store, value) -> None:
+        await put_json("v.json", value, store=store)
+        assert await get_json("v.json", store=store) == value
+
+    async def test_upload_bytes_then_get_bytes_round_trips(self, store) -> None:
+        await upload_bytes("blobs/b.bin", b"\x00\x01payload", store=store)
+        assert await get_bytes("blobs/b.bin", store=store) == b"\x00\x01payload"
+
+    async def test_get_bytes_miss_returns_none(self, store) -> None:
+        assert await get_bytes("missing/key.bin", store=store) is None
+
+    async def test_get_json_miss_returns_none(self, store) -> None:
+        assert await get_json("missing/key.json", store=store) is None
+
+    async def test_stored_null_and_miss_are_told_apart_by_get_bytes(
+        self, store
+    ) -> None:
+        """get_json reads both as None; get_bytes is the documented way to
+        tell a written ``null`` from a missing key."""
+        await put_json("null.json", None, store=store)
+        assert await get_json("null.json", store=store) is None
+        assert await get_bytes("null.json", store=store) == b"null"
+        assert await get_bytes("absent.json", store=store) is None
+
+    async def test_normalises_staging_path_by_default(self, store) -> None:
+        await put_json("configs/wf.json", {"x": 1}, store=store)
+        staging = os.path.join(constants.TEMPORARY_PATH, "configs/wf.json")
+        assert await get_json(staging, store=store) == {"x": 1}
+        assert await get_bytes(staging, store=store) == b'{"x":1}'
+
+    async def test_normalize_false_uses_exact_key(self, store) -> None:
+        await _put("configs/exact.json", b"[1]", store)
+        staging = os.path.join(constants.TEMPORARY_PATH, "configs/exact.json")
+        assert await get_json("configs/exact.json", store=store, normalize=False) == [1]
+        assert await get_json(staging, store=store, normalize=False) is None
+
+    async def test_get_json_on_non_json_raises(self, store) -> None:
+        await _put("not-json.txt", b"plain text", store)
+        with pytest.raises(orjson.JSONDecodeError):
+            await get_json("not-json.txt", store=store)
+
+    async def test_store_is_keyword_only(self, store) -> None:
+        with pytest.raises(TypeError):
+            await get_bytes("k", store)  # type: ignore[misc]
+        with pytest.raises(TypeError):
+            await get_json("k", store)  # type: ignore[misc]
+
+    async def test_non_404_failure_raises_storage_error(self, store) -> None:
+        with patch.object(
+            obstore, "get_async", AsyncMock(side_effect=RuntimeError("boom"))
+        ):
+            with pytest.raises(StorageError):
+                await get_bytes("k", store=store)
+            with pytest.raises(StorageError):
+                await get_json("k", store=store)
+
+    async def test_over_max_bytes_raises_before_reading_the_body(self) -> None:
+        """The cap is checked against the response's size header, so an
+        oversized object is never pulled into memory."""
+        result = MagicMock()
+        result.meta = {"size": 11}
+        result.bytes_async = AsyncMock(return_value=b"x" * 11)
+        with patch.object(obstore, "get_async", AsyncMock(return_value=result)):
+            with pytest.raises(StorageObjectTooLargeError) as excinfo:
+                await get_bytes("big.bin", store=MagicMock(), max_bytes=10)
+        result.bytes_async.assert_not_awaited()
+        err = excinfo.value
+        assert (err.key, err.size, err.max_bytes) == ("big.bin", 11, 10)
+        assert "download_file" in str(err)
+
+    async def test_at_max_bytes_reads(self, store) -> None:
+        await _put("exact.bin", b"x" * 10, store)
+        assert await get_bytes("exact.bin", store=store, max_bytes=10) == b"x" * 10
+        with pytest.raises(StorageObjectTooLargeError):
+            await get_bytes("exact.bin", store=store, max_bytes=9)
+
+    async def test_get_json_applies_max_bytes(self, store) -> None:
+        await put_json("cfg.json", {"k": "v" * 20}, store=store)
+        with pytest.raises(StorageObjectTooLargeError):
+            await get_json("cfg.json", store=store, max_bytes=8)
+        assert await get_json("cfg.json", store=store, max_bytes=1024) == {
+            "k": "v" * 20
+        }
+
+    async def test_default_cap_is_8_mib_and_private_reader_is_uncapped(
+        self, store
+    ) -> None:
+        cap = 8 * 1024 * 1024
+        await _put("at-cap.bin", b"\0" * cap, store)
+        await _put("over-cap.bin", b"\0" * (cap + 1), store)
+        assert len(await get_bytes("at-cap.bin", store=store) or b"") == cap
+        with pytest.raises(StorageObjectTooLargeError):
+            await get_bytes("over-cap.bin", store=store)
+        with pytest.raises(StorageObjectTooLargeError):
+            await get_json("over-cap.bin", store=store)
+        # The SDK's internal reader keeps reading any size.
+        assert len(await _get_bytes("over-cap.bin", store) or b"") == cap + 1
+
+    def test_too_large_error_routes_to_app_owner_not_retried(self) -> None:
+        err = StorageObjectTooLargeError("m", key="k", size=2, max_bytes=1)
+        assert isinstance(err, StorageError)
+        assert isinstance(err, InvalidInputError)
+        assert err.category is FailureCategory.INVALID_INPUT
+        assert err.audience is Audience.APP_OWNER
+        assert err.default_retryable is False
+        assert err.code == "INVALID_INPUT_STORAGE_OBJECT_TOO_LARGE"
+
+    async def test_private_alias_still_reads(self, store) -> None:
+        """Apps imported ``_get_bytes`` before the public reader existed."""
+        await _put("legacy.bin", b"v", store)
+        assert await _get_bytes("legacy.bin", store) == b"v"
+        assert await _get_bytes("absent.bin", store) is None
 
 
 class TestDelete:

@@ -31,6 +31,7 @@ Programmatic API
 from __future__ import annotations
 
 import argparse
+import ast
 import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
@@ -41,6 +42,7 @@ import libcst as cst
 import orjson
 
 from application_sdk.observability.logger_adaptor import get_logger
+from tools.migrate_v3 import iter_py_files
 from tools.migrate_v3.check_migration import _is_test_path
 from tools.migrate_v3.codemods import AddImportTransformer, BaseCodemod
 from tools.migrate_v3.codemods.remove_activities_cls import RemoveActivitiesClsCodemod
@@ -53,15 +55,13 @@ from tools.migrate_v3.codemods.rewrite_entry_point import (
 from tools.migrate_v3.codemods.rewrite_handlers import RewriteHandlersCodemod
 from tools.migrate_v3.codemods.rewrite_returns import RewriteReturnsCodemod
 from tools.migrate_v3.codemods.rewrite_signatures import RewriteSignaturesCodemod
-from tools.migrate_v3.fingerprint import fingerprint_connector
+from tools.migrate_v3.contract_mapping import resolve_method_contract
+from tools.migrate_v3.fingerprint import FingerprintResult, fingerprint_connector
 
 logger = get_logger(__name__)
 
 # Ordered codemod IDs — dependency order must be preserved.
 _CODEMOD_ORDER = ["A1", "A3", "A4", "A5", "A2", "A6", "A7"]
-
-# Directories to skip entirely.
-_SKIP_DIRS = frozenset({"__pycache__", ".venv", ".git", "node_modules", ".tox"})
 
 
 # ---------------------------------------------------------------------------
@@ -77,6 +77,13 @@ class RunResult:
     changes_by_file: dict[str, dict[str, list[str]]] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     type_errors: list[str] = field(default_factory=list)
+    # Connector type applied to each changed file, when it differs from
+    # ``connector_type`` (resolved from the v2 base of the classes it defines).
+    connector_type_by_file: dict[str, str] = field(default_factory=dict)
+    # Activity / workflow-run methods with no contract for the type applied to
+    # their file: left with a v2 signature (an activity also gets the default
+    # @task timeout).
+    unresolved_methods: list[str] = field(default_factory=list)
 
     @property
     def todos_inserted(self) -> int:
@@ -153,30 +160,6 @@ def _run_pyright(root: Path) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# App class name derivation
-# ---------------------------------------------------------------------------
-
-
-def _should_skip_dir(name: str) -> bool:
-    return name in _SKIP_DIRS or name.startswith(".")
-
-
-def _collect_py_files(root: Path) -> list[Path]:
-    """Collect all .py files under *root*, skipping ignored directories.
-
-    Only the directories between *root* and the file are tested; the root's
-    own ancestors are not, so an app checked out under a dot-directory (such
-    as ``.claude/worktrees/``) is still collected.
-    """
-    results: list[Path] = []
-    for path in sorted(root.rglob("*.py")):
-        if any(_should_skip_dir(part) for part in path.relative_to(root).parts[:-1]):
-            continue
-        results.append(path)
-    return results
-
-
-# ---------------------------------------------------------------------------
 # Per-file pipeline
 # ---------------------------------------------------------------------------
 
@@ -245,6 +228,72 @@ def _run_file(
 
 
 # ---------------------------------------------------------------------------
+# Per-file connector type and unresolved methods
+# ---------------------------------------------------------------------------
+
+
+def _file_connector_type(
+    rel: str,
+    fp: FingerprintResult,
+    override: str | None,
+) -> str:
+    """The connector type to apply to the file at *rel*.
+
+    An explicit override applies everywhere. Otherwise a file whose classes
+    all extend one v2 template takes that template's type; any other file
+    (no v2 class, or classes of several types) takes the app-level type.
+    """
+    if override is not None:
+        return override
+    types = fp.file_connector_types.get(rel, [])
+    if len(types) == 1:
+        return types[0]
+    return fp.connector_type
+
+
+def _is_codemod_target(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """True for a method decorated ``@activity.defn`` or ``@workflow.run``."""
+    for dec in node.decorator_list:
+        expr = dec.func if isinstance(dec, ast.Call) else dec
+        if (
+            isinstance(expr, ast.Attribute)
+            and isinstance(expr.value, ast.Name)
+            and (expr.value.id, expr.attr)
+            in {("activity", "defn"), ("workflow", "run")}
+        ):
+            return True
+    return False
+
+
+def _unresolved_methods(source: str, rel: str, connector_type: str) -> list[str]:
+    """List the v2 activity / run methods in *source* with no typed contract.
+
+    A3/A4 leave its signature v2-shaped (and A1 gives an activity the default
+    timeout), so the run report must name it rather than imply success.
+    """
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError) as exc:
+        logger.debug("Could not parse %s for unresolved methods: %s", rel, exc)
+        return []
+    unresolved: list[str] = []
+    for cls in ast.walk(tree):
+        if not isinstance(cls, ast.ClassDef):
+            continue
+        for node in cls.body:
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if not _is_codemod_target(node):
+                continue
+            if resolve_method_contract(node.name, connector_type) is None:
+                unresolved.append(
+                    f"{rel}:{node.lineno}: {cls.name}.{node.name}"
+                    f" (no {connector_type} contract)"
+                )
+    return unresolved
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
@@ -264,8 +313,10 @@ def run_codemods(
     root:
         Directory (or single file) to process.
     connector_type:
-        Override the auto-detected connector type.  One of ``sql_metadata``,
-        ``incremental_sql``, ``sql_query``, ``custom``.
+        Override the auto-detected connector type for every file.  One of
+        ``sql_metadata``, ``incremental_sql``, ``sql_query``, ``custom``.
+        When omitted, each file takes the type of the v2 template its classes
+        extend, falling back to the app-level fingerprint.
     dry_run:
         If True, compute and return changes without writing any files.
     skip:
@@ -290,24 +341,16 @@ def run_codemods(
 
     result = RunResult(connector_type=ct, confidence=fp.confidence)
 
-    py_files = _collect_py_files(root) if root.is_dir() else [root]
+    py_files = iter_py_files(root)
+    rel_root = root.parent if root.is_file() else root
 
     for path in py_files:
         # Skip test files for structural codemods (tests are handled by import rewriter only).
-        if _is_test_path(path, root=root if root.is_dir() else root.parent):
+        if _is_test_path(path, root=rel_root):
             continue
-
-        new_source, file_changes = _run_file(path, ct, app_class_name, skip_set)
-
-        if "error" in file_changes:
-            result.errors.append(f"{path}: {file_changes['error'][0]}")
-            continue
-
-        if not file_changes:
-            continue  # Nothing changed.
 
         try:
-            rel = path.relative_to(root.parent if root.is_file() else root).as_posix()
+            rel = path.relative_to(rel_root).as_posix()
         except ValueError as exc:
             logger.warning(
                 "Could not relativise %s against root; using basename: %s",
@@ -317,8 +360,24 @@ def run_codemods(
             )
             rel = path.name
 
+        file_ct = _file_connector_type(rel, fp, connector_type)
+        new_source, file_changes = _run_file(path, file_ct, app_class_name, skip_set)
+
+        if "error" in file_changes:
+            result.errors.append(f"{path}: {file_changes['error'][0]}")
+            continue
+
+        result.unresolved_methods.extend(
+            _unresolved_methods(path.read_text(encoding="utf-8"), rel, file_ct)
+        )
+
+        if not file_changes:
+            continue  # Nothing changed.
+
         result.changes_by_file[rel] = file_changes
         result.files_changed += 1
+        if file_ct != ct:
+            result.connector_type_by_file[rel] = file_ct
 
         if not dry_run and new_source is not None:
             path.write_text(new_source, encoding="utf-8")
@@ -417,7 +476,11 @@ def main(argv: list[str] | None = None) -> int:
         f"Fingerprint: {result.connector_type}"
         f" (confidence={result.confidence:.1f}){dry_tag}"
     )
-    if not result.changes_by_file and not result.errors:
+    if (
+        not result.changes_by_file
+        and not result.errors
+        and not result.unresolved_methods
+    ):
         # conformance: ignore[L005] direct dev-mode CLI report; see rationale above
         print("No changes.")
         return 0
@@ -426,8 +489,10 @@ def main(argv: list[str] | None = None) -> int:
     print()
 
     for file_path, file_changes in result.changes_by_file.items():
+        file_ct = result.connector_type_by_file.get(file_path)
+        ct_tag = f" [{file_ct}]" if file_ct else ""
         # conformance: ignore[L005] direct dev-mode CLI report; ANSI color codes would be lost through the logging pipeline
-        print(f"  {_color(file_path, '1', no_color=no_color)}")
+        print(f"  {_color(file_path, '1', no_color=no_color)}{ct_tag}")
         for codemod_id, changes in file_changes.items():
             for change in changes:
                 prefix = "SKIPPED" if change.startswith("SKIPPED") else codemod_id
@@ -435,6 +500,15 @@ def main(argv: list[str] | None = None) -> int:
                 line = f"    {_color(prefix, color_code, no_color=no_color)}: {change}"
                 # conformance: ignore[L005] direct dev-mode CLI report; ANSI color codes would be lost through the logging pipeline
                 print(line)
+        # conformance: ignore[L005] direct dev-mode CLI report; blank-line group separator
+        print()
+
+    if result.unresolved_methods:
+        # conformance: ignore[L005] direct dev-mode CLI report; see rationale above
+        print("  Unresolved (v2 signature kept; migrate by hand):")
+        for entry in result.unresolved_methods:
+            # conformance: ignore[L005] direct dev-mode CLI report; ANSI color codes would be lost through the logging pipeline
+            print(f"    {_color('UNRESOLVED', '33', no_color=no_color)}: {entry}")
         # conformance: ignore[L005] direct dev-mode CLI report; blank-line group separator
         print()
 
@@ -460,6 +534,11 @@ def main(argv: list[str] | None = None) -> int:
     todo_str = (
         f", {result.todos_inserted} TODOs inserted" if result.todos_inserted else ""
     )
+    unresolved_str = (
+        f", {len(result.unresolved_methods)} unresolved method(s)"
+        if result.unresolved_methods
+        else ""
+    )
     err_str = f", {len(result.errors)} errors" if result.errors else ""
     type_err_str = (
         f", {len(result.type_errors)} type error(s)" if result.type_errors else ""
@@ -467,7 +546,7 @@ def main(argv: list[str] | None = None) -> int:
     # conformance: ignore[L005] direct dev-mode CLI report; see rationale above
     print(
         f"Summary: {result.files_changed} file(s) changed"
-        f"{todo_str}{err_str}{type_err_str}"
+        f"{todo_str}{unresolved_str}{err_str}{type_err_str}"
     )
 
     return 1 if result.errors else 0

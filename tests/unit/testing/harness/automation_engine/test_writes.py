@@ -28,6 +28,7 @@ from application_sdk.testing.harness.automation_engine._errors import (
     AtlanApiTimeoutError,
     RequestDelivery,
 )
+from application_sdk.testing.harness.automation_engine._response import AEResponse
 from application_sdk.testing.harness.automation_engine.client import AEClient
 from application_sdk.testing.harness.automation_engine.retry import (
     RunLookup,
@@ -54,7 +55,7 @@ class TestCreateWorkflow:
     async def test_reads_the_slug_from_either_envelope(self) -> None:
         for body in ({"slug": "flat"}, {"data": {"slug": "nested"}}):
             client = _client()
-            with patch.object(client, "_request", return_value=(200, body)):
+            with patch.object(client, "_request", return_value=AEResponse(200, body)):
                 assert await client.create_workflow("n") in ("flat", "nested")
 
     async def test_a_2xx_without_a_slug_is_an_invariant_failure(self) -> None:
@@ -62,7 +63,9 @@ class TestCreateWorkflow:
         that here stops it surfacing two calls later as a version-create 404."""
         client = _client()
         with (
-            patch.object(client, "_request", return_value=(200, {"data": {}})),
+            patch.object(
+                client, "_request", return_value=AEResponse(200, {"data": {}})
+            ),
             pytest.raises(AtlanApiResponseInvariantError, match="no slug"),
         ):
             await client.create_workflow("n")
@@ -71,7 +74,7 @@ class TestCreateWorkflow:
         client = _client()
         body = {"err": "overloaded", "retry_after": 45}
         with (
-            patch.object(client, "_request", return_value=(503, body)),
+            patch.object(client, "_request", return_value=AEResponse(503, body)),
             patch(_SLEEP),
             pytest.raises(AtlanApiHttpError) as caught,
         ):
@@ -82,13 +85,17 @@ class TestCreateWorkflow:
 class TestCreateVersion:
     async def test_returns_the_version_number(self) -> None:
         client = _client()
-        with patch.object(client, "_request", return_value=(200, {"version": 17})):
+        with patch.object(
+            client, "_request", return_value=AEResponse(200, {"version": 17})
+        ):
             assert await client.create_version("slug", {}) == 17
 
     async def test_a_2xx_without_a_version_raises_http_error(self) -> None:
         client = _client()
         with (
-            patch.object(client, "_request", return_value=(200, {"data": {}})),
+            patch.object(
+                client, "_request", return_value=AEResponse(200, {"data": {}})
+            ),
             pytest.raises(AtlanApiHttpError, match="create_version failed"),
         ):
             await client.create_version("slug", {})
@@ -101,7 +108,10 @@ class TestCreateVersion:
             patch.object(
                 client,
                 "_request",
-                side_effect=[(404, {"err": "not found"}), (200, {"version": 3})],
+                side_effect=[
+                    AEResponse(404, {"err": "not found"}),
+                    AEResponse(200, {"version": 3}),
+                ],
             ) as request,
             patch(_SLEEP),
         ):
@@ -120,18 +130,22 @@ class TestSlugResolves:
 
     async def test_a_2xx_means_ae_resolved_the_slug(self) -> None:
         client = _client()
-        with patch.object(client, "_request", return_value=(200, {"data": []})):
+        with patch.object(
+            client, "_request", return_value=AEResponse(200, {"data": []})
+        ):
             assert await client.slug_resolves("s") is True
 
     async def test_a_404_is_ae_saying_not_yet(self) -> None:
         client = _client()
-        with patch.object(client, "_request", return_value=(404, {"error": "no"})):
+        with patch.object(
+            client, "_request", return_value=AEResponse(404, {"error": "no"})
+        ):
             assert await client.slug_resolves("s") is False
 
     @pytest.mark.parametrize("status", [401, 403, 500, 503])
     async def test_every_other_status_settles_nothing(self, status: int) -> None:
         client = _client()
-        with patch.object(client, "_request", return_value=(status, {})):
+        with patch.object(client, "_request", return_value=AEResponse(status, {})):
             assert await client.slug_resolves("s") is None
 
     async def test_a_redirect_loop_is_not_absorbed(self) -> None:
@@ -164,7 +178,9 @@ class TestSlugResolves:
         """A slug is AE-assigned, but it lands in a path segment, and a `/` in one
         would silently address a different route."""
         client = _client()
-        with patch.object(client, "_request", return_value=(200, {})) as request:
+        with patch.object(
+            client, "_request", return_value=AEResponse(200, {})
+        ) as request:
             await client.slug_resolves("a/b c")
         assert "a%2Fb%20c/versions" in request.call_args.args[1]
 
@@ -236,7 +252,7 @@ class TestPublishVersion:
     async def test_a_success_body_returns_quietly(self) -> None:
         client = _client()
         with patch.object(
-            client, "_request", return_value=(200, {"status": "success"})
+            client, "_request", return_value=AEResponse(200, {"status": "success"})
         ):
             assert await client.publish_version("slug", 1) is None
 
@@ -246,7 +262,9 @@ class TestPublishVersion:
         settling."""
         client = _client()
         with (
-            patch.object(client, "_request", return_value=(200, {"status": "queued"})),
+            patch.object(
+                client, "_request", return_value=AEResponse(200, {"status": "queued"})
+            ),
             patch(_SLEEP),
             pytest.raises(AtlanApiHttpError, match="publish_version failed"),
         ):
@@ -290,9 +308,9 @@ class TestRetriesMeansRetries:
 
         # Each endpoint gets a response its own ``retryable`` predicate keeps
         # retrying, so the count is the budget rather than an early accept.
-        await _count("create_workflow", (503, {}))
-        await _count("create_version", (404, {}))
-        await _count("publish_version", (200, {"status": "queued"}))
+        await _count("create_workflow", AEResponse(503, {}))
+        await _count("create_version", AEResponse(404, {}))
+        await _count("publish_version", AEResponse(200, {"status": "queued"}))
 
         assert counts["create_version"] == counts["create_workflow"]
         assert counts["publish_version"] == counts["create_workflow"]
@@ -304,7 +322,9 @@ class TestRetriesMeansRetries:
         retry logic in a CI log."""
         client = _client()
         with (
-            patch.object(client, "_request", return_value=(200, {"status": "queued"})),
+            patch.object(
+                client, "_request", return_value=AEResponse(200, {"status": "queued"})
+            ),
             patch(_SLEEP),
             pytest.raises(AtlanApiHttpError, match=r"after 3 attempt\(s\)"),
         ):
@@ -317,7 +337,9 @@ class TestGetNativeStatus:
         next gap, so it has to survive the raise."""
         client = _client()
         with (
-            patch.object(client, "_request", return_value=(503, {"retry_after": 90})),
+            patch.object(
+                client, "_request", return_value=AEResponse(503, {"retry_after": 90})
+            ),
             pytest.raises(AtlanApiHttpError) as caught,
         ):
             await client.get_native_status("run-1")
@@ -327,7 +349,7 @@ class TestGetNativeStatus:
         client = _client()
         with (
             patch.object(
-                client, "_request", return_value=(200, "<html>gateway</html>")
+                client, "_request", return_value=AEResponse(200, "<html>gateway</html>")
             ),
             pytest.raises(AtlanApiHttpError),
         ):
@@ -405,7 +427,9 @@ class TestSubmitPublishedVersion:
         name an app with (FND-1766)."""
         client = _client()
         with patch.object(
-            client, "_request", return_value=(200, {"data": {"guid": "run-9"}})
+            client,
+            "_request",
+            return_value=AEResponse(200, {"data": {"guid": "run-9"}}),
         ) as req:
             assert await client.submit_published_version("slug-1") == "run-9"
         (method, path), kwargs = req.call_args
@@ -418,7 +442,7 @@ class TestSubmitPublishedVersion:
         stray ``/`` would silently address a different route."""
         client = _client()
         with patch.object(
-            client, "_request", return_value=(200, {"data": {"guid": "r"}})
+            client, "_request", return_value=AEResponse(200, {"data": {"guid": "r"}})
         ) as req:
             await client.submit_published_version("a/b?c")
         assert req.call_args[0][1] == ("/automation/api/v1/workflows/a%2Fb%3Fc/submit")
@@ -429,7 +453,7 @@ class TestSubmitPublishedVersion:
         A harness run must never accidentally be one."""
         client = _client()
         with patch.object(
-            client, "_request", return_value=(200, {"data": {"guid": "r"}})
+            client, "_request", return_value=AEResponse(200, {"data": {"guid": "r"}})
         ) as req:
             await client.submit_published_version("s")
         assert req.call_args[1]["body"]["is_test_run"] is False
@@ -442,8 +466,8 @@ class TestSubmitPublishedVersion:
         lag Heracles' own AE client budgets for on this endpoint."""
         client = _client()
         answers = [
-            (404, {"error": "no published version"}),
-            (200, {"data": {"guid": "run-late"}}),
+            AEResponse(404, {"error": "no published version"}),
+            AEResponse(200, {"data": {"guid": "run-late"}}),
         ]
         with (
             patch.object(client, "_request", side_effect=answers),
@@ -456,7 +480,9 @@ class TestSubmitPublishedVersion:
         never replicated", and a bare HTTP 404 names neither."""
         client = _client()
         with (
-            patch.object(client, "_request", return_value=(404, {"error": "nope"})),
+            patch.object(
+                client, "_request", return_value=AEResponse(404, {"error": "nope"})
+            ),
             patch(_SLEEP),
             pytest.raises(AtlanApiHttpError) as caught,
         ):
@@ -469,7 +495,7 @@ class TestSubmitPublishedVersion:
         client = _client()
         body = {"error": "AE-WF-409-03 run already active"}
         with (
-            patch.object(client, "_request", return_value=(409, body)) as req,
+            patch.object(client, "_request", return_value=AEResponse(409, body)) as req,
             patch(_SLEEP),
             pytest.raises(AtlanAEWorkflowAlreadyActiveError),
         ):
@@ -481,7 +507,9 @@ class TestSubmitPublishedVersion:
         surfacing as a poll against the empty string."""
         client = _client()
         with (
-            patch.object(client, "_request", return_value=(200, {"data": {}})),
+            patch.object(
+                client, "_request", return_value=AEResponse(200, {"data": {}})
+            ),
             pytest.raises(AtlanApiResponseInvariantError, match="no run guid"),
         ):
             await client.submit_published_version("s")
@@ -511,7 +539,9 @@ class TestSubmitPublishedVersion:
         client = _client()
         seen: list[str] = []
         with patch.object(
-            client, "_request", return_value=(200, {"data": {"guid": "run-9"}})
+            client,
+            "_request",
+            return_value=AEResponse(200, {"data": {"guid": "run-9"}}),
         ):
             got = await client.submit_published_version("s", on_run_id=seen.append)
         assert got == "run-9"
@@ -603,7 +633,7 @@ class TestTerminateRun:
     async def test_it_posts_to_aes_terminate_route(self) -> None:
         client = _client()
         with patch.object(
-            client, "_request", return_value=(200, {"status": "success"})
+            client, "_request", return_value=AEResponse(200, {"status": "success"})
         ) as request:
             assert await client.terminate_run("run/1") is True
         request.assert_awaited_once_with(
@@ -613,7 +643,9 @@ class TestTerminateRun:
     @pytest.mark.parametrize("status", [404, 409, 500, 503])
     async def test_a_non_2xx_is_reported_not_raised(self, status: int) -> None:
         client = _client()
-        with patch.object(client, "_request", return_value=(status, {"err": "x"})):
+        with patch.object(
+            client, "_request", return_value=AEResponse(status, {"err": "x"})
+        ):
             assert await client.terminate_run("run-1") is False
 
     async def test_an_unreachable_ae_is_reported_not_raised(self) -> None:

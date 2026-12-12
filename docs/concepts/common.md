@@ -30,7 +30,7 @@ Logging is configured via environment variables:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ATLAN_LOG_LEVEL` | `INFO` | Minimum log level (fallback: `LOG_LEVEL`) |
+| `ATLAN_LOG_LEVEL` | `INFO` | Minimum log level (fallback: `LOG_LEVEL`). `WARN` reads as `WARNING`; an unknown value warns and uses `INFO` |
 | `ENABLE_OTLP_LOGS` | `false` | Export logs via OpenTelemetry Protocol |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4317` | OTLP endpoint |
 | `ATLAN_LOG_SOURCE` | `APPLICATION_NAME` | Overrides the app label in the `source` field stamped on every record. Records from `application_sdk` are labelled `sdk` and known third-party loggers `dependency` regardless of this setting — it only renames the *app* bucket. Apps should leave it unset so their own name appears; the Automation Engine sets `ae` so its orchestration lines are attributed to the engine rather than to the app it is running. See [Monitoring → Log provenance](monitoring.md#log-provenance-the-source-field). |
@@ -561,7 +561,9 @@ SQL_QUERIES = read_sql_files("/path/to/queries")
 fetch_tables_query = SQL_QUERIES.get("FETCH_TABLES")
 ```
 
-Keys are uppercase filenames without the `.sql` extension.
+Keys are uppercase filenames without the `.sql` extension. Files are found recursively, and the extension matches in any case (`.sql`, `.SQL`). Only the trailing extension is removed, so `extract_table.sqlserver.sql` is keyed `EXTRACT_TABLE.SQLSERVER`.
+
+Two files that map to the same key raise `DuplicateSqlQueryKeyError` (a `ValueError`), for example `a/fetch.sql` and `b/fetch.sql`, or `fetch.sql` and `FETCH.SQL`. Rename one of them, or give each set its own directory and its own `read_sql_files` call.
 
 ### prepare_query
 

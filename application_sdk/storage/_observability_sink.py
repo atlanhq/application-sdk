@@ -34,7 +34,9 @@ class _ObjectStoreSink:
         return BoundStore(store, put_attrs)
 
     async def upload_file(self, key: str, local_path: str, store: BoundStore) -> None:
-        await storage.upload_file(key, local_path, store=store, write_sidecar=False)
+        await storage.upload_file(
+            key, local_path=local_path, store=store, write_sidecar=False
+        )
 
     def is_transient_binding_error(self, exc: Exception) -> bool:
         # A missing component or an unsubstituted placeholder is a boot race

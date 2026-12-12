@@ -1,0 +1,53 @@
+/// `export` entrypoint of the dag-required-nodes example: fetch, then an app
+/// workflow, then a notification. The bundle declares which node must succeed.
+amends "../../src/App.pkl"
+
+name = "export"
+displayName = "Export"
+icon = "https://assets.atlan.com/assets/ph-gear-light.svg"
+hasCredentialConfig = false
+
+pipeline {
+  extract = null
+  publish = null
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Configuration"] {
+      inputs {
+        ["qn-prefix"] = new TextInput {
+          title = "Qualified name prefix"
+          placeholderText = "default"
+        }
+      }
+    }
+  }
+}
+
+extraNodes {
+  ["fetch"] = new FetchEntitiesNode {
+    displayName = "Fetch Assets"
+    sqlInputFile = "artifacts/apps/dag-required-nodes/queries/asset.sql"
+    engine = "duckdb"
+  }
+  ["post_fetch"] = new DAGNode {
+    displayName = "Export"
+    appName = "dag-required-nodes"
+    workflowType = "dag-required-nodes:export"
+    args {
+      ["asset_path"] = "$.fetch.outputs.output_path"
+      ["metadata"] = new Mapping { ["qn-prefix"] = "{{qn-prefix}}" }
+    }
+    dependsOn { "fetch" }
+  }
+  ["notify"] = new DAGNode {
+    displayName = "Notify"
+    appName = "dag-required-nodes"
+    workflowType = "dag-required-nodes:notify"
+    args {
+      ["export_path"] = "$.post_fetch.outputs.export_path"
+    }
+    dependsOn { "post_fetch" }
+  }
+}

@@ -17,7 +17,7 @@ from _connector_reviewer_support import (
     FP02,
     SRC_V1,
 )
-from connector_reviewer import llm as llm_mod
+from reviewer_core import llm as llm_mod
 
 __all__ = [
     "_fleet_principles_configured",

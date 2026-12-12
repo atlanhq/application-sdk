@@ -41,7 +41,12 @@ _KNOWN_MATCHERS = {
     "matchDepNames",
     "matchUpdateTypes",
     "matchFileNames",
+    "matchCurrentVersion",
 }
+
+# matchCurrentVersion forms the resolver models: a single bound on a plain
+# X.Y.Z version. Anything else fails the test rather than guessing.
+_CURRENT_VERSION_RE = re.compile(r"^(?P<op>>=|<)(?P<version>\d+\.\d+\.\d+)$")
 
 Dep = dict[str, str]
 
@@ -97,6 +102,20 @@ PKL: Dep = {
     "depName": "pkl",
     "packageName": "apple/pkl",
 }
+# The Pkl app-contract-toolkit pin, as the preset's own customManager extracts
+# it; ``toolkit(version)`` sets the version the repo is on (FND-5568).
+TOOLKIT: Dep = {
+    "manager": "custom.regex",
+    "datasource": "github-tags",
+    "depName": "app-contract-toolkit",
+    "packageName": "atlanhq/application-sdk",
+}
+
+
+def toolkit(current_version: str) -> Dep:
+    return {**TOOLKIT, "currentVersion": current_version}
+
+
 # An image in the local dev stack's compose file (FND-5353).
 LOCAL_DEV_IMAGE: Dep = {
     "manager": "docker-compose",
@@ -140,6 +159,21 @@ def _names_match(patterns: list[str], name: str) -> bool:
     )
 
 
+def _version_tuple(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+def _current_version_matches(range_: str, dep: Dep) -> bool:
+    match = _CURRENT_VERSION_RE.fullmatch(range_)
+    assert match, f"resolver does not model matchCurrentVersion {range_!r}"
+    # Renovate does not match a rule on an unknown current version.
+    if "currentVersion" not in dep:
+        return False
+    current = _version_tuple(dep["currentVersion"])
+    bound = _version_tuple(match["version"])
+    return current >= bound if match["op"] == ">=" else current < bound
+
+
 def _matches(rule: dict[str, Any], dep: Dep, update_type: str) -> bool:
     unknown = {k for k in rule if k.startswith("match")} - _KNOWN_MATCHERS
     assert not unknown, f"resolver does not model {sorted(unknown)}: {rule}"
@@ -162,6 +196,10 @@ def _matches(rule: dict[str, Any], dep: Dep, update_type: str) -> bool:
         return False
     if "matchFileNames" in rule and not any(
         fnmatch.fnmatchcase(file_name, p) for p in rule["matchFileNames"]
+    ):
+        return False
+    if "matchCurrentVersion" in rule and not _current_version_matches(
+        rule["matchCurrentVersion"], dep
     ):
         return False
     return True
@@ -251,6 +289,83 @@ class TestActionMajorsAreReviewed:
         config = resolve(THIRD_PARTY_ACTION, update_type)
         assert config.get("automerge") is True
         assert config.get("platformAutomerge") is True
+
+
+class TestToolkitZeroToOneMajor:
+    """FND-5568: the one 0.x -> 1.x toolkit major ships unattended on its own
+    branch; every later major stays an opt-in migration."""
+
+    _FRAMEWORK = "atlan framework dependencies"
+
+    def test_zero_x_major_is_offered_on_its_own_auto_merged_lane(self) -> None:
+        config = resolve(toolkit("0.41.0"), "major")
+        assert config.get("enabled", True) is True
+        assert config["groupName"] == "app-contract-toolkit 1.0"
+        assert config["groupName"] != self._FRAMEWORK
+        assert config["automerge"] is True
+        assert config["platformAutomerge"] is True
+        assert config.get("minimumReleaseAge") is None
+
+    def test_zero_x_major_regenerates_like_the_minor_lane(self) -> None:
+        major = resolve(toolkit("0.41.0"), "major")
+        minor = resolve(toolkit("0.41.0"), "minor")
+        assert major["postUpgradeTasks"] == minor["postUpgradeTasks"]
+        for option in (
+            "automergeType",
+            "prPriority",
+            "prConcurrentLimit",
+            "branchConcurrentLimit",
+            "rebaseWhen",
+        ):
+            assert major[option] == minor[option], option
+
+    @pytest.mark.parametrize("current", ["1.0.0", "1.4.2", "2.0.0"])
+    def test_majors_from_one_x_onward_stay_disabled(self, current: str) -> None:
+        assert resolve(toolkit(current), "major").get("enabled") is False
+
+    @pytest.mark.parametrize("current", ["0.41.0", "1.0.0"])
+    @pytest.mark.parametrize("update_type", ["minor", "patch"])
+    def test_non_majors_keep_the_framework_group(
+        self, current: str, update_type: str
+    ) -> None:
+        config = resolve(toolkit(current), update_type)
+        assert config.get("enabled", True) is True
+        assert config["groupName"] == self._FRAMEWORK
+        assert config["automerge"] is True
+
+    @pytest.mark.parametrize(
+        "dep",
+        [PKL, UV_CACHE_KEY, {**TOOLKIT, "depName": "other-pkl-package"}],
+        ids=["pkl", "uv-cache-key", "other-regex-dep"],
+    )
+    @pytest.mark.parametrize("current", ["0.41.0", "1.0.0"])
+    def test_other_regex_majors_are_untouched(self, dep: Dep, current: str) -> None:
+        # Every toolkit rule is scoped by depName: no other regex-managed
+        # dependency's major joins the framework group, the 1.0 group or the
+        # toolkit's postUpgradeTasks, whatever version it is on.
+        config = resolve({**dep, "currentVersion": current}, "major")
+        assert config.get("enabled", True) is True
+        assert config.get("groupName") not in (
+            self._FRAMEWORK,
+            "app-contract-toolkit 1.0",
+        )
+        assert "postUpgradeTasks" not in config
+
+    def test_preset_keeps_ignore_unstable_default(self) -> None:
+        # contract-toolkit-v1.0.0-rc.N tags must never be offered: Renovate's
+        # ignoreUnstable default (true) drops semver prereleases for a repo on a
+        # stable version, so neither config may turn it off.
+        def keys(node: Any) -> set[str]:
+            if isinstance(node, dict):
+                return set(node).union(*(keys(v) for v in node.values()))
+            if isinstance(node, list):
+                return set().union(*(keys(v) for v in node))
+            return set()
+
+        for path in (_PRESET, _REPO_CONFIG):
+            assert "ignoreUnstable" not in keys(json.loads(path.read_text())), path
+        # self-hosted.js is JS, not JSON: no option of that name may appear.
+        assert "ignoreUnstable" not in _SELF_HOSTED.read_text()
 
 
 class TestLocalDevImages:

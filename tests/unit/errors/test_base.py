@@ -1,5 +1,7 @@
 """Tests for AppError dataclass and FailureDetails wire envelope."""
 
+import dataclasses
+
 import pytest
 from pydantic import TypeAdapter
 
@@ -761,6 +763,12 @@ def test_base_fields_sentinel() -> None:
     assert "cause" in _BASE_FIELDS
     assert "app_name" in _BASE_FIELDS
     assert "run_id" in _BASE_FIELDS
+
+
+def test_base_fields_is_every_app_error_dataclass_field() -> None:
+    # Derived, not hand-kept: a field added to ``AppError`` must leave
+    # ``evidence`` on every serialisation path at once.
+    assert _BASE_FIELDS == {f.name for f in dataclasses.fields(AppError)}
 
 
 def test_sanitize_cause_repr_redacts_userinfo_for_any_url_scheme() -> None:

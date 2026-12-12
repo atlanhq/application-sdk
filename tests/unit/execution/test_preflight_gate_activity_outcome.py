@@ -904,6 +904,7 @@ class TestOutcomeRowNamesTheFailure:
             duration_ms=1.0,
             budget_seconds=150,
             attempt=1,
+            decision=None,
             primary=_primary_failure(verdict, "myapp"),
         )
         assert row[FAILURE_CHECK_KEY] == UNVERIFIABLE_CHECK_NAME

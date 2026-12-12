@@ -58,9 +58,12 @@ one private module, and every app that imported it stopped collecting tests.
 | B001 | a symbol in the SDK's deprecation manifest: `from application_sdk.x import Name`, a subclass of it, a call `x.<method>()`, or an enum member such as `PreflightStatus.PARTIAL` | the site uses the replacement the notice names, or carries a justified ignore |
 | B008 | an import of a `_`-prefixed module or name from a package the app does not own (SDK or third-party), or a reach-through `alias._private.x` | the import names a public module and name, or carries a justified ignore |
 
-B001 matches method calls by name only (`x.upload_to_atlan(...)`), so a
-call of an unrelated object's method, or of the app's own method of the same
-name, can fire it; that is a false positive, ignore it with that reason.
+B001 matches a method call only when the receiver is provably the
+deprecated method's owner class (`self` in a subclass of it, a value
+annotated with it, an instance built from it), so a call of an unrelated
+object's method, or of the app's own method of the same name, does not fire.
+If one still does, the receiver's typing reached the SDK class wrongly: that
+is a false positive, ignore it with that reason.
 B008 never fires on relative imports,
 on names that exist in the repo, or on dunders.
 
@@ -450,6 +453,6 @@ asks.
 {"rule": "B001", "fix_shape": "^live-transformer$", "block": "QueryBasedTransformer or AtlasTransformer builds the published assets from YAML templates or entity classes. Asset mappers change what the app publishes unless each asset type is proven equal.", "brief": "Should this transformer be rewritten as map_<entity>() asset mappers with a per-type equality proof, or kept until v4?"}
 {"rule": "B001", "match": "PreflightStatus\\.PARTIAL", "block": "PreflightStatus.PARTIAL becomes READY or NOT_READY; either changes the status label the UI, Pulse and the Automation Engine show.", "brief": "READY (the gate behaves as today) or NOT_READY (the run blocks)? Either way keep the undetermined-readiness message."}
 {"rule": "B008", "fix_shape": "^no-public-equivalent$", "block": "The private name has no public equivalent, or the app rebinds it to change the owner's own behaviour. The end state is an ignore that names a tracking issue.", "brief": "Which issue asks the owner (atlanhq/application-sdk for an SDK name) for a public API? The ignore then reads '# conformance: ignore[B008] no public equivalent — tracked in <id>'."}
-{"rule": "B001", "fix_shape": "own-method-ignore", "suppress": true, "reason": "calls the app's own method of this name, not the SDK's deprecated one", "decision": "Add # conformance: ignore[B001] calls the app's own method of this name, not the SDK's deprecated one on the call line. Only when the receiver is self (or the app's own instance) and the first class in that class's base order that defines the method is an app class with no deprecated SDK base above it.", "why": "B001 matches method calls by name only; the rule names a reasoned ignore as the end state for a call that is not the SDK's."}
+{"rule": "B001", "fix_shape": "own-method-ignore", "suppress": true, "reason": "calls the app's own method of this name, not the SDK's deprecated one", "decision": "Add # conformance: ignore[B001] calls the app's own method of this name, not the SDK's deprecated one on the call line. Only when the receiver is self (or the app's own instance) and the first class in that class's method resolution order that defines the method is an app class.", "why": "B001 matches a method call only when it proves the receiver is the owner class, and an app class defining the name stops that proof; a finding that still lands on the app's own method needs a reasoned ignore as its end state."}
 {"rule": "B001", "fix_shape": "^sql-app-override$", "block": "The app defines _resolve_credential_ref, _build_transform_input, _extract_entity, _transform_entity or _resolve_output_path (or the public name) on an SqlApp subclass. The SDK's run(), tasks and preflight gate call only the public name, so renaming the override makes the SDK start calling the app's body.", "brief": "Should the SDK call this app's override (rename it to the public name), or should the override be removed?"}
 ```

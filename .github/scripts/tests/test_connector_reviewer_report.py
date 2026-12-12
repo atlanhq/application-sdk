@@ -33,12 +33,7 @@ from connector_reviewer import github as github_mod
 from connector_reviewer import review as review_mod
 from connector_reviewer.findings import Finding, PRState
 from connector_reviewer.github import GitHubError
-from connector_reviewer.llm import (
-    BUDGET_PATH,
-    Client,
-    FatalRequestError,
-    Ledger,
-)
+from connector_reviewer.identity import IDENTITY
 from connector_reviewer.lock import BUSY_NOTE, older_active_run, run_name
 from connector_reviewer.principles import (
     PrincipleSet,
@@ -47,6 +42,12 @@ from connector_reviewer.review import (
     RunResult,
     render_summary,
     run,
+)
+from reviewer_core.llm import (
+    BUDGET_PATH,
+    Client,
+    FatalRequestError,
+    Ledger,
 )
 
 # ---- one review per PR at a time -------------------------------------------------------------------------------
@@ -348,7 +349,11 @@ def test_every_request_is_recorded_with_counts_only_and_reported(
 
     def factory(ledger):
         c = Client(
-            model="gpt-6-luna", price=PRICE, ledger=ledger, transport=_review_script()
+            identity=IDENTITY,
+            model="gpt-6-luna",
+            price=PRICE,
+            ledger=ledger,
+            transport=_review_script(),
         )
         c.log = lambda e: logged.append(report.call_line(e))
         return c
@@ -423,7 +428,13 @@ def test_every_request_is_recorded_with_counts_only_and_reported(
 
 def test_a_failed_request_is_recorded_with_a_redacted_error():
     sent = Script((401, {}, '{"error": "bad key sk-secret123"}'))
-    c = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=sent)
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=sent,
+    )
     with pytest.raises(FatalRequestError):
         c.complete("review:x", [{"role": "user", "content": "hi"}], max_tokens=5)
     [call] = c.calls
@@ -567,7 +578,7 @@ def test_the_job_log_traces_every_phase_turn_and_tool_call(
 def test_the_trace_uses_collapsible_groups_in_actions(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
-    from connector_reviewer import trace  # noqa: PLC0415 - module under test
+    from connector_reviewer.identity import trace  # noqa: PLC0415 - module under test
 
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     with trace.group("x"):

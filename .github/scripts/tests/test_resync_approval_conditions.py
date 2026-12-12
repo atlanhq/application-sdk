@@ -761,7 +761,12 @@ def test_accepted_drops_do_not_block_but_other_losses_do(tmp_path):
 def test_accepted_drops_mirror_the_lane():
     assert resync.ACCEPTED_DROPS == {
         ".github/workflows/tests.yaml": frozenset(
-            {"container-health-timeout-seconds", "e2e-clouds"}
+            {
+                "container-health-timeout-seconds",
+                "e2e-clouds",
+                "agent_name_override",
+                "agent-name-override",
+            }
         )
     }
 
@@ -863,6 +868,123 @@ def test_the_lane_does_not_hold_a_repo_for_the_dropped_label_triggers(tmp_path):
     (wf / "tests.yaml.bak").write_text(_tests_yaml(OLD_TYPES, OLD_LABEL_CONDITION))
     manifest = {"touched": [".github/workflows/tests.yaml"]}
     assert resync.stage_like_the_lane(work, manifest, subprocess.run) == {}
+
+
+# The canonical tests.yaml before FND-5743 (#5349), cut to the parts it
+# touched: the `agent_name_override` dispatch input between two inputs that
+# share its body lines, and its `with:` pass-through to the reusable.
+AGENT_NAME_INPUT = (
+    "      agent_name_override:\n"
+    "        description: |\n"
+    "          Override agent-name for the e2e job (default ci-<run_id>).\n"
+    "          Useful when re-running against a worker that is already up.\n"
+    "        required: false\n"
+    '        default: ""\n'
+    "        type: string\n"
+)
+AGENT_NAME_PASS_THROUGH = (
+    "      agent-name-override: ${{ inputs.agent_name_override }}\n"
+)
+
+
+def _dispatch_tests_yaml(agent_input: str = "", pass_through: str = "") -> str:
+    return (
+        "on:\n"
+        "  workflow_dispatch:\n"
+        "    inputs:\n"
+        "      distinct_id:\n"
+        "        description: |\n"
+        "          Identifier for codex-/return-dispatch matching.\n"
+        "        required: false\n"
+        '        default: ""\n'
+        "        type: string\n"
+        f"{agent_input}"
+        "      run_e2e:\n"
+        "        description: \"Set to 'true' to trigger the e2e job.\"\n"
+        "        required: false\n"
+        '        default: ""\n'
+        "        type: string\n"
+        "jobs:\n"
+        "  tests:\n"
+        "    uses: atlanhq/application-sdk/.github/workflows/x.yaml@main\n"
+        "    with:\n"
+        "      distinct-id: ${{ inputs.distinct_id }}\n"
+        f"{pass_through}"
+        "      run-e2e: ${{ inputs.run_e2e }}\n"
+    )
+
+
+def test_the_dropped_agent_name_override_input_and_pass_through_are_accepted():
+    backup = _dispatch_tests_yaml(AGENT_NAME_INPUT, AGENT_NAME_PASS_THROUGH)
+    new = _dispatch_tests_yaml()
+    # The raw compare sees the key, its body lines and the pass-through go
+    # (the description is never compared); only the accepted lists excuse them.
+    assert resync.lost_setting_lines(backup, new, TESTS_YAML) == [
+        "agent_name_override:",
+        "required: false",
+        'default: ""',
+        "type: string",
+        "agent-name-override: ${{ inputs.agent_name_override }}",
+    ]
+    assert _lost(backup, new) == []
+
+
+def test_a_second_agent_name_override_beyond_the_canonical_one_is_still_held():
+    backup = _dispatch_tests_yaml(AGENT_NAME_INPUT, AGENT_NAME_PASS_THROUGH) + (
+        "  e2e:\n"
+        "    uses: atlanhq/application-sdk/.github/workflows/y.yaml@main\n"
+        "    with:\n"
+        "      agent-name-override: my-agent\n"
+    )
+    new = _dispatch_tests_yaml() + (
+        "  e2e:\n"
+        "    uses: atlanhq/application-sdk/.github/workflows/y.yaml@main\n"
+        "    with:\n"
+        "      timeout: 30\n"
+    )
+    assert _lost(backup, new) == ["agent-name-override: my-agent"]
+
+
+def test_a_second_dropped_input_is_still_held_by_its_key_and_body():
+    other = AGENT_NAME_INPUT.replace("agent_name_override:", "worker_name:")
+    backup = _dispatch_tests_yaml(AGENT_NAME_INPUT + other, AGENT_NAME_PASS_THROUGH)
+    new = _dispatch_tests_yaml()
+    assert _lost(backup, new) == [
+        "worker_name:",
+        "required: false",
+        'default: ""',
+        "type: string",
+    ]
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        ("required: false", "required: true"),
+        ('default: ""', 'default: "x"'),
+        ("type: string", "type: boolean"),
+    ],
+)
+def test_a_body_line_lost_without_the_dropped_input_is_still_held(old, new):
+    # A repo that never had `agent_name_override`: another input's body line
+    # changing is its own loss, not part of the retired input.
+    backup = _dispatch_tests_yaml()
+    changed = backup.replace(f"        {old}\n", f"        {new}\n", 1)
+    assert changed != backup
+    assert _lost(backup, changed) == [old]
+
+
+def test_body_drops_are_only_accepted_for_an_accepted_key():
+    assert (
+        set(resync.ACCEPTED_BODY_DROPS[TESTS_YAML]) <= resync.ACCEPTED_DROPS[TESTS_YAML]
+    )
+
+
+def test_a_repo_customised_agent_name_override_default_is_still_held():
+    custom = AGENT_NAME_INPUT.replace('default: ""', 'default: "ci-fixed"')
+    backup = _dispatch_tests_yaml(custom, AGENT_NAME_PASS_THROUGH)
+    new = _dispatch_tests_yaml()
+    assert _lost(backup, new) == ['default: "ci-fixed"']
 
 
 @pytest.mark.parametrize(

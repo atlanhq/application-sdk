@@ -611,6 +611,7 @@ class TestDownloadDirectory:
         from unittest.mock import AsyncMock, patch
 
         from application_sdk.storage.errors import StorageError
+        from application_sdk.storage.ops import ObjectMeta
 
         dest = tmp_path / "dest"
         canary = tmp_path / "canary.txt"
@@ -619,7 +620,9 @@ class TestDownloadDirectory:
         with (
             patch(
                 "application_sdk.storage.batch.list_keys_with_meta",
-                new=AsyncMock(return_value=[("p/safe/../../canary.txt", 10, None)]),
+                new=AsyncMock(
+                    return_value=[ObjectMeta("p/safe/../../canary.txt", 10, None)]
+                ),
             ),
             pytest.raises(StorageError, match="Path traversal"),
         ):
@@ -896,9 +899,9 @@ class TestUploadOnTheSharedEngine:
         real_download = ops.download_file_chunked
         staged: list[Path] = []
 
-        async def recording_download(key, dest, *args, **kwargs):
-            staged.append(Path(dest))
-            return await real_download(key, dest, *args, **kwargs)
+        async def recording_download(key, *, local_path, **kwargs):
+            staged.append(Path(local_path))
+            return await real_download(key, local_path=local_path, **kwargs)
 
         with patch(
             "application_sdk.storage.ops.download_file_chunked",

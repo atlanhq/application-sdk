@@ -18,6 +18,9 @@ from typing import TYPE_CHECKING, Any, ClassVar, Union
 
 import orjson
 
+# The module, not ``TEMPORARY_PATH``: read when called, so a redirect of
+# ``constants.TEMPORARY_PATH`` (the testing kit's ``temporary_path``) applies.
+from application_sdk import constants as _constants
 from application_sdk._runtime.offload import raise_if_offload_abandoned, run_in_thread
 from application_sdk._runtime.progress import current_progress_tracker
 from application_sdk.app.base import App
@@ -32,7 +35,6 @@ from application_sdk.common.sql_filters import (
     safe_substitute_placeholders,
     strip_sql_block_comments,
 )
-from application_sdk.constants import TEMPORARY_PATH as _TEMPORARY_PATH
 from application_sdk.contracts.types import FileReference, StorageTier
 from application_sdk.credentials import CredentialResolver
 from application_sdk.credentials.ref import CredentialRef, _guid_credential_ref
@@ -109,7 +111,7 @@ class _SqlEntityIOMixin(_AppBase):
         if not input.output_path:
             resolved = build_output_path()
             logger.info("Auto-resolved output_path: %s", resolved)
-            return os.path.join(_TEMPORARY_PATH, resolved)
+            return os.path.join(_constants.TEMPORARY_PATH, resolved)
         return input.output_path
 
     async def _init_sql_client(self, input: ExtractionTaskInput) -> BaseSQLClient:

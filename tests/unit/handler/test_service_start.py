@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ConfigDict
 
 from application_sdk.contracts.base import Input, Output
 from application_sdk.handler.contracts import (
@@ -31,6 +32,14 @@ from tests.unit.handler._service_support import (
     _SourceDownHandler,
     _TestHandler,
 )
+
+
+class _StartInput(Input, allow_unbounded_fields=True):
+    name: str = ""
+
+
+class _StartOutput(Output, allow_unbounded_fields=True):
+    result: str = ""
 
 
 class TestMetadataEndpoint:
@@ -201,9 +210,21 @@ class TestMetadataEndpoint:
 class TestStartWorkflowEndpoint:
     """Tests for POST /workflows/v1/start."""
 
+    def test_a_default_service_does_not_serve_start(self) -> None:
+        """FND-6203: without the opt-in, /start is not registered at all (404)."""
+        client = _make_client()
+        assert client.post("/workflows/v1/start", json={"name": "t"}).status_code == 404
+        # The rest of the workflow lifecycle stays served.
+        assert client.get("/workflows/v1/status/wf/run").status_code == 503
+
+    def test_the_opt_in_serves_start(self) -> None:
+        """FND-6203: ``serve_workflow_start=True`` (combined mode) registers /start."""
+        client = _make_client(serve_workflow_start=True)
+        assert client.post("/workflows/v1/start", json={"name": "t"}).status_code != 404
+
     def test_start_workflow_without_temporal_config_returns_503(self) -> None:
         # Service created without app_class → not configured
-        client = _make_client()
+        client = _make_client(serve_workflow_start=True)
         response = client.post(
             "/workflows/v1/start",
             json={"name": "test"},
@@ -216,12 +237,6 @@ class TestStartWorkflowEndpoint:
     ) -> None:
         from application_sdk.app.base import App
 
-        class _StartInput(Input, allow_unbounded_fields=True):
-            name: str = ""
-
-        class _StartOutput(Output, allow_unbounded_fields=True):
-            result: str = ""
-
         class _StartApp(App):
             async def run(self, input: _StartInput) -> _StartOutput:
                 return _StartOutput()
@@ -230,6 +245,7 @@ class TestStartWorkflowEndpoint:
         handler = _TestHandler()
         app = create_app_handler_service(
             handler,
+            serve_workflow_start=True,
             app_name="start-test",
             app_class=_StartApp,
             temporal_host="",  # empty → not configured
@@ -264,6 +280,7 @@ class TestErrorInfoDisclosure:
         temporal.start_workflow = AsyncMock(side_effect=TypeError(leaked))
         svc = create_app_handler_service(
             _TestHandler(),
+            serve_workflow_start=True,
             app_name="type-error-test",
             app_class=_TypeErrorApp,
             temporal_host="temporal:7233",
@@ -305,6 +322,7 @@ class TestStartWorkflowRouting:
         handler = _TestHandler()
         svc = create_app_handler_service(
             handler,
+            serve_workflow_start=True,
             app_name="routing-test",
             app_class=app_cls,
             temporal_host="temporal:7233",
@@ -412,6 +430,7 @@ class TestStartWorkflowRouting:
 
         svc = create_app_handler_service(
             _TestHandler(),
+            serve_workflow_start=True,
             app_name="routing-test",
             app_class=_AliasApp,
             temporal_host="temporal:7233",
@@ -451,6 +470,7 @@ class TestStartWorkflowRouting:
 
         svc = create_app_handler_service(
             _TestHandler(),
+            serve_workflow_start=True,
             app_name="routing-test",
             app_class=_AliasedExtractApp,
             temporal_host="temporal:7233",
@@ -490,6 +510,7 @@ class TestStartWorkflowRouting:
         handler = _TestHandler()
         svc = create_app_handler_service(
             handler,
+            serve_workflow_start=True,
             app_name="precedence-test",
             app_class=_PrecedenceApp,
             temporal_host="temporal:7233",
@@ -522,9 +543,13 @@ class TestStartWorkflowRouting:
             assert started_name.endswith(":extract"), (
                 f"Expected :extract, got {started_name!r}"
             )
+            # The route itself is deprecated (FND-6204), so it warns for that;
+            # the canonical selector must not add the workflow_type notice.
             assert not any(
-                issubclass(w.category, DeprecationWarning) for w in caught
-            ), "Canonical ?entrypoint= path must not emit DeprecationWarning"
+                issubclass(w.category, DeprecationWarning)
+                and "workflow_type" in str(w.message)
+                for w in caught
+            ), "Canonical ?entrypoint= path must not emit the workflow_type notice"
         finally:
             patcher.stop()
 
@@ -547,6 +572,7 @@ class TestStartWorkflowRouting:
 
         svc = create_app_handler_service(
             _TestHandler(),
+            serve_workflow_start=True,
             app_name="routing-test",
             app_class=_QueryStrictApp,
             temporal_host="temporal:7233",
@@ -667,6 +693,7 @@ class TestStartWorkflowInvocability:
         handler = _TestHandler()
         svc = create_app_handler_service(
             handler,
+            serve_workflow_start=True,
             app_name="inv-test",
             app_class=app_cls,
             temporal_host="temporal:7233",
@@ -1180,6 +1207,13 @@ class TestStartCredentialStripping:
         assert "credentials" not in body or not body.get("credentials")
 
 
+class _ExtraAllowInput(Input, allow_unbounded_fields=True):  # type: ignore[call-arg]
+    """An entry-point input that keeps every unknown key (``extra="allow"``)."""
+
+    model_config = ConfigDict(extra="allow")
+    connection_name: str = ""
+
+
 @pytest.mark.usefixtures("clean_app_registry", "clean_task_registry")
 class TestStartWorkflowExtras:
     """Tests for /start beyond simple routing — explicit workflow_id, caller
@@ -1192,6 +1226,7 @@ class TestStartWorkflowExtras:
 
         svc = create_app_handler_service(
             _TestHandler(),
+            serve_workflow_start=True,
             app_name="start-extras",
             app_class=app_cls,
             temporal_host="temporal:7233",
@@ -1276,6 +1311,78 @@ class TestStartWorkflowExtras:
         finally:
             patcher.stop()
 
+    def test_null_credentials_body_is_stripped_like_a_flat_one(self) -> None:
+        """``"credentials": null`` lifts the flat keys just as an absent key does."""
+        from application_sdk.app.base import App
+
+        class _NullCredsApp(App):
+            async def run(self, input: _ExtraAllowInput) -> _RoutingOutput:
+                return _RoutingOutput()
+
+        client, mock_client, patcher = self._wire(_NullCredsApp)
+        try:
+            response = client.post(
+                "/workflows/v1/start",
+                json={
+                    "connection_name": "conn",
+                    "credentials": None,
+                    "username": "user-placeholder",
+                    "password": "password-placeholder",
+                },
+            )
+            assert response.status_code == 200, response.text
+            input_data = mock_client.start_workflow.call_args.kwargs["args"][0]
+            dumped = input_data.model_dump()
+            for key in ("password", "username", "credentials"):
+                assert key not in dumped
+            assert dumped["connection_name"] == "conn"
+        finally:
+            patcher.stop()
+
+    @pytest.mark.parametrize(
+        "sent_extra",
+        [{"warehouse": "wh-placeholder"}, "not-json-placeholder-extra"],
+        ids=["dict-extra", "unparseable-extra"],
+    )
+    def test_flat_v2_credentials_never_reach_an_extra_allow_input(
+        self, sent_extra: object
+    ) -> None:
+        """A flat v2 body's lifted keys are stripped, not only ``credentials``.
+
+        ``normalize_credentials`` leaves format-3 flat keys in the body; an
+        input with ``extra="allow"`` would otherwise keep ``password`` and
+        ``username`` in the workflow input, and so in Temporal history.
+        """
+        from application_sdk.app.base import App
+
+        class _FlatApp(App):
+            async def run(self, input: _ExtraAllowInput) -> _RoutingOutput:
+                return _RoutingOutput()
+
+        client, mock_client, patcher = self._wire(_FlatApp)
+        try:
+            response = client.post(
+                "/workflows/v1/start",
+                json={
+                    "connection_name": "conn-placeholder",
+                    "host": "db.example.invalid",
+                    "username": "user-placeholder",
+                    "password": "password-placeholder",
+                    "extra": sent_extra,
+                    "kept_field": "kept",
+                },
+            )
+            assert response.status_code == 200, response.text
+            input_data = mock_client.start_workflow.call_args.kwargs["args"][0]
+            dumped = input_data.model_dump()
+            for key in ("password", "username", "host", "extra", "credentials"):
+                assert key not in dumped
+            assert "placeholder" not in str(dumped).replace("conn-placeholder", "")
+            assert dumped["connection_name"] == "conn-placeholder"
+            assert dumped["kept_field"] == "kept"
+        finally:
+            patcher.stop()
+
     def test_start_response_envelope_shape(self) -> None:
         from application_sdk.app.base import App
 
@@ -1304,6 +1411,7 @@ class TestStartWorkflowExecutionTimeout:
 
         svc = create_app_handler_service(
             _TestHandler(),
+            serve_workflow_start=True,
             app_name="timeout-test",
             app_class=app_cls,
             temporal_host="temporal:7233",

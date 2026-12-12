@@ -166,11 +166,12 @@ which is what this repo's `Dockerfile` builds from.
 | `.github/actions/trivy-image-scan` | The recipe, and the owner of the pin (`trivy-version`). |
 | `sdk-trivy-scan` (hourly scan, release reconcile) | Calls `trivy-image-scan`. |
 | `secure-build-push-apps` (PR base image, release build) | Calls `trivy-image-scan`. |
-| `trivy-container` (SDK PR gate, deprecated `trivy-container.yaml`) | Inline copy. |
+| `trivy-container` (SDK PR gate) | Inline copy. |
 | `build-and-scan.yaml` (fleet gate) | Inline copy. |
 
-The last two run in connector repos, where `./.github/actions/...` names the connector's
-tree, so they carry the recipe inline. `.github/scripts/tests/test_trivy_image_scan.py`
+`build-and-scan.yaml` runs in connector repos, where `./.github/actions/...` names the
+connector's tree, so it carries the recipe inline. `trivy-container` keeps an inline copy
+from when the retired `trivy-container.yaml` reusable ran it in connector repos. `.github/scripts/tests/test_trivy_image_scan.py`
 fails when any `setup-trivy` differs from the composite's SHA or version, when
 `trivy-action` comes back, or when a new file starts running `trivy image`. To bump
 Trivy, change the composite's `trivy-version` default and the inline copies together;

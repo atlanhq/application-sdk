@@ -225,3 +225,46 @@ def test_node_modules_recursive_glob_covers_slash_form(tmp_path: pathlib.Path) -
     gi.write_text(content + "\n", encoding="utf-8")
     findings = scan_path(gi, tmp_path)
     assert findings == [], [f.message for f in findings]
+
+
+# ---------------------------------------------------------------------------
+# Pinned required set — independent of REQUIRED_ENTRIES
+# ---------------------------------------------------------------------------
+
+# Written out by hand on purpose. Every test above derives its expectations
+# from REQUIRED_ENTRIES, so deleting a member there shrinks the expectation
+# along with the check and the suite stays green. This literal is the contract
+# C003 enforces; change it only when the required set is meant to change.
+_PINNED_REQUIRED_ENTRIES: tuple[str, ...] = (
+    ".DS_Store",
+    ".vscode/",
+    ".idea/",
+    "*~",
+    ".env",
+    "__pycache__/",
+    ".venv/",
+    ".pytest_cache/",
+    ".mypy_cache/",
+    ".ruff_cache/",
+    ".coverage*",
+    "htmlcov/",
+    "dist/",
+    "node_modules/",
+    ".atlan/",
+    ".claude/worktrees/",
+    "remediation/",
+)
+
+
+@pytest.mark.parametrize("dropped", _PINNED_REQUIRED_ENTRIES)
+def test_gitignore_missing_only_one_pinned_entry_reports_it(
+    tmp_path: pathlib.Path, dropped: str
+) -> None:
+    gi = tmp_path / ".gitignore"
+    content = "\n".join(e for e in _PINNED_REQUIRED_ENTRIES if e != dropped)
+    gi.write_text(content + "\n", encoding="utf-8")
+
+    findings = scan_path(gi, tmp_path)
+
+    assert [f.rule_id for f in findings] == ["C003"], [f.message for f in findings]
+    assert repr(dropped) in findings[0].message, findings[0].message

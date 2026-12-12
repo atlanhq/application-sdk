@@ -1,0 +1,67 @@
+# The one call site of .github/scripts/fetch_dataforge_source.py (FND-6239),
+# shared by the integration and e2e tiers. Called by local path from the
+# job.workflow_sha sparse checkout (./application-sdk-scripts/...), not @main,
+# so it always runs the scripts beside it at the revision the job runs.
+#
+# Named here in comments only, like export-extra-env: its export pass is
+# audited by .github/scripts/tests/test_export_extra_env.py, which counts every
+# non-comment line naming that script as an invocation, and its capture shape
+# by .github/scripts/tests/test_fetch_dataforge_source.py.
+name: Fetch dataforge source credentials
+description: |
+  Resolves the connector's e2e source from dataforge and exports its env map
+  to every later step of the job, masking each value first.
+
+  Fetch and export are one step because the payload must never leave the
+  step's shell. The fetch prints the env map to stdout, which is captured into
+  a shell variable rather than the log, so it cannot be a step output or an
+  input to export-extra-env: either would hand the credentials to the runner
+  as plain data. The export is export-extra-env's two-pass protocol, inline:
+  `--mask-only` first, so `::add-mask::` registers each value before the
+  second pass writes it to $GITHUB_ENV. `set -e` is explicit, so a failed
+  fetch or mask pass aborts before anything is written.
+
+  Reads DATAFORGE_RESOURCE_ID from the job env, where both tiers set it from
+  the secret of that name; empty resolves the datasource's default instance.
+  Needs `permissions: id-token: write` (the fetch authenticates with the run's
+  OIDC token) and, for a source behind the VPN, the Twingate tunnel up first.
+
+inputs:
+  datasource:
+    required: true
+    description: dataforge datasource to resolve, e.g. `postgres`.
+  mode:
+    required: true
+    description: "`resource` (a provisioned instance) or `managed` (a vault entry)."
+  env-tier:
+    required: false
+    default: ""
+    description: dataforge environment tier filter; empty for any.
+  output-prefix:
+    required: false
+    default: ""
+    description: Replaces the datasource in the exported `E2E_<DATASOURCE>_*` names; empty keeps it.
+
+runs:
+  using: "composite"
+  steps:
+    - name: Fetch and export dataforge source credentials
+      shell: bash
+      env:
+        DF_DATASOURCE: ${{ inputs.datasource }}
+        DF_MODE: ${{ inputs.mode }}
+        DF_ENV_TIER: ${{ inputs.env-tier }}
+        DF_OUTPUT_PREFIX: ${{ inputs.output-prefix }}
+        DF_SCRIPTS: ${{ github.action_path }}/../../scripts
+      run: |
+        set -euo pipefail
+        DF_ENV_JSON="$(python3 "$DF_SCRIPTS/fetch_dataforge_source.py" \
+          --datasource "$DF_DATASOURCE" \
+          --mode "$DF_MODE" \
+          --resource-id "$DATAFORGE_RESOURCE_ID" \
+          --env-tier "$DF_ENV_TIER" \
+          --output-prefix "$DF_OUTPUT_PREFIX")"
+        python3 "$DF_SCRIPTS/export_extra_env.py" \
+          --json "$DF_ENV_JSON" --mask-only
+        python3 "$DF_SCRIPTS/export_extra_env.py" \
+          --json "$DF_ENV_JSON" >> "$GITHUB_ENV"

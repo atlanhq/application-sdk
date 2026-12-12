@@ -61,10 +61,9 @@ write are never gate files, edited or deleted. One finding per file. When the
 base's pin is older than the newest release on its index, the summary has one
 note suggesting a bump; it never changes the status.
 
-The finding is high: the status is red for any open finding, and what high
-adds is that the pull request's author cannot dismiss it alone. A local edit to
-a fleet CI gate is a decision for someone else to accept, and the two real
-fixes (the change in application-sdk, or a resync) are cheap. No fleet
+The finding is high: the status is red for any open finding, and high also
+blocks merge until it is fixed or dismissed with a reason on record. The two
+real fixes (the change in application-sdk, or a resync) are cheap. No fleet
 principle covers bootstrap-managed files, so it cites none.
 """
 
@@ -85,12 +84,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from reviewer_core.diff import FileDiff
+from reviewer_core.select import DEFAULT_EXCLUDE, excluded
+from reviewer_core.tooling import secret_path
+
 from . import sdk_source
-from .diff import FileDiff
 from .finalize import pr_number
 from .findings import Finding, PRState
-from .select import DEFAULT_EXCLUDE, excluded
-from .tools import secret_path
 
 CONFORMANCE = "atlan-application-sdk-conformance"
 FACT_ENV = "CONNECTOR_REVIEWER_GATE_FACT"

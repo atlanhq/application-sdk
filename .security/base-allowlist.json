@@ -16,23 +16,5 @@
     "added_by": "@atlan-app-fleet (vuln-triage)",
     "case": 2,
     "ticket": "BLDX-1686"
-  },
-  "CVE-2026-107494": {
-    "package": "openssl-3.5-libcrypto",
-    "severity": "HIGH",
-    "reason": "Case 4: base-image CVE; awaiting an app-runtime-base:3 rebuild.",
-    "expires": "2027-01-01",
-    "added_by": "@atlan-app-fleet (vuln-triage)",
-    "case": 4,
-    "ticket": "BLDX-1687"
-  },
-  "CVE-2026-124709": {
-    "package": "openssl-3.5-libcrypto",
-    "severity": "HIGH",
-    "reason": "Case 4: base-image CVE; awaiting an app-runtime-base:3 rebuild.",
-    "expires": "2027-01-01",
-    "added_by": "@atlan-app-fleet (vuln-triage)",
-    "case": 4,
-    "ticket": "BLDX-1687"
   }
 }
