@@ -1,9 +1,9 @@
 # ADR-0025: A Log Record's `app_name` Is the Run's Read Identity
 
 ## Status
-**Accepted.** Records the rule that application-sdk PR #5266 (FND-5241) broke and
-FND-6315 restored. The per-entry-point value itself comes from CNCT-93; see the
-`app_name` note in [Monitoring](../concepts/monitoring.md).
+**Accepted.** Writes down a rule set by application-sdk #2951 (CNCT-129), which
+#5266 (FND-5241) broke and FND-6315 restored. See also the `app_name` note in
+[Monitoring](../concepts/monitoring.md).
 
 ## Context
 
@@ -19,6 +19,37 @@ Center finds a step's logs by the DAG node's `app_name`. A record written under 
 other value doesn't appear on that run's page, even though it reached the log store.
 Conformance rules K013 and L002 already describe this failure from the write side:
 "No error logs available" for a step that logged everything.
+
+### Why `app_name` is the step's name: a fix, not a workaround
+
+This was decided once already, in application-sdk #2951 (CNCT-129, July 2026).
+
+- **The problem.** Logs for crawler+miner and other bundle apps were missing from the
+  tenant UI. The SDK stamped every log's `app_name` from the process-wide
+  `ATLAN_APPLICATION_NAME` (`powerbi`). The UI asks for a step's logs by the step's
+  own name from the manifest (`powerbi-crawler`). Nothing linked the two names, so
+  the panel showed nothing.
+- **The read path, traced end to end in that PR.** The log's `app_name` becomes an
+  OTLP attribute. The lakehouse ingest maps it to an `app_name` column. Heracles
+  filters that column **by equality** with the step's name. `app_name` is the
+  load-bearing key; `source` and the rest aren't used for this.
+- **Why the step's name, not one app-wide name.** The UI filters per step on
+  purpose: a crawler's run and a miner's run are separate steps, and each step's
+  log panel should show only that step. A single app-wide name can't support that,
+  and the apps were already split by step in the manifest (each DAG node has its own
+  `app_name`). So the SDK adopted the manifest's per-step value instead of inventing
+  a second identity.
+- **The mechanism.** The contract toolkit stamps each DAG node's `app_name` into that
+  node's workflow input. The log interceptor reads it from there and the logger
+  stamps it on every record. `app_name` became a framework-owned key: a tenant-facing
+  form field of that name is a generation error. Conformance K013 (#3056) later
+  flagged manifests whose node `app_name` disagrees with the app that runs the node.
+- **Deliberately left connector-level.** Metric labels and the OTel Resource
+  `app.name`. Splitting those per step would break existing dashboards' series, and
+  #2951 pinned that with a scope test.
+
+So the overwrite in the logger was never a quirk to remove. It is the write half of
+the contract the run page reads by.
 
 Some SDK log calls pass an `app_name` of their own, and the value they pass is the
 **registered** app name:
@@ -41,8 +72,9 @@ the step's name. This was confirmed in the log store for a production run. The
 ERROR-level `App failed` line, which passes `app_name` the same way, very likely
 dropped off the run page too.
 
-The overwrite was carrying weight, but nothing said so: no test pinned it, and the code
-comment didn't say why it existed.
+The overwrite was doing the job #2951 set up, but the reason lived only in that PR's
+description. No test checked that a caller couldn't override it, and the comment next
+to it didn't say why it existed.
 
 ## Decision
 
@@ -125,5 +157,8 @@ All three fail with #5266's adapter and pass with this decision. Before changing
 - [ADR-0012](0012-observability-consolidation.md): the observability pipeline.
 - Conformance K013 (`ManifestNodeAppNameMisattributed`) and L002: the write-side
   causes of "No error logs available".
+- application-sdk #2951 (CNCT-129): why `app_name` is the step's name, and the
+  read path traced end to end.
+- application-sdk #3056: conformance K013.
 - application-sdk #5266 (FND-5241): the change this ADR reverses. FND-6315: the
   regression and its fix.

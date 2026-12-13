@@ -1544,10 +1544,11 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         - Adds correlation context if available
         """
         kwargs["logger_name"] = self.logger_name
-        # Always the context's app name, never a caller's: the run page reads a
-        # step's logs by its DAG node's ``app_name``, so a record stamped with
-        # any other value (e.g. the registered app name a preflight row or an
-        # App lifecycle line passes) vanishes from that run's log view.
+        # Always the context's app name, never a caller's (ADR-0025). The run
+        # page reads a step's logs by equality on its DAG node's ``app_name``
+        # (#2951, CNCT-129), so a record stamped with any other value (e.g. the
+        # registered app name a preflight row or an App lifecycle line passes)
+        # vanishes from that run's log view.
         kwargs["app_name"] = _context_app_name() or APPLICATION_NAME
         kwargs["deployment_name"] = DEPLOYMENT_NAME
         # Provenance (CNCT-106): stamp the record's origin automatically so
