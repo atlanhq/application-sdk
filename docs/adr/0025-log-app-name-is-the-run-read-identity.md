@@ -80,8 +80,10 @@ to it didn't say why it existed.
 
 1. **The SDK logger always stamps `app_name` with the context's value.** Inside a run
    that is the DAG node's `app_name`; outside a run, `ATLAN_APPLICATION_NAME`. A log
-   call can't override it: not with an `app_name=` keyword, and not inside `extra=`
-   (which is flattened before the stamp).
+   call through the SDK logger (`get_logger`, `self.logger`, `workflow.logger`) can't
+   override it: not with an `app_name=` keyword, not inside `extra=` (which is
+   flattened before the stamp), and not with `bind()`. Records from plain
+   `logging.getLogger` go through the stdlib bridge, which is out of scope (below).
 2. **`app_name` means one thing: who the record is filed under.** It isn't a
    free-form "which app is this about" field.
 3. **A record that needs to name a different app carries that name under its own key**
@@ -123,7 +125,7 @@ A mocked logger is what let #5266 pass:
     - `test_a_callers_app_name_never_replaces_the_entrypoint_name`: `self.logger`
       in a task, for a keyword, `extra=` and `bind()`.
 
-All three fail with #5266's adapter and pass with this decision. Before changing how
+Each of these fails with #5266's adapter and passes with this decision. Before changing how
 `app_name` is stamped, read this ADR and update those tests. Don't mark them
 `xfail`.
 
@@ -142,10 +144,12 @@ All three fail with #5266's adapter and pass with this decision. Before changing
 ## Consequences
 
 **Positive:**
-- Every record an SDK or app run emits shows on that run's page at its true level,
-  including blocked-run reasons at the default Error filter.
-- `app_name` has one meaning across the log store, so a filter on it returns exactly
-  one step's records.
+- Every record a run emits through the SDK logger shows on that run's page at its
+  true level, including blocked-run reasons at the default Error filter. (A
+  `logging.getLogger` record that sets its own `app_name` in `extra=` still keeps it;
+  see the stdlib bridge above.)
+- For SDK-logger records, `app_name` has one meaning across the log store, so a filter
+  on it returns exactly one step's records.
 
 **Negative:**
 - A record can't use `app_name` to point at another app. Consumers that want the
