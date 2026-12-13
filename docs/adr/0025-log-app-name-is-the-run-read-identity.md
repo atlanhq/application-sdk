@@ -111,7 +111,7 @@ to it didn't say why it existed.
 The rule is pinned by tests that go through the real log sink, not a mocked logger.
 A mocked logger is what let #5266 pass:
 
-- `tests/unit/observability/test_logger_adaptor.py`:
+- `tests/unit/observability/test_logger_adaptor_app_name.py`:
     - `test_process_stamps_the_context_app_name_over_a_callers`: a caller's `app_name`,
       empty or not, never replaces the context's.
     - `test_a_records_app_name_at_the_sink_is_the_runs_not_the_callers`: at ERROR, for
@@ -119,6 +119,9 @@ A mocked logger is what let #5266 pass:
 - `tests/unit/execution/test_preflight_gate_activity_outcome.py`:
     - `test_blocked_row_is_filed_under_the_runs_app_name`: a blocked run's ERROR
       outcome row carries the run's `app_name`.
+- `tests/unit/app/test_context.py`:
+    - `test_a_callers_app_name_never_replaces_the_entrypoint_name`: `self.logger`
+      in a task, for a keyword, `extra=` and `bind()`.
 
 All three fail with #5266's adapter and pass with this decision. Before changing how
 `app_name` is stamped, read this ADR and update those tests. Don't mark them
