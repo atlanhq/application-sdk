@@ -488,7 +488,11 @@ class TestActivityFnExecution:
         # ApplicationError should be flagged non-retryable.
         assert exc_info.value.non_retryable is True
 
-    async def test_retryable_exception_propagates_unchanged(self) -> None:
+    async def test_retryable_exception_keeps_its_type_and_retryability(
+        self,
+    ) -> None:
+        from application_sdk.execution.errors import ApplicationError
+
         class _PlainErrApp(App):
             @task(timeout_seconds=60)
             async def fail(self, input: _AfnIn) -> _AfnOut:
@@ -520,9 +524,15 @@ class TestActivityFnExecution:
                 "application_sdk.infrastructure.context.get_infrastructure",
                 return_value=None,
             ),
-            pytest.raises(ValueError, match="ordinary failure"),
+            pytest.raises(ApplicationError, match="ordinary failure") as exc_info,
         ):
             await activity_fn(ctx, _AfnIn(name="x"))
+
+        # FND-6125: an untyped exception crosses the boundary as the shape
+        # Temporal's default converter would record (its class name as the wire
+        # type, retryable), with only its text redacted.
+        assert exc_info.value.type == "ValueError"
+        assert exc_info.value.non_retryable is False
 
     async def test_starts_and_stops_auto_heartbeat_loop(self) -> None:
         """Heartbeat path runs when heartbeat_timeout_seconds and auto_heartbeat_seconds are set."""
@@ -855,6 +865,51 @@ class TestFailureMessageIsRedactedAtTheActivityBoundary:
         assert "pw@" not in app_err.details[0].message
 
 
+def _boundary() -> TestFailureMessageIsRedactedAtTheActivityBoundary:
+    return TestFailureMessageIsRedactedAtTheActivityBoundary()
+
+
+class TestUntypedExceptionAtTheActivityBoundary:
+    """FND-6125: an exception that is not an ``AppError`` is redacted too.
+
+    Before, it re-raised as-is and Temporal's default failure converter wrote
+    its message, and every ``__cause__``, to workflow history verbatim.
+    """
+
+    async def test_message_is_redacted_and_capped(self) -> None:
+        dsn = "postgres://svc:hunter2@db/x?password=abc123"
+        err = ValueError(f"connect {dsn} " + "x" * 20_000)
+
+        app_err = await _boundary()._run_task_raising(err)
+
+        assert app_err.type == "ValueError"
+        assert app_err.non_retryable is False
+        assert "hunter2" not in app_err.message
+        assert "abc123" not in app_err.message
+        assert "chars elided]" in app_err.message
+        assert len(app_err.message) < 4_000
+        # The raise site survives: the stack trace is the original one.
+        assert app_err.__traceback__ is not None
+        frames = []
+        tb = app_err.__traceback__
+        while tb is not None:
+            frames.append(tb.tb_frame.f_code.co_name)
+            tb = tb.tb_next
+        assert "crawl" in frames
+
+    async def test_temporal_failure_passes_through_unchanged(self) -> None:
+        from application_sdk.execution.errors import ApplicationError
+
+        err = ApplicationError("app chose this", type="Custom", non_retryable=True)
+
+        app_err = await _boundary()._run_task_raising(err)
+
+        assert app_err is err
+
+
+_UNTYPED_SECRET_MESSAGE = "query failed on postgres://svc:hunter2@db/x"
+
+
 class _ChainWrapperError(Exception):
     """The middle link: a wrapper whose own text is harmless."""
 
@@ -869,10 +924,10 @@ def _secret_bearing_chain() -> BaseException:
 class TestEveryTranslatingBranchRedactsTheCauseChain:
     """FND-5481: every branch that translates a failure chains the redacted mirror.
 
-    The activity wrapper translates six kinds of failure into an
+    The activity wrapper translates seven kinds of failure into an
     ``ApplicationError``: a stall kill, a worker eviction, an ``AppError``, an
-    escaped ``RecordSkipped``, a read-only ``OSError`` and a disk-full
-    ``OSError``. Each must raise
+    escaped ``RecordSkipped``, a read-only ``OSError``, a disk-full
+    ``OSError`` and any other untyped exception (FND-6125). Each must raise
     ``from _redacted_cause_chain(e)``. ``from e`` hands Temporal the raw chain,
     and its failure converter writes every link's text into workflow history
     verbatim. The redaction primitive is tested on its own in
@@ -907,6 +962,9 @@ class TestEveryTranslatingBranchRedactsTheCauseChain:
                 raise OSError(
                     errno.ENOSPC, "No space left on device", "artifacts"
                 ) from _secret_bearing_chain()
+            if branch == "untyped":
+                # Not a literal on the raise line: the stack trace quotes it.
+                raise ValueError(_UNTYPED_SECRET_MESSAGE) from _secret_bearing_chain()
             # stall and eviction: a cancellation carrying the chain, as when
             # cleanup code re-raises the cancel from the error it was handling.
             raise asyncio.CancelledError() from _secret_bearing_chain()
@@ -981,6 +1039,7 @@ class TestEveryTranslatingBranchRedactsTheCauseChain:
             ("record_skipped", "InternalError"),
             ("unwritable_oserror", "LocalVolumeUnwritableError"),
             ("disk_full_oserror", "DiskFullError"),
+            ("untyped", "ValueError"),
         ],
     )
     async def test_no_link_of_the_serialised_failure_carries_the_secret(

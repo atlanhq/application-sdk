@@ -12,8 +12,11 @@ from __future__ import annotations
 from ._bindings import (
     UNTRUSTED,
     ImportClassifier,
+    ModuleMembers,
     NameResolver,
+    ScopeStack,
     attribute_root,
+    resolve_in_scopes,
     scope_bindings,
     scoped_calls,
 )
@@ -40,7 +43,7 @@ from ._imports import (
     register_alias_records,
 )
 from ._io import safe_read_json, safe_read_text
-from ._names import base_names, leaf_name, pascal_to_kebab
+from ._names import base_names, dotted_name, leaf_name, pascal_to_kebab, static_str
 from ._parse import ParseFailure, parse_failure, runtime_python
 from ._pkl import contract_files, pkl_code_lines
 from ._pytest_collection import (
@@ -49,7 +52,7 @@ from ._pytest_collection import (
     is_test_function,
 )
 from ._repo_modules import repo_module_file
-from ._scan_path import make_scan_path, read_source, relative_uri
+from ._scan_path import make_scan_path, make_scan_text, read_source, relative_uri
 from ._scope import SDK_PACKAGE_PREFIX, detect_scope, is_sdk_package_name
 from ._sdk_app import (
     SDK_APP_BASE_NAMES,
@@ -78,9 +81,14 @@ from ._yaml import YAML_KV_RE, strip_yaml_comment, yaml_comment_start
 __all__ = [
     "UNTRUSTED",
     "ImportClassifier",
+    "ModuleMembers",
     "NameResolver",
+    "ScopeStack",
     "attribute_root",
+    "resolve_in_scopes",
     "base_names",
+    "dotted_name",
+    "static_str",
     "leaf_name",
     "pascal_to_kebab",
     "scope_bindings",
@@ -137,6 +145,7 @@ __all__ = [
     "is_sdr_app",
     "iter_strings",
     "make_scan_path",
+    "make_scan_text",
     "read_source",
     "relative_uri",
     "SourceFile",

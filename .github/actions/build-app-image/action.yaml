@@ -38,10 +38,14 @@ inputs:
     required: true
   app-image-name:
     description: |
-      GHCR image name (e.g. "atlan-mysql-app"). The image is tagged
-      ghcr.io/atlanhq/<app-image-name>:sdr-test-<short-sha>, plus a digest of the
-      SDK ref and base image when either is pinned — see derive_e2e_image_tag.py.
-    required: true
+      Deprecated and ignored (FND-6109). The image is always named after the
+      calling repo: ghcr.io/<github.repository>:sdr-test-<short-sha>, plus a
+      digest of the SDK ref and base image when either is pinned (see
+      derive_e2e_image_name.py and derive_e2e_image_tag.py). A value that differs
+      from the repo name draws a warning. Still accepted so existing callers
+      parse. Will be removed in v3.76.0 (FND-6156).
+    required: false
+    default: ""
   application-sdk-ref:
     description: |
       Already-resolved application-sdk ref to repin before the build — the
@@ -156,10 +160,10 @@ runs:
     #
     # The Docker build runs `uv sync --locked`, which requires uv.lock and
     # pyproject.toml to be consistent. The repin only modifies
-    # pyproject.toml, so install uv inline and `uv lock` before the build to
-    # keep them aligned. setup-uv isn't used because a composite can't
-    # invoke another action under a conditional `uses:` — the curl install is
-    # the simplest fallback that doesn't pin a runner image.
+    # pyproject.toml, so `uv lock` before the build to keep them aligned. uv
+    # comes from the pinned setup-uv step below, at the same version as
+    # setup-deps — never from a fetched install script piped into a shell
+    # (FND-6158; .github/scripts/tests/test_no_network_pipe_to_shell.py).
     #
     # The script is shared from the sibling action rather than copied a third
     # time. Reaching across action dirs with `../` is the established pattern
@@ -179,6 +183,15 @@ runs:
         PRIVATE_GIT_DEPS: "true"
       run: python3 "${{ github.action_path }}/../../scripts/git_auth.py" mirror
 
+    - name: Install uv for the pre-build re-lock
+      if: inputs.application-sdk-ref != ''
+      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      with:
+        version: "0.13.10"
+        enable-cache: false
+        github-token: ${{ github.token }}
+        download-from-astral-mirror: false
+
     - name: Pin application-sdk to dispatched ref (pre-build)
       if: inputs.application-sdk-ref != ''
       shell: bash
@@ -189,13 +202,6 @@ runs:
         GIT_LFS_SKIP_SMUDGE: "1"
       run: |
         "${{ github.action_path }}/../connector-integration-tests/repin-application-sdk.sh"
-        if ! command -v uv >/dev/null 2>&1; then
-          echo "Installing uv for the pre-build re-lock..."
-          "${{ github.action_path }}/../../scripts/with-retry.sh" \
-            bash -c "curl -LsSf https://astral.sh/uv/0.7.3/install.sh | sh"
-          export PATH="$HOME/.local/bin:$PATH"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-        fi
         python3 "${{ github.action_path }}/../../scripts/git_auth.py" run -- uv lock
 
     # Regenerate app/generated/** (incl. manifest.json — the AE DAG) from
@@ -256,6 +262,20 @@ runs:
         STAMP: ${{ github.action_path }}/../../scripts/stamp_build_identity.py
       run: python3 "${STAMP}"
 
+    # The image is named after the calling repo, never after an input: the
+    # install step refuses to publish a ghcr.io image whose name implies a repo
+    # other than --repo-url (github.repository), so an input that could pick the
+    # name could fail every install at publish (FND-6109). Tested script, per
+    # docs/standards/ci.md; it also warns when app-image-name is set and differs.
+    - name: Name the image after the repo
+      id: image-name
+      shell: bash
+      env:
+        DERIVE_NAME: ${{ github.action_path }}/../../scripts/derive_e2e_image_name.py
+        REPOSITORY: ${{ github.repository }}
+        REQUESTED: ${{ inputs.app-image-name }}
+      run: python3 "${DERIVE_NAME}" --repository "${REPOSITORY}" --requested "${REQUESTED}"
+
     # Buildx is required for the GHA cache backend below.
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -298,15 +318,21 @@ runs:
         # stop at one of the two.
         COMMIT: ${{ github.sha }}
         SDK_REF: ${{ inputs.application-sdk-ref }}
+        IMAGE_REPOSITORY: ${{ steps.image-name.outputs.repository }}
+        # Through env: for the same reason as SDK_REF: both are caller inputs,
+        # and a `${{ }}` inside run: is spliced into the script before bash
+        # parses it.
+        APP_NAME: ${{ inputs.app-name }}
+        TAG_SUFFIX: ${{ inputs.tag-suffix }}
       run: |
         TAG=$(python3 "${DERIVE_TAG}" \
           --commit "${COMMIT}" \
           --sdk-ref "${SDK_REF}" \
           --base-image-ref "${BASE_IMAGE_REF}")
-        IMAGE_BASE="ghcr.io/atlanhq/${{ inputs.app-image-name }}:${TAG}"
+        IMAGE_BASE="${IMAGE_REPOSITORY}:${TAG}"
         # Suffix is empty for every caller that does not build per-architecture,
         # so IMAGE is unchanged for them.
-        IMAGE="${IMAGE_BASE}${{ inputs.tag-suffix }}"
+        IMAGE="${IMAGE_BASE}${TAG_SUFFIX}"
         # When a base-image-ref is supplied (apps-sdk cross-repo dispatch),
         # build the connector FROM that image via the BASE_IMAGE build-arg
         # so the SDK PR's rebuilt runtime base is exercised. Append the flag
@@ -380,8 +406,8 @@ runs:
           --tag "${IMAGE}" \
           --push \
           "${BUILD_ARGS[@]}" \
-          --cache-from "type=gha,scope=sdr-${{ inputs.app-name }}${{ inputs.tag-suffix }}" \
-          --cache-to "type=gha,mode=max,scope=sdr-${{ inputs.app-name }}${{ inputs.tag-suffix }},ignore-error=true" \
+          --cache-from "type=gha,scope=sdr-${APP_NAME}${TAG_SUFFIX}" \
+          --cache-to "type=gha,mode=max,scope=sdr-${APP_NAME}${TAG_SUFFIX},ignore-error=true" \
           .
         echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
         echo "image_base=${IMAGE_BASE}" >> "$GITHUB_OUTPUT"

@@ -26,6 +26,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from conformance.suite.checks._ast_common import dotted_name
+
 from ._constants import SDK_LEGACY_CODE_NAMES, SDK_LEGACY_CODED_CLASSES
 from ._sdk_errors import _Resolver as _SdkErrorResolver
 
@@ -53,18 +55,6 @@ def _default_error_code_bindings(
         ):
             found.append(stmt)
     return found
-
-
-def _dotted(expr: ast.expr) -> str | None:
-    """``a.b.c`` for a Name/Attribute chain, else ``None``."""
-    parts: list[str] = []
-    while isinstance(expr, ast.Attribute):
-        parts.append(expr.attr)
-        expr = expr.value
-    if not isinstance(expr, ast.Name):
-        return None
-    parts.append(expr.id)
-    return ".".join(reversed(parts))
 
 
 def _sdk_legacy_name(module: str, name: str) -> str | None:
@@ -153,7 +143,7 @@ class _Resolver(_SdkErrorResolver):
             if isinstance(base, ast.Name):
                 found = self.name_base(tree, path, base.id, visited)
             else:
-                dotted = _dotted(base)
+                dotted = dotted_name(base)
                 found = None
                 if dotted is not None and "." in dotted:
                     head, _, rest = dotted.partition(".")
@@ -260,7 +250,7 @@ def _qualified_repo_names(
     for node in ast.walk(tree):
         if not isinstance(node, ast.Attribute):
             continue
-        dotted = _dotted(node)
+        dotted = dotted_name(node)
         if dotted is None or dotted in found:
             continue
         parts = dotted.split(".")
@@ -420,7 +410,7 @@ class LegacyErrorCodeMixin:
 
     def _sdk_origin(self, expr: ast.expr) -> str | None:
         """The ``module.attr`` an expression names through this module's imports."""
-        dotted = _dotted(expr)
+        dotted = dotted_name(expr)
         if dotted is None:
             return None
         head, _, rest = dotted.partition(".")
@@ -509,7 +499,7 @@ class LegacyErrorCodeMixin:
             if shadowed:
                 return local
             return self._legacy_coded_names.get(expr.id)
-        dotted = _dotted(expr)
+        dotted = dotted_name(expr)
         if dotted is None or "." not in dotted:
             return None
         if self._scope_binding(dotted.partition(".")[0])[0]:

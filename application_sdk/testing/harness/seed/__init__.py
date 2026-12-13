@@ -306,7 +306,7 @@ async def seed_assets(
                 ),
                 resource=spec.qualified_name,
                 actual_state=(
-                    f"{report.failed} invalid, {len(report.orphans)} orphaned of "
+                    f"{report.failed} invalid, {report.orphan_count} orphaned of "
                     f"{report.total} record(s)"
                 ),
             )

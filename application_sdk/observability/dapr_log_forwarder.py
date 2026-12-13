@@ -67,7 +67,7 @@ from typing import Any
 import orjson
 
 from application_sdk._env import env_str
-from application_sdk.constants import LOG_FLUSH_INTERVAL_SECONDS
+from application_sdk.constants import LOG_FLUSH_INTERVAL_SECONDS, _resolve_log_level
 
 __all__ = [
     "main",
@@ -104,9 +104,10 @@ _ENTRYPOINT_DAPR_LOG_LEVEL_FALLBACK = "info"
 
 
 def _app_log_level_name() -> str:
-    """The app level name the SDK will resolve, mirroring ``constants.LOG_LEVEL``
-    without importing it (that import is what fixes the sinks)."""
-    return env_str("ATLAN_LOG_LEVEL", env_str("LOG_LEVEL", "INFO")).upper()
+    """The app level name the SDK resolves, re-read from the environment by the
+    same resolver as ``constants.LOG_LEVEL`` (so ``WARN`` is ``WARNING`` and an
+    unknown value is ``INFO``). Silent: ``constants`` already warned at import."""
+    return _resolve_log_level(warn=False)
 
 
 def _forwarder_log_level() -> str | None:
@@ -119,9 +120,10 @@ def _forwarder_log_level() -> str | None:
     so the variable resolves to the same level here as the one daprd was
     actually gated at — the entrypoint exports it before launching this module,
     so the fallback only applies to direct invocation outside the image.
-    Returns ``None`` when either name is not a known level, so a
+    Returns ``None`` when ``DAPR_LOG_LEVEL`` is not a known level, so a
     misconfiguration falls back to the unchanged behaviour rather than raising
-    — this code supervises daprd.
+    — this code supervises daprd. The app's level is always known: an unknown
+    value resolves to ``INFO``, the level the SDK sinks were built at.
     """
     dapr_method = _LEVEL_TO_METHOD.get(
         env_str("DAPR_LOG_LEVEL", _ENTRYPOINT_DAPR_LOG_LEVEL_FALLBACK).strip().lower()

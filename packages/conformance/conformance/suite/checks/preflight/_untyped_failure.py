@@ -7,8 +7,8 @@ import ast
 from conformance.suite.checks._ast_common import make_finding
 from conformance.suite.schema.findings import Finding
 
+from ._behaviours import CHECK_OUTCOME
 from ._common import (
-    SCENARIO_COVERAGE,
     Registry,
     is_preflightcheck_call,
     sdk_preflightcheck_locals,
@@ -128,7 +128,9 @@ def scan(reg: Registry) -> list[Finding]:
                 if definite_failure
                 else "PreflightCheck has a dynamic passed value without a typed error; "
                 "static analysis cannot establish whether a failed check is returned. "
-                "Verify failure scenarios and supply typed errors on failing paths."
+                "Define the F016 scenarios "
+                f"{CHECK_OUTCOME.scenario_list} and supply typed errors on failing "
+                "paths."
             )
             findings.append(
                 make_finding(
@@ -137,7 +139,10 @@ def scan(reg: Registry) -> list[Finding]:
                     node=node,
                     message=message,
                     directives=src.directives,
-                    cleared_by=frozenset() if definite_failure else SCENARIO_COVERAGE,
+                    cleared_by=(
+                        frozenset() if definite_failure else CHECK_OUTCOME.cleared_by
+                    ),
+                    properties=None if definite_failure else CHECK_OUTCOME.properties,
                 )
             )
     return findings

@@ -25,6 +25,8 @@ from application_sdk.execution._temporal.interceptors.outputs import (
     OutputInterceptor,
     OutputWorkflowInboundInterceptor,
 )
+from application_sdk.execution._temporal.worker import build_interceptors
+from application_sdk.execution.settings import InterceptorSettings
 from application_sdk.outputs import (
     Artifact,
     BlankIdentity,
@@ -1254,3 +1256,195 @@ class TestSkippedPartsUseTheRunningApp:
         await asyncio.gather(*(self._run_activity(n) for n in ("app-a", "app-b")))
 
         assert sorted(k.split("/")[2] for k in uploaded) == ["app-a", "app-b"]
+
+
+class TestRunRecordsWithOutputSettingOff:
+    """FND-6140: ``APPLICATION_SDK_ENABLE_OUTPUT_INTERCEPTOR=false`` gates only the UI metrics.
+
+    Each test builds the worker's interceptor chain with the setting off, the
+    way ``create_worker`` does, and drives the output interceptor it holds.
+    """
+
+    @pytest.fixture(autouse=True)
+    def cleanup_state(self):
+        current_outputs.set(None)
+        yield
+        current_outputs.set(None)
+
+    @pytest.fixture
+    def uploads(self, tmp_path):
+        store: dict[str, bytes] = {}
+
+        async def upload_file(key, local_path):
+            store[key] = Path(local_path).read_bytes()
+
+        async def list_data_keys(prefix):
+            return sorted(k for k in store if k.startswith(prefix))
+
+        async def download_file(key, local_path):
+            Path(local_path).write_bytes(store[key])
+
+        parts = iter(range(1000))
+        with (
+            mock.patch.multiple(
+                "application_sdk.storage",
+                upload_file=upload_file,
+                list_data_keys=list_data_keys,
+                download_file=download_file,
+            ),
+            mock.patch(
+                "application_sdk.execution._temporal.activity_utils.build_output_path",
+                return_value=_RUN_PREFIX,
+            ),
+            mock.patch(
+                "application_sdk.outputs.skipped._new_sink",
+                side_effect=lambda: SkippedRecordSink(
+                    tmp_path / "skips" / f"{next(parts)}.ndjson"
+                ),
+            ),
+            mock.patch(
+                "application_sdk.outputs.fetch_failures._part_location",
+                side_effect=lambda: (
+                    tmp_path / "failures" / f"{(n := next(parts))}.ndjson",
+                    f"act-{n}.ndjson",
+                ),
+            ),
+        ):
+            yield store
+
+    @pytest.fixture
+    def output_interceptor(self) -> OutputInterceptor:
+        chain = build_interceptors(InterceptorSettings(enable_output_interceptor=False))
+        (found,) = [i for i in chain if isinstance(i, OutputInterceptor)]
+        return found
+
+    @staticmethod
+    async def _run_activity(interceptor: OutputInterceptor, body) -> Any:
+        nxt = mock.AsyncMock()
+        nxt.execute_activity.side_effect = body
+        return await interceptor.intercept_activity(nxt).execute_activity(
+            ExecuteInput()
+        )
+
+    @staticmethod
+    async def _run_workflow(
+        interceptor: OutputInterceptor, carried: list[Any], result: Output
+    ) -> tuple[Any, OutputCollector]:
+        """Drive the workflow side; also return the collector workflow code saw."""
+        cls = interceptor.workflow_interceptor_class(mock.MagicMock())
+        assert cls is not None
+        nxt = mock.AsyncMock()
+        nxt.init = mock.MagicMock()
+        inbound = cls(nxt)
+        outbound_next = mock.MagicMock()
+        inbound.init(outbound_next)
+        outbound = nxt.init.call_args.args[0]
+        loop = asyncio.get_running_loop()
+        futures = []
+        for value in carried:
+            fut = loop.create_future()
+            fut.set_result(value)
+            futures.append(fut)
+        outbound_next.start_activity.side_effect = futures
+        seen: list[OutputCollector] = []
+
+        async def run(input):
+            for _ in carried:
+                await outbound.start_activity(mock.MagicMock())
+            # What the run-end merges read to decide whether to schedule.
+            seen.append(get_outputs())
+            return result
+
+        nxt.execute_workflow.side_effect = run
+        return await inbound.execute_workflow(ExecuteInput()), seen[0]
+
+    async def test_skipped_record_part_is_persisted(self, output_interceptor, uploads):
+        async def extract(input):
+            await skip_record(
+                {"name": ""},
+                SkipReason.BLANK_IDENTITY,
+                record_id="t0",
+                entity_type="Table",
+            )
+            return _TaskOutput(rows=1)
+
+        await self._run_activity(output_interceptor, extract)
+
+        (part_key,) = uploads
+        assert part_key.startswith(f"{_RUN_PREFIX}/skipped-records/parts/")
+        (line,) = uploads[part_key].splitlines()
+        assert orjson.loads(line)["record_id"] == "t0"
+
+    async def test_fetch_failure_part_is_persisted(self, output_interceptor, uploads):
+        async def extract(input):
+            record_fetch_failure(
+                FetchFailureReason.NOT_FOUND,
+                entity_type="Report",
+                record_id="r1",
+                http_status=404,
+            )
+            return _TaskOutput()
+
+        await self._run_activity(output_interceptor, extract)
+
+        (part_key,) = uploads
+        assert part_key.startswith(f"{_RUN_PREFIX}/fetch-failures/parts/")
+
+    async def test_run_end_merge_still_triggers_and_status_is_partial(
+        self, output_interceptor, uploads, tmp_path
+    ):
+        """The merges key on the workflow's summed skip count, so it must still arrive."""
+
+        async def extract(input):
+            await skip_record(
+                {}, SkipReason.MALFORMED_RECORD, record_id="r", entity_type="Table"
+            )
+            get_outputs().add_metric(Metric(name="tables", value=3))
+            return _TaskOutput()
+
+        extracted = await self._run_activity(output_interceptor, extract)
+
+        async def merge(input):
+            await merge_run_skips(_RUN_PREFIX, str(tmp_path))
+            return Output()
+
+        merged = await self._run_activity(output_interceptor, merge)
+        result, seen = await self._run_workflow(
+            output_interceptor, [extracted, merged], Output()
+        )
+
+        assert seen.numeric_metric(SKIPPED_RECORDS_METRIC) == 1
+        assert f"{_RUN_PREFIX}/skipped-records.ndjson" in uploads
+        assert result.status == OutputStatus.PARTIAL_SUCCESS
+        # The one thing the setting turns off: no UI metrics on the result.
+        assert result.metrics is None
+        assert result.artifacts is None
+
+    async def test_undecodable_result_still_fails_the_activity(
+        self, output_interceptor, uploads
+    ):
+        async def extract(input):
+            broken = _TaskOutput(rows=3)
+            broken.rows = None  # type: ignore[assignment]
+            return broken
+
+        with mock.patch(
+            "application_sdk.execution._temporal.interceptors.outputs.activity"
+        ) as mock_activity:
+            mock_activity.info.return_value = MockActivityInfo(
+                activity_type="extract_rows"
+            )
+            with pytest.raises(InternalError, match="extract_rows"):
+                await self._run_activity(output_interceptor, extract)
+
+    def test_setting_on_merges_into_the_result(self):
+        assert (
+            OutputInterceptor().workflow_interceptor_class(mock.MagicMock())
+            is OutputWorkflowInboundInterceptor
+        )
+        assert (
+            OutputInterceptor(merge_outputs_into_result=False)
+            .workflow_interceptor_class(mock.MagicMock())
+            .merge_outputs_into_result
+            is False
+        )

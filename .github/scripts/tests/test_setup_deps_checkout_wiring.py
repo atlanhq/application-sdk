@@ -29,7 +29,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from _workflows import ACTIONS, WORKFLOWS, job, load_workflow, step_named, steps
+from _workflows import (
+    ACTIONS,
+    PREPARE_APP_JOB,
+    WORKFLOWS,
+    action_call,
+    calls_action,
+    job,
+    load_action,
+    load_workflow,
+    step_named,
+    steps,
+)
 
 SETUP_DEPS = ACTIONS / "setup-deps" / "action.yaml"
 SDR_E2E = ACTIONS / "sdr-e2e" / "action.yaml"
@@ -66,7 +77,13 @@ def _checkout_input(step: Step) -> str:
 
 
 def _checks_out_the_caller_repo(step: Step) -> bool:
-    """A checkout of this repository, at the workspace root, on every run."""
+    """A checkout of this repository, at the workspace root, on every run.
+
+    prepare-app-job counts: its "Checkout app" step is exactly that, pinned by
+    test_prepare_app_job_checks_the_app_out_on_every_run.
+    """
+    if "if" not in step and calls_action(step, PREPARE_APP_JOB):
+        return True
     params = _with(step)
     return (
         _is_checkout(step)
@@ -212,16 +229,21 @@ def test_tests_reusable_checks_the_app_out_on_every_run(
     workflow: str, job_id: str
 ) -> None:
     """These jobs used to check the app out only for private-git-deps, and
-    relied on setup-deps' checkout otherwise."""
-    app = [
-        s
-        for s in steps(job(load_workflow(workflow), job_id))
-        if s.get("name") == "Checkout app"
-    ]
+    relied on setup-deps' checkout otherwise. They check out through
+    prepare-app-job (FND-6176), ungated."""
+    prepare = action_call(job(load_workflow(workflow), job_id), PREPARE_APP_JOB)
 
-    assert len(app) == 1
-    assert _checks_out_the_caller_repo(app[0])
-    assert _with(app[0]).get("persist-credentials") is False
+    assert "if" not in prepare
+
+
+def test_prepare_app_job_checks_the_app_out_on_every_run() -> None:
+    app = step_named(load_action(PREPARE_APP_JOB), "Checkout app")
+
+    assert _is_checkout(app)
+    assert "if" not in app
+    assert _with(app) == {"persist-credentials": False}, (
+        "a plain root checkout of the caller repo that never persists the token"
+    )
 
 
 # ── sdr-e2e: the restore that replaced the wipe ──────────────────────────────

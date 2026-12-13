@@ -103,6 +103,11 @@ routing, polling, grading and teardown are unchanged.
 - Declare `connector_short_name`, `manifest_path` (the app's generated manifest,
   or a fixture whose top-level `dag` is the graph to run) and
   `required_dag_nodes`. `argo_package_name` / `argo_template_name` are optional.
+  `required_dag_nodes` must name at least one node of the app's own DAG. A
+  system app has no Atlas check after the DAG gate, so setup rejects an empty
+  tuple (`EmptyRequiredDAGNodesError`): with nothing required, a DAG whose nodes
+  never started would grade green. A generated base for an entrypoint with no
+  `extract` or publish step carries `()`; the suite overrides it.
 - Nothing substitutes placeholders on this path except the harness, so give the
   substitutions model an aliased field for every `{{...}}` the DAG carries and
   return it from `_mustache_substitutions()`, as connector suites already do.
@@ -469,8 +474,8 @@ required check.
   with:
     app-name:           # REQUIRED. Connector short name (e.g. "mysql"). Used as the
                         # ATLAN_APPLICATION_NAME and label for log lines + artifacts.
-    app-image-name:     # REQUIRED. GHCR image name (e.g. "atlan-mysql-app"). The
-                        # composite tags as ghcr.io/atlanhq/<name>:sdr-test-<short-sha>.
+    app-image-name:     # DEPRECATED, ignored. The image is always named after the
+                        # calling repo: ghcr.io/<github.repository>:sdr-test-<short-sha>.
     test-path:          # OPTIONAL. pytest target dir. Defaults: tests/sdr/.
     report-title:       # OPTIONAL. Override the auto-derived PR-comment title.
                         # Auto: tests/sdr/ → "SDR Integration Tests (testcontainer)",
@@ -984,7 +989,7 @@ The SDR composite renders one PR-comment body, writes it to `results/pr-comment-
 
 ## Building the image once
 
-The test image reference is deterministic — `ghcr.io/atlanhq/<app-image-name>:sdr-test-<short-sha>`
+The test image reference is deterministic — `ghcr.io/<github.repository>:sdr-test-<short-sha>`
 — so every cloud leg of a run used to rebuild the identical tag. The build
 sequence (SDK-ref repin → manifest regeneration → buildx → push → interpreter
 assert) therefore lives in its own [`build-app-image`](https://github.com/atlanhq/application-sdk/blob/main/.github/actions/build-app-image/action.yaml)

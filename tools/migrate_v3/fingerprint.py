@@ -14,6 +14,7 @@ Usage::
 
 from __future__ import annotations
 
+import ast
 import io
 import re
 import tokenize
@@ -23,6 +24,7 @@ from pathlib import Path
 from application_sdk.observability import get_logger
 from tools.migrate_v3 import iter_py_files
 from tools.migrate_v3.check_migration import _is_test_path
+from tools.migrate_v3.contract_mapping import V2_CLASS_TO_CONNECTOR_TYPE
 
 logger = get_logger(__name__)
 
@@ -94,22 +96,33 @@ def _strip_comments_and_strings(text: str) -> tuple[str, bool]:
 # Detection patterns (priority order matches the detection rules)
 # ---------------------------------------------------------------------------
 
+# Priorities 1-4 are built from ``V2_CLASS_TO_CONNECTOR_TYPE`` so a v2 base
+# added there is detected here too. The application-level class is split out
+# into its own, lower-confidence priority.
+_V2_APP_CLASS = "BaseSQLMetadataExtractionApplication"
+
+
+def _v2_pattern(connector_type: str) -> re.Pattern[str]:
+    names = sorted(
+        name
+        for name, kind in V2_CLASS_TO_CONNECTOR_TYPE.items()
+        if kind == connector_type and name != _V2_APP_CLASS
+    )
+    return re.compile(r"\b(?:" + "|".join(map(re.escape, names)) + r")\b")
+
+
 # Priority 1 — must test before sql_metadata patterns because incremental
 # connectors ALSO inherit from SQL metadata classes.
-_RE_INCREMENTAL = re.compile(r"\bIncrementalSQLMetadataExtractionWorkflow\b")
+_RE_INCREMENTAL = _v2_pattern("incremental_sql")
 
 # Priority 2
-_RE_SQL_METADATA_V2 = re.compile(
-    r"\b(?:BaseSQLMetadataExtractionWorkflow|BaseSQLMetadataExtractionActivities)\b"
-)
+_RE_SQL_METADATA_V2 = _v2_pattern("sql_metadata")
 
 # Priority 3
-_RE_SQL_QUERY_V2 = re.compile(
-    r"\b(?:SQLQueryExtractionWorkflow|SQLQueryExtractionActivities)\b"
-)
+_RE_SQL_QUERY_V2 = _v2_pattern("sql_query")
 
 # Priority 4 — application-level class (lower confidence)
-_RE_SQL_METADATA_APP = re.compile(r"\bBaseSQLMetadataExtractionApplication\b")
+_RE_SQL_METADATA_APP = re.compile(r"\b" + _V2_APP_CLASS + r"\b")
 
 
 # Priority 5 — already-migrated v3 patterns.
@@ -190,6 +203,179 @@ class FingerprintResult:
     confidence: float  # 0.0–1.0
     evidence: list[str] = field(default_factory=list)
     already_migrated: bool = False
+    # Every v2 connector type seen anywhere in the tree, in priority order.
+    # ``connector_type`` is only the first of these; a metadata+query app has
+    # ``["sql_metadata", "sql_query"]``.
+    connector_types: list[str] = field(default_factory=list)
+    # File path (POSIX, relative to the scanned root) → the connector types of
+    # the classes that file defines, resolved from each class's v2 base
+    # (directly or through a local subclass chain). Files that define no such
+    # class are absent.
+    file_connector_types: dict[str, list[str]] = field(default_factory=dict)
+
+
+# ---------------------------------------------------------------------------
+# Per-class resolution
+# ---------------------------------------------------------------------------
+
+# Order a file's types the same way the app-level priority rules do.
+_TYPE_PRIORITY: tuple[str, ...] = ("incremental_sql", "sql_metadata", "sql_query")
+
+
+def _base_name(expr: ast.expr) -> str | None:
+    """``Foo`` for ``class X(Foo)``, ``Foo`` for ``class X(mod.Foo)``."""
+    if isinstance(expr, ast.Name):
+        return expr.id
+    if isinstance(expr, ast.Attribute):
+        return expr.attr
+    if isinstance(expr, ast.Subscript):  # Generic[T]-style base
+        return _base_name(expr.value)
+    return None
+
+
+# A class is identified by the file that defines it and its name, so two
+# files that each define e.g. ``Activities`` on different v2 bases stay apart.
+_ClassKey = tuple[str, str]
+
+
+@dataclass
+class _ParsedFile:
+    # class name → names of its bases (a name defined twice is merged)
+    classes: dict[str, set[str]] = field(default_factory=dict)
+    # local name → (module candidate paths, name in that module)
+    imports: dict[str, tuple[tuple[str, ...], str]] = field(default_factory=dict)
+
+
+def _module_paths(rel: str, module: str | None, level: int) -> tuple[str, ...]:
+    """Relative paths that ``from <level dots><module> import ...`` in *rel*
+    could name: ``pkg/mod.py`` or ``pkg/mod/__init__.py``."""
+    parts = module.split(".") if module else []
+    if level:
+        package = rel.split("/")[:-1]
+        if level > 1:
+            package = package[: -(level - 1)] if level - 1 <= len(package) else []
+        parts = package + parts
+    if not parts:
+        return ()
+    stem = "/".join(parts)
+    return (f"{stem}.py", f"{stem}/__init__.py")
+
+
+def _parse_file(rel: str, tree: ast.Module) -> _ParsedFile:
+    parsed = _ParsedFile()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            bases = parsed.classes.setdefault(node.name, set())
+            for base in node.bases:
+                base_name = _base_name(base)
+                if base_name is not None:
+                    bases.add(base_name)
+        elif isinstance(node, ast.ImportFrom):
+            paths = _module_paths(rel, node.module, node.level)
+            for alias in node.names:
+                parsed.imports[alias.asname or alias.name] = (paths, alias.name)
+    return parsed
+
+
+def _find_module_file(
+    paths: tuple[str, ...], files: dict[str, _ParsedFile]
+) -> str | None:
+    """The scanned file a module path names. An absolute import is matched as
+    a path suffix, since the scan root may sit above or below the package
+    root (``src/`` layouts)."""
+    for rel in files:
+        for path in paths:
+            if rel == path or rel.endswith("/" + path):
+                return rel
+    return None
+
+
+def _resolve_base(
+    rel: str,
+    name: str,
+    base: str,
+    files: dict[str, _ParsedFile],
+    definers: dict[str, list[str]],
+) -> _ClassKey | None:
+    """The local class that *base*, written in class *name* of file *rel*,
+    refers to: a class of the same file, then the class an import names,
+    then the only class of that name anywhere in the tree."""
+    parsed = files[rel]
+    if base != name and base in parsed.classes:
+        return (rel, base)
+    imported = parsed.imports.get(base)
+    if imported is not None:
+        paths, original = imported
+        target = _find_module_file(paths, files)
+        if target is not None and original in files[target].classes:
+            return (target, original)
+    candidates = [f for f in definers.get(base, []) if (f, base) != (rel, name)]
+    if len(candidates) == 1:
+        return (candidates[0], base)
+    return None
+
+
+def _resolve_class_types(
+    files: dict[str, _ParsedFile],
+) -> dict[_ClassKey, frozenset[str]]:
+    """Resolve each locally defined class to the v2 connector types it extends.
+
+    A class whose base is a v2 template class takes that template's type; a
+    class whose base is another local class takes that class's types.
+    """
+    definers: dict[str, list[str]] = {}
+    for rel, parsed in files.items():
+        for name in parsed.classes:
+            definers.setdefault(name, []).append(rel)
+
+    resolved: dict[_ClassKey, frozenset[str]] = {}
+
+    def visit(key: _ClassKey, seen: frozenset[_ClassKey]) -> frozenset[str]:
+        if key in resolved:
+            return resolved[key]
+        rel, name = key
+        types: set[str] = set()
+        for base in files[rel].classes[name]:
+            v2_type = V2_CLASS_TO_CONNECTOR_TYPE.get(base)
+            if v2_type is not None:
+                types.add(v2_type)
+                continue
+            target = _resolve_base(rel, name, base, files, definers)
+            if target is not None and target not in seen:
+                types |= visit(target, seen | {target})
+        resolved[key] = frozenset(types)
+        return resolved[key]
+
+    for rel, parsed in files.items():
+        for name in parsed.classes:
+            visit((rel, name), frozenset({(rel, name)}))
+    return resolved
+
+
+def _file_connector_types(sources: dict[str, str]) -> dict[str, list[str]]:
+    """Map each file to the connector types of the classes it defines.
+
+    *sources* maps a relative path to the file's source text. A file that
+    does not parse is left out: the codemods cannot rewrite it either.
+    """
+    files: dict[str, _ParsedFile] = {}
+    for rel, text in sources.items():
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError) as e:
+            logger.debug("Skipping unparseable file %s: %s", rel, e, exc_info=True)
+            continue
+        files[rel] = _parse_file(rel, tree)
+
+    class_types = _resolve_class_types(files)
+    result: dict[str, list[str]] = {}
+    for rel, parsed in files.items():
+        found: set[str] = set()
+        for name in parsed.classes:
+            found |= class_types[(rel, name)]
+        if found:
+            result[rel] = [t for t in _TYPE_PRIORITY if t in found]
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -214,6 +400,7 @@ def fingerprint_connector(root: Path) -> FingerprintResult:
 
     already_migrated_type: str | None = None
     already_migrated_evidence: list[str] = []
+    sources: dict[str, str] = {}
 
     for path in py_files:
         if _is_test_path(path, root=scan_root):
@@ -245,7 +432,7 @@ def fingerprint_connector(root: Path) -> FingerprintResult:
         text5, stripped5_ok = _strip_comments_and_strings(raw_text)
 
         try:
-            rel = str(path.relative_to(scan_root))
+            rel_path = path.relative_to(scan_root)
         except ValueError as e:
             logger.debug(
                 "Path %s not under scan root %s; using basename: %s",
@@ -254,13 +441,17 @@ def fingerprint_connector(root: Path) -> FingerprintResult:
                 e,
                 exc_info=True,
             )
-            rel = path.name
+            rel_path = Path(path.name)
+        # Evidence keeps the native separator; per-file keys are POSIX, to
+        # match the relative paths run_codemods reports.
+        rel = str(rel_path)
+        sources[rel_path.as_posix()] = raw_text
 
         # Priority 1
         if _RE_INCREMENTAL.search(text):
             has_incremental = True
             evidence.append(
-                f"{rel}: references IncrementalSQLMetadataExtractionWorkflow"
+                f"{rel}: references IncrementalSQLMetadataExtractionWorkflow/Activities"
             )
 
         # Priority 2
@@ -290,30 +481,49 @@ def fingerprint_connector(root: Path) -> FingerprintResult:
                 already_migrated_evidence.append(f"{rel}: already uses {base} (v3)")
                 break
 
+    file_types = _file_connector_types(sources)
+    seen_types = [
+        kind
+        for kind, seen in (
+            ("incremental_sql", has_incremental),
+            ("sql_metadata", has_sql_metadata_v2 or has_sql_metadata_app),
+            ("sql_query", has_sql_query_v2),
+        )
+        if seen
+    ]
+
     # Apply priority rules (highest-confidence first).
     if has_incremental:
         return FingerprintResult(
             connector_type="incremental_sql",
             confidence=1.0,
             evidence=evidence,
+            connector_types=seen_types,
+            file_connector_types=file_types,
         )
     if has_sql_metadata_v2:
         return FingerprintResult(
             connector_type="sql_metadata",
             confidence=1.0,
             evidence=evidence,
+            connector_types=seen_types,
+            file_connector_types=file_types,
         )
     if has_sql_query_v2:
         return FingerprintResult(
             connector_type="sql_query",
             confidence=1.0,
             evidence=evidence,
+            connector_types=seen_types,
+            file_connector_types=file_types,
         )
     if has_sql_metadata_app:
         return FingerprintResult(
             connector_type="sql_metadata",
             confidence=0.9,
             evidence=evidence,
+            connector_types=seen_types,
+            file_connector_types=file_types,
         )
     if already_migrated_type is not None:
         return FingerprintResult(

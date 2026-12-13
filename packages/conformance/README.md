@@ -58,6 +58,12 @@ and its `test` extra installs this checkout's SDK, editable. From
 against the tree beside them. A dependency change here relocks with `uv lock`
 anywhere in the repository.
 
+Logic more than one rule needs belongs in `conformance/suite/checks/_ast_common/`,
+not in a private copy inside each rule. `tests/test_no_cloned_check_helpers.py`
+fails when two functions under `suite/checks/` have the same body (8 or more
+statements, compared after renaming identifiers and literals): move the
+function to `_ast_common` and call it from both places.
+
 See [preflight conformance](conformance/docs/preflight-testing.md) for static checks, opt-in behavior scenarios, and their coverage limits, and the [F-series rule catalog](conformance/docs/rules/preflight.md) for the rules themselves.
 
 ## Grading a change instead of the repository (`--since`)

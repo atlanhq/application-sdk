@@ -40,6 +40,7 @@ from application_sdk.execution._temporal.activities import (
     TaskContext,
     create_activity_from_task,
 )
+from application_sdk.execution.errors import ApplicationError
 from application_sdk.execution.heartbeat import NoopHeartbeatController, run_in_thread
 from application_sdk.execution.progress import (
     ProgressTracker,
@@ -402,7 +403,8 @@ class TestActivityBinding:
         activity_fn = _activity_for("_boom-app", "boom")
         before = current_progress_tracker()
 
-        with pytest.raises(ValueError, match="ordinary failure"):
+        # FND-6125: the boundary re-raises an untyped error as ApplicationError.
+        with pytest.raises(ApplicationError, match="ordinary failure"):
             await activity_fn(
                 _task_context("_boom-app", "boom", heartbeating=False),
                 _ProgIn(name="x"),
@@ -427,7 +429,7 @@ class TestActivityBinding:
                 "create_task",
                 side_effect=RuntimeError("event loop is closed"),
             ),
-            pytest.raises(RuntimeError, match="event loop is closed"),
+            pytest.raises(ApplicationError, match="event loop is closed"),
         ):
             await activity_fn(
                 _task_context("_clean-app", "greet", heartbeating=True),

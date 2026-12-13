@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from application_sdk._storage_keys import (
     UnsafeRelativeKeyError,
     has_unsafe_segment,
+    require_non_root_key,
     require_safe_relative_key,
 )
 from application_sdk.contracts.base import Input, Output
@@ -62,7 +63,8 @@ class UploadInput(Input):
             ``local_path`` — no call-site changes are required for existing
             connectors to gain the cross-pod fallback.
         storage_path: Destination key (single file) or prefix (directory)
-            in the store.  Auto-namespaced based on *tier* when ``None``.
+            in the store.  Auto-namespaced based on *tier* when ``None`` or
+            ``""`` (empty means unset, as on ``DownloadInput``).
         storage_subdir: Subdirectory name appended to the auto-generated run prefix.
             Use this when uploading a directory whose name should be preserved
             in the object store (e.g. ``storage_subdir="dbt"`` places files at
@@ -87,6 +89,11 @@ class UploadInput(Input):
             patterns in dbt / databricks / coalesce connectors. Will flip
             to ``True`` default in v4.0 alongside ``BaseMetadataExtractor``
             removal.
+
+    Raises:
+        StorageRootKeyError: ``storage_path`` is set but names the store root
+            (``"/"``, ``"./local/tmp"``); the upload would write at the root
+            of the bucket.
     """
 
     local_path: str = ""
@@ -96,6 +103,16 @@ class UploadInput(Input):
     tier: StorageTier = StorageTier.RETAINED
     skip_if_exists: bool = False
     raise_on_empty: bool = False
+
+    @field_validator("storage_path")
+    @classmethod
+    def _refuse_root_storage_path(cls, v: str | None) -> str | None:
+        # "/" and the staging root normalise to the bucket root; "" is unset.
+        # Raises StorageRootKeyError, a ValueError, so pydantic reports it as
+        # a validation error on this field.
+        if v:
+            require_non_root_key(v, field="storage_path")
+        return v
 
     @field_validator("storage_subdir")
     @classmethod
@@ -148,6 +165,14 @@ class DownloadInput(Input):
             reads bytes it did not write (another app's output, a platform
             object such as the connection cache), and ``App.cleanup_storage``
             must not delete them at the end of the run.
+
+    Raises:
+        StorageRootKeyError: The source that would be read — ``storage_path``,
+            or ``ref.storage_path`` when ``storage_path`` is empty — is set
+            but names the store root (``"/"``, ``"./local/tmp"``). As a
+            prefix that is the whole bucket. Giving no source at all is
+            refused by ``App.download`` itself, so ``DownloadInput()`` still
+            builds.
     """
 
     storage_path: str = ""
@@ -155,6 +180,16 @@ class DownloadInput(Input):
     ref: FileReference | None = None
     skip_if_exists: bool = False
     tier: StorageTier | None = None
+
+    @model_validator(mode="after")
+    def _refuse_root_source(self) -> DownloadInput:
+        # Raises StorageRootKeyError, a ValueError, so pydantic reports it
+        # as a validation error.
+        if self.storage_path:
+            require_non_root_key(self.storage_path, field="storage_path")
+        elif self.ref is not None and self.ref.storage_path is not None:
+            require_non_root_key(self.ref.storage_path, field="ref.storage_path")
+        return self
 
 
 class DownloadOutput(Output):

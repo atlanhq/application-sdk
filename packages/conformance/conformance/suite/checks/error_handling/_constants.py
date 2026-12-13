@@ -119,6 +119,7 @@ SDK_LEGACY_CODED_CLASSES: frozenset[str] = frozenset(
         "EntryPointDeclarationError",
         "HandlerError",
         "NonRetryableError",
+        "ObjectStorePreflightConfigError",
         "ObjectStorePreflightError",
         "PayloadSafetyError",
         "PubSubError",

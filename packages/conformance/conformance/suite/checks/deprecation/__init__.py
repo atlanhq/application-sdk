@@ -51,12 +51,13 @@ from conformance.suite.schema.disposition import RuleScope
 from conformance.suite.schema.findings import Finding
 
 from ._authoring import scan_authoring
-from ._consumer import own_module_paths, scan_consumer, unsafe_renames
+from ._consumer import scan_consumer, unsafe_renames
 from ._contract_compat import scan_contract_compat
 from ._daft_runtime import scan_daft_runtime
 from ._ledger_schema import load_ledger
 from ._manifest import load_manifest
 from ._private_imports import own_import_roots, scan_private_imports
+from ._receiver_types import AppClassIndex
 from ._removed_imports import scan_removed_imports
 from ._sdk_global_rebind import scan_sdk_global_rebind
 
@@ -108,7 +109,11 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     # of any one file.
     own_roots = own_import_roots(root) if run_consumer else frozenset()
     unsafe = unsafe_renames(root) if run_consumer else frozenset()
-    own_modules = own_module_paths(root) if run_consumer else frozenset()
+    app_classes = (
+        AppClassIndex.from_root(root, manifest)
+        if run_consumer and manifest is not None
+        else None
+    )
 
     findings: list[Finding] = []
     for path in paths:
@@ -128,7 +133,7 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
         if run_consumer and manifest is not None:
             findings.extend(
                 scan_consumer(
-                    tree, rel, manifest, directives, unsafe, text, own_modules
+                    tree, rel, manifest, directives, unsafe, text, app_classes
                 )
             )
         if run_consumer:

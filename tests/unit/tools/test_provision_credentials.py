@@ -170,3 +170,29 @@ class TestProvisionCredentialsPortFlag:
 
         url = mock_post.call_args[0][0]
         assert "localhost:9090" in url
+
+
+class TestProvisionCredentialsRouteNotServed:
+    """A server that does not serve local-vault (FND-6129): hint, then the same raise."""
+
+    @pytest.mark.parametrize("status", [403, 404])
+    def test_hints_at_the_opt_in_and_still_raises(
+        self, status: int, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import httpx
+
+        request = httpx.Request(
+            "POST", "http://localhost:8000/workflows/v1/dev/local-vault"
+        )
+        response = httpx.Response(status, request=request)
+
+        with (
+            patch("httpx.post", return_value=response),
+            patch("sys.argv", ["provision-credentials", "--body", '{"host": "h"}']),
+            pytest.raises(httpx.HTTPStatusError),
+        ):
+            from application_sdk.tools.provision_credentials import main
+
+            main()
+
+        assert "ATLAN_ENABLE_DEV_LOCAL_VAULT=true" in capsys.readouterr().err

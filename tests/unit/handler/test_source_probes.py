@@ -228,20 +228,30 @@ async def test_hung_resolver_is_cut_off_at_the_dns_bound(
     connections: _Connections, monkeypatch: pytest.MonkeyPatch
 ):
     release = threading.Event()
+    answered = threading.Event()
     threads: list[str] = []
 
     def hang(*_: Any, **__: Any) -> list[Any]:
         threads.append(threading.current_thread().name)
-        release.wait(5)
+        release.wait(30)
+        answered.set()
         return []
 
     monkeypatch.setattr(source_probes, "_getaddrinfo", hang)
+    # No wall-clock bar on the probe: a runner stall delays the 0.2 s timer and
+    # inflates duration_ms truthfully. The outer bound only caps how long a
+    # regression takes to fail.
     try:
-        report = await asyncio.wait_for(_probe(timeouts=_cut_off("dns")), timeout=2)
+        report = await asyncio.wait_for(_probe(timeouts=_cut_off("dns")), timeout=10)
+        # Read before release: the probe returned on its own bound, while the
+        # lookup was still stalled, not because the resolver answered.
+        still_stalled = not answered.is_set()
     finally:
         release.set()
+    assert still_stalled
     assert _only_failure(report)[1] == "SOURCE_UNAVAILABLE_DNS"
-    assert report.failed[0].duration_ms < 1000
+    error = report.failed[0].error
+    assert error is not None and error.evidence["network_error"] == "TimeoutError"
     # getaddrinfo cannot be cancelled, so the stalled lookup keeps its thread:
     # it must be one of the probe's own, never the shared sdk-blocking pool.
     assert threads and all(n.startswith("sdk-source-dns-") for n in threads)

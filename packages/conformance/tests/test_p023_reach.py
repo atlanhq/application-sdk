@@ -688,3 +688,20 @@ def test_botocore_client_is_tracked(stmt: str) -> None:
         f"        {stmt}\n"
     )
     assert len(_p023(src)) == 1, stmt
+
+
+# ── the exact blocking set ───────────────────────────────────────────────────
+
+
+def test_time_sleep_in_async_task_is_caught() -> None:
+    """``time.sleep`` is the exact set's only member: it blocks the loop and starves heartbeats."""
+    src = (
+        "import time\nfrom application_sdk.app import App, task\n"
+        "class A(App):\n"
+        "    @task\n"
+        "    async def wait(self, input):\n"
+        "        time.sleep(1)\n"
+    )
+    (finding,) = _p023(src)
+    assert finding.line == 6
+    assert "'time.sleep()'" in finding.message

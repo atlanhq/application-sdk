@@ -66,7 +66,10 @@ from application_sdk.testing.harness.automation_engine._errors import (
     NoWorkerOnTaskQueueError,
     RequestDelivery,
 )
-from application_sdk.testing.harness.automation_engine.client import AEClient
+from application_sdk.testing.harness.automation_engine.client import (
+    AEClient,
+    WorkflowSlugScan,
+)
 from application_sdk.testing.harness.automation_engine.retry import (
     RunLookup,
     RunSnapshot,
@@ -99,6 +102,7 @@ __all__ = [
     "RequestDelivery",
     "RunLookup",
     "RunSnapshot",
+    "WorkflowSlugScan",
     "WriteRecovery",
     "cold_start_submit_kwargs",
 ]

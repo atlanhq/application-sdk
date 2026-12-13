@@ -1,0 +1,45 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "collect": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Collect",
+      "app_name": "dag-required-nodes",
+      "inputs": {
+        "workflow_type": "dag-required-nodes:collect",
+        "app_name": "dag-required-nodes",
+        "task_queue": "atlan-dag-required-nodes-{deployment_name}",
+        "args": {
+          "metadata": {
+            "target": "{{target}}"
+          },
+          "app_name": "dag-required-nodes"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    },
+    "render": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Render",
+      "app_name": "dag-required-nodes",
+      "inputs": {
+        "workflow_type": "dag-required-nodes:render",
+        "app_name": "dag-required-nodes",
+        "task_queue": "atlan-dag-required-nodes-{deployment_name}",
+        "args": {
+          "collected_path": "$.collect.outputs.output_path",
+          "app_name": "dag-required-nodes"
+        }
+      },
+      "depends_on": {
+        "node_id": "collect",
+        "tag": "success"
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    }
+  }
+}

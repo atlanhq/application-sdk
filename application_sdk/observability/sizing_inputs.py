@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 
 from application_sdk.common._listing import prune_internal_dirs
 from application_sdk.observability.logger_adaptor import get_logger
@@ -26,7 +26,8 @@ __all__ = [
 _logger = get_logger(__name__)
 
 # One stat per file, so bound the walk: a partial count beats an activity slowed
-# down measuring itself.
+# down measuring itself. Per activity, across all its references, not per
+# reference: N references must not cost N times the budget.
 _MAX_FILES_WALKED = 10_000
 
 
@@ -139,16 +140,21 @@ def _size_from_file_refs(input_data: Any) -> InputSize | None:
 
     total = 0
     files = 0
+    stats = 0
     truncated = False
     for ref in refs:
         if not ref.local_path:
             # Not materialised, so sizing it would cost an object-store call per
             # activity; the app that opted out reports its own bytes.
             continue
-        size, count, hit_cap = _walk(ref.local_path)
-        total += size
-        files += count
-        truncated = truncated or hit_cap
+        walked = _walk(ref.local_path, _MAX_FILES_WALKED - stats)
+        total += walked.bytes
+        files += walked.file_count
+        stats += walked.stats
+        if walked.hit_cap:
+            # The budget is spent: the remaining references go unwalked.
+            truncated = True
+            break
 
     if files == 0:
         return None
@@ -157,24 +163,41 @@ def _size_from_file_refs(input_data: Any) -> InputSize | None:
     )
 
 
-def _walk(path: str) -> tuple[int, int, bool]:
-    """``(bytes, file_count, hit_cap)`` for a file or directory tree."""
+class _Walked(NamedTuple):
+    """One reference's walk. ``stats`` counts every stat attempted, failed ones
+    included: the cap bounds the work done, not just the files counted.
+    """
+
+    bytes: int
+    file_count: int
+    stats: int
+    hit_cap: bool
+
+
+def _walk(path: str, max_stats: int) -> _Walked:
+    """Size a file or directory tree, attempting at most ``max_stats`` stats.
+    ``hit_cap`` means an entry was left unstated.
+    """
     if os.path.isfile(path):
-        return os.path.getsize(path), 1, False
+        if max_stats <= 0:
+            return _Walked(0, 0, 0, True)
+        return _Walked(os.path.getsize(path), 1, 1, False)
 
     total = 0
     files = 0
+    stats = 0
     for root, dirs, names in os.walk(path):
         # SDK staging dirs hold in-flight duplicates of the artifacts beside
         # them — counting both would double the sizing metric.
         prune_internal_dirs(dirs)
         for name in names:
-            if files >= _MAX_FILES_WALKED:
-                return total, files, True
+            if stats >= max_stats:
+                return _Walked(total, files, stats, True)
+            stats += 1
             try:
                 total += os.path.getsize(os.path.join(root, name))
                 files += 1
             # conformance: ignore[E014] a file removed mid-walk is expected; skip it
             except OSError:
                 continue
-    return total, files, False
+    return _Walked(total, files, stats, False)

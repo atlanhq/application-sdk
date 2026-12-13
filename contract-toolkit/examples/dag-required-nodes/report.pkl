@@ -1,0 +1,47 @@
+/// `report` entrypoint of the dag-required-nodes example: two custom nodes and
+/// nothing declared, so the generated base keeps `()` and says where to state
+/// the required nodes.
+amends "../../src/App.pkl"
+
+name = "report"
+displayName = "Report"
+icon = "https://assets.atlan.com/assets/ph-gear-light.svg"
+hasCredentialConfig = false
+
+pipeline {
+  extract = null
+  publish = null
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Configuration"] {
+      inputs {
+        ["target"] = new TextInput {
+          title = "Target"
+          placeholderText = "example-target"
+        }
+      }
+    }
+  }
+}
+
+extraNodes {
+  ["collect"] = new DAGNode {
+    displayName = "Collect"
+    appName = "dag-required-nodes"
+    workflowType = "dag-required-nodes:collect"
+    args {
+      ["metadata"] = new Mapping { ["target"] = "{{target}}" }
+    }
+  }
+  ["render"] = new DAGNode {
+    displayName = "Render"
+    appName = "dag-required-nodes"
+    workflowType = "dag-required-nodes:render"
+    args {
+      ["collected_path"] = "$.collect.outputs.output_path"
+    }
+    dependsOn { "collect" }
+  }
+}

@@ -613,7 +613,10 @@ class TestPostureEvent:
         log_gate_posture("myapp", mode=mode, budget_seconds=60)
         (record,) = gate_records("INFO")
         assert record["message"] == PREFLIGHT_POSTURE_EVENT
-        assert record["extra"]["app_name"] == "myapp"
+        # No ``app_name`` pin: the logger adapter stamps the run's app name (the
+        # process-wide default at boot) over the caller's ``app_name`` kwarg, so
+        # the run page can find every record — see
+        # ``test_blocked_row_is_filed_under_the_runs_app_name``.
         assert record["extra"][GATE_MODE_KEY] == expected
         assert record["extra"][GATE_TIMEOUT_KEY] == 60
 

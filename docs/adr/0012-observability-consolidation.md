@@ -105,7 +105,10 @@ match the rest of the surface.
 - Product-feature interceptors stay separate — `OutputInterceptor` (UI
   artifacts merged into workflow output) and `EventInterceptor` (v3
   audit / dashboard event bus) are not observability and remain their
-  own interceptors gated by their own settings.
+  own interceptors gated by their own settings. `OutputInterceptor` is
+  always registered, since it also persists skipped-record and
+  fetch-failure parts and checks activity results decode; its setting
+  gates only merging the metrics and artifacts into the workflow result.
   `OutputInterceptor` carries each activity's metrics and artifacts back
   to the workflow on the activity's own result (the `metrics` /
   `artifacts` fields of `Output`, or a reserved `_atlan_outputs` key on a
@@ -136,6 +139,10 @@ match the rest of the surface.
   strict job-equality, skip own grouping_key, threshold gate (default
   300s — protects live siblings during rolling deploys), per-group
   soft-fail. Runs once on startup; never blocks the periodic loop.
+  (Amended by FND-6201: the sweep runs as a background task beside the
+  push loop rather than before it, so `start()` and the worker's first
+  poll never wait on the gateway; it stops on the first DELETE that hits
+  the HTTP timeout, and between DELETEs once the pusher stops.)
 - **Bounded HTTP timeout** (default 10s, env
   `ATLAN_PROMETHEUS_PUSHGATEWAY_HTTP_TIMEOUT_SECONDS`) on every gateway
   call (push, sweep GET, sweep DELETE, final push, final DELETE).

@@ -202,21 +202,20 @@ guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance
 
 **Tier:** `warn` · **Scope:** `app` · **Category:** `preflight-gate` · **Autofixable:** — · **Since:** 0.24.0
 
-> logger.warning() inside preflight_check — failure invisible under the default ERROR filter
+> logger.warning() inside preflight_check — duplicates the SDK's outcome row
 
-**Rationale:** The customer-facing run-log view filters at ERROR by default, so a preflight failure a
-handler logs at WARNING is invisible on exactly the runs where the customer needs to see
-why the source was not ready (FND-901). The SDK gate emits the single 'Preflight gate
-outcome' row and levels it from the verdict — a handler-authored WARNING is both the
-wrong level and a duplicate record.
+**Rationale:** The SDK emits one 'Preflight gate outcome' row per run and levels it from the verdict:
+ERROR when the run is blocked or the source is unverifiable, WARNING when a run proceeds
+with a failed check (FND-901). A handler WARNING about the same failure duplicates that
+row. The rule matches every WARNING in the handler's reach, so a recovery or progress
+line is flagged too: move it to INFO or DEBUG.
 
 ### What correct looks like
 
 - **Compliant example:** atlan-mysql-app app/handler.py — the failed auth probe inside `preflight_check` logs at
   DEBUG and puts the customer-facing outcome in the PreflightCheck's typed error
-  instead. The comment there states why: the gate levels the verdict row itself, and a
-  handler-authored WARNING is both a duplicate and invisible under the customer's
-  default ERROR filter.
+  instead. The comment there states why: the SDK levels the verdict row itself, so a
+  handler-authored WARNING duplicates the row.
 - **Migrate with:** the `adopt-preflight-gate` skill (`skills-dir`)
 - **Interacts with:** Meets E004 on a broad catch inside the gate's reach. A best-effort cleanup helper called
   from preflight_check (close a client, release a session) that catches Exception cannot
@@ -226,11 +225,12 @@ wrong level and a duplicate record.
   data. A probe arm that already returns a typed PreflightCheck clears E004 with no log
   at all (FND-2628). Found in FND-2569.
 
-A `logger.warning(...)` call inside a `Handler.preflight_check` override logs below the
-customer log view's default ERROR filter, so a failed probe reported this way never
-reaches the customer. The gate owns preflight outcome logging: it emits one `Preflight
-gate outcome` row per run and logs it at ERROR when the run is blocked or the source is
-unverifiable, stamped with `failure.audience` from the typed error.
+A `logger.warning(...)` call inside a `Handler.preflight_check` override that reports a
+failure duplicates the row the SDK already emits. The rule does not read the message, so
+a WARNING about progress or recovery is flagged as well. The SDK owns preflight outcome
+logging: it emits one `Preflight gate outcome` row per run, levelled from the verdict
+(ERROR when the run is blocked or the source is unverifiable, WARNING when a run
+proceeds with a failed check) and stamped with `failure.audience` from the typed error.
 
 Remediation: express the failure through the typed check result —
 `PreflightCheck(passed=False, error=<AppError>.to_failure_details())` — and delete the
@@ -333,8 +333,12 @@ a retryable leaf whose category is SOURCE_UNAVAILABLE (it did not answer), RATE_
 (it answered 429) or TIMEOUT (the probe overran). The gate records that raise as an
 unverifiable source (a NOT_READY output, row classified source_unverifiable). A hard
 gate retries SOURCE_UNAVAILABLE and RATE_LIMITED and blocks only if they persist to its
-final attempt, each under its own reason; it never blocks on TIMEOUT. Compute that is
-cold, warming or queued is not a transient to raise: report it from Handler.warmup.
+final attempt, each under its own reason; it never blocks on TIMEOUT. Returning a
+SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT transient instead, as the only failed
+evidence of a NOT_READY verdict, is flagged too: the source said nothing, so there is no
+verdict to return, and the outcome row would record one. A transient on an advisory
+check is not a verdict either way: it stays a failed row on a READY output. Compute that
+is cold, warming or queued is not a transient to raise: report it from Handler.warmup.
 Never raise DEPENDENCY_UNAVAILABLE, RESOURCE_EXHAUSTED or CANCELLED leaves to make the
 gate fail open: the gate deprecated that idiom. A raise whose category or retryability
 the checker cannot read from the error class (or a literal `retryable=`) stays flagged.
@@ -413,12 +417,15 @@ activities.
 - **Interacts with:** Applied together with P031. P031 moves asyncio.to_thread / run_in_executor(None, ...)
   onto the SDK's run_in_thread; on a preflight path that is the module-level
   application_sdk.execution.heartbeat.run_in_thread, because Handler has no
-  run_in_thread and App.run_in_thread raises outside a @task. run_in_thread carries no
-  deadline of its own, so the swapped call is still an executor wait in F011's view. On
-  a preflight path, add the deadline when moving: wrap the run_in_thread await in
-  asyncio.wait_for(..., timeout=...) or async with asyncio.timeout(...) sized from the
-  remaining preflight budget. Swapping without the deadline leaves F011 firing on the
-  new line.
+  run_in_thread and App.run_in_thread raises outside a @task. On a preflight path, give
+  the moved call its deadline in the same edit: run_in_thread(fn, arg,
+  offload_timeout=...) sized from the remaining preflight budget, which F011 recognises.
+  Only the module-level function takes offload_timeout; the App and task-context
+  wrappers pass every keyword to fn. On an SDK without offload_timeout, wrap the await
+  in asyncio.wait_for(..., timeout=...) or async with asyncio.timeout(...) instead.
+  Either deadline frees the caller, not the thread, so fn still needs a driver-level
+  connect, socket or statement timeout. Swapping without a deadline leaves F011 firing
+  on the new line.
 
 Keep source probes awaitable and bounded across every connection phase.
 
@@ -533,7 +540,7 @@ guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance
 
 **Tier:** `warn` · **Scope:** `app` · **Category:** `preflight-gate` · **Autofixable:** — · **Since:** 0.27.0
 
-> Define every required real-handler preflight scenario for each entrypoint.
+> Define every required preflight scenario for each distinct entrypoint input contract.
 
 **Rationale:** Customer impact: Static shape checks cannot prove verdict semantics, probe coverage,
 recovery, or resource lifetime, so each scenario must exist as a test the test gate
@@ -541,28 +548,42 @@ runs. A missing scenario is a behaviour nothing verifies.
 
 ### What correct looks like
 
-- **Compliant example:** atlan-openapi-app tests/unit/test_preflight_conformance.py — each required scenario
-  (healthy, mandatory_failure, recoverable_transient, hung_probe, cancellation_cleanup
-  and the rest) is a test that drives the real `OpenAPIConnectorHandler.preflight_check`
-  and is registered with `@pytest.mark.preflight_conformance(rule="F016",
-  scenario=...)`. The marker, not the file's presence, is what counts as a defined
-  scenario. atlan-metabase-app registers the same matrix once per `@entrypoint` through
-  a module-level `entrypoint_matrix(scenario)` parametrize helper.
+- **Compliant example:** atlan-openapi-app tests/unit/test_preflight_conformance.py — each app-owned scenario
+  (healthy, mandatory_failure, recoverable_transient and the rest) is a test that drives
+  the real `OpenAPIConnectorHandler.preflight_check` and is registered with
+  `@pytest.mark.preflight_conformance(rule="F016", scenario=...)`. The marker, not the
+  file's presence, is what counts as a defined scenario. atlan-metabase-app registers
+  the same matrix once per `@entrypoint` through a module-level
+  `entrypoint_matrix(scenario)` parametrize helper; entrypoints that share one input
+  contract need it only once between them. The SDK-owned hung_probe,
+  cancellation_cleanup and budget_retry inject a probe in place of the handler; an app
+  owes them only below SDK 3.65.0.
 - **Migrate with:** [`docs/preflight-guide.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/docs/preflight-guide.md)
 
-Every scenario in the F016 matrix must be defined, for each `@entrypoint` the app
-declares, as a pytest-collected test under `tests/unit/` (the tier the test gate always
-runs) marked `preflight_conformance(rule="F016", scenario=..., entrypoint=...)` that
-calls `assert_preflight_result` from `conformance.preflight_testing` (and
-`assert_probe_lifetime` for hung_probe, cancellation_cleanup and budget_retry) as a
-statement of the test body or of a top-level loop over a non-empty literal. The reader
-accepts the shapes the reference apps use and reports anything else rather than
-modelling it. A registration on a test that does not run (skip, a true skipif or xfail
-condition, no runnable parametrized case), a declared-unsupported one, a case whose
-entrypoint argument differs from its marker, and one outside the accepted shapes do not
-define the scenario. This rule checks the matrix is defined; whether the tests pass is
-the test gate's measure, and conformance never executes them. WARN while the fleet
-registers its scenarios; promoted to BLOCK once it has.
+Every scenario in the F016 matrix must be defined, once for each distinct input contract
+the app's `@entrypoint` methods take, as a pytest-collected test under `tests/unit/`
+(the tier the test gate always runs) marked `preflight_conformance(rule="F016",
+scenario=..., entrypoint=...)` that calls `assert_preflight_result` from
+`conformance.preflight_testing` (and `assert_probe_lifetime` for hung_probe,
+cancellation_cleanup and budget_retry) as a statement of the test body or of a top-level
+loop over a non-empty literal. The reader accepts the shapes the reference apps use and
+reports anything else rather than modelling it. A registration on a test that does not
+run (skip, a true skipif or xfail condition, no runnable parametrized case), a
+declared-unsupported one, a case whose entrypoint argument differs from its marker, and
+one outside the accepted shapes do not define the scenario. A scenario drives the
+handler with one input contract, so entrypoints whose first parameter resolves to the
+same declaration (through imports, rebindings and string annotations, as the contract
+ledger reads it) share the matrix: a registration for any of them covers all, and a
+missing scenario is reported once, under the first by name. An entrypoint whose contract
+does not resolve owes the matrix on its own; an app with no `@entrypoint` owes it once,
+for `default`. hung_probe, cancellation_cleanup and budget_retry test the SDK's
+preflight runner rather than the app, and the SDK proves them once in its own suite
+through its scenario harness: an app whose `uv.lock` resolves atlan-application-sdk
+3.65.0 or later is not asked for them, and a registration it keeps for one is left
+ungraded. Below that release, or with no lock F016 can read, they stay required. This
+rule checks the matrix is defined; whether the tests pass is the test gate's measure,
+and conformance never executes them. WARN while the fleet registers its scenarios;
+promoted to BLOCK once it has.
 
 [Investigation, remediation and verification
 guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/docs/preflight-guide.md#f016).
@@ -590,8 +611,13 @@ Report unresolved preflight dispatch and contracts instead of a clean result. Tw
 of gap are reported, and only one of them is clearable by executing tests. A
 *value-level* gap — a computed aggregation or an unresolvable row inside one, an
 expanded failure constructor, an unresolved error expression, a dynamic `passed` — names
-a property every F016 scenario asserts through `assert_preflight_result`, so it is
-dropped once the F016 matrix is fully defined; the test gate proves those assertions
+one property `assert_preflight_result` asserts, and each clears on its own: it is
+dropped once the F016 scenarios that exercise that property are defined for every input
+contract, which its message names, whatever else the matrix still lacks. A failed row's
+typed details need mandatory_failure, advisory_failure and persistent_failure; a passed
+row's empty error needs healthy; a dynamic `passed` needs all four; the verdict of a
+computed aggregation or an unreadable row also needs mixed_resources,
+recoverable_transient and extraction_fallback. The test gate proves those assertions
 hold. A *structural* gap — an unparsed file, a preflight_check the analysis never
 resolved, a dynamically bound callback, an input contract class that is not in the
 registry — stands regardless of how many scenarios are defined, because a test does not

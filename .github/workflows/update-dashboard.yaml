@@ -28,12 +28,12 @@ on:
   workflow_call:
     inputs:
       dashboard_path:
-        description: "Deprecated, ignored: the dashboard jobs that read it are gone (FND-3462). Still declared so an unresynced shim that passes it keeps validating."
+        description: "Deprecated, ignored: the dashboard jobs that read it are gone (FND-3462). Still declared so an unresynced shim that passes it keeps validating. Will be removed in v3.68.0 (FND-6156)."
         required: false
         type: string
         default: "security-dashboard"
       scan_workflow:
-        description: "Deprecated, ignored: the dashboard jobs that read it are gone (FND-3462). Still declared so an unresynced shim that passes it keeps validating."
+        description: "Deprecated, ignored: the dashboard jobs that read it are gone (FND-3462). Still declared so an unresynced shim that passes it keeps validating. Will be removed in v3.72.0 (FND-6156): some apps' update-dashboard.yml still passes it."
         required: false
         type: string
         default: "vulnerability-scan.yml"

@@ -22,6 +22,7 @@ from application_sdk.handler.contracts import (
 from application_sdk.observability.logger_adaptor import (
     GATE_MODE_KEY,
 )
+from application_sdk.preflight.runner import RunBudget
 from tests.unit.execution._preflight_gate_activity_support import (
     _GATE,
     _gate,
@@ -327,8 +328,8 @@ class TestPreflightGateStorageChecks:
 
         from application_sdk.errors.leaves import PreconditionError
         from application_sdk.execution._temporal.preflight_gate import (
-            _append_storage_checks,
             _build_block_error,
+            _StorageCheck,
         )
         from application_sdk.handler.contracts import PreflightOutput
 
@@ -340,7 +341,9 @@ class TestPreflightGateStorageChecks:
         )
         result = PreflightOutput(status=PreflightStatus.READY, checks=[advisory])
         with self._storage_patches([self._reloc_result()]):
-            failed = await _append_storage_checks(result, 150.0, _time.monotonic())
+            failed = await _StorageCheck(probe=True).append(
+                result, RunBudget(seconds=150.0, started=_time.monotonic())
+            )
         assert failed is True
         assert result.status is PreflightStatus.NOT_READY
         block = _build_block_error(result, "myapp", 1)
@@ -351,13 +354,15 @@ class TestPreflightGateStorageChecks:
         import time as _time
 
         from application_sdk.execution._temporal.preflight_gate import (
-            _append_storage_checks,
+            _StorageCheck,
         )
         from application_sdk.handler.contracts import PreflightOutput
 
         result = PreflightOutput(status=PreflightStatus.PARTIAL, checks=[])
         with self._storage_patches([self._reloc_result()]):
-            failed = await _append_storage_checks(result, 150.0, _time.monotonic())
+            failed = await _StorageCheck(probe=True).append(
+                result, RunBudget(seconds=150.0, started=_time.monotonic())
+            )
         assert failed is True
         assert result.status is PreflightStatus.NOT_READY
 
@@ -418,8 +423,8 @@ class TestPreflightGateStorageChecks:
 
         from application_sdk.errors.leaves import PreconditionError
         from application_sdk.execution._temporal.preflight_gate import (
-            _append_storage_checks,
             _build_block_error,
+            _StorageCheck,
         )
         from application_sdk.handler.contracts import PreflightOutput
 
@@ -429,7 +434,9 @@ class TestPreflightGateStorageChecks:
             error=PreconditionError(message="partial advisory").to_failure_details(),
         )
         with self._storage_patches([self._reloc_result()]):
-            await _append_storage_checks(result, 150.0, _time.monotonic())
+            await _StorageCheck(probe=True).append(
+                result, RunBudget(seconds=150.0, started=_time.monotonic())
+            )
         assert result.status is PreflightStatus.NOT_READY
         from application_sdk.storage.errors import StorageBucketRelocationError
 

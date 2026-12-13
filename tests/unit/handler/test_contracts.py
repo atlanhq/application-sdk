@@ -24,7 +24,9 @@ from application_sdk.handler.contracts import (
     PreflightStatus,
     SqlMetadataObject,
     SqlMetadataOutput,
+    _pop_inline_credentials,
     flatten_credentials_to_pairs,
+    normalize_credentials,
 )
 
 
@@ -117,6 +119,82 @@ class TestFlattenCredentialsToPairs:
             {"username": "u", "extra": '{"host": "h"}'}
         )
         assert HandlerCredential(key="extra.host", value="h") in creds
+
+
+class TestPopInlineCredentials:
+    """`_pop_inline_credentials`: what `/start` and `/validate` take out of a body."""
+
+    def test_flat_v2_body_loses_every_lifted_key(self):
+        raw = {
+            "connection_name": "conn",
+            "host": "db.example.invalid",
+            "username": "user-placeholder",
+            "password": "password-placeholder",
+            "extra": {"warehouse": "wh-placeholder"},
+        }
+        body = normalize_credentials(dict(raw))
+
+        popped = _pop_inline_credentials(body, sent_flat=True)
+
+        assert body == {"connection_name": "conn"}
+        assert {pair["key"] for pair in popped} == {
+            "host",
+            "username",
+            "password",
+            "extra.warehouse",
+        }
+
+    def test_unparseable_extra_is_removed_though_it_yields_no_pair(self):
+        body = normalize_credentials(
+            {"password": "password-placeholder", "extra": "not-json-placeholder"}
+        )
+
+        _pop_inline_credentials(body, sent_flat=True)
+
+        assert body == {}
+
+    def test_form_keys_lifted_by_the_normalizer_are_removed(self):
+        body = normalize_credentials(
+            {"password": "p", "kerberos": "k", "kept": 1}, extra_keys={"kerberos"}
+        )
+
+        _pop_inline_credentials(body, sent_flat=True)
+
+        assert body == {"kept": 1}
+
+    @pytest.mark.parametrize(
+        "credentials",
+        [
+            [{"key": "host", "value": "h"}],
+            {"host": "h"},
+        ],
+        ids=["v3-list", "v2-nested"],
+    )
+    def test_sent_credentials_take_no_top_level_key(self, credentials):
+        """A body that sent ``credentials`` keeps its own top-level fields."""
+        body = normalize_credentials(
+            {"credentials": credentials, "host": "config-host", "extra": "cfg"}
+        )
+
+        _pop_inline_credentials(body, sent_flat=False)
+
+        assert body == {"host": "config-host", "extra": "cfg"}
+
+    def test_keep_spares_a_declared_field(self):
+        """``/start`` keeps a lifted key its input type declares, drops the rest."""
+        body = normalize_credentials(
+            {"name": "n", "password": "p"}, extra_keys={"name"}
+        )
+
+        _pop_inline_credentials(body, sent_flat=True, keep={"name"})
+
+        assert body == {"name": "n"}
+
+    def test_body_without_credentials_is_unchanged(self):
+        body = {"name": "n"}
+
+        assert _pop_inline_credentials(body, sent_flat=True) is None
+        assert body == {"name": "n"}
 
 
 class TestAuthStatus:

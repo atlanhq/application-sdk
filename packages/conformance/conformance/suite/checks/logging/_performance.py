@@ -5,7 +5,11 @@ from __future__ import annotations
 import ast
 from collections import deque
 
-from conformance.suite.checks._ast_common import _IgnoreDirective, make_finding
+from conformance.suite.checks._ast_common import (
+    _IgnoreDirective,
+    dotted_name,
+    make_finding,
+)
 from conformance.suite.schema.findings import Finding
 
 from ._base import _MixinBase
@@ -112,18 +116,6 @@ _NON_CONTEXT_KWARGS: frozenset[str] = frozenset(
 )
 
 
-def _ref_chain(node: ast.expr) -> str | None:
-    """Return the dotted chain of a name or attribute access (``self.host``)."""
-    parts: list[str] = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
-    if not isinstance(node, ast.Name):
-        return None
-    parts.append(node.id)
-    return ".".join(reversed(parts))
-
-
 def _data_refs(node: ast.AST) -> set[str]:
     """Return the data references *node* reads, as dotted chains.
 
@@ -143,7 +135,7 @@ def _data_refs(node: ast.AST) -> set[str]:
             pending.extend(kw.value for kw in current.keywords)
             continue
         if isinstance(current, (ast.Name, ast.Attribute)):
-            chain = _ref_chain(current)
+            chain = dotted_name(current)
             if chain is not None:
                 refs.add(chain)
                 continue
@@ -275,7 +267,7 @@ def _raises_http_exception(
     if isinstance(exc, ast.Name):
         return exc.id in names
     if isinstance(exc, ast.Attribute) and exc.attr == "HTTPException":
-        chain = _ref_chain(exc)
+        chain = dotted_name(exc)
         return chain is not None and chain.split(".")[0] in modules
     return False
 
