@@ -32,7 +32,8 @@ The dev group pins `ruff` to the hook's exact version, so `uv run ruff check --f
 ### Common issues:
 - `E722`: Use `except Exception:` instead of bare `except:`
 - `F541`: Remove `f` prefix from strings without placeholders
-- Unicode characters (emojis like `✓`, `❌`) fail on Windows - use ASCII alternatives
+
+No hook checks for non-ASCII text in `print()` calls; prefer ASCII output anyway (see "Rules No Hook Enforces" in `docs/agents/coding-standards.md`).
 
 ## Running Locally
 

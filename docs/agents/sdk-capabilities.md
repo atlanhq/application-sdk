@@ -8471,7 +8471,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 
 - **Import:** `from application_sdk.observability.cgroup import memory_peak_bytes`
 - **Signature:** `memory_peak_bytes() -> int | None`
-- **Summary:** Kernel high-water mark. Un-reset it is pod-lifetime, so attributable to
+- **Summary:** Kernel high-water mark, as a fresh descriptor sees it. Un-reset it is
 - **Defined in:** `application_sdk/observability/cgroup.py`
 
 #### `memory_usage_bytes`
@@ -8526,7 +8526,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 
 - **Import:** `from application_sdk.observability.cgroup import prepare_memory_watermark`
 - **Signature:** `prepare_memory_watermark(current: int | None = None) -> bool`
-- **Summary:** Whether ``memory.peak`` can later be read as this block's peak: either a
+- **Summary:** Whether the shared peak (a fresh descriptor's read) can later be read as
 - **Defined in:** `application_sdk/observability/cgroup.py`
 
 #### `record_observation`
@@ -8561,7 +8561,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 
 - **Import:** `from application_sdk.observability.cgroup import reset_memory_peak`
 - **Signature:** `reset_memory_peak() -> bool`
-- **Summary:** Reset the high-water mark; ``True`` only if *proven* by reading it back.
+- **Summary:** Reset the cgroup v1 high-water mark; ``True`` only if *proven* by reading
 - **Defined in:** `application_sdk/observability/cgroup.py`
 
 #### `sample`
