@@ -1,4 +1,9 @@
-"""Tests for .github/scripts/build_conformance_args.py."""
+"""Tests for .github/scripts/build_conformance_args.py.
+
+Bootstrap ships a byte copy of this script into consumer repos
+(``MANAGED_ACTION_FILES``). These tests cover that copy too:
+``packages/conformance/tests/test_bootstrap.py`` fails when the two differ.
+"""
 
 from __future__ import annotations
 

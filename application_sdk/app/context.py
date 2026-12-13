@@ -1,4 +1,3 @@
-# conformance: ignore[L002] deliberate low-level loguru fallback for the workflow-safe logger's activity path; get_logger (the AtlanLoggerAdapter) would recurse here
 """Execution context for Apps."""
 
 from collections.abc import Callable, Mapping
@@ -8,14 +7,12 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 from uuid import uuid4
 
-# Low-level loguru import used only as the activity-context fallback below.
-from loguru import logger as _loguru_logger
 from temporalio import workflow as _workflow
 from typing_extensions import deprecated
 
 from application_sdk import _deprecation
+from application_sdk._runtime.offload import _run_in_thread_passthrough
 from application_sdk._runtime.offload import is_cancelled as _is_cancelled
-from application_sdk._runtime.offload import run_in_thread
 from application_sdk._runtime.progress import holding_progress
 from application_sdk.app.base_errors import (
     SecretStoreNotConfiguredError,
@@ -26,6 +23,9 @@ from application_sdk.constants import LOCAL_WORKFLOW_ID
 from application_sdk.contracts.base import HeartbeatDetails
 from application_sdk.credentials.errors import CredentialRoutingError
 from application_sdk.credentials.resolver import CredentialResolver
+from application_sdk.observability.context import (
+    get_execution_context as _get_execution_context,
+)
 from application_sdk.observability.correlation import (
     get_correlation_context as _get_correlation_context,
 )
@@ -76,7 +76,9 @@ class _WorkflowSafeLogger:
     """A logger wrapper that works in both workflow and activity contexts.
 
     In workflow context: Uses workflow.logger (deterministic).
-    In activity context: Uses loguru (activities run outside workflow event loop).
+    Elsewhere (activity, local run): Uses the SDK logger, ``get_logger``, so the
+    record carries the same workflow / activity identity, ``deployment_name``,
+    ``source`` and per-entrypoint ``app_name`` as every other SDK log line.
     """
 
     def __init__(
@@ -92,13 +94,10 @@ class _WorkflowSafeLogger:
             "run_id": run_id,
             "correlation_id": correlation_id,
         }
-        self._structlog_logger: Any = None
-
-    def _get_structlog_logger(self) -> Any:
-        """Get or create the fallback logger (for activity/non-workflow use)."""
-        if self._structlog_logger is None:
-            self._structlog_logger = _loguru_logger.bind(**self._context)
-        return self._structlog_logger
+        # Fields a caller chose with ``bind()``, kept apart from the
+        # constructor defaults in ``_context`` so a bound value is never
+        # replaced by a live context value outside a workflow.
+        self._bound: dict[str, object] = {}
 
     def _log(self, level: str, message: str, *args: object, **kwargs: object) -> None:
         """Log a message at the specified level.
@@ -145,27 +144,59 @@ class _WorkflowSafeLogger:
                 else:
                     log_method(message, *args, extra=extra)
         else:
-            # In activity or elsewhere: use loguru.
-            # Dynamically fetch correlation_id from the v3 ContextVar — the
-            # value frozen in self._context may be stale (set before the
-            # CorrelationContextInterceptor ran) or empty.
-            if "correlation_id" not in kwargs:
-                try:
-                    v3_ctx = _get_correlation_context()
-                    if v3_ctx and v3_ctx.correlation_id:
-                        kwargs = {**kwargs, "correlation_id": v3_ctx.correlation_id}
-                except Exception:  # noqa: BLE001 — probe for optional correlation context; logged at debug with exc_info by structlog logger
-                    self._get_structlog_logger().debug(
-                        "Failed to resolve v3 correlation context for log enrichment",
-                        exc_info=True,
-                    )
-            exc_info = kwargs.pop("exc_info", False)
-            logger = self._get_structlog_logger()
-            if kwargs:
-                logger = logger.bind(**kwargs)
-            if exc_info:
-                logger = logger.opt(exception=exc_info)
-            getattr(logger, level)(message, *args)
+            self._log_outside_workflow(level, message, args, kwargs)
+
+    def _log_outside_workflow(
+        self,
+        level: str,
+        message: str,
+        args: tuple[object, ...],
+        kwargs: dict[str, object],
+    ) -> None:
+        """Log through the SDK logger (activity, local run, anything not a workflow).
+
+        ``AtlanLoggerAdapter.process`` stamps the workflow and activity identity,
+        ``deployment_name`` and ``source`` from the live ``ExecutionContext``;
+        this context's own fields ride along as kwargs. Two of the
+        constructor defaults give way to the live value when there is one:
+
+        - ``correlation_id``: the v3 correlation ContextVar, which the
+          ``CorrelationContextInterceptor`` may have set after this logger was
+          built.
+        - ``app_name``: the ``ExecutionContext``'s, the per-entrypoint name a
+          multi-entrypoint bundle runs under (``<connector>-crawler``), not the
+          connector name this context was built with.
+
+        A field the caller chose wins over both: one bound with ``bind()``, one
+        in a stdlib-style ``extra={...}``, or a keyword argument (highest).
+        """
+        # Imported here, not at module scope: this module runs inside the
+        # Temporal workflow sandbox, and the adapter pulls in OTel.
+        from application_sdk.observability.logger_adaptor import (  # noqa: PLC0415 — module scope would import OTel into the workflow sandbox
+            get_logger,
+        )
+
+        defaults = {k: v for k, v in self._context.items() if k not in self._bound}
+        v3_ctx = _get_correlation_context()
+        if v3_ctx and v3_ctx.correlation_id:
+            defaults["correlation_id"] = v3_ctx.correlation_id
+        entrypoint_app_name = _get_execution_context().app_name
+        if entrypoint_app_name:
+            defaults["app_name"] = entrypoint_app_name
+
+        extra = kwargs.get("extra")
+        per_call = {k: v for k, v in kwargs.items() if k != "extra"}
+        chosen: dict[str, object] = {
+            **self._bound,
+            **(extra if isinstance(extra, dict) else {}),
+            **per_call,
+        }
+        if extra is not None and not isinstance(extra, dict):
+            # Not a mapping: leave it for the adapter's export allowlist, as
+            # ``get_logger`` would.
+            chosen["extra"] = extra
+        fields = {**defaults, **chosen}
+        getattr(get_logger(self._name), level)(message, *args, **fields)
 
     def debug(self, message: str, *args: object, **kwargs: object) -> None:
         """Log a debug message."""
@@ -192,6 +223,7 @@ class _WorkflowSafeLogger:
             self._context["correlation_id"],
         )
         new_logger._context = {**self._context, **kwargs}
+        new_logger._bound = {**self._bound, **kwargs}
         return new_logger
 
 
@@ -274,7 +306,9 @@ class AppContext:
 
         This logger is safe to use in both Temporal workflows and local execution:
         - In Temporal: Uses workflow.logger (deterministic, no OTel imports)
-        - Outside Temporal: Uses loguru with full OTel integration
+        - Outside a workflow (a task, a local run): Uses the SDK logger
+          (``get_logger``), so a task's records carry the workflow id, activity
+          type, attempt, deployment and per-entrypoint ``app_name``
 
         Returns:
             Bound logger instance that supports debug/info/warning/error methods.
@@ -287,6 +321,26 @@ class AppContext:
                 correlation_id=self.correlation_id,
             )
         return self._logger
+
+    def _attach_infrastructure(self) -> None:
+        """Wire this process's infrastructure (stores, storage) into the context.
+
+        Shared by every execution path that builds a context outside a
+        workflow (a Temporal activity, an MCP tool call), so the stores a task
+        reaches through ``self.context`` are the same on each. Nothing is
+        attached when the process set no infrastructure.
+        """
+        from application_sdk.infrastructure.context import (  # noqa: PLC0415 — circular: infrastructure.context imports storage, which imports app modules
+            get_infrastructure,
+        )
+
+        infra = get_infrastructure()
+        if infra is None:
+            return
+        self._state_store = infra.state_store
+        self._secret_store = infra.secret_store
+        self._storage = infra.storage
+        self._upstream_storage = infra.upstream_storage
 
     def is_cancelled(self) -> bool:
         """Check if execution has been cancelled.
@@ -755,6 +809,13 @@ class TaskExecutionContext:
         threads cannot be forcibly killed; a hang here hangs the thread
         forever.
 
+        Every keyword reaches ``func``, so this method takes no deadline of its
+        own. To stop waiting after a deadline, call the module-level
+        :func:`~application_sdk.execution.heartbeat.run_in_thread` with
+        ``offload_timeout=``: on expiry it fires the call's cancel handle, counts
+        the call stranded, and raises ``TimeoutError``. That frees the caller,
+        not the thread; the driver-level timeout above is still required.
+
         Args:
             func: Blocking function to run. MUST have internal timeout handling.
                 Bind a :class:`~application_sdk.execution.heartbeat.CancelHandle`
@@ -778,7 +839,9 @@ class TaskExecutionContext:
         See Also:
             ``docs/adr/0010-async-first-blocking-code.md`` for full rationale.
         """
-        return await run_in_thread(func, *args, **kwargs)
+        # Not `run_in_thread`: that one keeps `offload_timeout` for itself,
+        # and this signature promises every keyword reaches `func`.
+        return await _run_in_thread_passthrough(func, *args, **kwargs)
 
     def holding_progress(
         self, label: str, *, timeout: float | None

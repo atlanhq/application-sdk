@@ -437,3 +437,116 @@ class TestGatePrebuiltRef:
             _Two(demo_credential=_ref("a"), other_credential=_ref("b")), "extract"
         )
         assert gate.credential_ref is None
+
+
+# ---------------------------------------------------------------------------
+# FND-6133: one input, one answer from every credential reader
+# ---------------------------------------------------------------------------
+
+# A name-only spec: the AE's marketplace placeholder, which is not populated.
+_AE_PLACEHOLDER = AgentCredentialSpec.model_validate({"agent-name": "agent-name"})
+
+_MISROUTED_SHAPES = [
+    pytest.param(
+        {"extraction_method": "agent", "credential_guid": "g-1"},
+        id="agent-mode-no-spec",
+    ),
+    pytest.param(
+        {"extraction_method": "dirct", "credential_guid": "g-1"},
+        id="misspelt-method",
+    ),
+    pytest.param(
+        {"extraction_method": "agent", "agent_json": {}, "credential_guid": "g-1"},
+        id="agent-mode-empty-spec",
+    ),
+    pytest.param(
+        {
+            "extraction_method": "agent",
+            "agent_json": _AE_PLACEHOLDER,
+            "credential_guid": "g-1",
+        },
+        id="agent-mode-ae-placeholder",
+    ),
+]
+
+
+def _gate_reader(inp: ExtractionInput) -> CredentialRef | None:
+    """The ref the gate's single-triple path resolves, before the vault call."""
+    gate_input = PreflightGateInput.from_extraction_input(inp, "extract")
+    assert not gate_input.credential_ref_fields
+    return CredentialRef.resolve_or_none(gate_input)
+
+
+def _sql_app_reader(inp: ExtractionInput) -> CredentialRef | None:
+    from application_sdk.templates.sql_app import SqlApp
+
+    return SqlApp().resolve_credential_ref(inp)
+
+
+def _route_credentials_reader(inp: ExtractionInput) -> CredentialRef | None:
+    return route_credentials(inp).ref
+
+
+_READERS = [
+    pytest.param(_gate_reader, id="preflight-gate"),
+    pytest.param(_sql_app_reader, id="SqlApp.resolve_credential_ref"),
+    pytest.param(_route_credentials_reader, id="route_credentials"),
+]
+
+
+class TestEveryReaderRoutesOneInputTheSameWay:
+    """The gate, ``SqlApp`` and ``route_credentials`` share one strict reader.
+
+    Before FND-6133 the gate and ``SqlApp`` used a lenient reader that sent a
+    misrouted run to the vault GUID with a WARNING, while ``route_credentials``
+    refused it: the gate reported READY on the vault credential and the first
+    task failed, or an agent run was extracted with the vault credential.
+    """
+
+    @pytest.mark.parametrize("fields", _MISROUTED_SHAPES)
+    @pytest.mark.parametrize("reader", _READERS)
+    def test_a_misrouted_input_is_refused(self, reader, fields) -> None:
+        with pytest.raises(CredentialRoutingError):
+            reader(ExtractionInput(**fields))
+
+    @pytest.mark.parametrize("reader", _READERS)
+    def test_a_direct_input_routes_its_guid(self, reader) -> None:
+        # Control: the GUID route still resolves, and the AE placeholder that
+        # rides along on direct runs is ignored.
+        inp = ExtractionInput(
+            extraction_method="direct",
+            agent_json=_AE_PLACEHOLDER,
+            credential_guid="g-1",
+        )
+        assert reader(inp) == CredentialRef(
+            name="g-1", credential_type="unknown", credential_guid="g-1"
+        )
+
+    @pytest.mark.parametrize("reader", _READERS)
+    def test_an_agent_input_routes_its_spec(self, reader) -> None:
+        inp = ExtractionInput(
+            extraction_method="agent", agent_json=_AGENT_SPEC, credential_guid="g-1"
+        )
+        ref = reader(inp)
+        assert ref is not None and ref.agent_spec == _AGENT_SPEC
+        assert ref.credential_guid == ""
+
+    @pytest.mark.parametrize("fields", _MISROUTED_SHAPES)
+    async def test_the_gate_source_refuses_before_the_vault(self, fields) -> None:
+        # The real GateCredentialSource: the refusal comes before any
+        # secret-store lookup.
+        from unittest import mock
+
+        from application_sdk.execution._temporal.preflight_gate import (
+            GateCredentialSource,
+        )
+
+        gate_input = PreflightGateInput.from_extraction_input(
+            ExtractionInput(**fields), "extract"
+        )
+        with mock.patch(
+            "application_sdk.execution._temporal.preflight_gate.CredentialResolver"
+        ) as resolver:
+            with pytest.raises(CredentialRoutingError):
+                await GateCredentialSource(gate_input).resolve()
+        resolver.assert_not_called()

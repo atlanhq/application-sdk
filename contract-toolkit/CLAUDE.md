@@ -63,6 +63,8 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `minimal`: smallest possible contract; uses all defaults. Start here.
 - `tree-filters`: include/exclude filter tree pickers with `treeSelection = true`;
   the input class extends `TreeSelectionExtractionInput`.
+- `legacy-widget-keys`: `SageV2.cred` (`ui.credential`) with trees whose
+  `cred` names the same property; every `APITree` renders `"default": "{}"`.
 - `full`: shows every overridable feature: JDBC URL auth, all pipeline steps,
   diverse widgets, UIRules, extraNodes.
 - `bundle`: multi-entrypoint app (crawler + miner); shared credential configmap;
@@ -74,8 +76,13 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `system-app`: `type = "system"` — no `entrypoints` block or card, no credential config, no `uiConfig`; typed `inputs` render `_input.py` with no manifest, and `contract/generated/input.pkl`, the caller node (its planned toolkit home, `src/system/<name>.pkl`, does not exist yet).
 - `system-bundle`: `type = "system"` with two UI-less system sub-contracts; each renders an importable `app/generated/<ep_snake>/`, `contract/generated/<ep>/input.pkl`, and a `SystemAppE2ETest` e2e base.
 - `system-triggers`: `type = "system"` bundle whose entrypoints declare `schedules` / `events`; `atlan.yaml` renders an `entrypoints` block with `marketplace_card: false` so Local Marketplace reconciles the triggers.
-- `connection-ref`: `ConnectionRefInput` widget, `pipeline.publish = null`.
+- `dag-required-nodes`: bundle entrypoints with no `extract`/`publish` step — single-node
+  fallback, `e2eOverrides.requiredDagNodes`, and `()` plus a comment when nothing is declared.
+- `connection-ref`: `ConnectionRefInput` widget next to the qualified-name `ConnectionSelector` (single- and multi-select), `pipeline.publish = null`.
 - `connection-tree`: `ConnectionTreeSelector` widget, with and without its optional settings.
+- `asset-selection`: composer widgets — `AssetSelection` (per-case nested inputs,
+  `fieldMappings`), `CriteriaBuilder` (typed criteria) and a `CustomWidget` header;
+  the nested keys are hidden top-level inputs that own the values.
 - `hide-when`: `UIElement.conditions` (a field revealed per condition) and its
   `hideWhen` shorthand (`property` / `value`, a `$and` filter).
 - `publish-controls`: publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.

@@ -25,8 +25,7 @@ from __future__ import annotations
 import ast
 
 from conformance.suite.checks._ast_common import (
-    UNTRUSTED,
-    NameResolver,
+    ModuleMembers,
     _IgnoreDirective,
     make_finding,
     scoped_calls,
@@ -43,10 +42,8 @@ _GETTEMPDIR: frozenset[str] = frozenset({"gettempdir", "gettempdirb"})
 _MAKERS: frozenset[str] = frozenset({"mkdtemp", "mkstemp"})
 _DIR_POSITION = 2
 
-_TARGETS = _GETTEMPDIR | _MAKERS
-
-#: Binding kind of a name that is the ``tempfile`` module itself.
-_TEMPFILE_MODULE = "tempfile-module"
+#: Calls to either set, resolved in the call's own scope.
+_TARGETS = ModuleMembers("tempfile", _GETTEMPDIR | _MAKERS)
 
 _MESSAGE = (
     "`{name}(...)` puts run files in the system temp dir: the workflow sandbox "
@@ -57,45 +54,6 @@ _MESSAGE = (
     "the directory as a parameter."
 )
 _MAKER_HINT = ", or pass `dir=self.run_scratch_dir`"
-
-
-def _classify_import(node: ast.Import | ast.ImportFrom) -> dict[str, str]:
-    """Map each name *node* binds to ``tempfile-module``, a target, or other."""
-    bound: dict[str, str] = {}
-    if isinstance(node, ast.ImportFrom):
-        from_tempfile = node.level == 0 and node.module == "tempfile"
-        for alias in node.names:
-            name = alias.asname or alias.name
-            if from_tempfile and alias.name in _TARGETS:
-                bound[name] = f"tempfile.{alias.name}"
-            else:
-                bound[name] = UNTRUSTED
-    else:
-        for alias in node.names:
-            if alias.asname is not None:
-                is_tempfile = alias.name == "tempfile"
-                bound[alias.asname] = _TEMPFILE_MODULE if is_tempfile else UNTRUSTED
-            else:
-                root = alias.name.split(".")[0]
-                bound[root] = _TEMPFILE_MODULE if root == "tempfile" else UNTRUSTED
-    return bound
-
-
-def _target(call: ast.Call, resolve: NameResolver) -> str | None:
-    """The ``tempfile`` function *call* invokes in its own scope, or ``None``."""
-    func = call.func
-    if (
-        isinstance(func, ast.Attribute)
-        and func.attr in _TARGETS
-        and isinstance(func.value, ast.Name)
-        and resolve(func.value.id) == _TEMPFILE_MODULE
-    ):
-        return f"tempfile.{func.attr}"
-    if isinstance(func, ast.Name):
-        kind = resolve(func.id)
-        if kind is not None and kind.startswith("tempfile.") and kind[9:] in _TARGETS:
-            return kind
-    return None
 
 
 def _is_none(node: ast.expr) -> bool:
@@ -121,7 +79,7 @@ def check_p067(
 ) -> list[Finding]:
     """Flag scratch paths taken from ``tempfile``'s system temp dir."""
     findings: list[Finding] = []
-    for node, name in scoped_calls(tree, _classify_import, _target):
+    for node, name in scoped_calls(tree, _TARGETS.classify_import, _TARGETS.match):
         is_maker = name.split(".", 1)[1] in _MAKERS
         if is_maker and _names_a_dir(node):
             continue

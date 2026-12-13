@@ -7,7 +7,12 @@ from pathlib import Path
 import pytest
 
 from tools.migrate_v3 import SDK_APP_BASE_NAMES
+from tools.migrate_v3.contract_mapping import V2_CLASS_TO_CONNECTOR_TYPE
 from tools.migrate_v3.fingerprint import (
+    _RE_INCREMENTAL,
+    _RE_SQL_METADATA_APP,
+    _RE_SQL_METADATA_V2,
+    _RE_SQL_QUERY_V2,
     _V3_BASE_CONNECTOR_TYPES,
     fingerprint_connector,
 )
@@ -148,6 +153,34 @@ class TestV3Detection:
 
     def test_v3_bases_are_sdk_app_bases(self) -> None:
         assert {base for base, _ in _V3_BASE_CONNECTOR_TYPES} <= SDK_APP_BASE_NAMES
+
+
+class TestV2PatternsMatchTable:
+    """The v2 detection regexes and the per-class resolver read one table."""
+
+    _PATTERNS = (
+        (_RE_INCREMENTAL, "incremental_sql"),
+        (_RE_SQL_METADATA_V2, "sql_metadata"),
+        (_RE_SQL_QUERY_V2, "sql_query"),
+        (_RE_SQL_METADATA_APP, "sql_metadata"),
+    )
+
+    @pytest.mark.parametrize("name", sorted(V2_CLASS_TO_CONNECTOR_TYPE))
+    def test_every_table_class_matches_exactly_its_type(self, name: str) -> None:
+        hits = [kind for pattern, kind in self._PATTERNS if pattern.search(name)]
+        assert hits == [V2_CLASS_TO_CONNECTOR_TYPE[name]]
+
+    def test_patterns_match_no_class_outside_the_table(self) -> None:
+        alternatives = {
+            alt
+            for pattern, _ in self._PATTERNS
+            for alt in pattern.pattern.removeprefix(r"\b(?:")
+            .removeprefix(r"\b")
+            .removesuffix(r")\b")
+            .removesuffix(r"\b")
+            .split("|")
+        }
+        assert alternatives == set(V2_CLASS_TO_CONNECTOR_TYPE)
 
 
 # ---------------------------------------------------------------------------
@@ -435,3 +468,152 @@ class TestVirtualenvSkipped:
             "from somewhere import BaseSQLMetadataExtractionWorkflow\n",
         )
         assert fingerprint_connector(tmp_path).connector_type == "sql_metadata"
+
+
+# ---------------------------------------------------------------------------
+# Every type seen, and per-file types from each class's v2 base
+# ---------------------------------------------------------------------------
+
+
+class TestPerFileConnectorTypes:
+    def test_metadata_plus_query_app_reports_both_types(self, tmp_path: Path) -> None:
+        _write(
+            tmp_path,
+            "app/activities.py",
+            "from x import BaseSQLMetadataExtractionActivities\n"
+            "class A(BaseSQLMetadataExtractionActivities): pass\n",
+        )
+        _write(
+            tmp_path,
+            "app/query.py",
+            "from x import SQLQueryExtractionActivities\n"
+            "class Q(SQLQueryExtractionActivities): pass\n",
+        )
+        result = fingerprint_connector(tmp_path)
+        assert result.connector_type == "sql_metadata"
+        assert result.connector_types == ["sql_metadata", "sql_query"]
+        assert result.file_connector_types == {
+            "app/activities.py": ["sql_metadata"],
+            "app/query.py": ["sql_query"],
+        }
+
+    def test_incremental_activities_class_detected(self, tmp_path: Path) -> None:
+        _write(
+            tmp_path,
+            "app/activities.py",
+            "from x import IncrementalSQLMetadataExtractionActivities\n"
+            "class A(IncrementalSQLMetadataExtractionActivities): pass\n",
+        )
+        result = fingerprint_connector(tmp_path)
+        assert result.connector_type == "incremental_sql"
+        assert result.file_connector_types == {"app/activities.py": ["incremental_sql"]}
+
+    def test_type_follows_local_subclass_chain(self, tmp_path: Path) -> None:
+        _write(
+            tmp_path,
+            "app/base.py",
+            "import x\nclass QueryBase(x.SQLQueryExtractionActivities): pass\n",
+        )
+        _write(
+            tmp_path,
+            "app/query.py",
+            "from app.base import QueryBase\nclass Q(QueryBase): pass\n",
+        )
+        result = fingerprint_connector(tmp_path)
+        assert result.file_connector_types["app/query.py"] == ["sql_query"]
+
+    def test_file_with_no_v2_class_is_absent(self, tmp_path: Path) -> None:
+        _write(
+            tmp_path,
+            "app/activities.py",
+            "from x import BaseSQLMetadataExtractionActivities\n"
+            "class A(BaseSQLMetadataExtractionActivities): pass\n",
+        )
+        _write(tmp_path, "app/util.py", "class Helper: pass\n")
+        result = fingerprint_connector(tmp_path)
+        assert "app/util.py" not in result.file_connector_types
+
+    def test_file_with_two_types_lists_both_in_priority_order(
+        self, tmp_path: Path
+    ) -> None:
+        _write(
+            tmp_path,
+            "app/activities.py",
+            "from x import SQLQueryExtractionActivities, BaseSQLMetadataExtractionActivities\n"
+            "class Q(SQLQueryExtractionActivities): pass\n"
+            "class A(BaseSQLMetadataExtractionActivities): pass\n",
+        )
+        result = fingerprint_connector(tmp_path)
+        assert result.file_connector_types == {
+            "app/activities.py": ["sql_metadata", "sql_query"]
+        }
+
+    def test_same_class_name_in_two_files_keeps_each_files_type(
+        self, tmp_path: Path
+    ) -> None:
+        _write(
+            tmp_path,
+            "app/metadata.py",
+            "from x import BaseSQLMetadataExtractionActivities\n"
+            "class Activities(BaseSQLMetadataExtractionActivities): pass\n",
+        )
+        _write(
+            tmp_path,
+            "app/query.py",
+            "from x import SQLQueryExtractionActivities\n"
+            "class Activities(SQLQueryExtractionActivities): pass\n",
+        )
+        result = fingerprint_connector(tmp_path)
+        assert result.file_connector_types == {
+            "app/metadata.py": ["sql_metadata"],
+            "app/query.py": ["sql_query"],
+        }
+
+    def test_imported_base_resolves_to_the_imported_files_class(
+        self, tmp_path: Path
+    ) -> None:
+        # Two files define Base; each subclass follows its own import.
+        _write(
+            tmp_path,
+            "app/metadata_base.py",
+            "from x import BaseSQLMetadataExtractionActivities\n"
+            "class Base(BaseSQLMetadataExtractionActivities): pass\n",
+        )
+        _write(
+            tmp_path,
+            "app/query_base.py",
+            "from x import SQLQueryExtractionActivities\n"
+            "class Base(SQLQueryExtractionActivities): pass\n",
+        )
+        _write(
+            tmp_path,
+            "app/query.py",
+            "from app.query_base import Base\nclass Q(Base): pass\n",
+        )
+        _write(
+            tmp_path,
+            "app/metadata.py",
+            "from .metadata_base import Base\nclass M(Base): pass\n",
+        )
+        result = fingerprint_connector(tmp_path)
+        assert result.file_connector_types["app/query.py"] == ["sql_query"]
+        assert result.file_connector_types["app/metadata.py"] == ["sql_metadata"]
+
+    def test_ambiguous_unimported_base_resolves_to_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        _write(
+            tmp_path,
+            "app/a.py",
+            "from x import BaseSQLMetadataExtractionActivities\n"
+            "class Base(BaseSQLMetadataExtractionActivities): pass\n",
+        )
+        _write(
+            tmp_path,
+            "app/b.py",
+            "from x import SQLQueryExtractionActivities\n"
+            "class Base(SQLQueryExtractionActivities): pass\n",
+        )
+        _write(tmp_path, "app/c.py", "class C(Base): pass\n")
+        result = fingerprint_connector(tmp_path)
+        assert "app/c.py" not in result.file_connector_types

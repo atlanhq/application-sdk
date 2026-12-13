@@ -69,6 +69,10 @@ _REMOVED_ENV_VARS: frozenset[str] = frozenset(
         "ATLAN_SQL_SERVER_MIN_VERSION",
         "ATLAN_WORKFLOW_UI_HOST",
         "ATLAN_WORKFLOW_UI_PORT",
+        # Never reached telemetry: the OTel resource, tracer, meter and OTLP
+        # logger are built at import time from OTEL_SERVICE_NAME, before
+        # AppConfig read this (FND-6142). Set OTEL_SERVICE_NAME instead.
+        "ATLAN_SERVICE_NAME",
         # ATLAN_LOCAL_DEVELOPMENT is deliberately absent: the SDK stopped reading
         # it (#641), but connector main.py files still do, and the shared
         # connector-integration-tests action sets it. See docs/configuration.md.

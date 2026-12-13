@@ -5,7 +5,9 @@ flags four surfaces:
 
 * **importing** a deprecated class/function — ``from application_sdk.x import Foo``;
 * **subclassing** a deprecated base — ``class MyExtractor(BaseMetadataExtractor)``;
-* **calling** a deprecated method by attribute — ``obj.upload_to_atlan(...)``;
+* **calling** a deprecated method on its owner class's receiver —
+  ``extractor.upload_to_atlan(...)`` where ``extractor`` is a
+  ``BaseMetadataExtractor``;
 * **reading** a deprecated enum member — ``DataframeType.daft``.
 
 **Module-aware matching.**  A class/function match requires both the symbol name
@@ -16,11 +18,10 @@ name can collide with its own recommended replacement.  The canonical case:
 would flag the *correct* migration target on every app.  So an import is only
 flagged when the manifest entry's module is the imported module or a submodule of
 it (``from application_sdk.app import AppError`` → matches ``app.base``;
-``from application_sdk.errors import AppError`` → does not).  Method calls remain
-attribute-name-anchored (a method is not importable), an accepted false-positive
-risk at WARN.  A deprecated ``property`` is never matched: it is read, not called,
-so a call ``x.client(...)`` cannot be a use of ``BaseE2ETest.client`` — matching it
-by name only ever hit boto3's ``session.client("s3")`` factory (FND-2711).
+``from application_sdk.errors import AppError`` → does not).  A deprecated
+``property`` is never matched: it is read, not called, so a call
+``x.client(...)`` cannot be a use of ``BaseE2ETest.client`` — matching it by
+name only ever hit boto3's ``session.client("s3")`` factory (FND-2711).
 
 Enum members are module-aware too, via the enum class they hang off: the member
 is only matched when its enum was imported from a module the manifest entry
@@ -38,21 +39,32 @@ Coverage limits (intentional, documented): module-qualified *usage* without a
 and sibling re-export aliasing can produce false negatives — biased toward zero
 false positives at WARN.
 
-**Module receivers are exempt from method matching.**  ``x.name(...)`` is not a
-method call when ``x`` is provably a module: a name bound only by ``import x``,
-or by ``from pkg import x`` where ``pkg/x.py`` (or ``pkg/x/``) is in the app's own
-tree.  Calling a module attribute runs a module-level function, never an SDK
-method.  The case that prompted it: an app's own ``lookup_events`` module with
-an ``activity()`` context manager collided with the deprecated
-``AtlanLoggerAdapter.activity`` (FND-4919).  Any receiver that is not proven a
-module (``logger``, ``self.x``, a parameter) is still matched by name.
+**Method calls are matched on the owner's receivers only** (FND-6220).  The
+manifest records each deprecated method's owner class (``StateStore`` for
+``list_keys``) and the slice of the SDK's type graph that leads to it.  A call
+``r.list_keys()`` is a finding only when :mod:`._receiver_types` proves ``r``
+is that class or a subclass of it: the class itself, an instance built from
+it, ``self`` in an app class whose C3 method resolution order reaches it before
+any app class that binds the name, a parameter or variable annotated with it, a name every binding of which
+types the same way, or a value reached through an SDK accessor the manifest
+types (``get_infrastructure().state_store``).  Before this, method calls were
+matched by attribute name, so deprecating ``StateStore.list_keys`` would have
+reported the fleet's object-store and registry ``.list_keys(`` calls (all but
+those on a module alias) as uses of it.
+
+What it misses, by design (zero false positives at WARN outranks recall): any
+receiver it cannot prove.  An unannotated parameter, ``self`` inside a mixin
+with no SDK base, an object imported from a third-party module, a module
+attribute (``mod.obj.m()``), and a class with a third-party base listed before
+the SDK one are all unmatched.  So is a module function named like a
+deprecated method (``lookup_events.activity()``, FND-4919): a module is not a
+class.
 """
 
 from __future__ import annotations
 
 import ast
-import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 
 from conformance.suite.checks._ast_common import _IgnoreDirective, make_finding
@@ -60,6 +72,13 @@ from conformance.suite.schema.extensions import SafeSwap, SafeSwapRequires
 from conformance.suite.schema.findings import Finding
 
 from ._manifest import SDK_IMPORT_ROOT, DeprecatedSymbol, Manifest
+from ._receiver_types import (
+    AppClassIndex,
+    FileScope,
+    ReceiverTyper,
+    matching_record,
+    repo_python_files,
+)
 
 _RULE_ID = "B001"
 
@@ -96,122 +115,6 @@ PUBLIC_RENAMES: dict[str, tuple[str, str]] = {
     "_transform_entity": ("transform_entity", "3.60.0"),
     "_resolve_output_path": ("resolve_output_path", "3.60.0"),
 }
-
-_SKIP_DIRS = frozenset(
-    {
-        "venv",
-        "env",
-        "node_modules",
-        "__pycache__",
-        "build",
-        "dist",
-        "site-packages",
-        "dist-packages",
-    }
-)
-
-
-def _skip_dir(name: str) -> bool:
-    return name in _SKIP_DIRS or name.startswith(".")
-
-
-def _repo_python_files(root: Path) -> Iterator[tuple[Path, tuple[str, ...]]]:
-    """Yield ``(path, parts relative to root)`` for every repo ``.py`` file.
-
-    Skipped directories are pruned during the walk, so an in-tree virtualenv
-    or ``site-packages`` is never enumerated.
-    """
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames if not _skip_dir(d)]
-        base = Path(dirpath)
-        prefix = base.relative_to(root).parts
-        for filename in filenames:
-            if filename.endswith(".py"):
-                yield base / filename, (*prefix, filename)
-
-
-def own_module_paths(root: Path) -> frozenset[str]:
-    """Every dotted module/package path in *root*'s own tree, at every depth.
-
-    ``app/toolshed/lookup_events.py`` yields ``app.toolshed.lookup_events``,
-    ``toolshed.lookup_events`` and ``lookup_events`` (plus the packages above
-    it), so a ``src/`` layout or a pytest rootdir resolves the same way an
-    import from the repo root does.  Used to prove that ``from pkg import x``
-    bound a module, not a function or object; failing to read the tree yields
-    an empty set, which proves nothing and leaves every call matched.
-    """
-    paths: set[str] = set()
-    for _, parts in _repo_python_files(root):
-        stem = parts[-1][: -len(".py")]
-        dotted = [*parts[:-1]] if stem == "__init__" else [*parts[:-1], stem]
-        for end in range(1, len(dotted) + 1):
-            for start in range(end):
-                paths.add(".".join(dotted[start:end]))
-    return frozenset(paths)
-
-
-def _module_receivers(
-    tree: ast.Module, file: str, own_modules: frozenset[str]
-) -> frozenset[str]:
-    """Local names in *tree* proven to be bound to a module, and only ever that.
-
-    A name qualifies when every binding of it in the file is an import that
-    binds a module: ``import a.b`` (binds ``a``), ``import a.b as x``, or
-    ``from pkg import x`` with ``pkg.x`` in *own_modules*.  Any other binding
-    anywhere in the file — assignment, parameter, ``def``, ``for``/``with``
-    target, ``except ... as`` — disqualifies it, so a rebound name is never
-    exempted.
-    """
-    module_bound: set[str] = set()
-    other_bound: set[str] = set()
-    package = file.replace("\\", "/").split("/")[:-1]
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                module_bound.add(alias.asname or alias.name.split(".")[0])
-        elif isinstance(node, ast.ImportFrom):
-            base = _import_from_base(node, package)
-            for alias in node.names:
-                is_module = bool(base) and f"{base}.{alias.name}" in own_modules
-                (module_bound if is_module else other_bound).add(
-                    alias.asname or alias.name
-                )
-        else:
-            other_bound.update(_non_import_bindings(node))
-    return frozenset(module_bound - other_bound)
-
-
-def _import_from_base(node: ast.ImportFrom, package: list[str]) -> str:
-    """The absolute dotted module a ``from ... import`` reads from.
-
-    A relative import resolves against *package*, the importing file's
-    directory parts; one that climbs above it resolves to ``""``, which proves
-    nothing.
-    """
-    base = node.module or ""
-    if not node.level:
-        return base
-    up = node.level - 1
-    if up > len(package):
-        return ""
-    return ".".join([*package[: len(package) - up], *([base] if base else [])])
-
-
-def _non_import_bindings(node: ast.AST) -> list[str]:
-    """Names *node* binds other than by an import statement."""
-    if isinstance(node, ast.Name):
-        return [] if isinstance(node.ctx, ast.Load) else [node.id]
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-        return [node.name]
-    if isinstance(node, ast.arg):
-        return [node.arg]
-    if isinstance(node, (ast.Global, ast.Nonlocal)):
-        return list(node.names)
-    if isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
-        return [node.name] if node.name else []
-    if isinstance(node, ast.MatchMapping):
-        return [node.rest] if node.rest else []
-    return []
 
 
 def _is_test_file(parts: tuple[str, ...]) -> bool:
@@ -267,7 +170,7 @@ def unsafe_renames(root: Path) -> frozenset[str]:
         name for pair in PUBLIC_RENAMES.items() for name in (pair[0], pair[1][0])
     }
     unsafe: set[str] = set()
-    for path, rel in _repo_python_files(root):
+    for path, rel in repo_python_files(root):
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
@@ -419,14 +322,14 @@ def scan_consumer(
     directives: dict[int, _IgnoreDirective],
     unsafe: frozenset[str] | None = None,
     source: str | None = None,
-    own_modules: frozenset[str] = frozenset(),
+    app_classes: AppClassIndex | None = None,
 ) -> list[Finding]:
     """Return B001 findings for *tree* against the deprecated-symbol *manifest*.
 
-    A method call whose receiver is proven a module is not matched; see
-    :func:`_module_receivers`.  *own_modules* (from :func:`own_module_paths`)
-    lets ``from pkg import x`` count as a module binding; without it only
-    ``import x`` does.
+    A deprecated method call is matched only when its receiver is proven to be
+    the method's owner class (see :mod:`._receiver_types`).  *app_classes*
+    (from :meth:`AppClassIndex.from_root`) lets an app class's bases resolve
+    across the repo; without it only this file's classes resolve.
 
     A call of a :data:`PUBLIC_RENAMES` method is marked as a safe swap only when
     *unsafe* (from :func:`unsafe_renames`) is given and does not name it, the
@@ -437,7 +340,7 @@ def scan_consumer(
     if not manifest.symbols:
         return []
     class_func: dict[str, list[DeprecatedSymbol]] = {}
-    method: dict[str, DeprecatedSymbol] = {}
+    method: dict[str, list[DeprecatedSymbol]] = {}
     # Deprecated enum members, keyed by the enum they belong to:
     # ``{"DataframeType": {"daft": <record>}}``.  The manifest stores them
     # qualified (``DataframeType.daft``) because the bare member name is not
@@ -452,8 +355,8 @@ def scan_consumer(
         # called, so the downstream construct/subclass passes simply never hit.
         if record.kind in ("class", "function", "constant"):
             class_func.setdefault(record.symbol, []).append(record)
-        elif record.kind == "method":
-            method[record.symbol] = record
+        elif record.kind == "method" and record.owner:
+            method.setdefault(record.symbol, []).append(record)
         elif record.kind == "enum_member" and "." in record.symbol:
             enum_name, _, member = record.symbol.rpartition(".")
             enum_member.setdefault(enum_name, {})[member] = record
@@ -469,7 +372,12 @@ def scan_consumer(
     enum_bindings: dict[str, str] = {}
     # Local names bound (via from-import) to the SDK's RENAME_OWNER class.
     owner_bindings: set[str] = set()
-    owner_modules = {method[name].module for name in PUBLIC_RENAMES if name in method}
+    owner_modules = {
+        record.module
+        for name in PUBLIC_RENAMES
+        for record in method.get(name, ())
+        if record.owner == RENAME_OWNER
+    }
 
     def _match_class_func(name: str, import_mod: str) -> DeprecatedSymbol | None:
         for record in class_func.get(name, ()):
@@ -583,9 +491,21 @@ def scan_consumer(
         else frozenset()
     )
     lines = source.splitlines() if source is not None else []
-    module_receivers = (
-        _module_receivers(tree, file, own_modules) if method else frozenset()
-    )
+    method_records: dict[int, DeprecatedSymbol] = {}
+    if method:
+        index = app_classes or AppClassIndex.empty(manifest)
+        package = file.replace("\\", "/").split("/")[:-1]
+        typer = ReceiverTyper(tree, FileScope(tree, package, manifest, index))
+        for call, chain in typer.calls_with_chains(frozenset(method)):
+            assert isinstance(call.func, ast.Attribute)
+            record = matching_record(
+                typer.type_of(call.func.value, chain),
+                call.func.attr,
+                method[call.func.attr],
+                manifest,
+            )
+            if record is not None:
+                method_records[id(call)] = record
 
     for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef):
@@ -604,16 +524,9 @@ def scan_consumer(
                             directives=directives,
                         )
                     )
-        elif (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in method
-            and not (
-                isinstance(node.func.value, ast.Name)
-                and node.func.value.id in module_receivers
-            )
-        ):
-            record = method[node.func.attr]
+        elif isinstance(node, ast.Call) and id(node) in method_records:
+            assert isinstance(node.func, ast.Attribute)
+            record = method_records[id(node)]
             swap = (
                 _rename_swap(node.func.attr, unsafe)
                 if unsafe is not None and id(node) in owner_calls

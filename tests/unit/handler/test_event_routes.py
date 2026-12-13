@@ -7,12 +7,16 @@ worker wires them.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 
+from application_sdk.contracts.base import Input
+from application_sdk.contracts.types import MaxItems
 from application_sdk.handler.contracts import (
     EventFilterRule,
     EventTriggerConfig,
@@ -32,14 +36,25 @@ _TRIGGER = EventTriggerConfig(
 )
 
 
-class _EventInput:
-    """An app input that records what the route stamps on it."""
+class _Endpoint(BaseModel):
+    """A nested model, whose field path the drop log names in full."""
 
-    def __init__(self, **data: Any) -> None:
-        self.data = data
-        self.workflow_id = ""
-        self.correlation_id = data.get("correlation_id", "")
-        self._correlation_id = ""
+    port: int = 0
+    """The endpoint's port."""
+
+
+class _EventInput(Input):
+    """The app's input: the route validates the event's data into it."""
+
+    endpoint: _Endpoint = _Endpoint()
+    """A nested model field."""
+    labels: Annotated[dict[int, str], MaxItems(8)] = {}
+    """A mapping whose keys pydantic reports inside the failure's location."""
+
+    kind: str = ""
+    """The source kind the trigger filters on."""
+    name: str = ""
+    """A free-form label, which a misfit event sends as a non-string."""
 
 
 class _App:
@@ -177,7 +192,7 @@ class TestHandleEvent:
         call = client.start_workflow.await_args
         assert call.args[0] == "events-test"
         (input_data,) = call.kwargs["args"]
-        assert input_data.data["kind"] == "db"
+        assert input_data.kind == "db"
         assert call.kwargs["id"].startswith("events-test-event-extract-")
         assert input_data.workflow_id == call.kwargs["id"]
         assert call.kwargs["task_queue"] == "events-queue"
@@ -192,6 +207,125 @@ class TestHandleEvent:
 
         assert response.status_code == 500
         assert response.json() == {"status": "RETRY"}
+
+    def test_failed_start_of_a_valid_event_still_retries(self) -> None:
+        """Only a misfit is dropped: a valid event whose start fails is retried."""
+        client = MagicMock()
+        client.start_workflow = AsyncMock(side_effect=RuntimeError("frontend down"))
+        http, _ = _routes(client)
+
+        response = http.post(
+            "/events/v1/event/extract", json={"data": {"kind": "db", "name": "n"}}
+        )
+
+        assert response.status_code == 500
+        assert response.json() == {"status": "RETRY"}
+        client.start_workflow.assert_awaited_once()
+
+
+class TestUndeliverableEventIsDropped:
+    """An event that can never start the workflow is answered DROP, not RETRY.
+
+    Dapr redelivers a RETRY or a 5xx; with no dead-letter topic a misfit
+    event would loop forever, re-logged at ERROR on every delivery.
+    """
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param({"data": {"name": [1, 2]}}, id="data-misfits-the-input"),
+            pytest.param({"name": {"nested": True}}, id="envelope-misfits-the-input"),
+            pytest.param([1], id="body-is-an-array"),
+            pytest.param("text", id="body-is-a-string"),
+            pytest.param(7, id="body-is-a-number"),
+        ],
+    )
+    def test_misfit_is_dropped_without_starting(self, body: object) -> None:
+        http, client = _routes()
+
+        response = http.post("/events/v1/event/extract", json=body)
+
+        assert response.status_code == 200
+        assert response.json() == {"status": "DROP"}
+        client.start_workflow.assert_not_awaited()
+
+    def test_misfit_is_dropped_even_while_temporal_is_unreachable(self) -> None:
+        """Validation comes first: a misfit never waits on, or retries for, Temporal."""
+        temporal_client = AsyncMock(side_effect=RuntimeError("frontend down"))
+        app = FastAPI()
+        workflow_config = _config()
+        register_event_routes(
+            app,
+            EventRoutesSource(
+                app_name="events-test",
+                workflow_config=lambda: workflow_config,
+                temporal_client=temporal_client,
+                event_triggers=[_TRIGGER],
+            ),
+        )
+        http = TestClient(app, raise_server_exceptions=False)
+
+        response = http.post("/events/v1/event/extract", json={"data": {"name": [1]}})
+
+        assert response.json() == {"status": "DROP"}
+        temporal_client.assert_not_awaited()
+
+    def test_drop_log_names_the_field_not_its_value(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from application_sdk.handler import event_routes
+
+        logged = MagicMock()
+        monkeypatch.setattr(event_routes, "logger", logged)
+        http, _ = _routes()
+
+        http.post(
+            "/events/v1/event/extract",
+            json={"data": {"name": ["synthetic-secret-value"]}},
+        )
+
+        logged.error.assert_not_called()
+        (call,) = logged.warning.call_args_list
+        rendered = call.args[0] % call.args[1:]
+        assert "name" in rendered
+        assert "synthetic-secret-value" not in rendered
+        assert call.kwargs.get("exc_info") is None
+
+    def _dropped_log_line(
+        self, monkeypatch: pytest.MonkeyPatch, data: dict[str, Any]
+    ) -> str:
+        from application_sdk.handler import event_routes
+
+        logged = MagicMock()
+        monkeypatch.setattr(event_routes, "logger", logged)
+        http, _ = _routes()
+
+        response = http.post("/events/v1/event/extract", json={"data": data})
+
+        assert response.json() == {"status": "DROP"}
+        (call,) = logged.warning.call_args_list
+        return call.args[0] % call.args[1:]
+
+    def test_drop_log_omits_a_caller_supplied_mapping_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Pydantic puts a dict's keys in the failure's loc: the log stops before them."""
+        rendered = self._dropped_log_line(
+            monkeypatch, {"labels": {"synthetic-secret-key": "v"}}
+        )
+
+        assert "labels" in rendered
+        assert "synthetic-secret-key" not in rendered
+
+    def test_drop_log_names_a_nested_field_path(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        rendered = self._dropped_log_line(
+            monkeypatch, {"endpoint": {"port": "synthetic-not-a-port"}}
+        )
+
+        assert "endpoint.port (int_parsing)" in rendered
+        assert "synthetic-not-a-port" not in rendered
 
 
 def test_workflow_config_is_read_per_event() -> None:

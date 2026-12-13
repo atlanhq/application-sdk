@@ -13,8 +13,7 @@ from application_sdk.credentials.errors import (
 )
 from application_sdk.credentials.registry import get_registry
 from application_sdk.credentials.types import RawCredential
-from application_sdk.errors import DependencyUnavailableError
-from application_sdk.errors.leaves import ColdStartRaceError
+from application_sdk.errors import AppError, DependencyUnavailableError
 from application_sdk.infrastructure.secrets import SecretNotFoundError
 from application_sdk.observability.logger_adaptor import get_logger
 
@@ -80,6 +79,9 @@ class CredentialResolver:
         Raises:
             CredentialNotFoundError: If the credential cannot be found.
             CredentialParseError: If the JSON cannot be parsed.
+            AppError: On the GUID path, a failure the credential vault
+                classified (an outage, a throttle, an access denial, a
+                malformed GUID), raised with its own retryability and audience.
         """
         if ref.agent_spec:
             return await self._resolve_agent(ref)
@@ -213,30 +215,27 @@ class CredentialResolver:
         except CredentialNotFoundError:
             raise
         except CredentialVaultUnavailableError as exc:
-            # The CredentialVault Protocol's documented raise contract (see
-            # infrastructure/credential_vault.py) and the type
-            # DaprCredentialVault raises.
-            #
-            # DaprCredentialVault raises it directly (with no `cause`) for a
-            # definitively missing/invalid credential config, AND uses it to
-            # wrap a genuine platform outage that exhausted
-            # retry_past_dapr_cold_start's budget (`cause` is the surviving
-            # ColdStartRaceError, e.g. SecretStoreUnavailableError). Only the
-            # latter must bypass the not-found collapse below — collapsing a
-            # real outage into "not found" would misreport a retryable
-            # platform issue as a non-retryable, user-facing "credential not
-            # found". A genuinely absent config IS a not-found and should
-            # collapse like every other failure here, not be swept up by the
-            # broader DependencyUnavailableError check just because this
-            # type happens to subclass it.
-            if isinstance(exc.cause, ColdStartRaceError):
+            # The vault's own verdict. Without a cause, or with
+            # CredentialConfigNotFoundError, it is a missing or unreadable
+            # config: a not-found. With a cause, it wraps a failure the vault
+            # could not classify. A cause that is a retryable dependency outage
+            # (e.g. a ColdStartRaceError from a CredentialVault implementation
+            # that wraps one) must not become a non-retryable, user-facing
+            # "credential not found", so the wrapper propagates.
+            cause = exc.cause
+            if (
+                isinstance(cause, DependencyUnavailableError)
+                and cause.effective_retryable
+            ):
                 raise
             raise CredentialNotFoundError(ref.credential_guid) from exc
-        # A genuine dependency-unavailable failure that didn't come through
-        # CredentialVaultUnavailableError (e.g. a future CredentialVault implementation
-        # raising DependencyUnavailableError directly) must not collapse
-        # into "not found" either — same reasoning as above.
-        except DependencyUnavailableError:
+        except AppError:
+            # Classified where it happened and raised unchanged by the vault: a
+            # secret-store access denial, a throttle, a store rejection, an
+            # unreachable store, a malformed GUID. Collapsing it into
+            # "credential not found" would replace its retryability and
+            # audience: a throttle would fail the run at once and tell the user
+            # their credential is missing.
             raise
         # conformance: ignore[E004] re-raise only; wraps any unexpected vault error into typed CredentialNotFoundError and re-raises
         except Exception as exc:

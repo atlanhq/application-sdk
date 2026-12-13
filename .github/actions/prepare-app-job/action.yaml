@@ -1,0 +1,98 @@
+name: Prepare a connector test job
+description: |
+  The job-prep sequence every connector test tier runs before its tests, kept
+  in one place (FND-6176). The unit, integration and e2e tiers
+  (`*-tests-reusable.yaml`) call it as their first steps; each used to carry
+  its own copy, and a fix to one had to be made by hand in the others.
+
+  1. apt-packages: install system packages through `install_apt_packages.py`,
+     which checks every token is a plain Debian package name before anything
+     is installed. The one path a caller's package list takes to apt-get
+     (docs/standards/ci.md, "System packages go through one script"). It must
+     precede setup-deps' `uv sync`: a native sdist build (hive's pykerberos ->
+     gssapi/gssapi.h) fails during sync, not at test time. The script is this
+     action's own copy (`github.action_path`), never the app's tree.
+  2. Check the app out with `persist-credentials: false`. The tier's test
+     action then runs setup-deps with `checkout: "false"`, so the job token is
+     never written to `.git/config` for the PR code the tests run (FND-4900).
+  3. mint-token: the scoped private-dependency mint
+     (`.github/actions/scoped-private-deps-token`), after the checkout it reads.
+     Its `token` output is this action's `token` output.
+  4. java-version: Temurin via actions/setup-java. Sets JAVA_HOME and PATH for
+     every later step of the job.
+
+  Called `@main` like every self-reference, so a change here reaches every
+  tier at once. To pilot one, point the tier's `uses:` line for this action at
+  the branch as well (docs/standards/ci.md, "Piloting a tier change").
+
+inputs:
+  apt-packages:
+    required: false
+    description: |
+      Space-separated Debian package names. Empty (the default) installs none.
+      Reaches the script through env only, never the shell text.
+    default: ""
+  java-version:
+    required: false
+    description: |
+      JDK major version for actions/setup-java (Temurin). Empty (the default)
+      runs no setup step and leaves the runner's default Java.
+    default: ""
+  mint-token:
+    required: false
+    description: |
+      "true" to mint the scoped read-only token for the app's private atlanhq
+      git dependencies (pass the tier's `private-git-deps`). Anything else
+      mints nothing, and `token` is empty.
+    default: "false"
+  app-id:
+    required: false
+    description: |
+      The fleet App's id, for mint-token. Pass `secrets.FLEET_APP_ID` only when
+      mint-token is "true".
+    default: ""
+  private-key:
+    required: false
+    description: |
+      The fleet App's private key, for mint-token. Pass
+      `secrets.FLEET_APP_PRIVATE_KEY` only when mint-token is "true".
+    default: ""
+
+outputs:
+  token:
+    description: |
+      The scoped read-only token (empty unless mint-token is "true"). Pass it
+      only to the git-auth-token input of setup-deps and the test actions,
+      which hand it to `git_auth.py` alone (FND-4740).
+    value: ${{ steps.git-deps-token.outputs.token }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install system packages (apt-packages)
+      if: inputs.apt-packages != ''
+      shell: bash
+      env:
+        APT_PACKAGES: ${{ inputs.apt-packages }}
+      run: python3 "${{ github.action_path }}/../../scripts/install_apt_packages.py" --env APT_PACKAGES
+
+    - name: Checkout app
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    # A failed mint fails here, named, by the mint action's own guard.
+    - name: Mint read-only token for private git dependencies
+      id: git-deps-token
+      if: inputs.mint-token == 'true'
+      uses: atlanhq/application-sdk/.github/actions/scoped-private-deps-token@main
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.private-key }}
+
+    - name: Set up Java (java-version)
+      if: inputs.java-version != ''
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: ${{ inputs.java-version }}

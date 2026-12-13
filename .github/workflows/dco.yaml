@@ -67,6 +67,7 @@ jobs:
           ASSOCIATION: ${{ github.event.pull_request.author_association }}
           USER_TYPE: ${{ github.event.pull_request.user.type }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        shell: bash
         run: |
           echo "DCO sign-off not required (event ${EVENT}, author ${ASSOCIATION} ${USER_TYPE}, head branch in ${HEAD_REPO}); passing." | tee -a "${GITHUB_STEP_SUMMARY}"
 

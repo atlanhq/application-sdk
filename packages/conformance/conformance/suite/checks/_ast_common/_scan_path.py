@@ -1,25 +1,31 @@
-"""The per-file ``scan_path`` entry point most check series share.
+"""The per-file ``scan_text`` / ``scan_path`` entry points most check series share.
 
 A series that scans one file at a time exposes ``scan_text(text, uri, …)`` and
 a ``scan_path(path, root)`` the runner calls per discovered file.  The latter
 was the same ten lines in two dozen modules: read the file defensively, skip it
 when unreadable, report it by its *root*-relative path.  :func:`make_scan_path`
 builds it once, so the read guard and the URI rule cannot drift between series.
+:func:`make_scan_text` does the same for a ``scan_text`` that only parses the
+text, reads its suppression directives and runs a fixed list of checks.
 """
 
 from __future__ import annotations
 
+import ast
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from conformance.suite.schema.findings import Finding
 
+from ._directives import _IgnoreDirective, _parse_directives
 from ._io import safe_read_text
 
-__all__ = ["make_scan_path", "read_source", "relative_uri"]
+__all__ = ["make_scan_path", "make_scan_text", "read_source", "relative_uri"]
 
 #: ``scan_text(text, uri, **context) -> findings``.
 ScanText = Callable[..., list[Finding]]
+#: ``check(tree, uri, directives) -> findings``: one rule's per-file pass.
+FileCheck = Callable[[ast.Module, str, dict[int, _IgnoreDirective]], list[Finding]]
 #: Builds the extra ``scan_text`` keywords from ``(path, root)``.
 ScanContext = Callable[[Path, Path], Mapping[str, object]]
 
@@ -64,3 +70,25 @@ def make_scan_path(
     # Name it as the module attribute it is bound to, not as a closure.
     scan_path.__qualname__ = "scan_path"
     return scan_path
+
+
+def make_scan_text(*checks: FileCheck) -> Callable[[str, str], list[Finding]]:
+    """Build ``scan_text(text, uri)`` that runs *checks* over one parsed file.
+
+    The built function parses *text* (a ``SyntaxError`` yields no findings),
+    reads its ``# conformance: ignore[...]`` directives once, and returns the
+    findings of every check in the order given.
+    """
+
+    def scan_text(text: str, file: str) -> list[Finding]:
+        try:
+            tree = ast.parse(text, filename=file)
+        except SyntaxError:
+            return []
+        directives = _parse_directives(text)
+        return [
+            finding for check in checks for finding in check(tree, file, directives)
+        ]
+
+    scan_text.__qualname__ = "scan_text"
+    return scan_text

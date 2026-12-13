@@ -1,0 +1,73 @@
+/// Legacy widget keys example — a credential selected in a property other than
+/// `credential-guid`:
+///
+///   - `SageV2.cred`: `ui.credential`, the form property Heracles reads the
+///     credential GUID from while the workflow is being created. Unset by
+///     default.
+///   - `APITree.cred` names the same property for the trees, and every
+///     `APITree` renders the string default `"{}"`.
+///
+/// `_input.py`, the manifest and the e2e codegen are the same as without `cred`.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "legacy-widget-keys"
+displayName = "Legacy Widget Keys Example"
+connector = Connectors.POSTGRES
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+
+credentialAuthOptions {
+  ["basic"] = new AuthOption {
+    label = "Basic"
+    fields {
+      new FieldSpec { name = "username"; displayName = "Username"; width = 4 }
+      new FieldSpec { name = "password"; sensitive = true; displayName = "Password"; width = 4 }
+    }
+  }
+}
+
+uiConfig {
+  tasks {
+    ["Credential"] {
+      inputs {
+        ["api-credential-guid"] = new CredentialInput {
+          title = ""
+          credType = "atlan-connectors-legacy-widget-keys"
+        }
+      }
+    }
+    ["Connection"] {
+      inputs {
+        ["connection"] = new ConnectionCreator {
+          placeholderText = "Connection Name"
+        }
+      }
+    }
+    ["Metadata"] {
+      inputs {
+        // `treeSelection` keeps `_input.py` payload-safe; the filters' JSON-string
+        // coercion accepts the "{}" default every APITree renders.
+        ["include-filter"] = new APITree {
+          title = "Include Projects"
+          cred = "api-credential-guid"
+          credentialType = "atlan-connectors-legacy-widget-keys"
+          treeSelection = true
+        }
+        ["exclude-filter"] = new APITree {
+          title = "Exclude Projects"
+          cred = "api-credential-guid"
+          credentialType = "atlan-connectors-legacy-widget-keys"
+          treeSelection = true
+        }
+        ["preflight-check"] = new SageV2 {
+          title = ""
+          checks {
+            new Dynamic { id = 1; name = "accountCheck"; title = "Access to Account" }
+          }
+          cred = "api-credential-guid"
+        }
+      }
+    }
+  }
+}

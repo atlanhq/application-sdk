@@ -190,6 +190,75 @@ class TestRunPinnedCleanupFlag:
         assert not scratch.exists()
 
 
+def _track_file(run: tuple[str, str], path: Path) -> None:
+    """Seed *run*'s slot with a tracked ref to *path* and its sidecar."""
+    from application_sdk.constants import TRACKED_FILE_REFS_KEY
+    from application_sdk.contracts.types import FileReference
+
+    path.write_bytes(b"rows")
+    Path(f"{path}.sha256").write_text("abc")
+    with app_base._app_state_lock:
+        app_base._app_state[run] = {
+            TRACKED_FILE_REFS_KEY: {FileReference(local_path=str(path))}
+        }
+
+
+class TestTrackedFilesFollowTheRunsPinnedFlag:
+    """FND-6141: a closed run's tracked local files follow the run's pinned
+    cleanup flag, as its scratch directory does, not the releasing pod's env."""
+
+    async def test_a_run_pinned_off_keeps_its_tracked_files_on_a_pod_with_cleanup_on(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR", "true")
+        tracked = tmp_path / "part-0.parquet"
+        _track_file(("wf-a", "run-done"), tracked)
+        _note(("wf-a", "run-done"), cleanup=False)
+
+        await credential_sweep.sweep_closed_runs(_temporal({"run-done": _CLOSED}))
+
+        assert tracked.exists()
+        assert Path(f"{tracked}.sha256").exists()
+        assert app_base._runs_with_app_state() == []
+
+    async def test_a_run_pinned_on_loses_its_tracked_files_on_a_pod_with_cleanup_off(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR", "false")
+        tracked = tmp_path / "part-0.parquet"
+        _track_file(("wf-a", "run-done"), tracked)
+        _note(("wf-a", "run-done"), cleanup=True)
+
+        await app_base._release_run_state(("wf-a", "run-done"))
+
+        assert not tracked.exists()
+        assert not Path(f"{tracked}.sha256").exists()
+
+    async def test_one_task_pinned_off_keeps_the_runs_tracked_files(
+        self, tmp_path: Path
+    ) -> None:
+        tracked = tmp_path / "part-0.parquet"
+        _track_file(("wf-a", "run-done"), tracked)
+        _note(("wf-a", "run-done"), cleanup=True)
+        _note(("wf-a", "run-done"), cleanup=False)
+
+        await app_base._release_run_state(("wf-a", "run-done"))
+
+        assert tracked.exists()
+
+    @pytest.mark.parametrize(("env", "kept"), [("true", False), ("false", True)])
+    async def test_a_slot_no_task_noted_falls_back_to_the_pods_env(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: str, kept: bool
+    ) -> None:
+        monkeypatch.setenv("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR", env)
+        tracked = tmp_path / "part-0.parquet"
+        _track_file(("wf-a", "run-done"), tracked)
+
+        await app_base._release_run_state(("wf-a", "run-done"))
+
+        assert tracked.exists() is kept
+
+
 class TestInternalMarkerStaysOutOfAppState:
     """F-4828b8 / F-21ff50: app keys never collide with the run marker."""
 
@@ -485,7 +554,7 @@ class TestRunWithOnlyAFailedAttemptHere:
         ):
             await act_mod.create_activity_from_task(meta)(ctx, _FailIn())
 
-        assert app_base._runs_on_worker[("wf-p", "run-p")].keep_scratch_dir is keeps
+        assert app_base._runs_on_worker[("wf-p", "run-p")].keep_local_files is keeps
 
 
 class TestShutdownKeepsOpenRunsScratch:

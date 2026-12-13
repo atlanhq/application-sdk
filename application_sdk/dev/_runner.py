@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import orjson
 
+from application_sdk._env import DEV_LOCAL_VAULT_ENV as _DEV_LOCAL_VAULT_ENV
 from application_sdk.common._env import env_str as _env_str
 from application_sdk.infrastructure._bootstrap import _create_infrastructure
 from application_sdk.observability.logger_adaptor import get_logger
@@ -93,6 +94,18 @@ def _build_dev_config(
     if not os.environ.get("ATLAN_ENABLE_TEMPORAL_CORE_METRICS"):
         config.enable_temporal_core_metrics = False
     return config
+
+
+def _opt_in_to_local_vault() -> None:
+    """Opt in to the dev-only ``/workflows/v1/dev/local-vault`` route.
+
+    The credential auto-provisioning and ``poe provision-credentials`` call it,
+    and the handler service registers it only on this opt-in (plus a local
+    deployment name). An explicit value is kept, so ``false`` opts out; an
+    empty one is not an opt-out (the SDK reads it as unset), so it is filled.
+    """
+    if not os.environ.get(_DEV_LOCAL_VAULT_ENV, "").strip():
+        os.environ[_DEV_LOCAL_VAULT_ENV] = "true"
 
 
 #: Default for ``run_dev_combined(credential_stores=...)``. A sentinel rather
@@ -280,6 +293,8 @@ async def _run_dev_combined_inner(
         temporal_namespace=temporal_namespace,
         task_queue=task_queue,
     )
+
+    _opt_in_to_local_vault()
 
     # Build infrastructure via the standard Dapr path. ``run_dev_combined``
     # has already started an embedded ``daprd`` (via ``embedded_dapr``) and

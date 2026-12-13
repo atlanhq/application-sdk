@@ -67,9 +67,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from application_sdk._runtime.offload import run_in_thread
 from application_sdk.clients.azure import AZURE_MANAGEMENT_API_ENDPOINT
 from application_sdk.clients.azure.azure_errors import (
+    _AZURE_TRANSPORT_ERRORS,
     AzureCredentialError,
     AzureCredentialParseError,
     AzureCredentialTypeError,
+    _transport_failure,
+    _unreachable,
 )
 from application_sdk.errors import AppError
 from application_sdk.observability.logger_adaptor import get_logger
@@ -258,6 +261,12 @@ class AzureAuthProvider:
 
         Returns:
             bool: True if credential is valid, False otherwise.
+
+        Raises:
+            AzureClientUnreachableError: If Azure could not be reached (DNS
+                failure, connection refused or reset, timeout). That says
+                nothing about the credential, so it is not reported as False;
+                the error is retryable.
         """
         try:
             logger.debug("Validating Azure credential")
@@ -274,12 +283,17 @@ class AzureAuthProvider:
                 logger.warning("Azure credential validation failed: No token received")
                 return False
 
-        except ClientAuthenticationError:
+        except ClientAuthenticationError as e:
+            transport = _transport_failure(e)
+            if transport is not None:
+                raise _unreachable(transport) from transport
             logger.warning(
                 "Azure credential validation failed - authentication error",
                 exc_info=True,
             )
             return False
+        except _AZURE_TRANSPORT_ERRORS as e:
+            raise _unreachable(e) from e
         except ValueError:
             logger.warning(
                 "Azure credential validation failed - invalid parameters", exc_info=True

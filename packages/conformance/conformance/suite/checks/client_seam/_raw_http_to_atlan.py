@@ -29,7 +29,11 @@ from __future__ import annotations
 
 import ast
 
-from conformance.suite.checks._ast_common import _IgnoreDirective, make_finding
+from conformance.suite.checks._ast_common import (
+    _IgnoreDirective,
+    make_finding,
+    static_str,
+)
 from conformance.suite.schema.findings import Finding
 
 # Atlan service path markers — the only static signal that a request targets
@@ -50,32 +54,11 @@ _URLLIB_FUNCS: frozenset[str] = frozenset({"urlopen", "Request"})
 _CLIENT_CTORS: frozenset[str] = frozenset({"Client", "AsyncClient", "ClientSession"})
 
 
-def _static_str(expr: ast.expr) -> str:
-    """Best-effort concatenation of an expression's *static* string parts.
-
-    Handles a plain ``str`` constant, an f-string's literal segments
-    (``FormattedValue`` runtime parts are skipped), and ``+`` string
-    concatenation.  Anything else contributes the empty string.  This is enough
-    to spot an Atlan path marker baked into a URL literal/f-string/concat.
-    """
-    if isinstance(expr, ast.Constant):
-        return expr.value if isinstance(expr.value, str) else ""
-    if isinstance(expr, ast.JoinedStr):
-        return "".join(
-            part.value
-            for part in expr.values
-            if isinstance(part, ast.Constant) and isinstance(part.value, str)
-        )
-    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
-        return _static_str(expr.left) + _static_str(expr.right)
-    return ""
-
-
 def _targets_atlan(expr: ast.expr | None) -> bool:
     """True if *expr*'s static string content names an Atlan service path."""
     if expr is None:
         return False
-    text = _static_str(expr)
+    text = static_str(expr)
     return any(marker in text for marker in _ATLAN_MARKERS)
 
 

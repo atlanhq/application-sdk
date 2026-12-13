@@ -35,7 +35,11 @@ review.
 
 **Reasons are a closed set.** `SkipReason` is an SDK enum (`BLANK_IDENTITY`,
 `MISSING_REQUIRED_FIELD`, `MALFORMED_RECORD`, `UNSUPPORTED_TYPE`); a free string raises `TypeError`.
-Specifics go in `detail`, which reaches the file only. Fleet-wide aggregation by reason is only
+Specifics go in `detail`, which reaches the file only. `detail` is cut to 2 KB of UTF-8 on a
+character boundary, ending in `…[truncated N bytes]` (FND-6247): the line *count* is capped, so
+the line *size* must be too, or one `detail=str(exc)` holding an HTTP error body multiplies by
+every kept line. A long `detail` is truncated, never rejected. No metric counts truncations: the
+marker sits in the line a reviewer reads, and `detail` is not aggregated. Fleet-wide aggregation by reason is only
 possible if every app draws from the same vocabulary; adding a member is an SDK change on purpose.
 
 **Customer data stays in the tenant store.** The record is source data. It is written to the

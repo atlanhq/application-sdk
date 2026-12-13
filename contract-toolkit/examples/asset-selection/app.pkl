@@ -1,0 +1,235 @@
+/// Example demonstrating the composer widgets: `AssetSelection` and
+/// `CriteriaBuilder`, plus a presentational `header` built from `CustomWidget`.
+///
+/// A composer holds no value of its own. Each input it draws is also declared
+/// as a top-level (here hidden) input, which owns the value: the manifest arg,
+/// the `_input.py` field and the frontend's form-key registration all come from
+/// the top-level input. The nested copy only says how the composer draws it.
+///
+/// - `asset-selection` draws a different set of filters per extraction
+///   strategy: regex inputs and SQL trees for `information-schema`, regex
+///   inputs and a nested conditional tree for `account-usage`.
+/// - `sync-scope` is a criteria builder whose rows edit the `scope-*` inputs.
+/// - `audit-header` is a section header with no value.
+amends "../../src/App.pkl"
+
+name = "asset-selection"
+displayName = "Asset Selection Example"
+icon = "https://assets.atlan.com/assets/lineage-colored-24.svg"
+hasCredentialConfig = false
+
+
+// A regex input as the composer draws it: no label, help or hidden flag.
+local function nestedRegex(placeholder: String, widget: Boolean) = new TextInput {
+  title = ""
+  emitUiLabel = false
+  emitUiHidden = false
+  emitUiHelp = false
+  defaultValue = ""
+  placeholderText = placeholder
+  feedbackEnabled = if (widget) null else true
+  validationRules { new { type = "regexp" } }
+}
+
+local function nestedTree(sql: String) = new SqlTree {
+  title = ""
+  required = null
+  includeDefault = false
+  emitUiLabel = false
+  emitUiHidden = false
+  emitUiHelp = false
+  sqlQuery = sql
+  credentialType = "atlan-connectors-asset-selection"
+  excludePatterns = List("^information_schema$")
+  keepSelectionOnExtraChange = true
+  additionalPropertiesToIncludeInCredentialBody { "extract-strategy" }
+}
+
+// A filter the composer switches between two trees by a second property; each
+// condition carries the widget it draws, and the base `ui` names the sqltree.
+local function nestedConditionalTree() = new ConditionalInput {
+  title = ""
+  required = null
+  baseWidgetType = "sqltree"
+  emitUiLabel = false
+  emitUiHidden = false
+  emitUiHelp = false
+  emitUiGrid = false
+  additionalProperties = new Dynamic { type = "array" }
+  conditions {
+    new Condition {
+      property = "extraction-method"
+      value = "direct"
+      overrideUi = new Widget {
+        widget = "sqltree"
+        label = null
+        `hidden` = null
+        help = null
+        sql = "show atlan schemas"
+        credential = "credential-guid"
+      }
+    }
+    new Condition {
+      property = "extraction-method"
+      value = "agent"
+      overrideUi = new Widget {
+        widget = "input"
+        label = null
+        `hidden` = null
+        help = null
+        placeholder = "{\"^DB$\": [\"^SCHEMA$\"]}"
+      }
+    }
+  }
+}
+
+// A row input inside the criteria builder: no label, help, hidden flag or grid.
+local function rowInput(placeholder: String) = new TextInput {
+  title = ""
+  required = null
+  emitUiLabel = false
+  emitUiHidden = false
+  emitUiHelp = false
+  emitUiGrid = false
+  defaultValue = ""
+  placeholderText = placeholder
+}
+
+local function hiddenText(label: String) = new TextInput {
+  title = label
+  hide = true
+  defaultValue = ""
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Metadata"] {
+      inputs {
+        ["extraction-method"] = new Radio {
+          title = "Extraction method"
+          possibleValues {
+            ["direct"] = "Direct"
+            ["agent"] = "Agent"
+          }
+          default = "direct"
+        }
+        ["extract-strategy"] = new Radio {
+          title = "Extraction strategy"
+          possibleValues {
+            ["information-schema"] = "Information schema"
+            ["account-usage"] = "Account usage"
+          }
+          default = "information-schema"
+        }
+        ["asset-selection"] = new AssetSelection {
+          title = "Asset selection"
+          helpText = "Select the assets you want to crawl, or filter out the ones you don't."
+          fieldMappings {
+            ["include-database-regex"] = "database-include-regex"
+            ["exclude-database-regex"] = "database-exclude-regex"
+          }
+          cases {
+            new AssetSelectionCase {
+              property = "extract-strategy"
+              value = "information-schema"
+              inputs {
+                ["database-include-regex"] = nestedRegex("", true)
+                ["database-exclude-regex"] = nestedRegex(".*_TMP", true)
+                ["include-filter"] = nestedTree("show atlan schemas")
+                ["exclude-filter"] = nestedTree("show atlan schemas")
+              }
+            }
+            new AssetSelectionCase {
+              property = "extract-strategy"
+              value = "account-usage"
+              inputs {
+                ["database-include-regex"] = nestedRegex(".*_TMP", false)
+                ["database-exclude-regex"] = nestedRegex(".*_TMP", false)
+                ["include-filter"] = nestedConditionalTree()
+                ["exclude-filter"] = nestedConditionalTree()
+              }
+            }
+          }
+        }
+        // The values the composer edits, registered as hidden top-level inputs.
+        ["include-filter"] = hiddenText("Include filter")
+        ["exclude-filter"] = hiddenText("Exclude filter")
+        ["database-include-regex"] = hiddenText("Database include regex")
+        ["database-exclude-regex"] = hiddenText("Database exclude regex")
+        ["enable-sync"] = new BooleanInput {
+          title = "Sync descriptions"
+          defaultSelection = false
+        }
+        ["sync-scope"] = new CriteriaBuilder {
+          title = "Sync scope"
+          helpText = "Only assets that match every row are synced."
+          inputs {
+            ["scope-asset-type-is-one-of"] = new DropDown {
+              title = ""
+              required = null
+              emitUiLabel = false
+              emitUiHidden = false
+              emitUiHelp = false
+              emitUiGrid = false
+              multiSelect = true
+              placeholderText = "Select asset types"
+              possibleValues {
+                ["Table"] = "Table"
+                ["View"] = "View"
+              }
+            }
+            ["scope-qualified-name-starts-with"] = rowInput("default/connector/1700000000/DB/")
+            ["scope-guid-is-one-of"] = new CustomWidget {
+              title = ""
+              required = null
+              widgetName = "TextInput"
+              defaultValue = ""
+              props {
+                ["placeholder"] = "One GUID per line"
+                ["autoSize"] = new Mapping { ["minRows"] = 1; ["maxRows"] = 8 }
+              }
+            }
+          }
+          criteria {
+            new CriteriaGroup {
+              label = "Asset type"
+              options { new CriteriaOption { label = "Is one of"; field = "scope-asset-type-is-one-of" } }
+            }
+            new CriteriaGroup {
+              label = "Qualified name"
+              options { new CriteriaOption { label = "Starts with"; field = "scope-qualified-name-starts-with" } }
+            }
+            new CriteriaGroup {
+              label = "GUID"
+              options { new CriteriaOption { label = "Is one of"; field = "scope-guid-is-one-of" } }
+            }
+          }
+        }
+        ["audit-header"] = new CustomWidget {
+          title = ""
+          required = null
+          widgetName = "header"
+          includeInManifest = false
+          includeInInput = false
+          props {
+            ["label"] = "Audit trail"
+            ["class"] = "text-sm font-bold mb-2"
+          }
+        }
+        ["audit-database"] = new TextInput {
+          title = "Audit database"
+          defaultValue = ""
+        }
+        ["scope-asset-type-is-one-of"] = hiddenText("Scope: asset type is one of")
+        ["scope-qualified-name-starts-with"] = hiddenText("Scope: qualified name starts with")
+        ["scope-guid-is-one-of"] = hiddenText("Scope: GUID is one of")
+      }
+    }
+  }
+  rules {
+    new UIRule {
+      whenInputs { ["enable-sync"] = "true" }
+      required { "sync-scope"; "audit-header"; "audit-database" }
+    }
+  }
+}

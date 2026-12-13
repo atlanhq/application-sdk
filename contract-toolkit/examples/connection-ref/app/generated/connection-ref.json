@@ -38,6 +38,37 @@
           ],
           "shouldIncludeConnectionInfo": true
         }
+      },
+      "source-connection": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "connectionSelector",
+          "label": "Source connection",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "mode": "",
+          "start": 1,
+          "connectorName": "trino"
+        }
+      },
+      "source-connections": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "connectionSelector",
+          "label": "Source connections",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "mode": "multiple",
+          "start": 1,
+          "connectorName": [
+            "trino",
+            "clickhouse"
+          ]
+        }
       }
     },
     "steps": [
@@ -47,7 +78,9 @@
         "id": "configuration",
         "properties": [
           "connection",
-          "connections"
+          "connections",
+          "source-connection",
+          "source-connections"
         ]
       }
     ]

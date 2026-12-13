@@ -21,16 +21,30 @@ from application_sdk.credentials.ref import (
 )
 from application_sdk.errors.leaves import NonJsonValueError
 from application_sdk.execution.heartbeat import NoopHeartbeatController
+from application_sdk.infrastructure._dapr._dapr_errors import (
+    DaprListKeysUnsupportedError,
+)
 from application_sdk.infrastructure.bindings import BindingResponse
 from application_sdk.infrastructure.pubsub import Message
 from application_sdk.infrastructure.secrets import SecretNotFoundError
 
 
 class MockStateStore:
-    """In-memory state store with call-tracking for unit tests."""
+    """In-memory state store with call-tracking for unit tests.
+
+    Behaves like ``DaprStateStore``, the production state store, so a test
+    that passes here does not fail only in production:
+
+    * ``save`` stores a JSON round-tripped copy, and ``load`` returns a fresh
+      copy each call. Mutating a dict after ``save``, or mutating a loaded
+      dict without saving it, does not change what the next ``load`` returns.
+    * ``delete`` returns ``True`` whether or not the key existed.
+    * ``list_keys`` raises ``DaprListKeysUnsupportedError``: Dapr state
+      stores cannot list keys. The call is still recorded.
+    """
 
     def __init__(self) -> None:
-        self._data: dict[str, dict[str, Any]] = {}
+        self._data: dict[str, bytes] = {}
         self._save_calls: list[tuple[str, dict[str, Any]]] = []
         self._load_calls: list[str] = []
         self._delete_calls: list[str] = []
@@ -39,25 +53,34 @@ class MockStateStore:
     async def save(self, key: str, value: dict[str, Any]) -> None:
         # Same rule as DaprStateStore.save, so a test catches a non-JSON value.
         NonJsonValueError.check(value, target=key, operation="save")
-        self._save_calls.append((key, value))
-        self._data[key] = value
+        encoded = orjson.dumps(value)
+        self._save_calls.append((key, orjson.loads(encoded)))
+        self._data[key] = encoded
 
     async def load(self, key: str) -> dict[str, Any] | None:
         self._load_calls.append(key)
-        return self._data.get(key)
+        encoded = self._data.get(key)
+        if encoded is None:
+            return None
+        return orjson.loads(encoded)
 
     async def delete(self, key: str) -> bool:
+        # DaprStateStore.delete returns True for a missing key too.
         self._delete_calls.append(key)
-        if key in self._data:
-            del self._data[key]
-            return True
-        return False
+        self._data.pop(key, None)
+        return True
 
+    @deprecated(
+        "MockStateStore.list_keys is deprecated and will be removed in v4.0.0. A Dapr "
+        "state store cannot list keys, so DaprStateStore.list_keys always raises "
+        "DaprListKeysUnsupportedError. Track the keys you need explicitly in a "
+        "saved state document instead: save() one key whose value lists them, "
+        "and load() it back."
+    )
     async def list_keys(self, prefix: str = "") -> list[str]:
         self._list_keys_calls.append(prefix)
-        if not prefix:
-            return list(self._data.keys())
-        return [k for k in self._data if k.startswith(prefix)]
+        # Same as DaprStateStore.list_keys: Dapr cannot list state keys.
+        raise DaprListKeysUnsupportedError()
 
     def get_save_calls(self) -> list[tuple[str, dict[str, Any]]]:
         """Return all recorded save calls as (key, value) tuples."""

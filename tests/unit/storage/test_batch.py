@@ -858,3 +858,97 @@ class TestUploadPrefixConcurrencyArg:
             tmp_path, "p", store, normalize=False, max_concurrency=1
         )
         assert keys == ["p/f.txt"]
+
+
+# ---------------------------------------------------------------------------
+# delete_prefix refuses the store root (FND-6121)
+# ---------------------------------------------------------------------------
+
+# Spread across several apps' prefixes and outside any of them: a root delete
+# used to remove all of them, ``persistent-artifacts/`` included.
+_ROOT_PROBE_KEYS = (
+    "artifacts/apps/a/workflows/wf/run/part-0.json",
+    "persistent-artifacts/apps/b/state.json",
+    "other/x.json",
+)
+
+
+def _root_spelling(value: str) -> str:
+    """Resolve a staging-root placeholder at test time.
+
+    The unit conftest points the staging root at a per-test directory, so it
+    is not known at collection.
+    """
+    from application_sdk import _env
+
+    staging = _env.temporary_path()
+    return {
+        "TEMPORARY_PATH": staging,
+        "TEMPORARY_PATH_NO_SLASH": staging.rstrip("/"),
+    }.get(value, value)
+
+
+class TestDeletePrefixRefusesStoreRoot:
+    @pytest.mark.parametrize(
+        "prefix", ["", ".", "/", "//", "TEMPORARY_PATH", "TEMPORARY_PATH_NO_SLASH"]
+    )
+    async def test_root_prefix_raises_and_deletes_nothing(
+        self, store, prefix: str
+    ) -> None:
+        from application_sdk._storage_keys import StorageRootKeyError
+
+        for key in _ROOT_PROBE_KEYS:
+            await _put(key, b"x", store, normalize=False)
+
+        with pytest.raises(StorageRootKeyError) as info:
+            await delete_prefix(_root_spelling(prefix), store=store)
+
+        assert info.value.field == "prefix"
+        assert sorted(await list_keys("", store=store, normalize=False)) == sorted(
+            _ROOT_PROBE_KEYS
+        )
+
+    @pytest.mark.parametrize("prefix", ["", "/", "//"])
+    async def test_raw_root_prefix_raises_and_deletes_nothing(
+        self, store, prefix: str
+    ) -> None:
+        """``normalize=False`` lists with the prefix as given; ``""`` and
+        all-``/`` are the root there too."""
+        from application_sdk._storage_keys import StorageRootKeyError
+
+        for key in _ROOT_PROBE_KEYS:
+            await _put(key, b"x", store, normalize=False)
+
+        with pytest.raises(StorageRootKeyError):
+            await delete_prefix(prefix, store=store, normalize=False)
+
+        assert len(await list_keys("", store=store, normalize=False)) == len(
+            _ROOT_PROBE_KEYS
+        )
+
+    async def test_refused_before_store_is_resolved(self) -> None:
+        """The guard runs first: no store and no infrastructure context still
+        reports the root, not a missing store."""
+        from application_sdk._storage_keys import StorageRootKeyError
+
+        with pytest.raises(StorageRootKeyError):
+            await delete_prefix("/")
+
+    async def test_is_an_invalid_input_value_error(self, store) -> None:
+        from application_sdk.errors.leaves import InvalidInputValueError
+
+        with pytest.raises(InvalidInputValueError) as info:
+            await delete_prefix("", store=store)
+        # Still a ValueError, like every InvalidInputValueError.
+        assert isinstance(info.value, ValueError)
+
+    async def test_staging_subpath_still_deletes(self, store) -> None:
+        """A staging path *under* the root is a normal prefix, as before."""
+        await _put("artifacts/run/a.json", b"1", store, normalize=False)
+        await _put("other/b.json", b"2", store, normalize=False)
+
+        staging = _root_spelling("TEMPORARY_PATH").rstrip("/")
+        n = await delete_prefix(f"{staging}/artifacts/run", store=store)
+
+        assert n == 1
+        assert await list_keys("", store=store, normalize=False) == ["other/b.json"]

@@ -23,7 +23,8 @@ it (see :class:`RecordSkipped`).
 Each call:
 
 * appends one NDJSON line ``{record_id, entity_type, reason, detail, record}``
-  to the activity's local skipped-records file (written off the event loop);
+  to the activity's local skipped-records file (written off the event loop),
+  with ``detail`` cut to 2 KB of UTF-8 (see :func:`skip_record`);
 * adds ``skipped-records`` and ``skipped-records-<reason>`` to the run metrics;
 * logs one warning naming only ``record_id``, ``entity_type`` and ``reason`` —
   never the record, which is customer source data.
@@ -121,6 +122,42 @@ SKIPPED_RECORDS_FILE: Final = "skipped-records.ndjson"
 _FLUSH_BYTES: Final = 64 * 1024
 _UNSAFE_KEY_CHARS = re.compile(r"[^A-Za-z0-9._-]")
 
+#: Caps the UTF-8 size of one line's ``detail``, marker included. The line
+#: *count* is capped by :data:`MAX_SKIPPED_RECORDS`; this caps the free text
+#: in each line, so one ``detail=str(exc)`` holding a whole HTTP error body
+#: cannot inflate a sink's memory or the merged file.
+_MAX_DETAIL_BYTES: Final = 2048
+
+
+def _truncation_marker(dropped: int) -> str:
+    return f"…[truncated {dropped} bytes]"
+
+
+def _cap_detail(detail: str | None) -> str | None:
+    """``detail`` cut to at most :data:`_MAX_DETAIL_BYTES` of UTF-8. Never raises.
+
+    A ``detail`` within the cap is returned unchanged. A longer one is cut on a
+    character boundary and ends with ``…[truncated N bytes]``, N being the
+    UTF-8 bytes cut; the result, marker included, fits the cap. Recording the
+    item matters more than its text, so a long ``detail`` is never an error.
+    """
+    if not isinstance(detail, str) or len(detail) * 4 <= _MAX_DETAIL_BYTES:
+        # None, a caller's non-str (serialised as before), or too few
+        # characters to exceed the cap even at 4 bytes each.
+        return detail
+    # surrogatepass: a lone surrogate must not make the cap itself raise.
+    encoded = detail.encode("utf-8", "surrogatepass")
+    total = len(encoded)
+    if total <= _MAX_DETAIL_BYTES:
+        return detail
+    # Reserve room for the widest marker: ``dropped`` never exceeds ``total``.
+    room = _MAX_DETAIL_BYTES - len(_truncation_marker(total).encode())
+    # "ignore" drops only the codepoint split at the cut (and any surrogate,
+    # which is not valid UTF-8), so the head stays valid text.
+    head = encoded[:room].decode("utf-8", "ignore")
+    dropped = total - len(head.encode())
+    return head + _truncation_marker(dropped)
+
 
 class SkipReason(StrEnum):
     """Why a record was skipped. A closed set, so skips aggregate across the fleet.
@@ -205,7 +242,8 @@ class RecordSkipped(Exception):
         reason: Why the record was skipped. Fixed per leaf.
         record_id: A non-sensitive identifier for the record.
         entity_type: The entity the record would have become, e.g. ``"Table"``.
-        detail: Optional specifics for the reviewer; reaches the file only.
+        detail: Optional specifics for the reviewer; reaches the file only,
+            capped there like :func:`skip_record`'s ``detail``.
     """
 
     reason: ClassVar[SkipReason]
@@ -524,7 +562,7 @@ def _serialize(
             "record_id": record_id,
             "entity_type": entity_type,
             "reason": reason.value,
-            "detail": detail,
+            "detail": _cap_detail(detail),
             "record": payload,
         },
         # Source rows carry driver types orjson does not know (Decimal, bytes):
@@ -554,7 +592,9 @@ async def skip_record(
         record_id: A non-sensitive identifier for the record (a source key or
             name), used in the warning log and the file.
         entity_type: The entity the record would have become, e.g. ``"Table"``.
-        detail: Optional specifics for the reviewer. Written to the file only.
+        detail: Optional specifics for the reviewer. Written to the file only,
+            cut to 2 KB of UTF-8 with a ``…[truncated N bytes]`` marker when
+            longer; a long ``detail`` never raises.
 
     Raises:
         TypeError: If ``reason`` is not a :class:`SkipReason`.

@@ -202,6 +202,44 @@ def test_vendored_template_sources_run_the_template_guard() -> None:
     )
 
 
+#: The byte-equality guard the test above routes PRs to. Routing to a guard
+#: that no longer exists is silent: the job runs, passes, and the two copies
+#: of every vendored file are free to diverge (FND-6175).
+BOOTSTRAP_TEST = REPO_ROOT / "packages" / "conformance" / "tests" / "test_bootstrap.py"
+TEMPLATE_GUARD = "test_managed_action_template_matches_canonical_source"
+
+
+def test_the_template_guard_exists_and_covers_every_managed_file() -> None:
+    """The guard must be parametrised over MANAGED_ACTION_FILES itself.
+
+    A hand-written list would stop covering an entry added to render.py, and
+    a renamed or deleted guard would leave the filter above routing to nothing.
+    """
+    tree = ast.parse(BOOTSTRAP_TEST.read_text(encoding="utf-8"))
+    guards = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == TEMPLATE_GUARD
+    ]
+    assert len(guards) == 1, (
+        f"{BOOTSTRAP_TEST.relative_to(REPO_ROOT)} no longer defines "
+        f"{TEMPLATE_GUARD}, the test that holds each MANAGED_ACTION_FILES "
+        "template byte-equal to its copy in this repo. Without it a fix to one "
+        "copy passes CI and the fleet ships the other."
+    )
+    parametrised_over = {
+        ast.unparse(arg)
+        for decorator in guards[0].decorator_list
+        if isinstance(decorator, ast.Call)
+        and ast.unparse(decorator.func) == "pytest.mark.parametrize"
+        for arg in decorator.args[1:]
+    }
+    assert parametrised_over == {"MANAGED_ACTION_FILES"}, (
+        f"{TEMPLATE_GUARD} is parametrised over {sorted(parametrised_over)}, not "
+        "MANAGED_ACTION_FILES, so a file added to render.py is not compared."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Guard 2: toolkit examples read by SDK and conformance-package tests
 # ---------------------------------------------------------------------------
@@ -396,3 +434,250 @@ def test_locked_pyatlan_runs_the_toolkit_suite() -> None:
         "the locked pyatlan, but no `toolkit` filter in sdk-gate.yaml matches "
         "uv.lock, so a pyatlan bump skips the comparison on the PR. Add it."
     )
+
+
+# ---------------------------------------------------------------------------
+# Guard 6: unit tests that read repo Markdown run when only that Markdown changes
+# ---------------------------------------------------------------------------
+#
+# A PR that edits only Markdown sets `sdk` false (the Markdown refine in
+# sdk-gate.yaml), so the SDK unit tier skips. The tests that read Markdown,
+# such as the gate-policy doc sync check, then never run on the PR that breaks
+# them. The `doc_inputs` filter runs them in the markdown-input-tests job
+# instead (FND-6155).
+
+DOC_INPUT_TESTS = ("doc_inputs",)
+MARKDOWN_JOB = "markdown-input-tests"
+POLICY_DOCS = REPO_ROOT / "application_sdk" / "preflight" / "_policy_docs.py"
+POLICY_DOCS_TEST = "tests/unit/preflight/test_policy_docs.py"
+
+#: The repo paths each Markdown-reading unit test reads, as files or as trees
+#: it globs. Discovery below finds the tests, and each test must have an entry
+#: here. An entry's last segment must still be a string literal in that test,
+#: so a read that moves cannot leave a stale entry behind.
+#: test_policy_docs.py also reads every `_policy_docs.DOCUMENTS` key, which a
+#: separate test parses from the source.
+MARKDOWN_READS: dict[str, tuple[str, ...]] = {
+    POLICY_DOCS_TEST: (
+        "docs",
+        ".claude/skills",
+        ".github/connector-reviewer",
+        "packages/conformance/conformance/docs",
+        "packages/conformance/conformance/docs/rules/by-id/F008.md",
+        "packages/conformance/conformance/docs/rules/by-id/E021.md",
+        ".claude/skills/typed-failures/SKILL.md",
+        ".claude/skills/typed-failures/references/typed-error-prescription.md",
+    ),
+    "tests/unit/test_env_var_docs_coverage.py": (
+        "docs/configuration.md",
+        ".env.example",
+    ),
+    "tests/unit/test_local_dev_recipe_docs.py": (
+        "docs",
+        "tools/migrate_v3",
+        "README.md",
+    ),
+    "tests/unit/test_agent_skill_paths.py": (".claude/skills", ".agents/skills"),
+    "tests/unit/app/test_run_override_typing.py": ("docs/guides/getting-started.md",),
+    "tests/unit/tools/test_capability_manifest_extractor.py": (
+        "docs/agents/sdk-capabilities.md",
+        ".claude/skills/capability-manifest/references",
+    ),
+    "tests/unit/tools/test_capability_manifest_imports.py": (
+        "docs/agents/sdk-capabilities.md",
+    ),
+    "tests/unit/test_scaffold_app_skill.py": (".claude/skills/scaffold-app/SKILL.md",),
+    "tests/unit/contracts/test_contract_frozenness.py": (
+        "docs/agents/coding-standards.md",
+    ),
+}
+
+# A path-like string literal ending in `.md`, or a glob for one (`*.md`,
+# `**/*.md`, `docs/**/*.md`): any segment may hold `*` wildcards.
+_MD_LITERAL = re.compile(r"\A(?:[\w.*-]+/)*[\w.*-]*\.md\Z")
+# Where a test anchors a path at the repo root.
+_REPO_ANCHOR = re.compile(
+    r"parents\[\d\]|from tests\.unit\._pyright import [^\n]*\bREPO\b"
+)
+
+
+def _non_docstring_strings(tree: ast.AST) -> list[str]:
+    docstrings = {
+        id(node.body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(
+            node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        )
+        and node.body
+        and isinstance(node.body[0], ast.Expr)
+        and isinstance(node.body[0].value, ast.Constant)
+    }
+    return [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and id(node) not in docstrings
+    ]
+
+
+def _discovered_markdown_tests() -> list[str]:
+    """Unit test files that anchor a path at the repo root and name a ``.md``.
+
+    A ``.md`` in a docstring or comment is a reference, not a read, so only
+    code string literals count.
+    """
+    found: list[str] = []
+    for test in sorted((REPO_ROOT / "tests" / "unit").rglob("*.py")):
+        text = test.read_text(encoding="utf-8")
+        if not _REPO_ANCHOR.search(text):
+            continue
+        if any(_MD_LITERAL.match(s) for s in _non_docstring_strings(ast.parse(text))):
+            found.append(test.relative_to(REPO_ROOT).as_posix())
+    return found
+
+
+def _markdown_job() -> dict[str, Any]:
+    gate: dict[str, Any] = yaml.safe_load(GATE.read_text(encoding="utf-8"))
+    job: dict[str, Any] = gate["jobs"][MARKDOWN_JOB]
+    return job
+
+
+def _markdown_job_tests() -> list[str]:
+    steps: list[dict[str, Any]] = _markdown_job()["steps"]
+    runs = " ".join(str(step.get("run", "")) for step in steps)
+    return [token for token in runs.split() if token.startswith("tests/")]
+
+
+def _policy_documents() -> list[str]:
+    tree = ast.parse(POLICY_DOCS.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "DOCUMENTS"
+            and node.value is not None
+        ):
+            return list(ast.literal_eval(node.value))
+    raise AssertionError(f"DOCUMENTS not found in {POLICY_DOCS}")
+
+
+def _doc_inputs_uncovered(rel: str) -> list[str]:
+    """Files under ``rel`` a test would read that match no ``doc_inputs`` glob.
+
+    A tree read globs Markdown (and the extractor dir its ``.py``), so only
+    those files under a directory are checked; a named file is always checked.
+    A tree may hold none: ``.agents/skills`` holds only links into
+    ``.claude/skills``, which the skill-path test does not descend.
+    """
+    path = REPO_ROOT / rel
+    assert path.exists(), f"{rel} does not exist"
+    if path.is_file():
+        files = [rel]
+    else:
+        files = [
+            f
+            for f in _files_under(rel)
+            if f.endswith(".md") or rel.endswith("/references")
+        ]
+    return [f for f in files if not _covering(f, DOC_INPUT_TESTS)]
+
+
+def test_markdown_discovery_finds_the_known_readers() -> None:
+    """Non-vacuous: the readers the audit found are all seen by discovery."""
+    found = set(_discovered_markdown_tests())
+    assert set(MARKDOWN_READS) <= found, sorted(set(MARKDOWN_READS) - found)
+
+
+def test_markdown_discovery_ignores_a_docstring_reference() -> None:
+    tree = ast.parse('"""See ``docs/standards/symbols.md``."""\nx = "a.py"\n')
+    assert not any(_MD_LITERAL.match(s) for s in _non_docstring_strings(tree))
+    tree = ast.parse(
+        'x = "docs/concepts/apps.md"\ny = "*.md"\nz = "**/*.md"\nw = "docs/**/*.md"\n'
+    )
+    assert all(_MD_LITERAL.match(s) for s in _non_docstring_strings(tree))
+
+
+def test_every_markdown_reader_has_its_reads_listed() -> None:
+    found = _discovered_markdown_tests()
+    unlisted = sorted(set(found) - set(MARKDOWN_READS))
+    assert not unlisted, (
+        f"{unlisted} read repo Markdown but have no MARKDOWN_READS entry here. "
+        "List the paths each reads, and add the test to the "
+        f"{MARKDOWN_JOB} job in sdk-gate.yaml."
+    )
+    stale = sorted(set(MARKDOWN_READS) - set(found))
+    assert not stale, f"{stale} no longer read repo Markdown; drop their entries"
+
+
+def test_every_markdown_reader_runs_in_the_markdown_job() -> None:
+    listed = _markdown_job_tests()
+    missing = sorted(set(MARKDOWN_READS) - set(listed))
+    assert not missing, (
+        f"{missing} read repo Markdown but are not in the {MARKDOWN_JOB} job's "
+        "pytest list in sdk-gate.yaml, so a PR that edits only that Markdown "
+        "never runs them. Add each file there."
+    )
+    extra = sorted(set(listed) - set(MARKDOWN_READS))
+    assert not extra, f"{extra} are in the {MARKDOWN_JOB} job but read no Markdown"
+
+
+def test_markdown_reads_are_still_read() -> None:
+    """Each entry's last segment is a literal in its test, so it cannot go stale."""
+    problems = [
+        f"{test}: {read}"
+        for test, reads in MARKDOWN_READS.items()
+        for read in reads
+        if read.rsplit("/", 1)[-1] not in (REPO_ROOT / test).read_text(encoding="utf-8")
+    ]
+    assert not problems, problems
+
+
+def test_markdown_reads_run_the_markdown_job() -> None:
+    problems: list[str] = []
+    for test, reads in MARKDOWN_READS.items():
+        for read in reads:
+            uncovered = _doc_inputs_uncovered(read)
+            if uncovered:
+                problems.append(
+                    f"{test} reads {read}, but {uncovered[:3]} match no "
+                    "`doc_inputs` filter in sdk-gate.yaml"
+                )
+    assert not problems, "\n".join(problems)
+
+
+def test_every_policy_document_runs_the_sync_check() -> None:
+    documents = _policy_documents()
+    assert "docs/concepts/apps.md" in documents, documents
+    uncovered = [d for d in documents if _doc_inputs_uncovered(d)]
+    assert not uncovered, (
+        f"{uncovered} are in _policy_docs.DOCUMENTS, but match no `doc_inputs` "
+        "filter in sdk-gate.yaml, so a PR that hand-edits one skips "
+        f"{POLICY_DOCS_TEST}. Add each path there."
+    )
+
+
+def test_an_apps_md_only_diff_runs_the_gate_policy_sync_check() -> None:
+    """The FND-6155 case end to end, from a diff of one file to the check.
+
+    ``docs/concepts/apps.md`` matches ``doc_inputs``. The `changes` job exports
+    that output. The markdown job's `if:` reads it and the job runs
+    test_policy_docs.py. The gate job counts the job's result.
+    """
+    assert _covering("docs/concepts/apps.md", DOC_INPUT_TESTS)
+    gate: dict[str, Any] = yaml.safe_load(GATE.read_text(encoding="utf-8"))
+    outputs: dict[str, str] = gate["jobs"]["changes"]["outputs"]
+    assert outputs["doc_inputs"] == "${{ steps.filter.outputs.doc_inputs }}"
+    job = _markdown_job()
+    assert "needs.changes.outputs.doc_inputs == 'true'" in job["if"]
+    assert POLICY_DOCS_TEST in _markdown_job_tests()
+    gate_job: dict[str, Any] = gate["jobs"]["gate"]
+    assert MARKDOWN_JOB in gate_job["needs"]
+    evaluate = next(
+        s for s in gate_job["steps"] if s.get("name") == "Evaluate composed areas"
+    )
+    env: dict[str, str] = evaluate["env"]
+    var = next(
+        k for k, v in env.items() if v == f"${{{{ needs.{MARKDOWN_JOB}.result }}}}"
+    )
+    assert f'"${var}"' in evaluate["run"], f"the gate never checks ${var}"

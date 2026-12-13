@@ -153,8 +153,82 @@ _E021 = "packages/conformance/conformance/docs/rules/by-id/E021.md"
 _SKILL = ".claude/skills/typed-failures/SKILL.md"
 _PRESCRIPTION = ".claude/skills/typed-failures/references/typed-error-prescription.md"
 _CONTRACTS = "packages/conformance/conformance/suite/checks/preflight/_contracts.py"
+_HANDLERS = "docs/concepts/handlers.md"
+_CODING = "docs/agents/coding-standards.md"
+_ADOPT = "packages/conformance/conformance/skills/adopt-preflight-gate/SKILL.md"
+
+#: What a handler raises for a check it could not ask the source on (FND-4112):
+#: the gate's retried categories, plus the never-blocking ones that are not the
+#: deprecated fail-open idiom. The same expression F008's set is pinned to.
+_RAISABLE_TRANSIENT = policy.RETRIED | (
+    policy.NEVER_BLOCKING - policy.DEPRECATED_FAIL_OPEN
+)
 
 CLAIMS = (
+    # The one answer to "how does a handler signal a transient?" (FND-4112),
+    # stated in every source that teaches it.
+    Claim(
+        _APPS,
+        "A hard gate retries SOURCE_UNAVAILABLE and RATE_LIMITED and blocks only if "
+        "they persist to its final attempt",
+        policy.RETRIED,
+        exact=True,
+    ),
+    Claim(
+        _HANDLERS,
+        "a retryable SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf (SourceUnavailableError",
+        _RAISABLE_TRANSIENT,
+        exact=True,
+    ),
+    Claim(
+        _CODING,
+        "a retryable SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf: the source said nothing",
+        _RAISABLE_TRANSIENT,
+        exact=True,
+    ),
+    Claim(
+        _SKILL,
+        "raise a retryable SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf",
+        _RAISABLE_TRANSIENT,
+        exact=True,
+    ),
+    Claim(
+        _CONTRACTS,
+        "raise only a retryable SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf",
+        _RAISABLE_TRANSIENT,
+        exact=True,
+    ),
+    Claim(
+        _CONTRACTS,
+        "raise the retryable SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf instead",
+        _RAISABLE_TRANSIENT,
+        exact=True,
+    ),
+    Claim(
+        _CONTRACTS,
+        "a hard gate retries SOURCE_UNAVAILABLE and RATE_LIMITED, and blocks on them "
+        "only at its final attempt",
+        policy.RETRIED,
+        exact=True,
+    ),
+    Claim(
+        _CONTRACTS,
+        "unverifiable source and never blocks on a TIMEOUT",
+        policy.NEVER_BLOCKING,
+    ),
+    Claim(
+        _F008,
+        "Returning a SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT transient instead, as "
+        "the only failed evidence of a NOT_READY verdict, is flagged too",
+        _RAISABLE_TRANSIENT,
+        exact=True,
+    ),
+    Claim(
+        _ADOPT,
+        "Raise a retryable SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf",
+        _RAISABLE_TRANSIENT,
+        exact=True,
+    ),
     Claim(_F008, "TIMEOUT never blocks", policy.NEVER_BLOCKING),
     Claim(
         _F008,
@@ -271,3 +345,35 @@ def test_prose_claim_holds(claim: Claim) -> None:
             f"{claim.path} says {phrase!r}, but "
             f"{sorted(c.value for c in named - claim.fate)} no longer have that fate"
         )
+
+
+# ---------------------------------------------------------------------------
+# The retired answer (FND-4112)
+# ---------------------------------------------------------------------------
+
+#: Every source that teaches a handler how to signal a transient. The claims
+#: above pin what they say; this pins what they must no longer say.
+_TRANSIENT_SOURCES = (_APPS, _HANDLERS, _CODING, _SKILL, _ADOPT, _F008)
+
+#: Phrasings of the answer FND-4112 retired: a transient on a check the run
+#: needs reported by returning READY (or PARTIAL) with the failed check, and
+#: "never by raising". On a mandatory check that starts a run against a source
+#: nobody verified, which the final-attempt block exists to stop.
+_RETIRED = (
+    "never by raising",
+    "by returning READY with the failed check",
+    "Return PARTIAL with the failed check",
+    "Convert the raise to the PARTIAL return",
+    "is a failed check on a READY output",
+)
+
+
+@pytest.mark.parametrize("relative", _TRANSIENT_SOURCES)
+def test_no_source_teaches_the_retired_transient_answer(relative: str) -> None:
+    text = _normalised((_ROOT / relative).read_text("utf-8")).replace("*", "")
+    taught = [p for p in _RETIRED if _normalised(p) in text]
+    assert not taught, (
+        f"{relative} still teaches the retired transient answer: {taught}. A "
+        "transient on a check the run needs is raised as a retryable leaf; see "
+        "'How a handler signals a transient' in docs/concepts/apps.md."
+    )

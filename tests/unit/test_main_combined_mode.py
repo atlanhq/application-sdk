@@ -146,6 +146,8 @@ class TestRunCombinedMode:
         # FND-4644: the handler port's /ready mirrors the co-hosted worker's
         # health server, so both ports give one answer about the pod.
         assert kwargs["worker_health"] is combined_patches["health"].return_value
+        # FND-6203: combined mode (local dev, tests) keeps /workflows/v1/start.
+        assert kwargs["serve_workflow_start"] is True
         combined_patches["uvicorn_server"].serve.assert_awaited()
         combined_patches["close_infra"].assert_awaited_once()
 

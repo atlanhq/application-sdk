@@ -110,7 +110,7 @@ class Binding(Protocol):
     ) -> BindingResponse: ...
 ```
 
-Wraps Dapr output bindings (queues, storage, SMTP, etc.). Accessed via `get_infrastructure().event_binding`.
+Wraps Dapr output bindings (queues, storage, SMTP, etc.). Accessed via `get_infrastructure().event_binding`. The event store is opt-in. Startup builds it when the sidecar lists the `EVENT_STORE_NAME` component, when `ATLAN_ENABLE_EVENTSTORE` is `true`, or, with that flag unset, when a component YAML for it is in the components directory; otherwise it is `None` and lifecycle events are skipped, with one `WARNING` per process on the first skip.
 
 ### CapacityPool
 

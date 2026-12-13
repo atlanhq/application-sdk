@@ -9,7 +9,8 @@ The activity raises ``ApplicationError(type="PreflightFailed")`` — red in Temp
 attributed to preflight — for anything it can attribute to the **source** while the
 app is in hard mode: a ``NOT_READY`` verdict, anything the handler raises (a typed
 leaf is its statement about the source, an untyped crash is an app fault), a probe
-overrunning the budget, or a provably absent credential. Failures of the gate's own
+overrunning the budget, a provably absent credential, or an input whose credential
+routing is refused (``CredentialRoutingError``). Failures of the gate's own
 **plumbing** — its credential-resolution frame and the secret-store lookups inside
 it — propagate instead, so the workflow fails open in either mode; a platform blip
 must never fail a healthy run. The line is drawn by *who raised*, never by the
@@ -63,8 +64,6 @@ with workflow.unsafe.imports_passed_through():
         other_published_workflows,
     )
     from application_sdk.constants import (
-        APP_ID,
-        APPLICATION_VERSION,
         PREFLIGHT_RESULTS_ENDPOINT,
         PREFLIGHT_RESULTS_TIMEOUT_SECONDS,
     )
@@ -95,16 +94,20 @@ with workflow.unsafe.imports_passed_through():
     from application_sdk.errors.leaves import (
         AppTimeoutError,
         DependencyUnavailableError,
-        InternalError,
         InvalidInputError,
         SourceUnavailableError,
         SourceWarmupExhaustedError,
     )
+
+    # The handler-run paths that raised it moved to the runner (FND-4113); kept
+    # bound because the gate has always served it.
+    from application_sdk.errors.leaves import InternalError as InternalError
     from application_sdk.errors.leaves import PreconditionError as PreconditionError
     from application_sdk.errors.wire import FailureDetails
     from application_sdk.execution._temporal.preflight_persist import (
         persist_check_result,
         raw_connection_qualified_name,
+        worker_app_identity,
     )
 
     # Handler-side since FND-3280 so ``/check`` can emit its row without
@@ -117,7 +120,6 @@ with workflow.unsafe.imports_passed_through():
     from application_sdk.handler._warmup import (
         WARMUP_PROBE_TIMEOUT_DEFAULT_SECONDS,
         WARMUP_TERMINAL_CATEGORIES,
-        _abandon,
         bounded_warmup_probe,
         warmup_progress_line,
         warmup_unavailable_error,
@@ -125,7 +127,7 @@ with workflow.unsafe.imports_passed_through():
     from application_sdk.handler._warmup import (
         clamp_declared_int as _clamp_declared_int,
     )
-    from application_sdk.handler.context import bind_invocation_context
+    from application_sdk.handler.context import AppIdentity, bind_invocation_context
     from application_sdk.handler.contracts import (
         ALL_CHECK_TIERS,
         BaseConnectionConfig,
@@ -168,20 +170,42 @@ with workflow.unsafe.imports_passed_through():
         GATE_DECISION_REASON_KEY,
         GATE_DURATION_KEY,
         GATE_MODE_KEY,
-        GATE_TIER_KEY,
         GATE_TIMEOUT_KEY,
-        WARMUP_DURATION_KEY,
-        WARMUP_OUTCOME_KEY,
-        WARMUP_TRANSITIONS_KEY,
         get_logger,
+    )
+
+    # Written by GateFields (application_sdk/preflight/outcome.py) since
+    # FND-4115; still bound here, where every earlier release served them.
+    from application_sdk.observability.logger_adaptor import (
+        GATE_TIER_KEY as GATE_TIER_KEY,
     )
     from application_sdk.observability.logger_adaptor import (
         PREFLIGHT_SURFACE_KEY as PREFLIGHT_SURFACE_KEY,
     )
     from application_sdk.observability.logger_adaptor import (
+        WARMUP_DURATION_KEY as WARMUP_DURATION_KEY,
+    )
+    from application_sdk.observability.logger_adaptor import (
+        WARMUP_OUTCOME_KEY as WARMUP_OUTCOME_KEY,
+    )
+    from application_sdk.observability.logger_adaptor import (
+        WARMUP_TRANSITIONS_KEY as WARMUP_TRANSITIONS_KEY,
+    )
+    from application_sdk.observability.logger_adaptor import (
         AtlanLoggerAdapter as AtlanLoggerAdapter,
     )
     from application_sdk.preflight import policy as _policy
+    from application_sdk.preflight import runner as _runner
+    from application_sdk.preflight.outcome import (
+        GateFields,
+        OutcomeRow,
+        WarmupFields,
+    )
+    from application_sdk.preflight.platform import (
+        StoragePlatformCheck,
+        downgrade_on_storage_failure,
+    )
+    from application_sdk.preflight.runner import ResolvedCredentials, RunBudget
 
 logger = get_logger(__name__)
 
@@ -923,33 +947,9 @@ def gate_blocks(mode: PreflightGateMode, category: FailureCategory) -> bool:
     )
 
 
-# Floor on what's left after credential resolution. Below this there is no point
-# calling the handler: resolution has eaten the budget, which is a plumbing
-# problem, not evidence about the source. Without this floor a slow vault would
-# hand the handler a sliver of budget, the handler would time out, and the
-# resulting block would blame the source for the secret store being slow.
-GATE_MIN_HANDLER_SECONDS = 1.0
-
-
-def _min_handler_seconds(budget_seconds: float) -> float:
-    """The floor, capped at half the budget.
-
-    The floor exists to reject a *sliver* of remaining budget. It must never
-    exceed half of what was granted, or it would reject budgets it was meant to
-    accept and turn every run into a fail-open.
-    """
-    return min(GATE_MIN_HANDLER_SECONDS, budget_seconds / 2)
-
-
-def _deadline_reached(elapsed: float, deadline: float) -> bool:
-    """Whether ``elapsed`` reached ``deadline`` as the event loop sees it.
-
-    asyncio fires a timer up to one clock resolution early, so a ``wait_for``
-    that expired on the loop's clock can read a hair short on a fresh
-    ``time.monotonic()`` reading. On Windows that resolution is about 15 ms,
-    enough to misreport a budget the loop did spend as a socket timeout.
-    """
-    return elapsed >= deadline - time.get_clock_info("monotonic").resolution
+# Floor on what's left after credential resolution; the runner owns it
+# (:data:`application_sdk.preflight.runner.MIN_HANDLER_SECONDS`).
+GATE_MIN_HANDLER_SECONDS = _runner.MIN_HANDLER_SECONDS
 
 
 def _resolution_exhausted_budget(budget_seconds: float) -> DependencyUnavailableError:
@@ -1013,6 +1013,64 @@ GATE_DECISION_ROW_KEYS: tuple[str, ...] = (GATE_DECISION_KEY, GATE_DECISION_REAS
 ran no gate and so decided nothing."""
 
 
+def gate_row(
+    *,
+    app_name: str,
+    entrypoint: str,
+    outcome: _outcome.PreflightRowOutcome,
+    reason: str,
+    checks: list[PreflightCheck],
+    mode: PreflightGateMode,
+    classification: PreflightClassification,
+    duration_ms: float,
+    budget_seconds: int,
+    attempt: int,
+    decision: _policy.GateAction | None,
+    audience: str | None = None,
+    primary: FailureDetails | None = None,
+    tier: CheckTier | None = None,
+    warmup: WarmupWait | None = None,
+    verdict: PreflightOutput | None = None,
+) -> OutcomeRow:
+    """The gate's :class:`~application_sdk.preflight.outcome.OutcomeRow`, for the activity and the workflow.
+
+    The same schema the interactive surfaces record, with the gate-only fields
+    (:class:`~application_sdk.preflight.outcome.GateFields`) set. ``gate_tier``
+    and ``warmup_outcome`` are conditional, like ``failure.audience``: only
+    the rows of a run that waited on a warmup carry them.
+    ``warmup_duration_ms`` and ``warmup_transitions`` follow once the wait has
+    ended — a ``warming`` row has neither.
+
+    ``decision`` is the :class:`~application_sdk.preflight.policy.GateAction`
+    the caller enforced (:func:`gate_decision`), stamped as ``gate_decision``
+    and ``gate_decision_reason`` so a reader can tell a stopped run from one
+    that went on past a NOT_READY verdict without knowing the app's posture.
+    Required, so no emit site can forget it; ``None`` only for a ``skipped``
+    row, where no gate ran. ``verdict`` is what the activity persists, read
+    off this same row.
+    """
+    return OutcomeRow(
+        app_name=app_name,
+        entrypoint=entrypoint,
+        outcome=outcome,
+        reason=reason,
+        checks=checks,
+        primary=primary,
+        audience=audience,
+        gate=GateFields(
+            mode=mode,
+            classification=classification,
+            duration_ms=duration_ms,
+            budget_seconds=int(budget_seconds),
+            attempt=attempt,
+            decision=decision,
+            tier=tier,
+            warmup=_warmup_fields(warmup) if warmup is not None else None,
+        ),
+        verdict=verdict,
+    )
+
+
 def gate_outcome_row(
     *,
     app_name: str,
@@ -1031,62 +1089,46 @@ def gate_outcome_row(
     tier: CheckTier | None = None,
     warmup: WarmupWait | None = None,
 ) -> dict[str, Any]:
-    """The one ``Preflight gate outcome`` row shape, for the activity and the workflow.
+    """The ``Preflight gate outcome`` row's attributes: :func:`gate_row`'s log view.
 
     Both frames emit through this builder so a consumer parsing ``gate_mode`` or
     ``gate_duration_ms`` never finds a row missing the key it filters on.
     ``check_matrix`` is present on every row, ``[]`` where no check ran.
-    ``gate_tier`` and ``warmup_outcome`` are conditional, like
-    ``failure.audience``: only the rows of a run that waited on a warmup carry
-    them. ``warmup_duration_ms`` and ``warmup_transitions`` follow once the wait
-    has ended — a ``warming`` row has neither.
-
-    ``decision`` is the :class:`~application_sdk.preflight.policy.GateAction`
-    the caller enforced (:func:`gate_decision`), stamped as ``gate_decision``
-    and ``gate_decision_reason`` so a reader can tell a stopped run from one
-    that went on past a NOT_READY verdict without knowing the app's posture.
-    Required, so no emit site can forget it; ``None`` only for a ``skipped``
-    row, where no gate ran.
     """
-    row: dict[str, Any] = {
-        "app_name": app_name,
-        "entrypoint": entrypoint,
-        "outcome": outcome.value,
-        "reason": reason,
-        "checks": len(checks),
-        CHECK_MATRIX_KEY: _outcome._check_matrix_json(checks),
-        GATE_MODE_KEY: mode.value,
-        GATE_CLASSIFICATION_KEY: classification.value,
-        GATE_DURATION_KEY: duration_ms,
-        GATE_TIMEOUT_KEY: int(budget_seconds),
-        GATE_ATTEMPTS_KEY: attempt,
-    }
-    if decision is not None:
-        row[GATE_DECISION_KEY] = decision.decision.value
-        row[GATE_DECISION_REASON_KEY] = decision.reason.value
-    if audience is not None:
-        row[_outcome.FAILURE_AUDIENCE_KEY] = audience
-    if tier is not None:
-        row[GATE_TIER_KEY] = tier.value
-    if warmup is not None:
-        row.update(_warmup_fields(warmup))
-    row.update(_outcome._failure_fields(checks, primary))
-    return row
+    return gate_row(
+        app_name=app_name,
+        entrypoint=entrypoint,
+        outcome=outcome,
+        reason=reason,
+        checks=checks,
+        mode=mode,
+        classification=classification,
+        duration_ms=duration_ms,
+        budget_seconds=budget_seconds,
+        attempt=attempt,
+        decision=decision,
+        audience=audience,
+        primary=primary,
+        tier=tier,
+        warmup=warmup,
+    ).attributes()
 
 
-def _warmup_fields(warmup: WarmupWait) -> dict[str, Any]:
-    """*warmup* as row attributes. ``warmup_transitions`` is one JSON string,
+def _warmup_fields(warmup: WarmupWait) -> WarmupFields:
+    """*warmup* in its row form. ``warmup_transitions`` is one JSON string,
     like ``check_matrix``, so it lands as a single ``JSONExtract``-able value."""
-    fields: dict[str, Any] = {WARMUP_OUTCOME_KEY: warmup.outcome.value}
-    if warmup.duration_ms is not None:
-        fields[WARMUP_DURATION_KEY] = warmup.duration_ms
-        fields[WARMUP_TRANSITIONS_KEY] = orjson.dumps(
+    if warmup.duration_ms is None:
+        return WarmupFields(outcome=warmup.outcome)
+    return WarmupFields(
+        outcome=warmup.outcome,
+        duration_ms=warmup.duration_ms,
+        transitions=orjson.dumps(
             [
                 {"state": t.state.value, "at_ms": t.at_ms}
                 for t in warmup.transitions[:WARMUP_TRANSITIONS_MAX]
             ]
-        ).decode()
-    return fields
+        ).decode(),
+    )
 
 
 def gate_outcome_level(
@@ -1882,19 +1924,18 @@ def _storage_failure_details(
     return details
 
 
-async def _append_storage_checks(
-    result: PreflightOutput, budget_seconds: float, started_monotonic: float
-) -> bool:
-    """Fold run-path object-store probes into the handler's verdict.
+class _StorageCheck(StoragePlatformCheck):
+    """``App.preflight_verify_storage``: the gate's run-path storage platform check.
 
     The handler certifies the *source*; nothing certifies the stores the run
     will upload its artifacts to — and a run that cannot upload is doomed
     however healthy the source is (a production RCA traced multi-hour
     extractions dying at the final upload to a store condition detectable here
-    in under a second). Appends one check per configured store and downgrades a
-    ``READY`` or ``PARTIAL`` verdict to ``NOT_READY`` when any store fails, so
-    the existing block/emit machinery applies unchanged and the mode decision
-    stays where it lives today.
+    in under a second). Appends one ``objectStoreAccess:<label>`` row per
+    configured store and, when any store fails, downgrades the verdict by the
+    one storage rule (:func:`~application_sdk.preflight.platform.downgrade_on_storage_failure`),
+    so the existing block/emit machinery applies unchanged and the mode
+    decision stays where it lives today.
 
     Deliberate taxonomy note: the gate fails **open** when its own plumbing
     *raises* (see :func:`_plumbing_error`); this check instead returns a *verdict*
@@ -1902,13 +1943,16 @@ async def _append_storage_checks(
     blocks a hard-mode run. A store that rejects every upload for hours is not
     the transient blip the fail-open exists to protect.
 
-    Budget-bounded: runs only in the time left of the gate's own budget, so the
-    activity's ``start_to_close`` (budget + headroom) still wins every race.
-    Skipped entirely — storage unverified, verdict untouched — when the handler
-    consumed too much of the budget, or when the handler already returned
-    ``NOT_READY`` (the run is blocked or reported either way; spending more of
-    the slot cannot change that). **Never raises**: any unexpected failure logs
-    and leaves the handler's verdict as it was.
+    Reserves the storage floor out of the handler's advertised budget on every
+    dispatch, and probes once per run: on the first check dispatch (every tier,
+    or ``PREFLIGHT``), never on the ``WARMUP`` one. Runs only in the time left
+    of the gate's own budget, so the activity's ``start_to_close`` (budget +
+    headroom) still wins every race. Skipped entirely — storage unverified,
+    verdict untouched — when the handler consumed too much of the budget, or
+    when the handler already returned ``NOT_READY`` (the run is blocked or
+    reported either way; spending more of the slot cannot change that).
+    **Never raises**: any unexpected failure logs and leaves the handler's
+    verdict as it was.
 
     Every path that leaves the opt-in unmeasured — too little budget, no
     infrastructure context, a crashed checker — appends the
@@ -1916,16 +1960,29 @@ async def _append_storage_checks(
     ``NOT_READY``-already case is silent, because the run is blocked or reported
     on the handler's verdict whatever storage would have said.
 
-    Returns:
-        ``True`` when at least one storage probe failed (the verdict was
-        downgraded), so the caller can defer the block to the gate's retry
-        policy on a non-final attempt — one flaky probe must not abort a
-        hard-mode run on its first attempt.
+    :meth:`append` returns ``True`` when at least one storage probe failed (the
+    verdict was downgraded), so the gate can defer the block to its retry
+    policy on a non-final attempt — one flaky probe must not abort a hard-mode
+    run on its first attempt.
     """
-    try:
-        if result.status is PreflightStatus.NOT_READY:
+
+    def __init__(self, *, probe: bool) -> None:
+        self._probe = probe
+
+    def reserve_seconds(self, remaining: float) -> float:
+        # Capped at half the remaining budget, the same shape as the runner's
+        # handler floor: an uncapped reserve starves the source check on a
+        # small declared budget (a 10s budget would hand the handler 1s, then
+        # blame the source for the timeout), and the storage dimension is the
+        # opt-in extra, never the thing that squeezes out the check the gate
+        # exists for. When the cap bites, the storage check takes its skip
+        # path and says so in a visible row.
+        return min(_STORAGE_CHECK_MIN_SECONDS, remaining / 2)
+
+    async def _append(self, result: PreflightOutput, budget: RunBudget) -> bool:
+        if not self._probe or result.status is PreflightStatus.NOT_READY:
             return False
-        remaining = budget_seconds - (time.monotonic() - started_monotonic)
+        remaining = budget.remaining()
         if remaining < _STORAGE_CHECK_MIN_SECONDS:
             logger.info(
                 "Skipping run-path storage checks: %.1fs of the gate budget "
@@ -1993,46 +2050,21 @@ async def _append_storage_checks(
                     error=details,
                 )
             )
-        # READY *and* PARTIAL downgrade: both proceed today, and a run that
-        # cannot upload its artifacts is doomed whichever of the two the
-        # handler returned. Pin the aggregate ``result.error`` to the first
-        # failed store (the same pinning the SDR downgrade does) — without it
-        # ``_build_block_error`` would prefer a failed *advisory* handler
-        # check's error, and the block would be attributed to the source
-        # instead of storage.
-        if first_failed_details is not None:
-            if result.status is not PreflightStatus.NOT_READY:
-                result.status = PreflightStatus.NOT_READY
-            # Unconditional: this downgrade is why the verdict is NOT_READY,
-            # and ``PreflightOutput.error`` is defined as exactly that reason.
-            # A conditional pin would let a handler-set aggregate on a PARTIAL
-            # verdict steal the block banner from the storage failure.
-            result.error = first_failed_details
-            return True
-        return False
-    except Exception as exc:
-        logger.warning(
-            "Run-path storage checks could not run; proceeding without "
-            "storage verification",
-            exc_info=True,
-        )
+        if first_failed_details is None:
+            return False
+        return downgrade_on_storage_failure(result, first_failed_details)
+
+    def _could_not_check(self, result: PreflightOutput, exc: Exception) -> None:
         # Fails open on the verdict, but not on the record: the same advisory
         # row the other two unmeasured paths emit, so 'the checker broke' is
-        # visible rather than indistinguishable from 'verified clean'. Appending
-        # is itself guarded — a result object this cannot mutate must not turn
-        # the fail-open into a raise.
-        try:
-            result.checks.append(
-                _unverified_storage_check(
-                    "Storage was not verified: the storage checker failed "
-                    f"({sanitize_cause_repr(exc)})",
-                    app_owner=False,
-                )
+        # visible rather than indistinguishable from 'verified clean'.
+        result.checks.append(
+            _unverified_storage_check(
+                "Storage was not verified: the storage checker failed "
+                f"({sanitize_cause_repr(exc)})",
+                app_owner=False,
             )
-        # conformance: ignore[E004] the storage-checker failure was already logged at WARNING above; only the advisory row is lost
-        except Exception:
-            logger.debug("Could not append the unverified-storage row", exc_info=True)
-        return False
+        )
 
 
 def _require_secret_store() -> SecretStore:
@@ -2114,58 +2146,59 @@ async def _resolve_named_refs(
     return grouped
 
 
-async def _resolve_gate_credentials(
-    input: PreflightGateInput,
-) -> tuple[list[HandlerCredential], dict[str, list[HandlerCredential]]]:
-    """Resolve credentials for the gate, in the activity frame.
+class GateCredentialSource:
+    """The gate's :class:`~application_sdk.preflight.runner.CredentialSource`.
 
-    Returns ``(credentials, credentials_by_name)``. Apps that declare
+    Resolves in the activity frame, from the worker's secret store: the
+    workflow forwarded only references. Apps that declare
     ``credential_ref_fields`` take the named path (``credentials`` stays empty,
-    handlers read ``credentials_by_name``); every other app takes the unchanged
-    single-triple path (any resolution error propagates → the workflow fails
-    open, exactly as before this envelope carried named refs).
+    handlers read ``credentials_by_name``); every other app takes the
+    single-triple path through :meth:`CredentialRef.resolve_or_none`, the
+    strict reader the tasks use. Any resolution error propagates: a
+    :class:`CredentialRoutingError` (a misrouted input) or a provable
+    credential absence is a verdict on the run, anything else fails open. The runner waits on :meth:`resolve` under the gate's budget,
+    so a hung vault ends at the budget as the gate's own fault.
     """
-    if input.credential_ref_fields:
-        return [], await _resolve_named_refs(input)
-    ref = CredentialRef.resolve_or_none(input)
-    if ref is None:
-        return [], {}
-    raw = await CredentialResolver(_require_secret_store()).resolve_raw(ref) or {}
-    return HandlerCredential.list_from_raw(raw), {}
+
+    def __init__(self, input: PreflightGateInput) -> None:
+        self._input = input
+
+    async def resolve(self) -> ResolvedCredentials:
+        input = self._input
+        if input.credential_ref_fields:
+            return ResolvedCredentials(by_name=await _resolve_named_refs(input))
+        ref = CredentialRef.resolve_or_none(input)
+        if ref is None:
+            return ResolvedCredentials()
+        raw = await CredentialResolver(_require_secret_store()).resolve_raw(ref) or {}
+        return ResolvedCredentials(credentials=HandlerCredential.list_from_raw(raw))
 
 
 def _gate_preflight_input(
     input: PreflightGateInput,
-    credentials: list[HandlerCredential],
-    credentials_by_name: dict[str, list[HandlerCredential]],
+    resolved: ResolvedCredentials,
     timeout_seconds: int,
-) -> tuple[PreflightInput, list[HandlerCredential]]:
-    """The ``PreflightInput`` a gate activity hands the handler, and every secret in it.
+) -> PreflightInput:
+    """The ``PreflightInput`` a gate activity hands the handler.
 
     One builder for the check and the warmup probe, so ``warmup`` sees the
     same credentials and form config the checks it gates will see. Form config
     comes from the extraction-input snapshot here, in the activity frame, so app
-    field reads stay outside the deterministic workflow. The second element is
-    every resolved credential — the single-triple list and every named group —
-    for the redaction context.
+    field reads stay outside the deterministic workflow. Every secret in it is
+    ``resolved.all()``, for the redaction context.
     """
     metadata_dump = _config_from_snapshot(
         input.extraction_snapshot, input.credential_ref_fields.values()
     )
-    preflight_input = PreflightInput(
-        credentials=credentials,
-        credentials_by_name=credentials_by_name,
+    return PreflightInput(
+        credentials=resolved.credentials,
+        credentials_by_name=resolved.by_name,
         entrypoint=input.entrypoint,
         metadata=BaseMetadataConfig(**metadata_dump),
         connection_config=BaseConnectionConfig(**metadata_dump),
         tiers=input.tiers or ALL_CHECK_TIERS,
         timeout_seconds=timeout_seconds,
     )
-    all_creds = [
-        *credentials,
-        *(c for group in credentials_by_name.values() for c in group),
-    ]
-    return preflight_input, all_creds
 
 
 def build_preflight_gate_activity(
@@ -2178,6 +2211,7 @@ def build_preflight_gate_activity(
     verify_storage: bool = False,
     one_workflow_per_connection: Mapping[str, str] | None = None,
     enforce: bool | None = None,
+    identity: AppIdentity | None = None,
 ) -> Callable[..., Awaitable[Any]]:
     """Build the injected preflight-gate activity (``{app}:preflight``).
 
@@ -2190,7 +2224,14 @@ def build_preflight_gate_activity(
 
     ``verify_storage`` is the per-app opt-in (``App.preflight_verify_storage``)
     to also probe the run's artifact object store(s) after the handler's source
-    verdict — see :func:`_append_storage_checks`.
+    verdict — see :class:`_StorageCheck`.
+
+    ``identity`` is the app this activity runs for: the handler's invocation
+    context and the persisted verdict read its id and version from here, never
+    from module scope. Omitted, it is ``app_name`` with this worker process's
+    own id and version, read once now
+    (:func:`worker_app_identity`); a
+    worker runs one app, so the two agree. Its ``name`` must be ``app_name``.
 
     ``one_workflow_per_connection`` is ``App.one_workflow_per_connection``: the
     entrypoints that refuse a second published workflow of the same app on the
@@ -2250,6 +2291,11 @@ def build_preflight_gate_activity(
         enforce=enforce,
         default=PreflightGateMode.SOFT,
     )
+    app = identity or worker_app_identity(app_name)
+    if app.name != app_name:
+        raise ValueError(
+            f"identity names app {app.name!r}, not the gate's app {app_name!r}"
+        )
 
     # Entrypoints this activity has warned can never block a hard gate; see
     # _warn_hard_gate_proceeds. Per build, so per app on the worker.
@@ -2318,8 +2364,9 @@ def build_preflight_gate_activity(
             handler abandoned at ``start_to_close`` keeps running and reports a
             duration past the budget.
 
-            Takes the whole ``verdict`` rather than its ``checks`` so
-            :func:`_persist` runs here too, behind the same liveness guard.
+            Takes the whole ``verdict`` rather than its ``checks`` so the
+            :class:`OutcomeRow` carries it and :func:`_persist` writes the
+            store row off that same object, behind the same liveness guard.
             The store and the log are two views of one outcome; an abandoned
             attempt that skipped the row but still appended a stale verdict
             next to the live attempt's row would corrupt the store exactly the
@@ -2340,7 +2387,7 @@ def build_preflight_gate_activity(
                 )
                 return
             emit = getattr(logger, gate_outcome_level(outcome, classification, checks))
-            row = gate_outcome_row(
+            row = gate_row(
                 app_name=app_name,
                 entrypoint=entry,
                 outcome=outcome,
@@ -2356,13 +2403,15 @@ def build_preflight_gate_activity(
                 primary=primary,
                 tier=row_tier,
                 warmup=row_warmup,
+                verdict=verdict,
             )
+            attributes = row.attributes()
             if exc_info is not None:
-                row["exc_info"] = exc_info
-            emit(PREFLIGHT_OUTCOME_EVENT, **row)
-            _persist(verdict)
+                attributes["exc_info"] = exc_info
+            emit(PREFLIGHT_OUTCOME_EVENT, **attributes)
+            _persist(row)
 
-        def _persist(verdict: PreflightOutput) -> None:
+        def _persist(row: OutcomeRow) -> None:
             """Append this verdict to the tenant's preflight-results store.
 
             Called from :func:`_emit_outcome` only, so "an outcome row implies a
@@ -2380,9 +2429,9 @@ def build_preflight_gate_activity(
             try:
                 persist_check_result(
                     input,
-                    verdict,
-                    app_id=APP_ID,
-                    app_version=APPLICATION_VERSION,
+                    row,
+                    app_id=app.app_id or "",
+                    app_version=app.version or "",
                     endpoint=PREFLIGHT_RESULTS_ENDPOINT,
                     timeout=PREFLIGHT_RESULTS_TIMEOUT_SECONDS,
                 )
@@ -2462,7 +2511,7 @@ def build_preflight_gate_activity(
         started = time.monotonic()
         budget = _effective_budget(budget_seconds)
 
-        async def _refuse_duplicate_workflow() -> None:
+        async def _refuse_duplicate_workflow(_: RunBudget) -> None:
             """Block when another workflow of this app is published on the connection.
 
             Only for an entrypoint the app opted in, on a run that names a
@@ -2581,181 +2630,104 @@ def build_preflight_gate_activity(
                 task_name=preflight_gate_activity_name(app_name),
             )
         )
-        try:
+
+        async def _refuse_unidentifiable_connection(_: RunBudget) -> None:
+            """Block a run whose connection cannot be identified, in every mode."""
             unidentifiable = _unidentifiable_connection(input.extraction_snapshot)
-            if unidentifiable is not None:
-                block_error = _build_block_error(
-                    unidentifiable, app_name, _current_attempt()
-                )
-                _emit_outcome(
-                    _outcome.PreflightRowOutcome.BLOCKED,
-                    block_error.details[0].code,
-                    unidentifiable,
-                    PreflightClassification.VERDICT,
-                    _decide(_policy.VerdictKind.UNIDENTIFIABLE_CONNECTION),
-                    primary=block_error.details[0],
-                    audience=block_error.details[0].audience.value,
-                    exc_info=block_error,
-                )
-                raise block_error
+            if unidentifiable is None:
+                return
+            block_error = _build_block_error(
+                unidentifiable, app_name, _current_attempt()
+            )
+            _emit_outcome(
+                _outcome.PreflightRowOutcome.BLOCKED,
+                block_error.details[0].code,
+                unidentifiable,
+                PreflightClassification.VERDICT,
+                _decide(_policy.VerdictKind.UNIDENTIFIABLE_CONNECTION),
+                primary=block_error.details[0],
+                audience=block_error.details[0].audience.value,
+                exc_info=block_error,
+            )
+            raise block_error
 
-            await _refuse_duplicate_workflow()
+        try:
+            # The handler run itself is the shared runner's (FND-4113): budget,
+            # cancellation, tier filter, typed output and row redaction. The
+            # gate adds its two surface steps before it, the storage platform
+            # check after it, and decides what the run found.
+            run = await _runner.run_preflight(
+                handler,
+                app=app,
+                # time.monotonic read here, at call time, so the budget's clock
+                # is this module's clock.
+                budget=RunBudget(seconds=budget, started=started, clock=time.monotonic),
+                tiers=run_tiers,
+                # Credentials resolve inside the activity (the workflow
+                # forwarded only references), under the same deadline the
+                # handler gets: a hung vault must end at the budget as the
+                # gate's own fault, not at Temporal's kill with no
+                # classification at all.
+                credentials=GateCredentialSource(input),
+                build_input=lambda resolved, seconds: _gate_preflight_input(
+                    input, resolved, seconds
+                ),
+                surface_steps=(
+                    _refuse_unidentifiable_connection,
+                    _refuse_duplicate_workflow,
+                ),
+                platform_checks=(
+                    (_StorageCheck(probe=row_tier is not CheckTier.WARMUP),)
+                    if verify_storage
+                    else ()
+                ),
+            )
 
-            # Resolve inside the activity (the workflow forwarded only references),
-            # under the same deadline the handler gets: a hung vault must end at
-            # the budget as the gate's own fault, not at Temporal's kill with no
-            # classification at all.
-            resolution_deadline = budget - _min_handler_seconds(budget)
-            try:
-                credentials, credentials_by_name = await asyncio.wait_for(
-                    _resolve_gate_credentials(input), timeout=resolution_deadline
-                )
-            # conformance: ignore[E004] every path either returns the typed NO_VERDICT result or re-raises chained as a plumbing error
-            except Exception as e:
-                # Resolution is gate plumbing, so the default here is the opposite of
-                # the handler path below: only a *provable* credential absence is a
-                # config fact this run can be blamed for. Everything else — including
-                # the resolver's collapsed "unexpected vault error" not-founds —
-                # propagates and fails open. asyncio.TimeoutError is the builtin
-                # TimeoutError, which a socket can raise too, so only the clock says
-                # whether the budget was really spent.
-                if _is_definitive_credential_absence(e):
-                    return _no_verdict(e)
-                if _deadline_reached(time.monotonic() - started, resolution_deadline):
+            if isinstance(run, _runner.CredentialsFailed):
+                # Resolution is gate plumbing, so the default here is the
+                # opposite of the handler path below: only a *provable*
+                # credential absence, or an input whose credential routing is
+                # refused, is a config fact this run can be blamed for. The
+                # tasks refuse a misrouted input with the same error, so
+                # failing open would only move the failure past the gate.
+                # Everything else — including the resolver's collapsed
+                # "unexpected vault error" not-founds — fails open.
+                if _is_definitive_credential_absence(run.exc) or isinstance(
+                    run.exc, CredentialRoutingError
+                ):
+                    return _no_verdict(run.exc)
+                if run.deadline_reached:
                     raise _plumbing_error(
                         _resolution_exhausted_budget(budget),
                         app_name,
                         _current_attempt(),
-                    ) from e
-                raise _plumbing_error(e, app_name, _current_attempt()) from e
+                    ) from run.exc
+                raise _plumbing_error(
+                    run.exc, app_name, _current_attempt()
+                ) from run.exc
+            if isinstance(run, _runner.HandlerRaised):
+                # A handler that raises the deliberate block itself already
+                # carries a verdict and its own emitted row; pass it straight
+                # through rather than re-wrapping it as an unverifiable source.
+                if is_preflight_block(run.exc):
+                    raise run.exc
+                return _no_verdict(run.exc)
+            if isinstance(run, _runner.OutsideTiers):
+                # No verdict about the requested tiers: the gate's own
+                # plumbing, so it fails open; never a silent drop.
+                raise _plumbing_error(run.exc, app_name, _current_attempt())
+            if isinstance(run, _runner.TimedOut):
+                return _no_verdict(run.exc)
 
-            remaining = budget - (time.monotonic() - started)
-
-            # Floor of the remaining budget, and the one number the handler is told —
-            # the timeout message quotes it too, so what we enforce, what we report,
-            # and what we blame are all the same value. With storage verification
-            # opted in, the storage floor is reserved out of the *advertised*
-            # number: a handler that sizes its probes to this field — exactly what
-            # the docs say to do — must still leave the storage check its floor,
-            # or the opt-in silently degrades to a skip.
-            #
-            # Capped at half the remaining budget, the same shape as
-            # :func:`_min_handler_seconds`: an uncapped reserve starves the source
-            # check on a small declared budget (a 10s budget would hand the handler
-            # 1s, then blame the source for the timeout — precisely what the
-            # credential-resolution guard above exists to prevent), and the storage
-            # dimension is the opt-in extra, never the thing that squeezes out the
-            # check the gate exists for. When the cap bites, the storage check takes
-            # its skip path and says so in a visible row.
-            reserved = (
-                min(_STORAGE_CHECK_MIN_SECONDS, remaining / 2)
-                if verify_storage
-                else 0.0
-            )
-            handler_budget = max(1, int(remaining - reserved))
-            # What is actually left, not the nominal budget: resolution above has
-            # already spent part of it. A handler sizing probes to this number is
-            # sizing to the deadline the wait below really enforces.
-            preflight_input, all_creds = _gate_preflight_input(
-                input, credentials, credentials_by_name, handler_budget
-            )
-            # _no_verdict raises in hard mode, so it must never be called from inside
-            # this try — the raise would be re-caught below and _no_verdict would run
-            # a second time, double-emitting the outcome row and reclassifying the
-            # failure. Hence the flag: the timeout is handled after the try closes.
-            timed_out = False
-            try:
-                with bind_invocation_context(app_name, all_creds):
-                    # Deliberately not asyncio.wait_for: it cancels the handler and
-                    # then *awaits* it, so a handler that swallows CancelledError
-                    # either returns a value (wait_for hands it back and the budget
-                    # is never enforced) or keeps running past start_to_close (the
-                    # activity is killed and the classification is lost — the very
-                    # defect this gate exists to fix). Waiting on the task instead
-                    # lets us classify *at* the deadline, whatever the handler does.
-                    check = asyncio.ensure_future(
-                        handler.preflight_check(preflight_input)
-                    )
-                    try:
-                        done, _ = await asyncio.wait({check}, timeout=handler_budget)
-                    except asyncio.CancelledError:
-                        # The gate itself was cancelled (workflow cancel,
-                        # heartbeat timeout, worker shutdown). asyncio.wait
-                        # never cancels what it waits on, so without this the
-                        # handler's probe of the source runs on in the
-                        # background and the next attempt starts a second one
-                        # beside it. Same rule as bounded_warmup_probe.
-                        _abandon(check)
-                        raise
-                    if done:
-                        result = check.result()
-                        _outcome.warn_if_partial(result)
-                    else:
-                        # Ask it to stop, but never await it — an uncooperative
-                        # handler must not be able to hold the activity open.
-                        # check.cancel() still cannot interrupt a probe parked
-                        # in run_in_executor: the gate classifies at the
-                        # deadline, but the thread runs on until it returns.
-                        # _abandon also consumes any exception it later raises,
-                        # which asyncio would otherwise log on GC.
-                        _abandon(check)
-                        timed_out = True
-            # conformance: ignore[E004] every path either re-raises the block or returns the typed NO_VERDICT result
-            except Exception as e:
-                # A handler that raises the deliberate block itself already carries a
-                # verdict and its own emitted row; pass it straight through rather
-                # than re-wrapping it as an unverifiable source.
-                if is_preflight_block(e):
-                    raise
-                return _no_verdict(e)
-
-            if not timed_out:
-                outside = _outcome.rows_outside_tiers(result, run_tiers)
-                if outside:
-                    # Post-call tier check: the handler ran checks it was told
-                    # not to (handlers do not reliably filter), so this is no
-                    # verdict about the requested tiers. The gate's own
-                    # plumbing, so it fails open; never a silent drop.
-                    raise _plumbing_error(
-                        InternalError(
-                            message=(
-                                "Preflight handler returned checks outside the "
-                                f"requested tiers: {', '.join(sorted(outside))}"
-                            ),
-                            app_name=app_name,
-                            retryable=False,
-                            component="preflight_handler",
-                        ),
-                        app_name,
-                        _current_attempt(),
-                    )
-            if timed_out:
-                return _no_verdict(
-                    AppTimeoutError(
-                        message=(
-                            "Preflight checks did not finish within the "
-                            f"{handler_budget}s budget"
-                        ),
-                        app_name=app_name,
-                        retryable=False,
-                    )
-                )
-            # Per-app opt-in: the handler certified the source; now certify the
-            # stores this run will upload artifacts to, in whatever budget is left.
-            # Appends checks and may downgrade READY → NOT_READY, so it must run
-            # before the verdict evaluation below. Never raises; see its docstring
-            # for the fail-open/verdict taxonomy note.
-            # Once per run: the first check dispatch (every tier, or PREFLIGHT)
-            # probes storage; the WARMUP one does not.
-            # A failed probe downgrades the verdict to NOT_READY and is decided
-            # as STORAGE_FAILED: gate_action() defers it on any attempt but the
-            # final one, in either posture (one flaky probe must not block a
-            # run), and then decides it by its category like any verdict.
-            storage_failed = (
-                verify_storage
-                and row_tier is not CheckTier.WARMUP
-                and await _append_storage_checks(result, budget, started)
-            )
+            result = run.output
+            _outcome.warn_if_partial(result)
+            # A failed storage probe downgraded the verdict to NOT_READY and is
+            # decided as STORAGE_FAILED: gate_action() defers it on any attempt
+            # but the final one, in either posture (one flaky probe must not
+            # block a run), and then decides it by its category like any
+            # verdict. See _StorageCheck for the fail-open/verdict
+            # taxonomy note.
+            storage_failed = run.platform_failed
             # The outcome event is the gate's queryable row (connector-pulse builds the
             # dashboard from it). The activity holds the verdict, so it emits the
             # proceeded/blocked rows and the deprecated fail-open no_verdict; the
@@ -2862,10 +2834,9 @@ def warmup_retry_policy() -> RetryPolicy:
 async def _probe_warmup(
     transport: PreflightTransport,
     input: PreflightGateInput,
-    credentials: list[HandlerCredential],
-    credentials_by_name: dict[str, list[HandlerCredential]],
+    resolved: ResolvedCredentials,
     timeout_seconds: float,
-    app_name: str,
+    app: AppIdentity,
 ) -> WarmupObservation:
     """One ``Handler.warmup`` probe from the gate, bounded by *timeout_seconds*.
 
@@ -2874,8 +2845,9 @@ async def _probe_warmup(
     goes on, and only the ceiling turns it into a failure. Those terminal
     leaves propagate — no amount of waiting fixes them.
     """
-    preflight_input, all_creds = _gate_preflight_input(
-        input, credentials, credentials_by_name, max(1, int(timeout_seconds))
+    app_name = app.name
+    preflight_input = _gate_preflight_input(
+        input, resolved, max(1, int(timeout_seconds))
     )
     warmup_input = WarmupInput.model_validate(
         {
@@ -2887,7 +2859,7 @@ async def _probe_warmup(
             "probe_timeout_seconds": max(1, int(timeout_seconds)),
         }
     )
-    with bind_invocation_context(app_name, all_creds):
+    with bind_invocation_context(app, resolved.all()):
         try:
             seen = await bounded_warmup_probe(
                 transport.warmup(warmup_input), timeout_seconds
@@ -2942,6 +2914,7 @@ def build_preflight_warmup_activity(
     *,
     probe_timeout_seconds: int = WARMUP_PROBE_TIMEOUT_DEFAULT_SECONDS,
     has_warmup: bool = True,
+    identity: AppIdentity | None = None,
 ) -> Callable[..., Awaitable[Any]]:
     """Build the gate's warmup poll activity (``{app}:preflight_warmup``).
 
@@ -2964,7 +2937,15 @@ def build_preflight_warmup_activity(
     activity then answers ``READY`` itself, without resolving credentials or
     calling the handler, so an app without a warmup pays for the activity but
     not for a second secret-store read on every run.
+
+    ``identity`` is as for :func:`build_preflight_gate_activity`, and must
+    name *app_name* too.
     """
+    app = identity or worker_app_identity(app_name)
+    if app.name != app_name:
+        raise ValueError(
+            f"identity names app {app.name!r}, not the warmup's app {app_name!r}"
+        )
 
     @activity.defn(name=preflight_warmup_activity_name(app_name))
     async def preflight_warmup(input: PreflightGateInput) -> WarmupPoll:
@@ -2974,8 +2955,8 @@ def build_preflight_warmup_activity(
         call_budget = float(probe_timeout_seconds + WARMUP_POLL_OVERHEAD_SECONDS)
         deadline = loop.time() + call_budget
         try:
-            credentials, credentials_by_name = await asyncio.wait_for(
-                _resolve_gate_credentials(input), timeout=call_budget
+            resolved = await asyncio.wait_for(
+                GateCredentialSource(input).resolve(), timeout=call_budget
             )
         except Exception as e:
             raise _plumbing_error(e, app_name, _current_attempt()) from e
@@ -2984,10 +2965,9 @@ def build_preflight_warmup_activity(
             seen = await _probe_warmup(
                 transport,
                 input,
-                credentials,
-                credentials_by_name,
+                resolved,
                 probe_budget,
-                app_name,
+                app,
             )
         except _TransientWarmupRaise as e:
             return WarmupPoll(
@@ -3247,6 +3227,21 @@ _DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
         "PreflightClassification.VERDICT",
         "the enum member carrying the same wire value",
     ),
+    # The process's own app id and version, which this module re-exported
+    # until the gate took its identity from its build (FND-4116).
+    "APP_ID": (
+        "APP_ID is deprecated; use application_sdk.constants.APP_ID, or "
+        "HandlerContext.app_id for the app a handler call is for, instead — the "
+        "gate reads its app identity from build_preflight_gate_activity(identity=) "
+        "since FND-4116. Will be removed in v4.0.0."
+    ),
+    "APPLICATION_VERSION": (
+        "APPLICATION_VERSION is deprecated; use "
+        "application_sdk.constants.APPLICATION_VERSION, or HandlerContext.app_version "
+        "for the app a handler call is for, instead — the gate reads its app "
+        "identity from build_preflight_gate_activity(identity=) since FND-4116. "
+        "Will be removed in v4.0.0."
+    ),
     # The re-exports of ``handler._preflight_outcome`` (FND-4122). Each value is
     # one complete notice string, not a ``(replacement, why)`` tuple: the
     # factory's ``remove_in`` below is the older aliases' 3.40.0, and a
@@ -3407,6 +3402,8 @@ _DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
 #: check sees the one object, not a copy. The symbol gate reads this map too, to
 #: follow each name to its definition.
 _LAZY: dict[str, tuple[str, str]] = {
+    "APP_ID": ("application_sdk.constants", "APP_ID"),
+    "APPLICATION_VERSION": ("application_sdk.constants", "APPLICATION_VERSION"),
     "_CLIENT_FAULT_CATEGORIES": (
         "application_sdk.handler._preflight_outcome",
         "_CLIENT_FAULT_CATEGORIES",
@@ -3539,6 +3536,8 @@ if TYPE_CHECKING:
     # the module globals, still reaches ``__getattr__``, and still warns.
     _GATE_BROKEN_CATEGORIES: frozenset[FailureCategory]
     CLASSIFICATION_VERDICT: str
+    APP_ID: str
+    APPLICATION_VERSION: str
 
     # A type-checking import, so each re-export keeps its real type (a class,
     # an enum or a function, not just ``object``). It binds nothing at runtime.

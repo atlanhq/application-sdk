@@ -35,6 +35,7 @@ from collections.abc import Callable, Collection
 from datetime import UTC, datetime
 from typing import Any
 
+from application_sdk._deprecation import deprecated
 from application_sdk.testing.harness.automation_engine import (
     AEClient,
     DAGNodeResult,
@@ -44,6 +45,7 @@ from application_sdk.testing.harness.automation_engine import (
     PublishedVersion,
     RunLookup,
     RunSnapshot,
+    WorkflowSlugScan,
 )
 
 
@@ -80,10 +82,12 @@ class FakeAE:
         run_lookup: What ``find_run_created_since`` answers.
         snapshot: What ``snapshot_runs`` answers. By default no runs, with a
             ``Date`` of the moment it is read.
-        workflow_slugs: What ``list_workflow_slugs`` answers for a description.
-            Empty by default.
-        all_workflow_slugs: What ``list_workflow_slugs`` answers with no
-            description, i.e. every workflow. Empty by default.
+        workflow_slugs: What ``scan_workflow_slugs`` answers for a description:
+            a list is a complete listing, ``None`` a listing that could not be
+            read at all, and a :class:`WorkflowSlugScan` is answered as given
+            (for a partial one). Empty and complete by default.
+        all_workflow_slugs: The same, for ``scan_workflow_slugs`` with no
+            description, i.e. every workflow.
         errors: Method name to the exception that method raises. The call is
             still recorded first, so a test can assert that it was attempted.
 
@@ -101,8 +105,8 @@ class FakeAE:
         listed: bool | None = None,
         run_lookup: RunLookup | None = None,
         snapshot: RunSnapshot | None | _Now = _NOW,
-        workflow_slugs: list[str] | None = None,
-        all_workflow_slugs: list[str] | None = None,
+        workflow_slugs: list[str] | WorkflowSlugScan | None = None,
+        all_workflow_slugs: list[str] | WorkflowSlugScan | None = None,
         errors: dict[str, BaseException] | None = None,
     ) -> None:
         self._polls: list[DAGRunResult | BaseException] = list(polls) or [
@@ -113,10 +117,10 @@ class FakeAE:
         self._listed = listed
         self._run_lookup = RunLookup() if run_lookup is None else run_lookup
         self._snapshot = snapshot
-        self._workflow_slugs: list[str] | None = (
+        self._workflow_slugs: list[str] | WorkflowSlugScan | None = (
             [] if workflow_slugs is None else workflow_slugs
         )
-        self._all_workflow_slugs: list[str] | None = (
+        self._all_workflow_slugs: list[str] | WorkflowSlugScan | None = (
             [] if all_workflow_slugs is None else all_workflow_slugs
         )
         self._errors = dict(errors or {})
@@ -258,13 +262,35 @@ class FakeAE:
             return RunSnapshot(run_ids=frozenset(), server_time=datetime.now(UTC))
         return self._snapshot
 
+    def _scripted_scan(self, description: str | None) -> WorkflowSlugScan:
+        scripted = (
+            self._all_workflow_slugs if description is None else self._workflow_slugs
+        )
+        if isinstance(scripted, WorkflowSlugScan):
+            return scripted
+        if scripted is None:
+            return WorkflowSlugScan(slugs=(), complete=False)
+        return WorkflowSlugScan(slugs=tuple(scripted), complete=True)
+
+    async def scan_workflow_slugs(
+        self, *, description: str | None = None, max_pages: int = 10
+    ) -> WorkflowSlugScan:
+        self._record("scan_workflow_slugs", locals())
+        return self._scripted_scan(description)
+
+    # Deprecated like the client's, so it reads as async (or not, on 3.11,
+    # where the decorator's wrapper is a plain function) exactly as the
+    # client's does.
+    @deprecated(
+        "FakeAE.list_workflow_slugs is deprecated; use "
+        "FakeAE.scan_workflow_slugs — will be removed in v4.0.0."
+    )
     async def list_workflow_slugs(
         self, *, description: str | None = None, max_pages: int = 10
     ) -> list[str] | None:
         self._record("list_workflow_slugs", locals())
-        if description is None:
-            return self._all_workflow_slugs
-        return self._workflow_slugs
+        scan = self._scripted_scan(description)
+        return list(scan.slugs) if scan.complete else None
 
     async def probe_run_is_listed(self, slug: str, run_id: str) -> bool | None:
         self._record("probe_run_is_listed", locals())

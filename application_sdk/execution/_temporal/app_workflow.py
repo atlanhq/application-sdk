@@ -65,6 +65,11 @@ from application_sdk.contracts.types import FileReference, StoreTarget
 from application_sdk.errors.base import AppError as _NewAppError
 from application_sdk.errors.leaves import WORKER_EVICTED_TYPE
 from application_sdk.errors.leaves import InvalidInputError as _InvalidInputError
+from application_sdk.execution._temporal._failure_wire import (
+    _redacted_cause_chain,
+    _to_application_error,
+    _untyped_to_application_error,
+)
 from application_sdk.execution._temporal.activities import TaskContext
 from application_sdk.execution._temporal.eviction_retry import (
     execute_activity_with_eviction_retry,
@@ -89,7 +94,7 @@ from application_sdk.outputs.skipped import (
     SKIPPED_RECORDS_METRIC,
     SKIPPED_RECORDS_UNPERSISTED_METRIC,
 )
-from application_sdk.storage.file_ref_sync import _find_file_refs
+from application_sdk.storage.file_ref_sync import _find_file_refs, _map_file_refs
 
 if TYPE_CHECKING:
     from application_sdk.execution.progress import ProgressWatchdogMode
@@ -515,47 +520,40 @@ def _log_demoted(storage_path: object) -> None:
     )
 
 
+def _demote_ref(ref: FileReference) -> FileReference:
+    if ref.store is not StoreTarget.UPSTREAM:
+        return ref
+    _log_demoted(ref.storage_path)
+    return ref.model_copy(update={"store": StoreTarget.DEPLOYMENT})
+
+
+def _demote_dumped_ref(mapped: dict[Any, object]) -> dict[Any, object]:
+    """Demote a plain dict shaped like a dumped ``FileReference``, in place.
+
+    *mapped* is already the walk's copy of the dict, never the caller's.
+    """
+    if _REF_DUMP_KEYS <= mapped.keys() and mapped["store"] == StoreTarget.UPSTREAM:
+        _log_demoted(mapped.get("storage_path"))
+        mapped["store"] = StoreTarget.DEPLOYMENT.value
+    return mapped
+
+
 def _demote(node: object) -> object:
     """Tree walk for :func:`_demote_upstream_refs`; returns *node* itself if unchanged.
 
-    Reaches every place a ref can ride in a payload: typed fields, model
-    extras (an ``extra="allow"`` input carrying app state), and plain dicts
-    shaped like a dumped ``FileReference``. That last one is how an app
-    round-trips refs through untyped state (``model_dump()`` out,
-    ``FileReference(**raw)`` back in after ``continue_with``); left alone, the
-    rebuilt ref would carry a tag nobody in this run set.
+    The shared ref walk (``_map_file_refs``), so it reaches every place
+    persist and materialise do: typed fields, model extras (an
+    ``extra="allow"`` input carrying app state), dataclasses, and lists,
+    tuples, sets, frozensets, deques and dicts. Wrapping a ref in a frozenset
+    or a dataclass no longer slips the tag past the boundary (FND-6194).
+
+    On top of that it demotes plain dicts shaped like a dumped
+    ``FileReference``. That is how an app round-trips refs through untyped
+    state (``model_dump()`` out, ``FileReference(**raw)`` back in after
+    ``continue_with``); left alone, the rebuilt ref would carry a tag nobody
+    in this run set.
     """
-    if isinstance(node, FileReference):
-        if node.store is not StoreTarget.UPSTREAM:
-            return node
-        _log_demoted(node.storage_path)
-        return node.model_copy(update={"store": StoreTarget.DEPLOYMENT})
-    if isinstance(node, BaseModel):
-        changes: dict[str, object] = {}
-        for name in type(node).model_fields:
-            old = getattr(node, name)
-            new = _demote(old)
-            if new is not old:
-                changes[name] = new
-        for name, old in (node.model_extra or {}).items():
-            new = _demote(old)
-            if new is not old:
-                changes[name] = new
-        return node.model_copy(update=changes) if changes else node
-    if isinstance(node, (list, tuple)):
-        items = [_demote(v) for v in node]
-        if all(a is b for a, b in zip(items, node)):
-            return node
-        return items if isinstance(node, list) else tuple(items)
-    if isinstance(node, dict):
-        mapped = {k: _demote(v) for k, v in node.items()}
-        if _REF_DUMP_KEYS <= mapped.keys() and mapped["store"] == StoreTarget.UPSTREAM:
-            _log_demoted(mapped.get("storage_path"))
-            mapped["store"] = StoreTarget.DEPLOYMENT.value
-        if all(mapped[k] is node[k] for k in node):
-            return node
-        return mapped
-    return node
+    return _map_file_refs(node, _demote_ref, on_dict=_demote_dumped_ref)
 
 
 def _validate_workflow_input(raw_input: object, input_type: type[Input]) -> Input:
@@ -576,7 +574,7 @@ def _validate_workflow_input(raw_input: object, input_type: type[Input]) -> Inpu
     This does **not** loosen or bypass the typed contract. The payload is validated
     against exactly ``input_type`` — the same model the entry point declares — before
     any app code runs, and the fully typed, validated model is what every downstream
-    caller (preflight gate, ``_log_summary``, the entry point method) receives. The
+    caller (preflight gate, the entry point method) receives. The
     permissive annotation is confined to this generated wire boundary; there is no
     path by which a raw payload reaches app code, and app authors cannot opt into it.
 
@@ -754,24 +752,31 @@ def _correlation_id_for(run_id: str) -> str:
         return run_id
 
 
-def _log_input_summary(input_data: Input, context: AppContext) -> None:
-    """Log that the run has an input summary; never raises."""
+def _log_app_input(context: AppContext) -> None:
+    """Log that the run received its input, without the input itself.
+
+    No summary of the input is computed or attached: ``Input._log_summary``
+    judges field names only, so a value such as a URL carrying userinfo
+    would pass through unredacted to OTLP and the object-store log sink.
+    Every ``Input`` has public fields (``workflow_id``, ``app_name``, ...),
+    so the line is logged on every run.
+
+    Best-effort and never raises: it runs before ``_run``'s ``try/finally``,
+    so a logger failure escaping here would skip ``on_complete()``.
+    """
     try:
-        # The summary itself is not attached: ``_log_summary`` drops
-        # fields by name only, so a value such as a URL carrying
-        # userinfo would pass through unredacted to OTLP and the
-        # object-store log sink. It was never exported before either.
-        input_summary = input_data._log_summary()
-        if input_summary:
-            _safe_log(
-                "info",
-                "App input",
-                app_name=context.app_name,
-                run_id=str(context.run_id),
-                correlation_id=context.correlation_id,
-            )
+        _safe_log(
+            "info",
+            "App input",
+            app_name=context.app_name,
+            run_id=str(context.run_id),
+            correlation_id=context.correlation_id,
+        )
     except Exception:  # noqa: BLE001 — logged via _safe_log with exc_info=True; checker does not recognise _safe_log as a logger attribute call
-        _safe_log("warning", "Failed to log input summary", exc_info=True)
+        try:
+            _safe_log("warning", "Failed to log app input", exc_info=True)
+        except Exception:  # noqa: BLE001, S110 — the logger itself is failing; nothing left to report to, and this must not escape before _run's try/finally
+            pass
 
 
 def _log_run_failure(e: Exception, context: AppContext) -> None:
@@ -806,18 +811,22 @@ def _log_run_failure(e: Exception, context: AppContext) -> None:
 
 
 def _as_application_error(e: Exception) -> ApplicationError:
-    """The ``ApplicationError`` a failure that is not already a Temporal one fails the run with."""
+    """The ``ApplicationError`` a failure that is not already a Temporal one fails the run with.
+
+    The message lands in workflow history and the Temporal UI, so it gets the
+    activity boundary's treatment: an ``AppError`` goes through the same
+    ``_to_application_error`` the activity wrapper uses (redacted and capped
+    message, guarded ``to_failure_details()``, severed cause chain), and any
+    other exception goes through ``_untyped_to_application_error``, which keeps
+    its class name as the wire ``type`` and redacts and caps its message. The caller raises the result ``from
+    _redacted_cause_chain(e)``, never ``from e``, so no cause link carries the
+    original text either. All of it is deterministic string work, so it is safe
+    in the workflow sandbox.
+    """
     if isinstance(e, _NewAppError):
-        return ApplicationError(
-            str(e),
-            e.to_failure_details(),
-            type=type(e).__name__,
-            non_retryable=not e.effective_retryable,
-        )
-    return ApplicationError(
-        str(e),
-        type=type(e).__name__,
-        non_retryable=not isinstance(e, RetryableError),
+        return _to_application_error(e)
+    return _untyped_to_application_error(
+        e, non_retryable=not isinstance(e, RetryableError)
     )
 
 
@@ -897,7 +906,7 @@ def _make_run(
         #
         # Placement is deliberate — this MUST stay above the setup and the outer
         # try/except below, for two reasons:
-        #   1. Downstream code (the preflight gate, _log_summary, the entry method)
+        #   1. Downstream code (the preflight gate, the entry method)
         #      requires a validated typed model; it must never see the raw dict the
         #      Any-annotated argument decodes to.
         #   2. It preserves pre-PR behavior: previously a bad payload failed during
@@ -937,7 +946,7 @@ def _make_run(
             run_id=str(run_id),
             correlation_id=context.correlation_id,
         )
-        _log_input_summary(validated, context)
+        _log_app_input(context)
 
         try:
             await _run_preflight_gate(
@@ -968,9 +977,13 @@ def _make_run(
                 raise
             _log_run_failure(e, context)
             lifted = _lift_non_retryable_activity_failure(e)
-            if lifted is None and isinstance(e, FailureError):
+            if lifted is not None:
+                # Both sides are already Temporal failures, whose text the
+                # activity boundary redacted before it reached history.
+                raise lifted from e
+            if isinstance(e, FailureError):
                 raise
-            raise (lifted or _as_application_error(e)) from e
+            raise _as_application_error(e) from _redacted_cause_chain(e)
 
         finally:
             await _complete_run(app_instance, context, start_time)

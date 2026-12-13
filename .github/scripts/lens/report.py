@@ -12,11 +12,12 @@ client.
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
+from functools import partial
 from typing import Any
 
+from reviewer_core import run_report
 from reviewer_core.llm import redact
+from reviewer_core.run_report import redacted, refusal_lines
 
 from .review import RunResult, verify_cut_off_report, verify_skipped_report
 
@@ -45,7 +46,7 @@ def build(res: RunResult) -> dict[str, Any]:
     led = (st.ledger if st else {}) or {}
     # Every error is redacted again here, at the boundary to the Actions log and
     # the uploaded report: an error recorded anywhere upstream is covered.
-    calls = [_redacted(c) for c in res.calls]
+    calls = [redacted(c) for c in res.calls]
     ok = [c for c in calls if c.get("status") == 200]
     inp = sum(c.get("input", 0) for c in ok)
     return {
@@ -91,7 +92,7 @@ def build(res: RunResult) -> dict[str, Any]:
                 "findings": len(b.findings),
                 "unplaced": len(b.unplaced),
                 "fact_check_removed": len(b.removed_by_reflector),
-                **({"refusal": _redacted(b.refusal)} if b.refusal else {}),
+                **({"refusal": redacted(b.refusal)} if b.refusal else {}),
             }
             for b in res.bundles
         ],
@@ -121,46 +122,6 @@ def build(res: RunResult) -> dict[str, Any]:
         "approach": (st.approach if st else {}) or {},
         "calls": calls,
     }
-
-
-def _redacted(event: dict[str, Any]) -> dict[str, Any]:
-    """`event` with its `error` text redacted (a copy; the original is kept)."""
-    if not event.get("error"):
-        return event
-    return {**event, "error": redact(str(event["error"]))}
-
-
-def _where(files: dict[str, list[str]]) -> str:
-    return "; ".join(
-        f"`{p}`" + (f" {', '.join(r)}" if r else "") for p, r in files.items()
-    )
-
-
-def _refusal_lines(bundles: list[dict[str, Any]]) -> list[str]:
-    """Each request the model provider refused: its size, the full gateway error,
-    and what it held, suspects (new since the last successful turn) first."""
-    out: list[str] = []
-    for b in bundles:
-        r = b.get("refusal")
-        if not r:
-            continue
-        out += [
-            f"### Refused by the model provider: {r['stage']}",
-            f"Turn {r['turn']} · request {r['request_chars']} chars (~{r['input_tokens_est']} tokens)",
-            "",
-            f"Gateway error: `{r['error']}`",
-            "",
-            "| new since last successful turn | source | chars | files and lines |",
-            "|---|---|---|---|",
-        ]
-        for s in r["sent"]:
-            what = s["kind"] + (f" {s['tool']}({s['args']})" if s.get("tool") else "")
-            new = "**yes**" if s["after_turn"] == r["turn"] else ""
-            out.append(
-                f"| {new} | {what} | {s['chars']} | {_where(s.get('files') or {})} |"
-            )
-        out.append("")
-    return out
 
 
 def markdown(report: dict[str, Any], pr: int) -> str:
@@ -207,7 +168,7 @@ def markdown(report: dict[str, Any], pr: int) -> str:
                 f"| {b['stop']}{(' — ' + b['error'][:80]) if b['error'] else ''} | {b['findings']} | {b['fact_check_removed']} |"
             )
         lines.append("")
-    lines.extend(_refusal_lines(report["bundles"]))
+    lines.extend(refusal_lines(report["bundles"]))
     tri = report["triage"]
     if tri["mechanical"] or tri["duplicates"]:
         lines.append(
@@ -236,13 +197,5 @@ def markdown(report: dict[str, Any], pr: int) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write(
-    res: RunResult, pr: int, json_path: str | None, summary_path: str | None
-) -> dict[str, Any]:
-    rep = build(res)
-    if json_path:
-        Path(json_path).write_text(json.dumps(rep, indent=2, default=str))
-    if summary_path:
-        with open(summary_path, "a", encoding="utf-8") as fh:
-            fh.write(markdown(rep, pr))
-    return rep
+# Build this reviewer's report and write it out (`reviewer_core.run_report.write`).
+write = partial(run_report.write, build, markdown)

@@ -415,6 +415,7 @@ class TestDefaultEntrypoint:
         svc = create_app_handler_service(
             _TestHandler(),
             app_name="default-start",
+            serve_workflow_start=True,
             app_class=_DefaultStartApp,
             temporal_host="temporal:7233",
         )
@@ -605,6 +606,7 @@ class TestAgentJsonIngressOnTheHandlerPath:
         svc = create_app_handler_service(
             _TestHandler(),
             app_name="start-misfit",
+            serve_workflow_start=True,
             app_class=_StartMisfitApp,
             temporal_host="temporal:7233",
         )
@@ -650,6 +652,7 @@ class TestAgentJsonIngressOnTheHandlerPath:
         svc = create_app_handler_service(
             _TestHandler(),
             app_name="start-dotdot",
+            serve_workflow_start=True,
             app_class=_StartDotDotApp,
             temporal_host="temporal:7233",
         )
@@ -687,6 +690,7 @@ class TestAgentJsonIngressOnTheHandlerPath:
         svc = create_app_handler_service(
             _TestHandler(),
             app_name="start-internal",
+            serve_workflow_start=True,
             app_class=_StartInternalApp,
             temporal_host="temporal:7233",
         )

@@ -54,7 +54,8 @@ on:
         description: >-
           Deprecated and ignored (FND-4905). The availability probe is read
           from main, like the @main this reusable is called at. Still
-          declared so callers that pass it keep validating.
+          declared so callers that pass it keep validating. Will be removed
+          in v3.68.0 (FND-6156).
         type: string
         required: false
         default: "main"
@@ -110,7 +111,10 @@ jobs:
       # nothing of its own on disk for this job to work. (Bootstrap still
       # vendors `.github/scripts/probe_code_scanning.py` into consumer repos:
       # every repo not yet migrated to this reusable runs the script out of its
-      # own checkout, so that copy cannot be retired until the fleet is.)
+      # own checkout, so that copy cannot be retired until the fleet is. The
+      # tests still cover it: the bootstrap template is held byte-equal to this
+      # file by packages/conformance/tests/test_bootstrap.py::
+      # test_managed_action_template_matches_canonical_source.)
       - name: "Check out the availability probe"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

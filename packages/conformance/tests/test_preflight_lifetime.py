@@ -269,3 +269,50 @@ def test_unrelated_bare_run_in_thread_is_not_an_executor(tmp_path):
         "await run_in_thread(probe)",
         "from somewhere_else import run_in_thread\n",
     )
+
+
+@pytest.mark.parametrize(
+    ("offload", "imports"),
+    [
+        (
+            "run_in_thread(probe, offload_timeout=input.timeout_seconds)",
+            _SDK_RUN_IN_THREAD,
+        ),
+        (
+            "heartbeat.run_in_thread(probe, offload_timeout=remaining)",
+            "from application_sdk.execution import heartbeat\n",
+        ),
+        (
+            "offload(probe, offload_timeout=5)",
+            "from application_sdk.execution.heartbeat import run_in_thread as offload\n",
+        ),
+    ],
+)
+def test_run_in_thread_with_its_own_deadline_is_valid(tmp_path, offload, imports):
+    """FND-4109: the SDK-native fix — ``offload_timeout=`` is a recognised deadline."""
+    assert "F011" not in {
+        f.rule_id for f in findings(tmp_path, f"await {offload}", imports)
+    }
+
+
+@pytest.mark.parametrize(
+    ("offload", "imports"),
+    [
+        # The App / TaskContext wrappers pass every keyword to the callable.
+        ("self.run_in_thread(probe, offload_timeout=5)", ""),
+        ("self.task_context.run_in_thread(probe, offload_timeout=5)", ""),
+        # An explicit ``None`` is no deadline.
+        ("run_in_thread(probe, offload_timeout=None)", _SDK_RUN_IN_THREAD),
+        # A callable's own ``timeout=`` reaches the callable, not the wait.
+        ("run_in_thread(probe, timeout=5)", _SDK_RUN_IN_THREAD),
+        # Someone else's run_in_thread is not the SDK's deadline.
+        (
+            "asyncio.to_thread(probe, offload_timeout=5)",
+            "import asyncio\n",
+        ),
+    ],
+)
+def test_offload_timeout_only_counts_on_the_sdk_function(tmp_path, offload, imports):
+    assert "F011" in {
+        f.rule_id for f in findings(tmp_path, f"await {offload}", imports)
+    }

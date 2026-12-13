@@ -221,16 +221,25 @@ class TestProvisionAndStartWorkflow:
             client._provision_credentials({"host": "db"})
         assert "secret-looking-value" not in str(exc_info.value)
 
-    def test_workflow_falls_back_to_inline_when_local_vault_gated_off(self):
-        """SDR testcontainer / non-LOCAL deployments gate /dev/local-vault behind 403.
+    @pytest.mark.parametrize(
+        "gated",
+        [
+            {"detail": "Dev-only endpoint", "_http_status": 403},
+            {"detail": "Not Found", "_http_status": 404},
+        ],
+        ids=["403-older-server", "404-route-not-registered"],
+    )
+    def test_workflow_falls_back_to_inline_when_local_vault_gated_off(self, gated):
+        """A server that does not serve /dev/local-vault answers 404 (FND-6129).
 
-        The framework must not break those tests: provisioning returns None and
-        the workflow start receives credentials inline (as v3 pairs).
+        Older servers answered 403. Either way the framework must not break
+        those tests: provisioning returns None and the workflow start receives
+        credentials inline (as v3 pairs).
         """
         client = self._client()
         responses = iter(
             [
-                {"detail": "Dev-only endpoint", "_http_status": 403},
+                gated,
                 {"success": True, "data": {"workflow_id": "w"}},
             ]
         )

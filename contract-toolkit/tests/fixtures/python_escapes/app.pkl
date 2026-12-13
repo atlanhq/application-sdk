@@ -1,0 +1,51 @@
+/// Help text and defaults that need escaping in generated Python: a backslash
+/// (`\n`, `\U`, `\N`, `\u`), a trailing double quote, and a `"""` run; and
+/// help text and a default that mention type names (`Literal[`, `: ConnectionRef`,
+/// `= Field(`), which must not add imports ruff would then delete.
+/// `scripts/check-ruff-stable.py` evaluates this contract and requires every
+/// generated module to parse and be ruff-stable.
+amends "../../../src/App.pkl"
+
+name = "python-escapes"
+displayName = "Python Escapes"
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+hasCredentialConfig = false
+
+pipeline {
+  publish = null
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Configuration"] {
+      inputs {
+        ["windows_path"] = new TextInput {
+          title = "Path"
+          helpText = #"Path like C:\new\Users\Name or say "quoted""#
+          default = #"C:\new\"x""#
+        }
+        ["domain_user"] = new TextInput {
+          title = "User"
+          helpText = #"Format: domain\username"#
+        }
+        ["triple"] = new TextInput {
+          title = "Triple"
+          helpText = #"Ends in a triple """"#
+        }
+        ["two_quotes"] = new TextInput {
+          title = "Two"
+          helpText = #"Ends in ""#
+        }
+        ["import_words"] = new TextInput {
+          title = "Import words"
+          helpText = "Pick one of Literal[a, b]; see field: ConnectionRef docs, a dict[str, Any] = Field( value, Annotated[x], MaxItems(2), or a list[FileReference] of : TreeSelection"
+          default = "Literal[a] or dict[str, Any] = Field(x), see: ConnectionRef"
+        }
+        ["backslash_end"] = new TextInput {
+          title = "Backslash"
+          helpText = #"Ends in a backslash \"#
+        }
+      }
+    }
+  }
+}

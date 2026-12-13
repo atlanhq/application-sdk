@@ -34,7 +34,11 @@ from __future__ import annotations
 import ast
 import re
 
-from conformance.suite.checks._ast_common import _IgnoreDirective, make_finding
+from conformance.suite.checks._ast_common import (
+    _IgnoreDirective,
+    make_finding,
+    static_str,
+)
 from conformance.suite.schema.findings import Finding
 
 _SQL_READERS: frozenset[str] = frozenset({"sqlite3", "duckdb"})
@@ -70,21 +74,6 @@ _JOESTAR_EXPORTS: frozenset[str] = frozenset(
 )
 
 
-def _static_str(expr: ast.expr) -> str:
-    """The static text of a string constant, an f-string's literal parts, or a ``+`` of them."""
-    if isinstance(expr, ast.Constant):
-        return expr.value if isinstance(expr.value, str) else ""
-    if isinstance(expr, ast.JoinedStr):
-        return "".join(
-            part.value
-            for part in expr.values
-            if isinstance(part, ast.Constant) and isinstance(part.value, str)
-        )
-    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
-        return _static_str(expr.left) + _static_str(expr.right)
-    return ""
-
-
 def _imported_roots(tree: ast.AST) -> set[str]:
     """Top-level names of every module the file imports (``pyarrow.parquet`` → ``pyarrow``)."""
     roots: set[str] = set()
@@ -110,7 +99,7 @@ def _strings(tree: ast.AST) -> list[tuple[ast.expr, str]]:
         elif (
             isinstance(node, ast.BinOp)
             and isinstance(node.op, ast.Add)
-            and _static_str(node)
+            and static_str(node)
         ):
             inner.update((id(node.left), id(node.right)))
         elif isinstance(node, ast.Expr) and isinstance(
@@ -123,7 +112,7 @@ def _strings(tree: ast.AST) -> list[tuple[ast.expr, str]]:
             isinstance(node, (ast.Constant, ast.JoinedStr, ast.BinOp))
             and id(node) not in inner
         ):
-            text = _static_str(node)
+            text = static_str(node)
             if text:
                 found.append((node, text))
     return found
