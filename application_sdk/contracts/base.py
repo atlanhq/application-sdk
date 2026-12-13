@@ -1292,6 +1292,17 @@ class PublishInputMixin(BaseModel):
     transformed_data_prefix: str = ""
     """Object-store-relative path to transformed data files."""
 
+    fetch_failures_path: str = ""
+    """Object-store key of the run's merged ``fetch-failures.ndjson``.
+
+    Set by the framework on the workflow result to where
+    ``merge_fetch_failures`` writes, whatever ``output_path`` is. The file
+    exists only when the run recorded fetch failures."""
+
+    fetch_failure_count: int = -1
+    """The run's ``fetch-failures`` metric, set by the framework on the
+    workflow result (0 when none). ``-1`` means unknown (not set)."""
+
     connection_qualified_name: str = ""
     """Qualified name of the Atlan connection."""
 

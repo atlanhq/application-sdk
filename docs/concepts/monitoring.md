@@ -352,9 +352,10 @@ These fields appear on every log entry without any manual binding — use `self.
 > name, so each entry-point's logs are queryable on their own. This is the value
 > the run UI queries a node's logs by. When the workflow input carries no
 > `app_name` (an older, not-yet-regenerated app), it falls back to the process-wide
-> `ATLAN_APPLICATION_NAME` env — i.e. prior behaviour. A log call that passes its
-> own non-empty `app_name` (as a keyword or inside `extra=`) keeps it; the SDK
-> fills in the default only when the call names none. The per-entry-point value
+> `ATLAN_APPLICATION_NAME` env — i.e. prior behaviour. The SDK logger always
+> stamps this value, even over an `app_name` the log call passes itself (as a
+> keyword or inside `extra=`), because a record under any other `app_name` drops
+> out of the run UI's log view ([ADR-0025](../adr/0025-log-app-name-is-the-run-read-identity.md)). The per-entry-point value
 > is a **log-only** field: metrics (both the `temporal_*` lifecycle families and
 > `record_metric()` custom metrics) and the trace-level `app.name` (OTel
 > Resource) deliberately stay **connector-level**, so for a bundle a metric's or
@@ -861,6 +862,8 @@ An unhandled asyncio exception schedules a flush too, but only one at a time and
 
 Segment metrics are bounded twice: at most 10,000 events (`max_queue_size`) wait to be handed to the client's worker loop, and at most 10,000 sit in its queue. Past either cap, new events are dropped and counted (`SegmentClient.dropped_count`), with one warning per overflow episode. A negative `max_queue_size` raises `ValueError`. A flush sends the backlog in `ATLAN_SEGMENT_BATCH_SIZE` chunks. After `close()`, further metrics are dropped.
 
+The workflow and activity start/end counts (`workflow_started`, `workflow_completed`, `activity_started`, `activity_ended`) are sent only after the lifecycle event is published, through the event binding or its direct-HTTPS fallback. A failed publish attempt sends no count, so the `publish_event` activity's retries do not inflate them, and an event Atlan never received is not counted. Each count carries the event's `event_id` label, the same `metadata.event_id` the event itself carries, so a consumer can dedupe the rare re-send of an event that was delivered but not acknowledged. A field in the event's `data` becomes a label too, unless its name is one the SDK sets (`tenant_id`, `workflow_id`, `event_id` and the other workflow, activity and application labels): those are dropped, so a payload field cannot change which tenant or run a count is attributed to.
+
 ---
 
 ## Per-Activity CPU and Memory
@@ -903,7 +906,7 @@ Five fields decide how a row may be used:
 | `peak_working_set_bytes` | The peak of usage less inactive file cache (`memory.current` minus `inactive_file` from `memory.stat`; on cgroup v1, `total_inactive_file`), which is the kubelet's working set. **Provision and fit tiers on this.** The kernel reclaims that cache before any OOM kill, and the SDK writes every chunk to local disk before upload, so an activity heavy on file I/O can read near its limit in `peak_memory_bytes` while its working set is a few percent of it. `peak_working_set_fraction` is the same as a fraction of the limit. The kernel keeps no working-set high-water mark, so this is always polled (at the poll interval, plus once at entry and once at exit) and can miss a spike shorter than the interval. Files on tmpfs count as `shmem`, not `inactive_file`, so they stay in the working set: without swap they cannot be reclaimed. `None` when `memory.stat` cannot be read. Added in schema version 4. |
 | `peak_memory_bytes` | The absolute peak of container usage, **page cache included**. It is the counter the limit is charged against, not what the OOM path acts on: a value near the limit with a small working set is reclaimable cache, not an OOM risk. `peak_delta_bytes` includes cache too, so for a file-heavy activity it grows with bytes written rather than memory held. |
 | `is_attributable` | `False` means the peak is pod-wide rather than this activity's, because other activities shared the process (`concurrency_max > 1`). Still useful — for fitting a *pod* envelope, not an activity's. Written out rather than left to be derived, since a consumer that forgets it pools two different quantities. |
-| `peak_source` | `watermark` (kernel high-water mark, catches a spike of any duration), `poll` (background sampling, blind to sub-interval spikes), or `unavailable` (no cgroup). A tier fitted to a silent mix of the first two is fitted to an unknown error profile. |
+| `peak_source` | `watermark` (kernel high-water mark, catches a spike of any duration), `poll` (background sampling, blind to sub-interval spikes), or `unavailable` (no cgroup). A tier fitted to a silent mix of the first two is fitted to an unknown error profile. On cgroup v2 from Linux 6.12, where the worker can write `memory.peak`, every activity gets `watermark`: each resets `memory.peak` through its own file descriptor, a reset no other reader sees, so concurrent activities do not disturb each other. Where it cannot be opened for writing or reset (no write access to the cgroup file, or a reset that does not take), the activity is treated as on a kernel before 6.12. On cgroup v1 only an activity running alone gets it, because resetting the counter resets it for everyone. On cgroup v2 before 6.12 the peak cannot be reset, so only an activity that runs alone and starts with no higher earlier peak in the pod gets `watermark`; the rest get `poll`. |
 
 `input_bytes` is the driver variable: peak memory alone says a tier is wrong, but not what to key it on. The SDK's own file readers report it automatically; an app fetching data another way calls `report_input_bytes()` directly:
 
@@ -914,6 +917,8 @@ report_input_bytes(len(payload))
 ```
 
 Every reader returns `None` rather than a guessed `0` — a missing reading has to stay distinguishable from a real zero, or sizing picks the smallest tier. Sizing the input happens after the activity returns, still inside its attempt, so it is bounded. It gets at most 10 seconds and never more than the attempt has left before its `start_to_close` or `schedule_to_close` deadline (less a 1-second margin), or half its heartbeat timeout. Past that, the row is recorded with input size unknown. The walk runs on its own single thread, so a walk stuck on an unresponsive filesystem cannot take threads from other offloaded work. While a walk is still running, later rows skip it and record input size unknown.
+
+With no reported reads, input size comes from walking the activity's materialised `FileReference`s (`input_basis` `file_reference`). The walk stats at most 10,000 files per activity, across all its references. A walk that stops at that cap records `input_truncated=True`: `input_bytes` is then a lower bound, and `delta_per_input_byte` and `peak_per_input_byte` are inflated, so leave those rows out of a fit. `input_truncated` is `False` for a complete count and `None` when input size is unknown. Added in schema version 5.
 
 **Telemetry never changes an activity's outcome.** The row is recorded after the activity has finished, and an error there, or a cancel arriving then (for example a worker shutdown past its graceful timeout), drops the row with a WARNING. The activity's result or original error is what Temporal sees, so a completed activity is never retried because of its own measurement.
 

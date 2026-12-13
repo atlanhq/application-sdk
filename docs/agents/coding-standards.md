@@ -7,14 +7,21 @@
 
 ## Key Rules Enforced by Pre-commit
 
-1. **No bare `except:`** - Always use `except Exception:` or a specific exception type
-2. **No useless f-strings** - Don't use `f"string"` if there are no `{placeholders}`
-3. **No Unicode in print statements** - Windows CI fails on emojis (`✓`, `❌`, `⚠️`). Use ASCII: `PASS`, `FAIL`, `WARNING`
-4. **Import sorting** - Imports must be sorted (ruff `I` rules; `uv run ruff check --fix` sorts them)
-5. **Type hints** - Pyright enforces type checking. `reportArgumentType`, `reportAttributeAccessIssue` and `reportFunctionMemberAccess` are errors; findings that predate that are in `pyright_baseline.json`, which may only shrink
-6. **Suppress with `# pyright: ignore[<rule>]`, never `# type: ignore`** - `# type: ignore` is switched off (`enableTypeIgnoreComments = false`), and a `# pyright: ignore` that no longer suppresses anything is an error (`reportUnnecessaryTypeIgnoreComment`)
-7. **Conventional commits** - Commit messages must follow conventional format (e.g., `fix:`, `feat:`, `chore:`)
-7. **No customer names** - Never reference customer names, tenant names, run IDs, or any customer-identifiable information in code, comments, docstrings, commit messages, or PR descriptions. Use generic language: "a production incident", "a prior RCA".
+Each rule names the hook in `.pre-commit-config.yaml`, or the ruff code that hook selects, that fails it. `tests/unit/test_coding_standards_docs.py` checks every named ruff code is selected in `pyproject.toml` and every named hook exists, so a rule with nothing behind it cannot be listed here.
+
+1. **No bare `except:`** - Always use `except Exception:` or a specific exception type. Enforced by: ruff `E722`
+2. **No useless f-strings** - Don't use `f"string"` if there are no `{placeholders}`. Enforced by: ruff `F541`
+3. **Import sorting** - Imports must be sorted (`uv run ruff check --fix` sorts them). Enforced by: ruff `I001`
+4. **Type hints** - `reportArgumentType`, `reportAttributeAccessIssue` and `reportFunctionMemberAccess` are errors; findings that predate that are in `pyright_baseline.json`, which may only shrink. Enforced by: hook `pyright`
+5. **Suppress with `# pyright: ignore[<rule>]`, never `# type: ignore`** - `# type: ignore` is switched off (`enableTypeIgnoreComments = false`), and a `# pyright: ignore` that no longer suppresses anything is an error (`reportUnnecessaryTypeIgnoreComment`). Enforced by: hook `pyright`
+6. **Conventional commits** - Commit messages must follow conventional format (e.g., `fix:`, `feat:`, `chore:`). Enforced by: hook `conventional-pre-commit` (commit-msg stage)
+
+## Rules No Hook Enforces
+
+Nothing fails these for you; check them yourself.
+
+- **No customer names** - Never reference customer names, tenant names, run IDs, or any customer-identifiable information in code, comments, docstrings, commit messages, or PR descriptions. Use generic language: "a production incident", "a prior RCA".
+- **ASCII in `print()` output** - Prefer ASCII (`PASS`, `FAIL`, `WARNING`) over emojis such as `✓` or `❌` in `print()` calls. A console that is not UTF-8, as on some Windows runners, can raise `UnicodeEncodeError` printing them. The tree has existing non-ASCII `print()` calls; no check rejects them.
 
 ## Log Levels: WARNING Handled, ERROR Failed
 
