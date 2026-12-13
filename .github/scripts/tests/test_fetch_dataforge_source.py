@@ -24,6 +24,17 @@ import pytest
 _SCRIPTS_DIR = Path(__file__).resolve().parents[1]
 
 import fetch_dataforge_source as fds
+from _workflows import (
+    ACTIONS,
+    FETCH_DATAFORGE_SOURCE,
+    SDK_SCRIPTS_PATH,
+    Doc,
+    calls_local_action,
+    load_action,
+    load_workflow,
+    step_named,
+    steps,
+)
 
 _REPO_ROOT = _SCRIPTS_DIR.parents[1]
 
@@ -275,29 +286,130 @@ def test_main_stdout_is_pure_json(monkeypatch, capsys):
 
 
 # ── Call-site shape guards ────────────────────────────────────────────────────
-# The credential-safety property lives at the call sites: stdout captured into
+# The credential-safety property lives at the call site: stdout captured into
 # a shell variable (never the log), then export_extra_env.py's mask-first
 # two-pass — whose ordering is audited by test_export_extra_env.py's discovered
-# call-site guard. These pin the capture shape itself, which that guard cannot
-# see (it audits export_extra_env invocations, not what fed them).
+# call-site guard. There is one call site, the fetch-dataforge-source composite
+# the integration and e2e tiers share (FND-6239). These pin the capture shape,
+# which that guard cannot see (it audits export_extra_env invocations, not what
+# fed them), that the composite is the only caller, and how the tiers call it.
 
 _CAPTURE_SHAPE = re.compile(
     r"DF_ENV_JSON=\"\$\((?:python3|python)[^\n]*fetch_dataforge_source\.py"
 )
+_ACTION_DIR = ACTIONS / FETCH_DATAFORGE_SOURCE
+# The tiers tests-reusable.yaml calls that fetch a source (FND-4676).
+_FETCHING_TIERS = ("integration-tests-reusable.yaml", "e2e-tests-reusable.yaml")
+_STEP_NAME = "Fetch connector source credentials from dataforge"
 
 
-@pytest.mark.parametrize(
-    "workflow",
-    # The two tiers tests-reusable.yaml calls that fetch a source (FND-4676).
-    ["integration-tests-reusable.yaml", "e2e-tests-reusable.yaml"],
-)
-def test_tests_reusable_call_site_captures_stdout(workflow: str):
-    text = (_REPO_ROOT / ".github" / "workflows" / workflow).read_text()
-    assert _CAPTURE_SHAPE.search(text), (
-        f"{workflow} must capture the fetch's stdout into DF_ENV_JSON "
-        "via command substitution — echoing it to the log would print every "
-        "credential value unmasked"
+def _composite_step() -> Doc:
+    (step,) = steps(load_action(FETCH_DATAFORGE_SOURCE))
+    return step
+
+
+def _with(step: Doc) -> Doc:
+    found: Doc = step.get("with") or {}
+    return found
+
+
+def test_composite_captures_stdout() -> None:
+    assert _CAPTURE_SHAPE.search(_composite_step()["run"]), (
+        "fetch-dataforge-source must capture the fetch's stdout into "
+        "DF_ENV_JSON via command substitution — echoing it to the log would "
+        "print every credential value unmasked"
     )
+
+
+def test_composite_runs_the_scripts_beside_it() -> None:
+    """The scripts path is relative to the action, so the composite and the
+    scripts come from the same checkout; moving either fails here."""
+    step = _composite_step()
+    relative = "${{ github.action_path }}/"
+    scripts = str(step["env"]["DF_SCRIPTS"])
+    assert scripts.startswith(relative)
+    folder = (_ACTION_DIR / scripts.removeprefix(relative)).resolve()
+    assert (folder / "fetch_dataforge_source.py") == Path(fds.__file__).resolve()
+    assert (folder / "export_extra_env.py").is_file()
+    run = str(step["run"])
+    assert '"$DF_SCRIPTS/fetch_dataforge_source.py"' in run
+    assert run.count('"$DF_SCRIPTS/export_extra_env.py"') == 2
+
+
+def test_composite_inputs_reach_the_shell_through_env() -> None:
+    """Never spliced into the script: `${{ }}` is substituted before bash
+    parses it, so a caller-supplied value would run as code."""
+    action = load_action(FETCH_DATAFORGE_SOURCE)
+    step = _composite_step()
+    assert step["shell"] == "bash"
+    assert step["env"] == {
+        "DF_DATASOURCE": "${{ inputs.datasource }}",
+        "DF_MODE": "${{ inputs.mode }}",
+        "DF_ENV_TIER": "${{ inputs.env-tier }}",
+        "DF_OUTPUT_PREFIX": "${{ inputs.output-prefix }}",
+        "DF_SCRIPTS": "${{ github.action_path }}/../../scripts",
+    }
+    assert set(action["inputs"]) == {"datasource", "mode", "env-tier", "output-prefix"}
+    run = str(step["run"])
+    assert "${{" not in run
+    assert run.splitlines()[0].strip() == "set -euo pipefail"
+    # The resource pin is a secret the tiers set as job env, never an input.
+    assert '--resource-id "$DATAFORGE_RESOURCE_ID"' in run
+
+
+def test_the_composite_is_the_only_caller() -> None:
+    """Any other workflow, action or shell script naming the script outside
+    a comment is a second fetch whose capture shape nothing here pins. Python
+    modules are not scanned: dataforge_source_lifecycle.py imports this one
+    in-process for its token exchange, and prints no env map to capture."""
+    callers: set[str] = set()
+    for pattern in ("*.y*ml", "*.sh"):
+        for path in (_REPO_ROOT / ".github").rglob(pattern):
+            text = path.read_text(encoding="utf-8")
+            if any(
+                "fetch_dataforge_source" in line and not line.lstrip().startswith("#")
+                for line in text.splitlines()
+            ):
+                callers.add(path.relative_to(_REPO_ROOT).as_posix())
+    assert callers == {".github/actions/fetch-dataforge-source/action.yaml"}
+
+
+@pytest.mark.parametrize("workflow", _FETCHING_TIERS)
+def test_tier_fetches_through_the_composite(workflow: str) -> None:
+    jobs: dict[str, Doc] = load_workflow(workflow)["jobs"]
+    holders = [
+        (name, body)
+        for name, body in jobs.items()
+        if any(s.get("name") == _STEP_NAME for s in steps(body))
+    ]
+    assert len(holders) == 1, f"{workflow}: expected one job that fetches"
+    _, body = holders[0]
+    found = steps(body)
+    step = step_named(body, _STEP_NAME)
+    assert calls_local_action(step, FETCH_DATAFORGE_SOURCE), step.get("uses")
+    assert step["if"] == (
+        "inputs.dataforge-datasource != '' && env.E2E_SOURCE_ENV_JSON == ''"
+    )
+    # A failed fetch must not fail the job: the "Resolve ... source" step
+    # after it is the compensating control.
+    assert step["continue-on-error"] is True
+    assert step["with"] == {
+        "datasource": "${{ inputs.dataforge-datasource }}",
+        "mode": "${{ inputs.dataforge-mode }}",
+        "env-tier": "${{ inputs.dataforge-env-tier }}",
+        "output-prefix": "${{ inputs.dataforge-output-prefix }}",
+    }
+    assert body["env"]["DATAFORGE_RESOURCE_ID"] == (
+        "${{ secrets.DATAFORGE_RESOURCE_ID }}"
+    )
+    # The composite runs from the job.workflow_sha sparse checkout, so that
+    # checkout must carry it and come first.
+    (checkout,) = [s for s in found if _with(s).get("path") == SDK_SCRIPTS_PATH]
+    assert checkout["with"]["ref"] == "${{ job.workflow_sha }}"
+    assert ".github/actions/fetch-dataforge-source" in (
+        checkout["with"]["sparse-checkout"].split()
+    )
+    assert found.index(checkout) < found.index(step)
 
 
 # ── OIDC path (DATFORG-88) ────────────────────────────────────────────────────

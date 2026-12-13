@@ -34,6 +34,14 @@ from tests.unit.handler._service_support import (
 )
 
 
+class _StartInput(Input, allow_unbounded_fields=True):
+    name: str = ""
+
+
+class _StartOutput(Output, allow_unbounded_fields=True):
+    result: str = ""
+
+
 class TestMetadataEndpoint:
     """Tests for POST /workflows/v1/metadata."""
 
@@ -228,12 +236,6 @@ class TestStartWorkflowEndpoint:
         self,
     ) -> None:
         from application_sdk.app.base import App
-
-        class _StartInput(Input, allow_unbounded_fields=True):
-            name: str = ""
-
-        class _StartOutput(Output, allow_unbounded_fields=True):
-            result: str = ""
 
         class _StartApp(App):
             async def run(self, input: _StartInput) -> _StartOutput:

@@ -5,7 +5,8 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass, field
 
-from ._common import SCENARIO_COVERAGE, Source, find_preflight_check_sites
+from ._behaviours import FAILURE_DETAILS, PASSED_CLEAN
+from ._common import Source, find_preflight_check_sites
 from ._contracts import Function, _Checker, _kwargs, _literal, _nodes, _qualified, _sdk
 
 # A caught-exception binding whose except clause does not name a typed error:
@@ -265,8 +266,11 @@ class ErrorFlow:
                                 src,
                                 node,
                                 "F019",
-                                "Success-path error expression is unresolved; define the F016 scenarios, whose assert_preflight_result checks passed checks carry no failure evidence.",
-                                SCENARIO_COVERAGE,
+                                "Success-path error expression is unresolved; define "
+                                f"the F016 scenario {PASSED_CLEAN.scenario_list}, whose "
+                                "assert_preflight_result checks passed checks carry "
+                                "no failure evidence.",
+                                PASSED_CLEAN,
                             )
                     continue
                 if "error" not in kwargs:
@@ -284,16 +288,19 @@ class ErrorFlow:
                         src,
                         node,
                         "F019",
-                        "Failed-check error is a caught exception whose except clause names no typed error, so its failure details are not verified. Narrow the clause to the AppError subclasses the probe raises, construct a typed error on this path, or define the F016 scenario that drives this failure.",
-                        SCENARIO_COVERAGE,
+                        "Failed-check error is a caught exception whose except clause names no typed error, so its failure details are not verified. Narrow the clause to the AppError subclasses the probe raises, construct a typed error on this path, or define the F016 scenarios that drive this failure "
+                        f"({FAILURE_DETAILS.scenario_list}).",
+                        FAILURE_DETAILS,
                     )
                 elif unresolved:
                     self.checker.emit(
                         src,
                         node,
                         "F019",
-                        "Failed-check error flow is unresolved; suggested_action and typing are not verified. Define the F016 real-handler scenarios for this output.",
-                        SCENARIO_COVERAGE,
+                        "Failed-check error flow is unresolved; suggested_action and "
+                        "typing are not verified. Define the F016 real-handler "
+                        f"scenarios {FAILURE_DETAILS.scenario_list} for this output.",
+                        FAILURE_DETAILS,
                     )
             child = self.child(context, node)
             if child is not None:

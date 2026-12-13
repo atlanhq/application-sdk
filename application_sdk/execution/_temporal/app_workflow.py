@@ -53,8 +53,9 @@ from application_sdk.app.registry import resolve_pool_queue
 from application_sdk.app.task import get_task_metadata, is_task
 from application_sdk.constants import (
     LOCAL_WORKFLOW_ID,
+    _run_prefix,
 )
-from application_sdk.contracts.base import Input, Output
+from application_sdk.contracts.base import Input, Output, PublishInputMixin
 from application_sdk.contracts.fetch_failures import (
     MergeFetchFailuresInput,
 )
@@ -87,14 +88,18 @@ from application_sdk.execution.retry import (
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.outputs import Metric, get_outputs
 from application_sdk.outputs.fetch_failures import (
+    FETCH_FAILURES_FILE,
     FETCH_FAILURES_METRIC,
+    FETCH_FAILURES_SCOPED_DUPLICATES_METRIC,
+    FETCH_FAILURES_SCOPED_TRUNCATED_METRIC,
+    FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC,
     FETCH_FAILURES_UNPERSISTED_METRIC,
 )
 from application_sdk.outputs.skipped import (
     SKIPPED_RECORDS_METRIC,
     SKIPPED_RECORDS_UNPERSISTED_METRIC,
 )
-from application_sdk.storage.file_ref_sync import _find_file_refs
+from application_sdk.storage.file_ref_sync import _find_file_refs, _map_file_refs
 
 if TYPE_CHECKING:
     from application_sdk.execution.progress import ProgressWatchdogMode
@@ -437,6 +442,27 @@ async def _merge_skipped_records(app_instance: App) -> None:
             )
 
 
+def _stamp_fetch_failures(
+    result: object, app_name: str, workflow_id: str, run_id: str
+) -> None:
+    """Tell the Publish App where the run's fetch failures are and how many there were.
+
+    Workflow code. ``merge_fetch_failures`` writes under ``build_output_path()``,
+    which is ``_run_prefix`` of the same app, workflow and run, so the path is
+    built here from those, never from ``output_path`` (an app may pass a custom
+    one). Sets fields on the returned result only: no command, so replay-safe
+    without a patch marker.
+    """
+    if not isinstance(result, PublishInputMixin):
+        return
+    result.fetch_failures_path = (
+        f"{_run_prefix(app_name, workflow_id, run_id)}/{FETCH_FAILURES_FILE}"
+    )
+    result.fetch_failure_count = int(
+        get_outputs().numeric_metric(FETCH_FAILURES_METRIC)
+    )
+
+
 async def _merge_fetch_failures(app_instance: App) -> None:
     """Schedule ``merge_fetch_failures`` when the run recorded any (FND-5294).
 
@@ -460,7 +486,17 @@ async def _merge_fetch_failures(app_instance: App) -> None:
     try:
         await app_instance.merge_fetch_failures(
             MergeFetchFailuresInput(
-                failure_count=failures, unpersisted_count=unpersisted
+                failure_count=failures,
+                unpersisted_count=unpersisted,
+                scoped_truncated_count=int(
+                    outputs.numeric_metric(FETCH_FAILURES_SCOPED_TRUNCATED_METRIC)
+                ),
+                scoped_unpersisted_count=int(
+                    outputs.numeric_metric(FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC)
+                ),
+                scoped_duplicate_count=int(
+                    outputs.numeric_metric(FETCH_FAILURES_SCOPED_DUPLICATES_METRIC)
+                ),
             )
         )
     except Exception:  # noqa: BLE001 — fail-open by design (FND-5294): logged via _safe_log with exc_info=True and counted in fetch-failures-unpersisted
@@ -520,47 +556,40 @@ def _log_demoted(storage_path: object) -> None:
     )
 
 
+def _demote_ref(ref: FileReference) -> FileReference:
+    if ref.store is not StoreTarget.UPSTREAM:
+        return ref
+    _log_demoted(ref.storage_path)
+    return ref.model_copy(update={"store": StoreTarget.DEPLOYMENT})
+
+
+def _demote_dumped_ref(mapped: dict[Any, object]) -> dict[Any, object]:
+    """Demote a plain dict shaped like a dumped ``FileReference``, in place.
+
+    *mapped* is already the walk's copy of the dict, never the caller's.
+    """
+    if _REF_DUMP_KEYS <= mapped.keys() and mapped["store"] == StoreTarget.UPSTREAM:
+        _log_demoted(mapped.get("storage_path"))
+        mapped["store"] = StoreTarget.DEPLOYMENT.value
+    return mapped
+
+
 def _demote(node: object) -> object:
     """Tree walk for :func:`_demote_upstream_refs`; returns *node* itself if unchanged.
 
-    Reaches every place a ref can ride in a payload: typed fields, model
-    extras (an ``extra="allow"`` input carrying app state), and plain dicts
-    shaped like a dumped ``FileReference``. That last one is how an app
-    round-trips refs through untyped state (``model_dump()`` out,
-    ``FileReference(**raw)`` back in after ``continue_with``); left alone, the
-    rebuilt ref would carry a tag nobody in this run set.
+    The shared ref walk (``_map_file_refs``), so it reaches every place
+    persist and materialise do: typed fields, model extras (an
+    ``extra="allow"`` input carrying app state), dataclasses, and lists,
+    tuples, sets, frozensets, deques and dicts. Wrapping a ref in a frozenset
+    or a dataclass no longer slips the tag past the boundary (FND-6194).
+
+    On top of that it demotes plain dicts shaped like a dumped
+    ``FileReference``. That is how an app round-trips refs through untyped
+    state (``model_dump()`` out, ``FileReference(**raw)`` back in after
+    ``continue_with``); left alone, the rebuilt ref would carry a tag nobody
+    in this run set.
     """
-    if isinstance(node, FileReference):
-        if node.store is not StoreTarget.UPSTREAM:
-            return node
-        _log_demoted(node.storage_path)
-        return node.model_copy(update={"store": StoreTarget.DEPLOYMENT})
-    if isinstance(node, BaseModel):
-        changes: dict[str, object] = {}
-        for name in type(node).model_fields:
-            old = getattr(node, name)
-            new = _demote(old)
-            if new is not old:
-                changes[name] = new
-        for name, old in (node.model_extra or {}).items():
-            new = _demote(old)
-            if new is not old:
-                changes[name] = new
-        return node.model_copy(update=changes) if changes else node
-    if isinstance(node, (list, tuple)):
-        items = [_demote(v) for v in node]
-        if all(a is b for a, b in zip(items, node)):
-            return node
-        return items if isinstance(node, list) else tuple(items)
-    if isinstance(node, dict):
-        mapped = {k: _demote(v) for k, v in node.items()}
-        if _REF_DUMP_KEYS <= mapped.keys() and mapped["store"] == StoreTarget.UPSTREAM:
-            _log_demoted(mapped.get("storage_path"))
-            mapped["store"] = StoreTarget.DEPLOYMENT.value
-        if all(mapped[k] is node[k] for k in node):
-            return node
-        return mapped
-    return node
+    return _map_file_refs(node, _demote_ref, on_dict=_demote_dumped_ref)
 
 
 def _validate_workflow_input(raw_input: object, input_type: type[Input]) -> Input:
@@ -971,6 +1000,7 @@ def _make_run(
             result = await entry_method(validated)
             await _merge_skipped_records(app_instance)
             await _merge_fetch_failures(app_instance)
+            _stamp_fetch_failures(result, app_name, workflow_id, run_id)
             return cast("Output", result)
 
         # conformance: ignore[E004] top-level entrypoint handler; logged via _safe_log with exc_info=True and re-raised as typed ApplicationError

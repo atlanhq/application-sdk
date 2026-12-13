@@ -120,6 +120,17 @@ repos:
         language: system
         files: (\.md|^packages/conformance/conformance/data/deprecated_symbols\.json|^\.github/scripts/check_docs_deprecated_imports\.py)$
         pass_filenames: false
+      # A YAML example in docs/ that pins a third-party action to a tag teaches
+      # a workflow conformance rule C001 (block tier) rejects; the unit-tests
+      # gate's reference template did (FND-6171). Runs C001's own matcher over
+      # every ```yaml block in docs/**/*.md, and also when the matcher changes.
+      # language: system + uv for the same reason as the hook above.
+      - id: check-docs-action-pins
+        name: check docs YAML examples pin actions to a commit SHA
+        entry: uv run --frozen python .github/scripts/check_docs_action_pins.py
+        language: system
+        files: ^(docs/.*\.md|packages/conformance/conformance/suite/checks/actions_pinning\.py|\.github/scripts/check_docs_action_pins\.py)$
+        pass_filenames: false
       # AGENTS.md (read by Codex, Cursor and other agents) is a generated
       # pointer at the CLAUDE.md beside it; when both held content they drifted
       # and non-Claude agents missed rules (FND-4273). Fails on any AGENTS.md

@@ -196,9 +196,21 @@ class TestForwarderLogLevel:
         monkeypatch.setenv("LOG_LEVEL", "INFO")
         monkeypatch.delenv("ATLAN_LOG_LEVEL", raising=False)
         assert dlf._forwarder_log_level() is None
+
+    def test_unknown_app_level_resolves_as_info(self, monkeypatch):
+        """FND-6143: an unknown app level is INFO, the level the SDK sinks were
+        built at, so daprd at debug still lowers this process's gate."""
         monkeypatch.setenv("DAPR_LOG_LEVEL", "debug")
         monkeypatch.setenv("LOG_LEVEL", "NOT_A_LEVEL")
-        assert dlf._forwarder_log_level() is None
+        monkeypatch.delenv("ATLAN_LOG_LEVEL", raising=False)
+        assert dlf._app_log_level_name() == "INFO"
+        assert dlf._forwarder_log_level() == "DEBUG"
+
+    def test_app_level_warn_reads_as_warning(self, monkeypatch):
+        monkeypatch.setenv("DAPR_LOG_LEVEL", "error")
+        monkeypatch.setenv("ATLAN_LOG_LEVEL", "warn")
+        assert dlf._app_log_level_name() == "WARNING"
+        assert dlf._forwarder_log_level() == "WARNING"
 
 
 class TestMain:

@@ -1512,7 +1512,7 @@ jobs:
     # The Twingate client needs systemd, apt and a tun device, which the
     # ubuntu-slim container runner does not provide.
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 19
 
     steps:
       - name: Checkout SDK helper scripts
@@ -1533,7 +1533,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Connect to Twingate (marketplace egress)
-        timeout-minutes: 8
+        timeout-minutes: 12
         uses: ./.sdk-entrypoint/.github/actions/twingate-connect
         with:
           service-key: ${{ secrets.TWINGATE_SHARED_KEY }}

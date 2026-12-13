@@ -636,6 +636,7 @@ from application_sdk.handler.metadata_routes import (  # noqa: E402,F401
 )
 from application_sdk.handler.object_routes import (  # noqa: E402
     ObjectRoutesSource,
+    _store_failure,
     register_object_routes,
     validated_temp_path,
 )
@@ -1066,23 +1067,57 @@ def _service_temporal_client(
 
 
 def _worker_object_routes_source(state: _HandlerServiceState) -> ObjectRoutesSource:
-    """The config and file-upload routes over *state*'s object store."""
+    """The config and file-upload routes over *state*'s object store.
+
+    A failed read or write answers the host's classified 503
+    (:func:`~application_sdk.handler.object_routes._store_failure`), so a store
+    failure gets the same status and detail on the worker and the host.
+    """
+
+    def _app_name() -> str:
+        from application_sdk.constants import (  # noqa: PLC0415 — cold path: only on a failed write
+            APPLICATION_NAME,
+        )
+
+        return APPLICATION_NAME
+
+    async def load_config(config_id: str, config_type: str) -> dict[str, Any] | None:
+        key = _config_objectstore_key(config_id, config_type)
+        try:
+            # A missing key loads as None (the route's 404).
+            return await _config_load_from_objectstore(
+                state.storage, config_id, config_type=config_type
+            )
+        except Exception as exc:
+            raise _store_failure(exc, "config read", _app_name(), key) from exc
+
+    async def save_config(
+        config_id: str, body: dict[str, Any], config_type: str
+    ) -> bool:
+        # The key first, outside the store boundary: an invalid id or type is
+        # the caller's error, not the store's.
+        key = _config_objectstore_key(config_id, config_type)
+        try:
+            return await _config_save_to_objectstore(
+                state.storage, config_id, body, config_type=config_type
+            )
+        except Exception as exc:
+            raise _store_failure(exc, "config write", _app_name(), key) from exc
 
     async def upload_file(key: str, local_path: str) -> None:
         from application_sdk.storage.ops import (  # noqa: PLC0415 — circular: storage.ops imports execution-related
             upload_file as _upload_file,
         )
 
-        await _upload_file(key, local_path=local_path, store=state.storage)
+        try:
+            await _upload_file(key, local_path=local_path, store=state.storage)
+        except Exception as exc:
+            raise _store_failure(exc, "file upload", _app_name(), key) from exc
 
     return ObjectRoutesSource(
         configured=lambda: state.storage is not None,
-        load_config=lambda config_id, config_type: _config_load_from_objectstore(
-            state.storage, config_id, config_type=config_type
-        ),
-        save_config=lambda config_id, body, config_type: _config_save_to_objectstore(
-            state.storage, config_id, body, config_type=config_type
-        ),
+        load_config=load_config,
+        save_config=save_config,
         upload_file=upload_file,
         stored_key=normalize_key,
     )

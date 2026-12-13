@@ -58,7 +58,9 @@ Run preflight checks (connectivity, permission, schema access).
 
 Each check in `PreflightOutput.checks` is mapped to a key in `data` by lower-casing the first character of the check name (e.g. `"AuthCheck"` → `"authCheck"`). Names are not fully camelCased; spaces and inner capitals are preserved.
 
-Delegates to `Handler.preflight_check(PreflightInput)`.
+Delegates to `Handler.preflight_check(PreflightInput)`, or to the entry point's `preflight_check` module hook when one exists, through the shared preflight runner the gate and SDR use.
+
+**Budget.** The handler gets the request's `timeout_seconds` (default 60), clamped to 5–300 seconds, and is told what is left of it as `PreflightInput.timeout_seconds`. A handler still running at the budget is abandoned and the route answers **HTTP 504** with the unverified verdict every handler failure uses: `not_ready` and one failed `preflightVerdict` row carrying a typed `TIMEOUT` error whose message names the handler's budget in whole seconds, for example "Preflight checks did not finish within the 59s budget". That number is what was left when the handler was called, so it can be a little under the request's `timeout_seconds`. The budget covers the checks only, not a `warmup` probe the request asked for, which has its own bound. The worker and the API host apply the same rule; neither reads an app setting for it. A handler that returns anything but a `PreflightOutput` answers **HTTP 500** with a typed `INTERNAL` error. The other status codes are unchanged: a typed raise maps through its category (`SOURCE_UNAVAILABLE`, `DEPENDENCY_UNAVAILABLE` and `RESOURCE_EXHAUSTED` are 503). Hosted `/check` reports what it saw and never a block decision.
 
 **Check tiers (optional).** Add `"tiers"` to the body to run only some of the checks: `["preflight"]`, `["warmup"]`, or both. A `preflight` check runs with no preparation; a `warmup` check needs the source's compute and runs only once the app's `Handler.warmup` reports `ready`. A check with no tier is `preflight`, and a `preflight` check carries no `tier` key in the response. A body with no `tiers` runs every check and never calls `warmup`, so its response is exactly what it was before tiers existed. See [Check tiers and warmup](../concepts/handlers.md#check-tiers-and-warmup) for which checks belong in which tier.
 
@@ -70,7 +72,7 @@ Delegates to `Handler.preflight_check(PreflightInput)`.
 
 An app *has a warmup* when its handler overrides `Handler.warmup`, or when the entry point has a `warmup` module hook. `not_ready` always wins over `pending`. A `pending` verdict means the checks that ran passed, or failed only advisorily, but the `warmup` checks have not run. `preflight.warmup` explains it: the probe's `WarmupObservation` (`state` and `source_state`, plus `queued_queries` and `next_poll_seconds` when set), or `null` for a `["preflight"]` request, which never probes. `preflight.warmup` is present on every `pending` verdict and on a `not_ready` verdict from a request that probed; otherwise it is absent. The envelope `success` is `true` on a `pending` verdict even when no check ran.
 
-The probe is bounded by the app's `Posture.warmup_probe_timeout_seconds` (default 10s). A probe still running at that point reads as `warming`. An `unavailable` probe turns the verdict into `not_ready` with the message "The source reported its compute as unavailable (…)".
+The probe is bounded by the app's `Posture.warmup_probe_timeout_seconds` (default 10s; the API host reads no app setting and always uses the defaults, a 10s probe and a 600s `ceiling_seconds`). A probe still running at that point reads as `warming`. An `unavailable` probe turns the verdict into `not_ready` with the message "The source reported its compute as unavailable (…)".
 
 `tiers: ["preflight", "warmup"]` against a source that is still resuming:
 
@@ -287,7 +289,7 @@ Retrieve a named configuration object from the state store.
 
 - `404` — no config is stored under this id and type.
 - `503 {"detail": "No object store configured"}` — no store.
-- `503` — the store could not answer. On the consolidated API host the detail names the failure: `"Object store gateway is not ready; retry shortly"` (the gateway's transient `404 "no Route matched"`, after the same retries the worker makes), `"Object store gateway could not verify the request; retry shortly"`, `"Object store container does not exist"`, or `"Object store unavailable"` for anything else, including a missing bucket.
+- `503` — the store could not answer. The detail names the failure, on the worker and the consolidated API host alike: `"Object store gateway is not ready; retry shortly"` (the gateway's transient `404 "no Route matched"`, after the store's retries), `"Object store gateway could not verify the request; retry shortly"`, `"Object store container does not exist"`, or `"Object store unavailable"` for anything else, including a missing bucket.
 
 ### `POST /workflows/v1/config/{config_id}`
 
@@ -295,12 +297,13 @@ Store a named configuration object.
 
 **Query params:** `type` (string, default `"workflows"`) — namespace key. Using `type=workflows` is deprecated; pass a specific config type instead.
 
-**Request body:** Any JSON object.
+**Request body:** A JSON object.
 
 **Error responses:**
 
+- `422` — the body is not valid JSON, or is not a JSON object (an array or a scalar). Nothing is stored. The body is the same `{"success": false, "message": "Invalid request: body", "detail": [...]}` every other body-reading route answers.
 - `503 {"detail": "No object store configured"}` — no store.
-- `503` — on the consolidated API host, a failed write, with the same details as the `GET`.
+- `503` — a failed write, with the same details as the `GET`, on the worker and the consolidated API host alike.
 
 ---
 
@@ -383,7 +386,7 @@ Upload a file to be used as workflow input (e.g. CSV for file-based connectors).
 
 - `400` — `prefix` is unsafe, or (on the worker) starts with an SDK-owned root.
 - `503 {"detail": "Storage not configured"}`
-- `503` — on the consolidated API host, a failed upload, with the same details as `GET /workflows/v1/config/{config_id}`.
+- `503` — a failed upload, with the same details as `GET /workflows/v1/config/{config_id}`, on the worker and the consolidated API host alike.
 
 The stored object gets a `{key}.sha256` integrity sidecar beside it, on the worker and on the host alike, unless `ATLAN_STORAGE_WRITE_SIDECARS=false`.
 
@@ -419,6 +422,14 @@ Returns the Dapr pub/sub subscription configuration. Called by the Dapr sidecar 
 ### `POST /events/v1/event/{event_id}`
 
 Receive a Dapr cloud event. Dispatches the event by starting a Temporal workflow via the app's workflow client (`client.start_workflow`), using the event payload as input.
+
+| Outcome | Status | Body | Dapr does |
+|---|---|---|---|
+| Workflow started | 200 | `{"status": "SUCCESS", "workflow_id", "run_id", "correlation_id"}` | Acknowledges the event |
+| Body is not a JSON object, or its `data` does not fit the entry point's input | 200 | `{"status": "DROP"}` | Drops the event: redelivery cannot make it fit |
+| Starting the workflow failed (Temporal unreachable, start rejected) | 500 | `{"status": "RETRY"}` | Redelivers per the pub/sub component's retry policy |
+
+A dropped event is logged at WARNING with the names of the fields that failed, never their values.
 
 ### `POST /events/v1/drop`
 

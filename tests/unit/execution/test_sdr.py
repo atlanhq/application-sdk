@@ -218,7 +218,15 @@ class TestBuildSdrActivities:
         result = await preflight(input_obj)
 
         assert result.status == PreflightStatus.READY
-        assert handler.preflight_input is input_obj
+        # FND-4114: on the runner the handler gets the request's own input,
+        # told what is left of the run's budget (the request's 60s default,
+        # floored to whole seconds by the runner).
+        seen = handler.preflight_input
+        assert seen is not None
+        assert seen.model_dump(exclude={"timeout_seconds"}) == input_obj.model_dump(
+            exclude={"timeout_seconds"}
+        )
+        assert seen.timeout_seconds in (59, 60)
         with pytest.raises(AppContextError):
             _ = handler.context
 

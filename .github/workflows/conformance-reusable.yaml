@@ -290,6 +290,7 @@ on:
           registrations statically, and a fully defined matrix clears F019's
           value-level gaps); whether those tests pass is the test gate's measure,
           so no conformance series syncs an environment or runs pytest for it.
+          Will be removed in v3.68.0 (FND-6156).
         required: false
         default: false
         type: boolean

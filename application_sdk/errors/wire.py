@@ -18,11 +18,12 @@ from typing import Any, ClassVar, TypeVar, cast
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from application_sdk.errors.base import (
+    _BASE_FIELDS,
     AppError,
     is_secret_name,
     redact_secrets,
     redact_wire_value,
-    sanitize_cause_repr,
+    sanitize_cause_repr,  # noqa: F401  # re-exported name; kept importable from here
 )
 from application_sdk.errors.categories import Audience, FailureCategory
 from application_sdk.errors.leaves import (
@@ -161,13 +162,6 @@ class FailureDetails(BaseModel):
 
 _LeafT = TypeVar("_LeafT", bound=type[AppError])
 
-#: Field names every ``AppError`` declares on the base dataclass. They travel as
-#: the envelope's own fields, never as evidence, so reconstruction passes them
-#: explicitly and keeps them out of the evidence it splats onto a leaf.
-_BASE_ERROR_FIELD_NAMES: frozenset[str] = frozenset(
-    f.name for f in dataclasses.fields(AppError)
-)
-
 #: Wire ``code`` → the leaf that rebuilds it. Explicit rather than derived from
 #: ``AppError.__subclasses__()``: more than one class shares a code today (a
 #: subclass that inherits its parent's, or two leaves in different packages
@@ -282,16 +276,16 @@ class _EnvelopeError(AppError):
     class-level constants, so a newer producer's verdict keeps its original
     routing instead of degrading to ``INTERNAL`` / ``APP_OWNER``.
 
-    ``category`` / ``audience`` are instance values here, but the base
-    ``to_failure_details()`` reads ``audience`` class-level
-    (``type(self).audience``) — which would return the raw ``property`` object
-    on this subclass and fail validation. The serializer is therefore
-    overridden to read both instance-level, so a reconstructed unknown-code
-    error round-trips.
+    ``category`` / ``audience`` are instance values here, served as
+    properties; the base envelope assembly reads routing instance-level, so a
+    reconstructed unknown-code error round-trips.
 
     ``code`` / ``cause_repr`` / ``evidence`` are likewise carried as
     passthrough instance fields so the producer's diagnostic context and
-    fine-grained code survive re-serialisation — not just the routing.
+    fine-grained code survive re-serialisation — not just the routing. The
+    evidence and ``cause_repr`` hooks are overridden for that, not
+    ``to_failure_details()``, so :func:`degraded_failure_details` gets the
+    same passthrough without restating it.
     """
 
     category_override: FailureCategory
@@ -314,27 +308,21 @@ class _EnvelopeError(AppError):
         # and must re-serialise as itself, not as ``INTERNAL``.
         return self.code_override if self.code_override is not None else super().code
 
-    def to_failure_details(self) -> FailureDetails:
+    def _wire_evidence(self) -> dict[str, Any]:
         # Routing overrides and ``cause_repr`` are not evidence; the
         # producer's evidence returns as the envelope's evidence.
-        evidence: dict[str, Any] = {
-            f.name: getattr(self, f.name)
-            for f in dataclasses.fields(self)
-            if f.name not in _BASE_ERROR_FIELD_NAMES | _ENVELOPE_ROUTING_FIELDS
+        evidence = {
+            k: v
+            for k, v in super()._wire_evidence().items()
+            if k not in _ENVELOPE_ROUTING_FIELDS
         }
         evidence.update(self.evidence)
-        return FailureDetails(
-            category=self.category,
-            code=self.code,
-            retryable=self.effective_retryable,
-            audience=self.audience,
-            message=self.message,
-            suggested_action=self.suggested_action,
-            evidence=evidence,
-            app_name=self.app_name,
-            run_id=self.run_id,
-            cause_repr=self.cause_repr,
-        )
+        return evidence
+
+    def _wire_cause_repr(self) -> str | None:
+        # The producer's ``cause_repr`` passes through as it came, ``None``
+        # and ``""`` included: the envelope re-serialises as itself.
+        return self.cause_repr
 
 
 #: What a value under a nested secret-named key is replaced with.
@@ -427,35 +415,14 @@ def degraded_failure_details(err: AppError) -> FailureDetails:
             :func:`redacted_validation_reason`, never ``str()`` or
             ``exc_info``: both embed the rejected input.
     """
-    evidence: dict[str, Any] = {
-        f.name: getattr(err, f.name)
-        for f in dataclasses.fields(err)
-        if f.name not in _BASE_ERROR_FIELD_NAMES
-    }
-    cause_repr = sanitize_cause_repr(err.cause) if err.cause else None
-    if isinstance(err, _EnvelopeError):
-        # Mirror its ``to_failure_details()``.
-        for name in _ENVELOPE_ROUTING_FIELDS:
-            evidence.pop(name, None)
-        evidence.update(err.evidence)
-        cause_repr = err.cause_repr or cause_repr
-
+    # The same evidence dict and envelope assembly ``to_failure_details()``
+    # uses, so the two paths cannot drift; only the evidence is degraded.
+    evidence = err._wire_evidence()
     dropped = secret_named_evidence_keys(evidence)
     kept = {k: v for k, v in evidence.items() if k not in dropped}
 
     def _envelope(attempt: dict[str, Any]) -> FailureDetails:
-        return FailureDetails(
-            category=err.category,
-            code=err.code,
-            retryable=err.effective_retryable,
-            audience=err.audience,
-            message=err.message,
-            suggested_action=err.suggested_action,
-            evidence=_redact_evidence(attempt),
-            app_name=err.app_name,
-            run_id=err.run_id,
-            cause_repr=cause_repr,
-        )
+        return err._failure_details_with(_redact_evidence(attempt))
 
     try:
         return _envelope(kept)
@@ -548,9 +515,7 @@ def error_from_failure_details(details: FailureDetails) -> AppError:
     # so an evidence key shadowing one (``message``, ``retryable``, …) would
     # crash reconstruction with ``TypeError: got multiple values``.
     # ``init=False`` fields are not constructor arguments either.
-    declared = {
-        f.name for f in dataclasses.fields(leaf) if f.init
-    } - _BASE_ERROR_FIELD_NAMES
+    declared = {f.name for f in dataclasses.fields(leaf) if f.init} - _BASE_FIELDS
     evidence = _redact_evidence(
         {k: v for k, v in details.evidence.items() if k in declared}
     )

@@ -510,7 +510,7 @@ class TestDaprSecretStore:
         assert exc.value.effective_retryable is False
         assert not isinstance(exc.value, SecretNotFoundError)
         assert not isinstance(exc.value, SecretStoreTransientError)
-        assert exc.value.code == "DEPENDENCY_UNAVAILABLE_SECRET_STORE_ACCESS_DENIED"
+        assert exc.value.code == "PERMISSION_SECRET_STORE_ACCESS_DENIED"
 
     def test_access_denied_errors_are_exported_from_the_package_root(self):
         import application_sdk.infrastructure as infra

@@ -122,6 +122,7 @@ from application_sdk.testing.integration._errors import (
     GoldenRuleError,
 )
 from application_sdk.testing.parity.comparator import (
+    _strictly_equal,
     get_qualified_name,
     strip_volatile,
 )
@@ -703,27 +704,6 @@ def _diff_fields(
                 )
             )
     return diffs
-
-
-def _strictly_equal(left: object, right: object) -> bool:
-    """``==`` that also requires the same JSON type, at every depth.
-
-    ``bool`` is not an ``int`` here and ``float`` is not an ``int``, so
-    ``True``/``1``, ``False``/``0`` and ``1.0``/``1`` are unequal. Mappings
-    are equal only with the same keys, so an explicit null never equals a
-    missing key.
-    """
-    if isinstance(left, Mapping) and isinstance(right, Mapping):
-        return left.keys() == right.keys() and all(
-            _strictly_equal(left[name], right[name]) for name in left
-        )
-    if type(left) is not type(right):
-        return False
-    if isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)):
-        return len(left) == len(right) and all(
-            _strictly_equal(a, b) for a, b in zip(left, right, strict=True)
-        )
-    return bool(left == right)
 
 
 def _callable_name(func: Callable[..., Any]) -> str:

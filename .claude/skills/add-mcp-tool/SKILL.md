@@ -31,8 +31,16 @@ Once enabled, AI assistants (Claude Desktop, Claude Code, Cursor) can discover a
 
 When `ENABLE_MCP=true`, the handler mounts an MCP server at `/mcp`. At startup,
 it scans the `TaskRegistry` for methods decorated with `@mcp_tool` and registers
-them as tools. Each tool's parameters are derived from the task's `Input` Pydantic
-model — fields are automatically converted to JSON Schema.
+them as tools. Each tool takes one `input` argument whose JSON Schema is generated
+from the task's `Input` Pydantic model.
+
+A tool call runs the task in the handler process with an app and task context bound,
+as a Temporal activity does, so `self.logger`, `self.context`, `self.run_id` and
+`self.task_context` work. Each call gets its own `run_id`, under the workflow ID
+`mcp-<tool name>`; heartbeats are not sent to Temporal;
+each call is bounded by the task's `timeout_seconds` (capped by
+`schedule_to_close_seconds`) and answered with a timeout error past it; retries
+do not apply; the call's `run_scratch_dir` is deleted when the call ends. See `docs/concepts/mcp.md`.
 
 ## Steps
 
@@ -71,6 +79,8 @@ class MyConnector(App):
 - `name` (optional): Tool name shown to AI clients. Defaults to the function name.
 - `description` (optional): Tool description. Defaults to the docstring.
 - `visible` (bool, default `True`): Set `False` to skip MCP registration. The task stays a normal `@task`, but AI clients cannot see or call it.
+- Any other keyword (e.g. `tags`, `title`, `annotations`) is passed to `FastMCP.tool()`. An unknown keyword raises `TypeError` when the decorator is applied.
+- `timeout` (seconds, optional) is enforced by the SDK, not FastMCP, and only tightens the task's bound for MCP calls; it never loosens or removes it. Do not pass extra positional arguments: they are deprecated, ignored, and warn.
 
 ### 3. Set `ENABLE_MCP=true`
 
@@ -139,14 +149,18 @@ class FetchInput(Input):
     max_tables: Annotated[int, Field(le=1000)] = 100
 ```
 
-The MCP tool parameters become:
+The tool takes one required `input` argument, whose schema holds the model's fields
+(abridged):
 ```json
 {
-  "database": { "type": "string", "required": true },
-  "schema_filter": { "type": "string", "default": ".*" },
-  "max_tables": { "type": "integer", "maximum": 1000, "default": 100 }
+  "input": {
+    "database": { "type": "string", "required": true },
+    "schema_filter": { "type": "string", "default": ".*" },
+    "max_tables": { "type": "integer", "maximum": 1000, "default": 100 }
+  }
 }
 ```
+An AI client calls it as `{"input": {"database": "sales"}}`.
 
 ## Security Note
 

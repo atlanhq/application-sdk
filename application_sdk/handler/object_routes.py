@@ -80,6 +80,7 @@ from application_sdk._storage_classify import (  # noqa: F401
 # importable from this module in past releases (docs/standards/symbols.md).
 from application_sdk._storage_keys import has_unsafe_segment
 from application_sdk.handler.contracts import FileUploadResponse
+from application_sdk.handler.request_contract import read_json_object
 from application_sdk.handler.routes import _wrap_response
 from application_sdk.handler.service_errors import (
     InvalidConfigIdError,
@@ -200,8 +201,15 @@ class ObjectRoutesSource:
             ``None`` when it is missing. Raises when the store cannot answer
             (the route answers 503).
         save_config: ``(config_id, body, config_type)`` → ``True`` once stored,
-            ``False`` when no store is configured. Raises on a failed write.
+            ``False`` when no store is configured. Raises on a failed write
+            (the route answers 503).
         upload_file: ``(key, local_path)`` → stores the file at ``key``.
+            Raises on a failed write (the route answers 503). The worker's
+            and the host's sources raise the classified 503 of
+            :func:`_store_failure` themselves, so both answer a store failure
+            with the same status and detail. A source's own ``HTTPException``
+            stands when it is a 4xx or a 503; any other status is answered
+            as 503 (:func:`_source_answer_stands`).
         upload_namespace: When set, every upload key is placed under it. The
             consolidated host sets the app's own
             ``persistent-artifacts/apps/<app>/uploads``: one identity writes to
@@ -472,9 +480,14 @@ def register_object_routes(app: FastAPI, source: ObjectRoutesSource) -> None:
         """Fetch workflow config from object store."""
         try:
             config = await source.load_config(config_id, type)
-        except HTTPException:
-            # Already answered: the host maps a store failure to its own 503.
-            raise
+        except HTTPException as exc:
+            # Already answered: the worker's and the host's sources map a store
+            # failure to their classified 503. Any other 5xx is normalised.
+            if _source_answer_stands(exc):
+                raise
+            raise _unclassified_store_failure(
+                exc, "config read", config_id=config_id, config_type=type
+            ) from exc
         except Exception as exc:
             # A missing key loads as None (404 below). Anything else (IAM,
             # network, a 5xx, an unreadable object) means the store could not
@@ -511,8 +524,13 @@ def register_object_routes(app: FastAPI, source: ObjectRoutesSource) -> None:
         request: Request,
         type: Annotated[str, Query(pattern=CONFIG_KEY_PATTERN)] = "workflows",
     ) -> JSONResponse:
-        """Save workflow config to object store."""
-        body = await request.json()
+        """Save workflow config to object store.
+
+        The body must be a JSON object: unparseable JSON or a top-level array
+        or scalar answers 422, as on every other route that reads a body, and
+        is never stored (the GET serves a config as an object).
+        """
+        body = await read_json_object(request)
 
         if type == "workflows":
             warnings.warn(
@@ -523,7 +541,17 @@ def register_object_routes(app: FastAPI, source: ObjectRoutesSource) -> None:
                 stacklevel=2,
             )
 
-        saved = await source.save_config(config_id, body, type)
+        try:
+            saved = await source.save_config(config_id, body, type)
+        except Exception as exc:
+            # The worker's and the host's sources raise their classified 503,
+            # which stands; any other failure is a 503, as the GET answers a
+            # failed read.
+            if isinstance(exc, HTTPException) and _source_answer_stands(exc):
+                raise
+            raise _unclassified_store_failure(
+                exc, "config write", config_id=config_id, config_type=type
+            ) from exc
 
         if not saved:
             raise HTTPException(
@@ -532,7 +560,7 @@ def register_object_routes(app: FastAPI, source: ObjectRoutesSource) -> None:
             )
         return JSONResponse(
             content=_wrap_response(
-                cast("dict[str, Any]", body),
+                body,
                 message="Workflow configuration updated successfully",
             )
         )
@@ -609,7 +637,7 @@ def register_object_routes(app: FastAPI, source: ObjectRoutesSource) -> None:
                 return os.path.getsize(safe_tmp_path)
 
             file_size = await run_in_thread(_drain_to_tmp)
-            await source.upload_file(key, safe_tmp_path)
+            await _upload_through(source, key, safe_tmp_path)
         finally:
             try:
                 os.unlink(safe_tmp_path)
@@ -638,6 +666,51 @@ def register_object_routes(app: FastAPI, source: ObjectRoutesSource) -> None:
                 message="File uploaded successfully",
             )
         )
+
+
+async def _upload_through(
+    source: ObjectRoutesSource, key: str, local_path: str
+) -> None:
+    """Store the upload through *source*, a failed write answering 503."""
+    try:
+        await source.upload_file(key, local_path)
+    except Exception as exc:
+        if isinstance(exc, HTTPException) and _source_answer_stands(exc):
+            raise
+        raise _unclassified_store_failure(exc, "file upload", key=key) from exc
+
+
+def _source_answer_stands(exc: HTTPException) -> bool:
+    """Whether a source's own ``HTTPException`` is the route's answer.
+
+    A 4xx is the source's verdict on the request, and a 503 is the classified
+    store failure the worker's and the host's sources raise; both stand. Any
+    other status (a source reporting a store outage as a 500, say) is a store
+    failure the route answers as 503, so a failed store call is never a 5xx
+    other than 503 whatever source serves the route.
+    """
+    return exc.status_code < 500 or exc.status_code == 503
+
+
+def _unclassified_store_failure(
+    exc: Exception, op: str, **context: str
+) -> HTTPException:
+    """The 503 a route answers when a source's store call raised unmapped.
+
+    The worker's and the host's sources classify their own failures
+    (:func:`_store_failure`); this covers any other
+    :class:`ObjectRoutesSource`, so a failed write is a 503 there too, never an
+    unhandled 500. Only the exception type is logged: a store's message can
+    quote a signed URL or a credential.
+    """
+    # conformance: ignore[L004] exc_info would log the store's message, and a credential with it.
+    logger.warning(
+        "Object-store %s failed (%s): %s",
+        op,
+        ", ".join(f"{name}={value}" for name, value in context.items()),
+        type(exc).__name__,
+    )
+    return HTTPException(status_code=503, detail=_STORE_UNAVAILABLE)
 
 
 def _normalize_key(key: str) -> str:
@@ -1054,10 +1127,11 @@ def _azure_store(account: str) -> ObjectStore | None:
     return _obstore_config.build_azure_store(settings, label="host-azure")
 
 
-#: The host's answer to each kind of store failure, by the shared table's
-#: verdict. Every one is a 503: the store could not answer. A missing config is
-#: not here; the store reads it as ``None`` and the route answers 404.
-_HOST_STORE_FAILURE_DETAIL: dict[StorageFailureKind, str] = {
+#: The answer to each kind of store failure, by the shared table's verdict, on
+#: the worker and the host alike. Every one is a 503: the store could not
+#: answer. A missing config is not here; the store reads it as ``None`` and the
+#: route answers 404.
+_STORE_FAILURE_DETAIL: dict[StorageFailureKind, str] = {
     StorageFailureKind.GATEWAY_NO_ROUTE: (
         "Object store gateway is not ready; retry shortly"
     ),
@@ -1068,16 +1142,16 @@ _HOST_STORE_FAILURE_DETAIL: dict[StorageFailureKind, str] = {
         "Object store container does not exist"
     ),
 }
-_HOST_STORE_UNAVAILABLE = "Object store unavailable"
+_STORE_UNAVAILABLE = "Object store unavailable"
 
 
-def _host_store_failure(
-    exc: Exception, op: str, app_name: str, key: str
-) -> HTTPException:
-    """The 503 a failed host store request answers, logged with its evidence.
+def _store_failure(exc: Exception, op: str, app_name: str, key: str) -> HTTPException:
+    """The 503 a failed store request answers, logged with its evidence.
 
-    The shared table names the failure, so an operator reads the same verdict
-    the worker's ``StorageError`` leaves carry, not a raw obstore exception.
+    The worker's source and the host's both raise it, so one store failure gets
+    one status and one detail whichever process serves the route. The shared
+    table names the failure, so an operator reads the same verdict the
+    worker's ``StorageError`` leaves carry, not a raw obstore exception.
     """
     # The worker's primitives raise a StorageError chained to obstore's own
     # exception; the shared table reads that one.
@@ -1097,7 +1171,7 @@ def _host_store_failure(
         failure.http_status,
         failure.provider_code,
     )
-    detail = _HOST_STORE_FAILURE_DETAIL.get(failure.kind, _HOST_STORE_UNAVAILABLE)
+    detail = _STORE_FAILURE_DETAIL.get(failure.kind, _STORE_UNAVAILABLE)
     return HTTPException(status_code=503, detail=detail)
 
 
@@ -1113,7 +1187,7 @@ def host_object_source(
         try:
             return await store.get_json(key)
         except Exception as exc:
-            raise _host_store_failure(exc, "config read", app_name, key) from exc
+            raise _store_failure(exc, "config read", app_name, key) from exc
 
     async def save_config(
         config_id: str, body: dict[str, Any], config_type: str
@@ -1124,7 +1198,7 @@ def host_object_source(
         try:
             await store.put_json(key, body)
         except Exception as exc:
-            raise _host_store_failure(exc, "config write", app_name, key) from exc
+            raise _store_failure(exc, "config write", app_name, key) from exc
         return True
 
     async def upload_file(key: str, local_path: str) -> None:
@@ -1133,7 +1207,7 @@ def host_object_source(
         try:
             await store.put_file(key, local_path)
         except Exception as exc:
-            raise _host_store_failure(exc, "file upload", app_name, key) from exc
+            raise _store_failure(exc, "file upload", app_name, key) from exc
 
     return ObjectRoutesSource(
         configured=lambda: store is not None,

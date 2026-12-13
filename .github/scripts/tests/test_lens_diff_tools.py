@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
+import threading
+import zlib
 from pathlib import Path
 from typing import Any, cast
 
@@ -577,10 +580,20 @@ def test_a_partly_failed_run_keeps_what_it_reviewed_and_retries_only_the_rest(
         "application_sdk/credentials", 1, lines=350
     ) + _bundle_files("docs/x", 1, lines=350)
 
+    # The bundles run in parallel and share one consecutive-failure breaker: if
+    # the docs bundle's 503s open it before the credentials bundle has sent its
+    # request, that bundle is (correctly) never sent and nothing is reviewed.
+    # Hold the failures until the credentials request is in, so the test pins
+    # the partly-failed run it is about instead of a thread-scheduling race.
+    credentials_sent = threading.Event()
+
     def by_bundle(body):
         user = body["messages"][2]["content"] if len(body["messages"]) > 2 else ""
         if '<file path="docs/x/f0.py">' in user:  # this bundle's own review set
+            assert credentials_sent.wait(timeout=10)
             return 503, {}, "upstream down"
+        if '<file path="application_sdk/credentials/f0.py">' in user:
+            credentials_sent.set()
         return response([tool_call("task_done", {"state": "DONE"})])
 
     cfg = cfg_for(repo)
@@ -828,17 +841,15 @@ def test_state_from_a_newer_lens_with_unknown_fields_still_decodes():
     )
     body = st.encode()
     raw = json.loads(
-        findings_mod.zlib.decompress(
-            findings_mod.base64.b64decode(
+        zlib.decompress(
+            base64.b64decode(
                 re.search(r"<!-- [^:]+:(\S+) -->", body).group(1)  # pyright: ignore[reportOptionalMemberAccess]
             )
         )
     )
     raw["some_future_field"] = [1]
     raw["findings"][0]["some_future_finding_field"] = "x"  # nested, too
-    blob = findings_mod.base64.b64encode(
-        findings_mod.zlib.compress(json.dumps(raw).encode())
-    ).decode()
+    blob = base64.b64encode(zlib.compress(json.dumps(raw).encode())).decode()
     back = decode_state(f"<!-- {findings_mod.STATE_MARKER}:{blob} -->")
     assert back.round == 2
     assert [f.title for f in back.findings] == ["t"]

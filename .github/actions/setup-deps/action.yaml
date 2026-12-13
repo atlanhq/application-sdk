@@ -60,6 +60,16 @@ inputs:
       object of HEAD is missing. Any other value (the
       default "false") checks out exactly as before, with no LFS fetch.
     default: "false"
+  application-sdk-ref:
+    required: false
+    description: |
+      Branch or SHA of atlanhq/application-sdk to pin the app to after the
+      install, through `repin-application-sdk.sh` (it rewrites
+      `[tool.uv.sources]`), then `uv sync` again. Empty (the default) keeps
+      the lockfile version. Set by the connector test actions on a cross-repo
+      dispatch from an application-sdk PR, so the tests exercise the SDK
+      branch under review. Reaches the script through env only.
+    default: ""
 
 runs:
   using: "composite"
@@ -184,7 +194,13 @@ runs:
         #
         # `pyc` marks entries that carry bytecode (see Install dependencies). It
         # was added so entries saved before that were never restored again.
-        key: venv-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-pyc-${{ hashFiles('uv.lock') }}
+        #
+        # `runner.arch` keeps an ARM job and an x64 job on the same Python
+        # patch from restoring each other's venv: it holds compiled native
+        # wheels, which then fail at import with an error that never names the
+        # cache. The uv binary key above carries it for the same reason;
+        # test_setup_deps_uv_cache_key.py asserts both do.
+        key: venv-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-python.outputs.python-version }}-pyc-${{ hashFiles('uv.lock') }}
         lookup-only: ${{ inputs.lookup-only }}
 
     - name: Install dependencies
@@ -229,3 +245,18 @@ runs:
       run: |
         python3 "${{ github.action_path }}/../../scripts/git_auth.py" run -- \
           "${{ github.action_path }}/../../scripts/with-retry.sh" uv sync --all-extras --all-groups
+
+    # The SDK repin for a cross-repo dispatch. One copy for the connector unit
+    # and integration actions, which pass their application-sdk-ref through.
+    # The `uv sync` goes through `git_auth.py run`, so private git deps come
+    # from the mirrors above with no token in its env (FND-4740).
+    - name: Pin application-sdk to dispatched ref
+      if: inputs.application-sdk-ref != ''
+      shell: bash
+      env:
+        SDK_REF: ${{ inputs.application-sdk-ref }}
+      run: |
+        REPIN="${{ github.action_path }}/../connector-integration-tests/repin-application-sdk.sh"
+        chmod +x "$REPIN"
+        "$REPIN"
+        python3 "${{ github.action_path }}/../../scripts/git_auth.py" run -- uv sync --all-extras --all-groups

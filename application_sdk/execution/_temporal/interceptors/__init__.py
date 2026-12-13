@@ -13,7 +13,9 @@ Product-feature interceptors live alongside but are not part of the
 observability set:
 
 * ``EventInterceptor`` (``events.py``) — v3 lifecycle event publishing.
-* ``OutputInterceptor`` (``outputs.py``) — UI metrics / artifacts collection.
+* ``OutputInterceptor`` (``outputs.py``) — UI metrics / artifacts collection,
+  plus skipped-record and fetch-failure persistence and the activity result
+  decode check. Always registered; its setting gates only the UI metrics.
 * ``RedisLockInterceptor`` (``lock.py``) — deprecated, removed in v4.0.0.
   ``create_worker`` never registers it or its lock activities, so
   ``needs_lock`` has no effect.

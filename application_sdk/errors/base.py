@@ -30,11 +30,6 @@ __all__ = [
 ]
 
 
-# Fields present on every AppError — excluded from the wire `evidence` dict.
-_BASE_FIELDS: frozenset[str] = frozenset(
-    {"message", "retryable", "cause", "app_name", "run_id", "suggested_action"}
-)
-
 # Cap for the cause string carried on the wire envelope. Sized so a full
 # provider error response survives intact. An object-store error's ``str()`` is
 # "[preamble + request URL][provider XML/JSON body][Rust ``Debug source:`` dump]"
@@ -788,22 +783,51 @@ class AppError(Exception):
         or another consumer reading ``ApplicationError.details`` attaches
         tenant from its own context at ingest time).
         """
-        from application_sdk.errors.wire import FailureDetails  # noqa: PLC0415
+        return self._failure_details_with(self._wire_evidence())
 
-        evidence: dict[str, Any] = {
+    def _wire_evidence(self) -> dict[str, Any]:
+        """Return the fields that travel as ``evidence``, before validation.
+
+        Every dataclass field except :data:`_BASE_FIELDS`. The one source of
+        the evidence dict for :meth:`to_failure_details` and for
+        :func:`~application_sdk.errors.wire.degraded_failure_details`, so a
+        field added to ``AppError`` or a leaf reaches both the same way.
+        """
+        return {
             f.name: getattr(self, f.name)
             for f in dataclasses.fields(self)
             if f.name not in _BASE_FIELDS
         }
+
+    def _wire_cause_repr(self) -> str | None:
+        """Return the envelope's ``cause_repr``: the sanitised cause, if any."""
+        return sanitize_cause_repr(self.cause) if self.cause else None
+
+    def _failure_details_with(self, evidence: dict[str, Any]) -> FailureDetails:
+        """Assemble the envelope from this error's routing and *evidence*.
+
+        Routing is read instance-level (``self.audience``, not
+        ``type(self).audience``) so a leaf that serves it as a property, like
+        the wire reconstruction leaf, is honoured. Raises ``ValidationError``
+        when the envelope refuses *evidence*.
+        """
+        from application_sdk.errors.wire import FailureDetails  # noqa: PLC0415
+
         return FailureDetails(
             category=self.category,
             code=self.code,
             retryable=self.effective_retryable,
-            audience=type(self).audience,
+            audience=self.audience,
             message=self.message,
             suggested_action=self.suggested_action,
             evidence=evidence,
             app_name=self.app_name,
             run_id=self.run_id,
-            cause_repr=sanitize_cause_repr(self.cause) if self.cause else None,
+            cause_repr=self._wire_cause_repr(),
         )
+
+
+#: Fields present on every AppError. They travel as the envelope's own fields,
+#: never as ``evidence``. Derived from the dataclass, so a field added to
+#: ``AppError`` is excluded from evidence on every serialisation path at once.
+_BASE_FIELDS: frozenset[str] = frozenset(f.name for f in dataclasses.fields(AppError))

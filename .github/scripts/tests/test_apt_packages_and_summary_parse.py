@@ -27,6 +27,9 @@ from pathlib import Path
 import pytest
 from _workflows import (
     ACTIONS,
+    PREPARE_APP_JOB,
+    action_call,
+    load_action,
     load_workflow,
     step_named,
     steps,
@@ -65,78 +68,59 @@ def test_apt_packages_input_is_declared_and_off_by_default(workflow: dict) -> No
 
 @pytest.mark.parametrize("job_name", RUNNER_SYNC_JOBS)
 def test_every_runner_sync_job_installs_before_deps(jobs: dict, job_name: str) -> None:
-    """The step exists, is gated on the input, and precedes any deps/composite
+    """The job hands apt-packages to prepare-app-job, ahead of any deps/composite
     step — a post-sync install would be dead code for the failure it fixes."""
     job = jobs[job_name]
-    step = step_named(job, APT_STEP_NAME)
-    assert "inputs.apt-packages != ''" in step.get("if", ""), (
-        f"{job_name}: apt step must self-skip when the input is empty"
-    )
-    names = [s.get("name") or s.get("uses", "") for s in job["steps"]]
-    apt_idx = names.index(APT_STEP_NAME)
+    prepare = action_call(job, PREPARE_APP_JOB)
+    assert prepare["with"]["apt-packages"] == "${{ inputs.apt-packages }}"
     sync_idx = [
         i
         for i, s in enumerate(job["steps"])
         if "connector-" in str(s.get("uses", "")) or "sdr-e2e" in str(s.get("uses", ""))
     ]
     assert sync_idx, f"{job_name}: no deps/composite step found to order against"
-    assert apt_idx < min(sync_idx), (
+    assert job["steps"].index(prepare) < min(sync_idx), (
         f"{job_name}: apt step must run before the composite that performs uv sync"
     )
 
 
-@pytest.mark.parametrize("job_name", RUNNER_SYNC_JOBS)
-def test_apt_step_routes_the_value_through_env(jobs: dict, job_name: str) -> None:
-    """docs/standards/ci.md: caller-controlled values reach `run:` via env,
-    never by direct ``${{ }}`` interpolation into the script text."""
-    step = step_named(jobs[job_name], APT_STEP_NAME)
-    assert step.get("env", {}).get("APT_PACKAGES") == "${{ inputs.apt-packages }}"
-    assert "${{" not in step["run"], (
-        f"{job_name}: apt step interpolates an expression into the shell script"
+# ---------------------------------------------------------------------------
+# apt-packages goes through install_apt_packages.py (FND-4908), in the
+# prepare-app-job composite the three tiers share (FND-6176).
+# ---------------------------------------------------------------------------
+
+
+def test_apt_step_is_gated_and_routes_the_value_through_env() -> None:
+    """Self-skips on an empty input. docs/standards/ci.md: caller-controlled
+    values reach `run:` via env, never by ``${{ }}`` interpolation."""
+    step = step_named(load_action(PREPARE_APP_JOB), APT_STEP_NAME)
+    assert step["if"] == "inputs.apt-packages != ''"
+    assert step["env"] == {"APT_PACKAGES": "${{ inputs.apt-packages }}"}
+    assert "inputs." not in step["run"], "the value is interpolated into the shell"
+
+
+def test_apt_step_runs_the_actions_own_copy_of_the_script() -> None:
+    """The step only hands the value to the script, read from this action's
+    own checkout (never the app's tree), which resolves to the real file."""
+    step = step_named(load_action(PREPARE_APP_JOB), APT_STEP_NAME)
+    prefix = "${{ github.action_path }}/"
+    assert step["shell"] == "bash", "composite bash runs with -e"
+    assert step["run"].strip() == (
+        f'python3 "{prefix}../../scripts/install_apt_packages.py" --env APT_PACKAGES'
     )
+    resolved = (
+        ACTIONS / PREPARE_APP_JOB / "../../scripts/install_apt_packages.py"
+    ).resolve()
+    assert (
+        resolved == (ACTIONS.parent / "scripts" / "install_apt_packages.py").resolve()
+    )
+    assert resolved.is_file()
 
 
-# ---------------------------------------------------------------------------
-# apt-packages goes through install_apt_packages.py (FND-4908).
-# ---------------------------------------------------------------------------
-
-FETCH_STEP_NAME = "Fetch install_apt_packages.py from SDK"
-SCRIPT = ".sdk-apt/.github/scripts/install_apt_packages.py"
-
-
-@pytest.mark.parametrize("job_name", RUNNER_SYNC_JOBS)
-def test_apt_step_runs_the_shared_script(jobs: dict, job_name: str) -> None:
-    """The step only hands the value to the script, under an explicit
-    ``set -e`` so a later ``defaults: run: shell:`` cannot make a rejected
-    list fall through, and removes the fetched copy before the app checkout."""
-    lines = [
-        line.strip()
-        for line in step_named(jobs[job_name], APT_STEP_NAME)["run"].splitlines()
-    ]
-    assert lines == [
-        "set -euo pipefail",
-        f"python3 {SCRIPT} --env APT_PACKAGES",
-        "rm -rf .sdk-apt",
-    ], f"{job_name}: apt step does more than run install_apt_packages.py"
-
-
-@pytest.mark.parametrize("job_name", RUNNER_SYNC_JOBS)
-def test_the_script_is_fetched_at_this_workflows_sha(jobs: dict, job_name: str) -> None:
-    """Fetched right before the install, under the same gate, at
-    ``job.workflow_sha`` so an SDK PR's CI runs its own copy of the script."""
-    job_steps = jobs[job_name]["steps"]
-    names = [s.get("name") for s in job_steps]
-    fetch = job_steps[names.index(FETCH_STEP_NAME)]
-    assert names.index(FETCH_STEP_NAME) + 1 == names.index(APT_STEP_NAME)
-    assert fetch["if"] == step_named(jobs[job_name], APT_STEP_NAME)["if"]
-    assert fetch["with"] == {
-        "repository": "atlanhq/application-sdk",
-        "ref": "${{ job.workflow_sha }}",
-        "sparse-checkout": ".github/scripts/install_apt_packages.py",
-        "sparse-checkout-cone-mode": False,
-        "path": ".sdk-apt",
-        "persist-credentials": False,
-    }
+def test_apt_runs_before_the_app_checkout() -> None:
+    """Nothing the install leaves behind lands in the tree the tests run on."""
+    names = [s.get("name") for s in steps(load_action(PREPARE_APP_JOB))]
+    assert names.index(APT_STEP_NAME) < names.index("Checkout app")
 
 
 # ---------------------------------------------------------------------------

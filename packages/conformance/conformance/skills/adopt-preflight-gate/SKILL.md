@@ -99,7 +99,8 @@ status. Read its `app/handler.py` before proposing changes.
   typed, or an app fault if untyped, and hard mode decides on the attempt it
   happens: it **blocks** when the category is `AUTH`, `PERMISSION`,
   `INVALID_INPUT`, `PRECONDITION` or `NOT_FOUND`, retries `SOURCE_UNAVAILABLE`
-  and blocks on it at the final attempt, and reports `would_block` otherwise. Only the gate's own frames (credential resolution, the store
+  and `RATE_LIMITED` and blocks on them at the final attempt, and reports
+  `would_block` otherwise. Only the gate's own frames (credential resolution, the store
   probes) are plumbing that fails open. So an uncaught probe exception
   (`INTERNAL`) is a reported failure that loses every other check, never a
   block. A transient — a server restarting, a probe that did not answer, a
@@ -273,7 +274,9 @@ Rules the skill enforces during adoption:
   "ask me later", not "the source is not ready". An untyped `NOT_READY` is
   attributed to `PRECONDITION`, so hard mode fails *closed* on a blip with no
   retry; a typed `SOURCE_UNAVAILABLE` / `RATE_LIMITED` one is retried like a
-  raise but drops the other checks' context. Never return it as a failed row on `READY` either:
+  raise but is recorded as the source's verdict when the source said nothing,
+  and F008 flags it when the transient is the verdict's only evidence. Never
+  return it as a failed *mandatory* row on `READY` either:
   a failed mandatory row on `READY` is a green light nothing verified, and
   `assert_preflight_result` rejects it. Raise a retryable `SourceUnavailableError`
   leaf when the source did not answer, a `RateLimitedError` when it answered 429,
@@ -984,18 +987,26 @@ embedded Dapr locally) — not a real verdict, re-run. `source_unverifiable` on 
 - `all(c.passed)` status logic → advisory checks silently promoted to
   run-blocking.
 - Raise-to-block → the verdict belongs in the returned status; anything the
-  handler raises is decided on that attempt by its category (only `AUTH`,
-  `PERMISSION`, `INVALID_INPUT`, `PRECONDITION`, `NOT_FOUND` block a hard
-  gate; an untyped raise is `INTERNAL` and does not), and the checks already
+  handler raises is decided by its category (`AUTH`, `PERMISSION`,
+  `INVALID_INPUT`, `PRECONDITION`, `NOT_FOUND` block a hard gate on any
+  attempt, `SOURCE_UNAVAILABLE` and `RATE_LIMITED` on the final one; an
+  untyped raise is `INTERNAL` and does not block), and the checks already
   recorded are replaced by one synthetic row.
-- Returning an untyped `NOT_READY` for a transient (429, dependency outage) →
-  attributed to `PRECONDITION`, so a hard gate fails *closed* on a blip.
-  Raising the transient loses the other checks. Return
-  `PARTIAL` with the failed check carrying the typed retryable leaf.
+- Returning a transient (429, no answer, overrun) on a check the run needs →
+  as an untyped `NOT_READY` it is attributed to `PRECONDITION`, so a hard
+  gate fails *closed* on a blip; as a failed row on `READY` or `PARTIAL` it
+  starts the run against a source nobody verified. Raise a retryable
+  SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf (`SourceUnavailableError` /
+  `RateLimitedError` / `AppTimeoutError`) instead. Only an *advisory* check keeps a transient as a failed row on
+  `READY`.
 - Keeping the old `_FAIL_OPEN_ERRORS: raise` idiom from pre-3.33 exemplar apps
-  → reads as fail-open in the code, and every throttled run loses its other
-  checks to one synthetic row. Convert the raise to the `PARTIAL` return; keep the tuple as the list
-  of transients.
+  → raises `DependencyUnavailableError` / `ResourceExhaustedError` /
+  `CancelledError` leaves, which never block, so a source that is down does
+  not stop the run. Re-type each *source* transient onto the retryable
+  `SourceUnavailableError` / `RateLimitedError` / `AppTimeoutError` leaf and
+  keep raising it; keep the tuple as the list of transients. A fault in an
+  Atlan platform service (Dapr, the secret store, the object store) stays
+  `DEPENDENCY_UNAVAILABLE` (E021).
 - Sizing checks to a budget the handler can't meet, or reading
   `input.timeout_seconds` and then overriding it (`max(input.timeout_seconds,
   <bigger constant>)`, or a deadline whose per-probe floor never forces an early

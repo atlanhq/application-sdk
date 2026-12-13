@@ -64,13 +64,21 @@ def _is_checkout(step: Step) -> bool:
     return str(step.get("uses", "")).startswith("actions/checkout@")
 
 
+#: The job-prep composite whose ungated "Checkout app" step checks the app out
+#: at the workspace root (pinned by test_prepare_app_job_wiring.py).
+PREPARE_APP_JOB = "atlanhq/application-sdk/.github/actions/prepare-app-job@main"
+
+
 def _app_checked_out_before(before: list[Step], project_dir: str) -> None:
     app = [
         s
         for s in before
-        if _is_checkout(s)
-        and "repository" not in _with(s)
-        and _with(s).get("path", ".") == project_dir
+        if (
+            _is_checkout(s)
+            and "repository" not in _with(s)
+            and _with(s).get("path", ".") == project_dir
+        )
+        or (project_dir == "." and s.get("uses") == PREPARE_APP_JOB and "if" not in s)
     ]
     assert app, f"no checkout of the app at {project_dir!r} before the mint"
 
@@ -108,11 +116,13 @@ def assert_scoped_mint(
     cond: str | None,
     project_dir: str = ".",
     require: str | None = None,
+    secrets: dict[str, str] | None = None,
 ) -> Step:
     """Assert *mint_id* calls the action after checking out the app; return it.
 
     *require* is the ``require`` input the call must pass (``None``: omitted,
-    so the action's default, "true").
+    so the action's default, "true"). *secrets* is what it passes as the App's
+    id and key (``None``: the two secrets themselves).
     """
     ids = [s.get("id") for s in steps]
     assert ids.count(mint_id) == 1, f"expected one step with id {mint_id!r}"
@@ -122,7 +132,7 @@ def assert_scoped_mint(
     assert mint.get("if") == cond
     # The action's own guard decides; continue-on-error here would hide it.
     assert "continue-on-error" not in mint
-    expected = dict(SECRETS)
+    expected = dict(SECRETS if secrets is None else secrets)
     if project_dir != ".":
         expected["project-dir"] = project_dir
     if require is not None:
@@ -130,6 +140,51 @@ def assert_scoped_mint(
     assert _with(mint) == expected
     _app_checked_out_before(steps[:at], project_dir)
     return mint
+
+
+#: prepare-app-job's own inputs, which it passes to the mint as the App's secrets.
+PREPARE_SECRETS = {
+    "app-id": "${{ inputs.app-id }}",
+    "private-key": "${{ inputs.private-key }}",
+}
+#: The id a tier job gives its prepare-app-job step.
+PREPARE_ID = "prepare"
+
+
+def assert_prepare_app_job_mint(spec: dict[str, Any]) -> Step:
+    """Pin the mint inside prepare-app-job (FND-6176): the scoped action, after
+    the app checkout, on ``mint-token`` alone, ``require`` left at its default
+    so a failed mint fails the job; its token is the composite's output."""
+    steps = spec["runs"]["steps"]
+    mint = assert_scoped_mint(
+        steps,
+        mint_id="git-deps-token",
+        cond="inputs.mint-token == 'true'",
+        secrets=PREPARE_SECRETS,
+    )
+    assert spec["inputs"]["mint-token"]["default"] == "false"
+    for name in PREPARE_SECRETS:
+        assert spec["inputs"][name]["default"] == ""
+    assert spec["outputs"]["token"]["value"] == (
+        "${{ steps.git-deps-token.outputs.token }}"
+    )
+    return mint
+
+
+def assert_prepared_mint(steps: list[Step], *, flag: str) -> Step:
+    """A job that mints through prepare-app-job: one ungated call, on *flag*,
+    handed the App's secrets only when *flag* is set."""
+    ids = [s.get("id") for s in steps]
+    assert ids.count(PREPARE_ID) == 1, f"expected one step with id {PREPARE_ID!r}"
+    prepare = steps[ids.index(PREPARE_ID)]
+    assert prepare["uses"] == PREPARE_APP_JOB, prepare.get("uses")
+    assert "if" not in prepare
+    with_ = _with(prepare)
+    assert with_["mint-token"] == f"${{{{ inputs.{flag} }}}}"
+    for name, secret in SECRETS.items():
+        inner = secret.removeprefix("${{ ").removesuffix(" }}")
+        assert with_[name] == f"${{{{ inputs.{flag} && {inner} || '' }}}}", name
+    return prepare
 
 
 def load_action() -> dict[str, Any]:

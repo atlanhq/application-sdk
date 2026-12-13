@@ -160,10 +160,31 @@ def test_lock_registry_hosts():
         ("2.32.3", "3.0.1, 2.32.4", "2.32.4"),
         ("2.32.3", "3.0.1", "3.0.1"),
         ("1.0", "", ""),
+        # A pre-release sits below its final release, so the final is still the fix.
+        ("2.0.0rc1", "2.0.0", "2.0.0"),
+        ("2.0.0rc1", "2.0.0, 3.0.1", "2.0.0"),
     ],
 )
 def test_pick_fixed(installed, fixed, want):
     assert classify.pick_fixed(installed, fixed) == want
+
+
+@pytest.mark.parametrize(
+    "lower,higher",
+    [
+        ("1.0.0rc1", "1.0.0"),
+        ("1.0.0", "1.0.0.post1"),
+        ("1.0.0.dev1", "1.0.0a1"),
+        ("1.9", "1.10"),
+        ("not-a-version", "1.0"),  # non-PEP 440 falls back to its digits (none: 0)
+    ],
+)
+def test_version_key_orders_by_pep440(lower, higher):
+    assert classify.version_key(lower) < classify.version_key(higher)
+
+
+def test_version_key_equates_spellings_of_one_version():
+    assert classify.version_key(" v3.64.0 ") == classify.version_key("3.64")
 
 
 def _one(finding_hits, lock, upstream=alive, sev="HIGH"):
@@ -314,6 +335,12 @@ def test_set_constraints_never_lowers_a_floor():
     assert out == PYPROJECT
 
 
+def test_set_constraints_raises_a_prerelease_floor_to_its_final_release():
+    pre = PYPROJECT.replace('"requests>=2.0"', '"requests>=2.0.0rc1"')
+    out = bump.set_constraints(pre, {"requests": ("2.0.0", ["CVE-1"])})
+    assert '"requests>=2.0.0",  # CVE-OLD, CVE-1' in out
+
+
 PUBLISHED = """\
 [project]
 name = "x"
@@ -383,6 +410,19 @@ def test_verify_ok_and_fresh_release_flagged():
         cooldown_days=7,
     )
     assert errors == [] and fresh and "requests 2.32.4" in fresh[0]
+
+
+def test_verify_rejects_a_prerelease_of_the_fix():
+    errors, _ = bump.verify(
+        old_lock=_lock("1.0.0"),
+        new_lock=_lock("2.0.0rc1"),
+        old_text=LOCK,
+        new_text=LOCK,
+        targets={"requests": "2.0.0"},
+        now=NOW,
+        cooldown_days=7,
+    )
+    assert errors == ["requests resolved to 2.0.0rc1, below the fix 2.0.0"]
 
 
 def test_verify_rejects_unmoved_target_new_host_and_lost_revision():

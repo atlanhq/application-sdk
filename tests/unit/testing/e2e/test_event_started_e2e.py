@@ -33,7 +33,11 @@ from application_sdk.testing.e2e.event_started import (
     _trigger_workflow_slug,
 )
 from application_sdk.testing.e2e.tenant_pool import TENANT_POOL_ENV
-from application_sdk.testing.harness.automation_engine import AEClient, DAGRunResult
+from application_sdk.testing.harness.automation_engine import (
+    AEClient,
+    DAGRunResult,
+    WorkflowSlugScan,
+)
 from application_sdk.testing.harness.automation_engine._response import AEResponse
 from application_sdk.testing.harness.automation_engine.retry import (
     RunLookup,
@@ -216,7 +220,7 @@ async def test_a_missing_trigger_names_near_matching_lm_workflows() -> None:
     assert "'example-event-sync-v2'" in exc.value.message
     assert "drifted" in exc.value.message
     assert "unrelated-app-nightly" not in exc.value.message
-    assert fake.args("list_workflow_slugs", "description") == [
+    assert fake.args("scan_workflow_slugs", "description") == [
         _LM_RECONCILER_DESCRIPTION
     ]
 
@@ -245,7 +249,7 @@ async def test_no_marked_workflow_does_not_read_as_not_installed() -> None:
     assert "No AE workflow carries Local Marketplace's reconciler" in exc.value.message
     assert "None of the 1 workflow(s) on the tenant" in exc.value.message
     assert "not installed" not in exc.value.message
-    assert fake.args("list_workflow_slugs", "description") == [
+    assert fake.args("scan_workflow_slugs", "description") == [
         _LM_RECONCILER_DESCRIPTION,
         None,
     ]
@@ -286,6 +290,60 @@ async def test_a_missing_trigger_says_when_the_workflow_list_was_unreadable() ->
     with pytest.raises(EventTriggerNotInstalledError) as exc:
         await harness._bootstrap_workflow()
     assert "could not be read" in exc.value.message
+
+
+async def test_a_partial_listing_still_names_the_near_matches_it_read() -> None:
+    # A slug read before the listing stopped is on the tenant; only absence
+    # needs the whole listing.
+    harness = _EventSuite()
+    harness._ae = _FakeAE(  # type: ignore[assignment]
+        resolves=False,
+        workflow_slugs=WorkflowSlugScan(
+            slugs=("example-event-sync-v2",), complete=False
+        ),
+    )
+
+    with pytest.raises(EventTriggerNotInstalledError) as exc:
+        await harness._bootstrap_workflow()
+    assert "'example-event-sync-v2'" in exc.value.message
+    assert "drifted" in exc.value.message
+
+
+async def test_a_partial_listing_without_a_near_match_does_not_read_as_not_installed() -> (
+    None
+):
+    harness = _EventSuite()
+    fake = _FakeAE(
+        resolves=False,
+        workflow_slugs=WorkflowSlugScan(
+            slugs=tuple(f"other-{n}" for n in range(1000)), complete=False
+        ),
+    )
+    harness._ae = fake  # type: ignore[assignment]
+
+    with pytest.raises(EventTriggerNotInstalledError) as exc:
+        await harness._bootstrap_workflow()
+    assert "could not be read to its end" in exc.value.message
+    assert "1000 read before it stopped" in exc.value.message
+    assert "not installed" not in exc.value.message
+    # A partial marked listing is not "no marked workflow": no full scan.
+    assert fake.args("scan_workflow_slugs", "description") == [
+        _LM_RECONCILER_DESCRIPTION
+    ]
+
+
+async def test_no_marked_workflow_and_a_partial_full_list() -> None:
+    harness = _EventSuite()
+    harness._ae = _FakeAE(  # type: ignore[assignment]
+        resolves=False,
+        all_workflow_slugs=WorkflowSlugScan(slugs=("unrelated",), complete=False),
+    )
+
+    with pytest.raises(EventTriggerNotInstalledError) as exc:
+        await harness._bootstrap_workflow()
+    assert "No AE workflow carries" in exc.value.message
+    assert "full workflow list could not be read to its end" in exc.value.message
+    assert "None of the" not in exc.value.message
 
 
 async def test_store_expectations_fail_before_the_event_is_sent() -> None:

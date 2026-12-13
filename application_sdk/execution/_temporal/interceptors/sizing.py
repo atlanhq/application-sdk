@@ -42,8 +42,8 @@ def _pod_name() -> str | None:
 
 
 #: Most time the input walk after the activity returns may take. The walk is
-#: capped at 10k files, but a slow volume can still be slow; past this, input
-#: size is recorded as unknown. Never more than the attempt has left: see
+#: capped at 10k files per activity, but a slow volume can still be slow; past
+#: this, input size is recorded as unknown. Never more than the attempt has left: see
 #: ``_walk_budget_seconds``.
 DESCRIBE_INPUTS_TIMEOUT_SECONDS = 10.0
 
@@ -177,8 +177,11 @@ class _SizingActivityInboundInterceptor(ActivityInboundInterceptor):
         try:
             async with track_container_usage(
                 poll_interval_seconds=self._poll_interval_seconds,
-                # Only the sole occupant may reset the shared counter. Later
-                # arrivals inflate this peak rather than corrupting it.
+                # Only the sole occupant may reset or read the shared counter.
+                # A cgroup v2 (6.12+) watermark is private to the block, so
+                # concurrent arrivals still get one; is_attributable marks its
+                # peak as pod-wide. Later arrivals inflate this peak rather
+                # than corrupting it.
                 allow_watermark_reset=concurrency_now <= 1,
             ) as trace:
                 return await self.next.execute_activity(input)
@@ -271,8 +274,8 @@ class _SizingActivityInboundInterceptor(ActivityInboundInterceptor):
 
         args[1] is the Input (args[0] is TaskContext). In a thread: with no
         reported reads it walks every materialised FileReference, up to 10k files
-        (FND-4084). The context is copied, so the collector begin_collection()
-        set is still the one it reads.
+        in total (FND-4084). The context is copied, so the collector
+        begin_collection() set is still the one it reads.
         """
         input_data = input.args[1] if len(input.args) > 1 else None
         budget = _walk_budget_seconds(info, datetime.now(UTC))

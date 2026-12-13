@@ -4,8 +4,8 @@ A guard that reads every test root (``tests/unit``, ``.github/scripts/tests``,
 ``packages/conformance/tests``) must run whichever root a PR touches. Under
 ``tests/unit`` it runs only when ``sdk-gate.yaml``'s ``sdk`` filter matches, and
 a change to the other two roots does not match it: the module-size guard
-(FND-5877) and the wall-clock guard (FND-6119) each let a breaking change merge
-that way. Both now live in ``.github/scripts/tests`` and run in an unconditional
+(FND-5877), the wall-clock guard (FND-6119) and the dead-fixture guard
+(FND-6148) each let a breaking change merge that way. All three now live in ``.github/scripts/tests`` and run in an unconditional
 job of ``scripts-tests.yaml``; ``assert_runs_on_every_pr`` keeps it so.
 """
 

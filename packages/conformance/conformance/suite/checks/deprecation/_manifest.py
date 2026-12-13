@@ -20,12 +20,14 @@ import ast
 import importlib.resources as _ir
 import json
 import sys
-from dataclasses import asdict, dataclass
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from conformance.suite.checks._ast_common import discover
 
 from ._extractor import extract_sites
+from ._sdk_types import SdkClass, build_sdk_types
 
 _MANIFEST_RELPATH = ("data", "deprecated_symbols.json")
 
@@ -67,6 +69,15 @@ class DeprecatedSymbol:
     message: str
     migration_target: bool
     removal_version: str | None
+    owner: str | None = None
+    """The class that defines a ``method`` / ``property`` (``"StateStore"``);
+    ``None`` for every other kind.  Qualified with :attr:`module` it names the
+    class whose instances B001 requires as a method call's receiver."""
+
+    @property
+    def owner_qualname(self) -> str | None:
+        """``module.owner`` (``application_sdk.infrastructure.state.StateStore``)."""
+        return f"{self.module}.{self.owner}" if self.owner else None
 
 
 @dataclass(frozen=True)
@@ -80,6 +91,15 @@ class Manifest:
     """
 
     symbols: tuple[DeprecatedSymbol, ...]
+    classes: Mapping[str, SdkClass] = field(default_factory=dict)
+    """SDK classes B001 needs to type a method call's receiver, keyed by
+    qualified name: every deprecated method's owner, every SDK subclass of one,
+    and every class with an attribute that leads to one (see
+    :mod:`._sdk_types`)."""
+    functions: Mapping[str, str] = field(default_factory=dict)
+    """SDK functions whose return annotation is a class in :attr:`classes`,
+    qualified function name -> qualified class name
+    (``...context.get_infrastructure`` -> ``...context.InfrastructureContext``)."""
 
     def symbols_named(self, name: str) -> list[DeprecatedSymbol]:
         """All deprecated records with symbol == *name* (usually 0 or 1)."""
@@ -112,12 +132,14 @@ def build_manifest(sdk_root: Path) -> Manifest:
     """
     package_root = sdk_root / SDK_IMPORT_ROOT
     records: list[DeprecatedSymbol] = []
+    modules: dict[str, tuple[ast.Module, bool]] = {}
     for file in discover(package_root):
         try:
             tree = ast.parse(file.read_text(encoding="utf-8"), filename=str(file))
         except (OSError, SyntaxError, UnicodeDecodeError):
             continue
         module = _module_path(file, sdk_root)
+        modules[module] = (tree, file.name == "__init__.py")
         for site in extract_sites(tree):
             if site.marker_via is None:
                 continue
@@ -130,11 +152,18 @@ def build_manifest(sdk_root: Path) -> Manifest:
                     message=site.message,
                     migration_target=site.has_migration_target,
                     removal_version=site.removal_version_raw,
+                    owner=site.owner,
                 )
             )
-    # Deterministic order for stable diffs: (module, symbol).
-    records.sort(key=lambda r: (r.module, r.symbol))
-    return Manifest(symbols=tuple(records))
+    # Deterministic order for stable diffs: (module, owner, symbol).
+    records.sort(key=lambda r: (r.module, r.owner or "", r.symbol))
+    owners = {
+        r.owner_qualname
+        for r in records
+        if r.kind == "method" and r.owner_qualname is not None
+    }
+    classes, functions = build_sdk_types(modules, owners)
+    return Manifest(symbols=tuple(records), classes=classes, functions=functions)
 
 
 # ---------------------------------------------------------------------------
@@ -144,7 +173,16 @@ def build_manifest(sdk_root: Path) -> Manifest:
 
 def serialize(manifest: Manifest) -> str:
     """Render *manifest* to canonical JSON (sorted keys, trailing newline)."""
-    payload = {"symbols": [asdict(s) for s in manifest.symbols]}
+    payload = {
+        "symbols": [asdict(s) for s in manifest.symbols],
+        "types": {
+            "classes": {
+                name: {"attributes": dict(cls.attributes), "bases": list(cls.bases)}
+                for name, cls in manifest.classes.items()
+            },
+            "functions": dict(manifest.functions),
+        },
+    }
     return json.dumps(payload, indent=2, sort_keys=True) + "\n"
 
 
@@ -158,10 +196,21 @@ def _parse(payload: dict) -> Manifest:
             message=s["message"],
             migration_target=s["migration_target"],
             removal_version=s.get("removal_version"),
+            owner=s.get("owner"),
         )
         for s in payload.get("symbols", [])
     )
-    return Manifest(symbols=symbols)
+    types = payload.get("types", {})
+    classes = {
+        name: SdkClass(
+            bases=tuple(c.get("bases", ())),
+            attributes=dict(c.get("attributes", {})),
+        )
+        for name, c in types.get("classes", {}).items()
+    }
+    return Manifest(
+        symbols=symbols, classes=classes, functions=dict(types.get("functions", {}))
+    )
 
 
 def load_manifest(path: Path | None = None) -> Manifest:

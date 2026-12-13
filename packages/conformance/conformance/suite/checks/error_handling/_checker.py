@@ -163,7 +163,7 @@ class Checker(
         self._bound_names, self._rebound_names = module_bindings(node)
         self.generic_visit(node)
 
-    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+    def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         # Reset loop/except/try context: a nested function body executes later
         # and is not protected by the surrounding function's handlers.
         saved_loops = self._loop_stack
@@ -180,20 +180,7 @@ class Checker(
         self._except_stack = saved_excepts
         self._try_stack = saved_tries
 
-    def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-        saved_loops = self._loop_stack
-        saved_excepts = self._except_stack
-        saved_tries = self._try_stack
-        self._loop_stack = []
-        self._except_stack = []
-        self._try_stack = []
-        self._function_stack.append(node)
-        self._check_p010_in_function(node)
-        self.generic_visit(node)
-        self._function_stack.pop()
-        self._loop_stack = saved_loops
-        self._except_stack = saved_excepts
-        self._try_stack = saved_tries
+    visit_AsyncFunctionDef = visit_FunctionDef
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self._check_p011(node)
