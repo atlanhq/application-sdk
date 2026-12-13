@@ -127,6 +127,30 @@ facts {
     !inputPy(filtersOff).contains("_read_stringified_default_as_empty")
   }
 
+  // On include-filter / exclude-filter, `{}` means "no filter": reading the
+  // stringified default as `{}` there would widen an include to everything, so
+  // a filterTree APITree on those keys gets no reader and FilterTree keeps
+  // rejecting the string. A non-filter APITree beside it keeps its reader.
+  ["A filterTree APITree on include-filter / exclude-filter gets no stringified-default reader"] {
+    local apiFilters = treeApp(new Mapping {
+      ["include-filter"] = apiTree(true)
+      ["exclude-filter"] = apiTree(true)
+    })
+    local py = inputPy(apiFilters)
+    py.contains("    include_filter: FilterTree = Field(default_factory=dict)\n")
+    py.contains("    exclude_filter: FilterTree = Field(default_factory=dict)\n")
+    !py.contains("_read_stringified_default_as_empty")
+    !py.contains("[object Object]")
+    !py.contains("field_validator")
+    local mixed = inputPy(treeApp(new Mapping {
+      ["include-filter"] = apiTree(true)
+      ["sql-warehouse"] = apiTree(true)
+    }))
+    mixed.contains("    @field_validator(\"sql_warehouse\", mode=\"before\")\n")
+    !mixed.contains("\"include_filter\", mode=")
+    !mixed.contains("\"include_filter\", \"sql_warehouse\"")
+  }
+
   ["Only _input.py changes: workflow config, manifest and e2e files are identical"] {
     configJson(filtersOn) == configJson(filtersOff)
     manifestJson(filtersOn) == manifestJson(filtersOff)

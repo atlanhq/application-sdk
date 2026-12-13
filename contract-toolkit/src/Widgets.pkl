@@ -1350,8 +1350,10 @@ class APITree extends UIElement {
   /// `None` and a blank string become `{}`. The one other string accepted is
   /// `"[object Object]"`, read as `{}`: the setup form submits an untouched
   /// APITree's object default that way, and saved workflows still carry
-  /// it (the toolkit emits a validator for it on this field only). Any other
-  /// string is rejected. The bounds are enforced at validation time and set
+  /// it (the toolkit emits a validator for it on this field only). Not on
+  /// `include-filter` / `exclude-filter`: there `{}` means "no filter", so the
+  /// string would widen an include to everything, and it stays rejected. Any
+  /// other string is rejected. The bounds are enforced at validation time and set
   /// above anything a workflow payload can carry, so the type needs no
   /// `allow_unbounded_fields` opt-out.
   ///

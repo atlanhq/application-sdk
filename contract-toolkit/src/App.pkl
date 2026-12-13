@@ -4847,9 +4847,13 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
   // field typed `FilterTree` (which rejects any non-JSON string) the toolkit
   // reads exactly that string as no selection. An untouched field held only the
   // default, so `{}` is what was meant. Other FilterTree fields keep rejecting it.
+  // Never on `include_filter` / `exclude_filter`: there `{}` means "no filter",
+  // so an empty include would widen the run to everything. Those keep
+  // rejecting the string, as FilterTree does.
   local stringifiedDefaultFields: List<String> = (new Listing {
     for (k, u in props) {
       when (u.includeInInput && !skipFields.contains(toPyFieldName(k))
+        && !Set("include_filter", "exclude_filter").contains(toPyFieldName(k))
         && u is Widgets.APITree && (u as Widgets.APITree).filterTree) {
         toPyFieldName(k)
       }
