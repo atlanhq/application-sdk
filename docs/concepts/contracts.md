@@ -152,7 +152,7 @@ class CrawlerInput(ExtractionInput):
 CrawlerInput(include_filter={"^cat$": "*", "^db$": ["^s1$"], "^lake$": {"^s2$": {"^t$": ""}, "^s3$": None}})
 ```
 
-The value is kept exactly as posted, as a plain nested `dict`. `None` and a blank string become `{}`, and a JSON-object string is decoded. Any other string, such as `"[object Object]"`, is rejected rather than widening the filter. Keys and strings must pass the same SQL-injection deny-list as `ExtractionInput`'s filters.
+The value is kept exactly as posted, as a plain nested `dict`. `None` and a blank string become `{}`, and a JSON-object string is decoded. Any other string, such as `"[object Object]"`, is rejected rather than widening the filter. Keys and strings must pass the same SQL-injection deny-list as `ExtractionInput`'s filters. Keys must be strings, and a leaf of any other type (a number, or a list holding a non-string) is refused. Every refusal is a single validation error located at the field, and its message names the rule, never a key or value.
 
 It is payload-safe with no `allow_unbounded_fields` opt-out. Unlike `MaxItems`, its bounds are **enforced at validation time** (constants in `application_sdk.templates.contracts.sql_metadata`). They are set so that no tree a workflow could ever have been started with is refused: a workflow's input travels in one Temporal payload (default error limit 2 MiB), and a tree breaking any size bound serializes above twice that.
 
@@ -167,7 +167,7 @@ It is payload-safe with no `allow_unbounded_fields` opt-out. Unlike `MaxItems`, 
 
 Real selections are far smaller (Unity Catalog, for example, allows 1,000 catalogs per metastore and 10,000 schemas per catalog), so the bounds only limit what a hostile payload can cost.
 
-Overriding `ExtractionInput`'s `include_filter` / `exclude_filter` with `FilterTree` keeps every level of the tree: the base class's coercion, which collapses an APITree selection to two levels, applies only to its own declaration. The SQL extraction templates read the two-level `FilterMap` shape, so use `FilterTree` only in an app that reads the filters itself. In contract-toolkit, set `filterTree = true` on the widget to generate this type.
+Overriding `ExtractionInput`'s `include_filter` / `exclude_filter` with `FilterTree` keeps every level of the tree: the base class's coercion, which collapses an APITree selection to two levels, applies only to its own declaration. On such a field the inherited four-level SQL-injection walk is skipped, because `FilterTree`'s own walk runs the deny-list at every level up to its depth bound; the regex-syntax check still applies. The SQL extraction templates read the two-level `FilterMap` shape, so `SqlApp` and `SqlMetadataExtractor` refuse an input whose filters are retyped as `FilterTree`, with `SqlFilterTreeInputUnsupportedError`. Use `FilterTree` only in an app that reads the filters itself, and normalise them to a `FilterMap` before handing an input to those templates. In contract-toolkit, set `filterTree = true` on the widget to generate this type.
 
 ---
 
