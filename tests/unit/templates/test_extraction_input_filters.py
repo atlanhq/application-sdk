@@ -612,6 +612,63 @@ class TestTreeSelectionExtractionInput:
                 _task_input(ExtractionTaskInput, src, cred_ref=None)
         assert exc_info.value.field is None
 
+    @pytest.mark.parametrize("field", ["include_filter", "exclude_filter"])
+    @pytest.mark.parametrize("builder", ["sql_app", "sql_metadata_extractor"])
+    def test_sql_templates_refuse_filter_tree_input(self, builder, field):
+        """A FilterTree-retyped filter is refused, not flattened into a FilterMap.
+
+        Its legacy leaves would fail mid-workflow, and a table-level selection
+        (``{"db": {"sch": {"t": ""}}}``) would silently widen to the schema.
+        """
+        from application_sdk.templates._template_errors import (
+            SqlFilterTreeInputUnsupportedError,
+        )
+        from application_sdk.templates.contracts import FilterTree
+        from application_sdk.templates.sql_app import SqlApp
+        from application_sdk.templates.sql_metadata_extractor import _task_input
+
+        class _Retyped(ExtractionInput):
+            include_filter: FilterTree = Field(default_factory=dict)  # pyright: ignore[reportIncompatibleVariableOverride]
+
+        class _RetypedExclude(ExtractionInput):
+            exclude_filter: FilterTree = Field(default_factory=dict)  # pyright: ignore[reportIncompatibleVariableOverride]
+
+        cls = _Retyped if field == "include_filter" else _RetypedExclude
+        src = cls.model_validate({field: {"^db$": {"^sch$": {"^only_t$": ""}}}})
+        with pytest.raises(SqlFilterTreeInputUnsupportedError) as exc_info:
+            if builder == "sql_app":
+                SqlApp.build_task_input(ExtractionTaskInput, src)
+            else:
+                _task_input(ExtractionTaskInput, src, cred_ref=None)
+        assert "FilterTree" in exc_info.value.message
+        assert "only_t" not in str(exc_info.value)
+
+    async def test_sql_metadata_extractor_run_refuses_filter_tree_input(self):
+        from application_sdk.templates._template_errors import (
+            SqlFilterTreeInputUnsupportedError,
+        )
+        from application_sdk.templates.contracts import FilterTree
+        from application_sdk.templates.sql_metadata_extractor import (
+            SqlMetadataExtractor,
+        )
+
+        class _Retyped(ExtractionInput):
+            include_filter: FilterTree = Field(default_factory=dict)  # pyright: ignore[reportIncompatibleVariableOverride]
+
+        with pytest.raises(SqlFilterTreeInputUnsupportedError):
+            await SqlMetadataExtractor.run(None, _Retyped())  # type: ignore[arg-type]
+
+    def test_sql_templates_still_accept_other_retyped_filters(self):
+        """Only FilterTree is refused: a plain ``str`` retype works as before."""
+        from application_sdk.templates.sql_app import SqlApp
+
+        class _StrRetyped(ExtractionInput):
+            include_filter: str = ""  # pyright: ignore[reportIncompatibleVariableOverride]
+
+        src = _StrRetyped(include_filter="^db$")
+        task = SqlApp.build_task_input(ExtractionTaskInput, src)
+        assert task.include_filter == "^db$"
+
     def test_redeclared_filter_field_gets_no_tree_coercion(self):
         class Sub(TreeSelectionExtractionInput):
             include_filter: dict = {}  # pyright: ignore[reportIncompatibleVariableOverride]

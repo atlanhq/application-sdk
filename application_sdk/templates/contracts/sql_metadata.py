@@ -6,7 +6,7 @@ These replace the ``Dict[str, Any]`` interfaces used by
 
 from __future__ import annotations
 
-from typing import Annotated, Any, ClassVar
+from typing import Annotated, Any, ClassVar, get_args
 
 import orjson
 from pydantic import (
@@ -169,9 +169,37 @@ FilterTreeNode = TypeAliasType(
 
 
 def _filter_tree_error(message: str) -> ValueError:
-    """A bound violation. Names the bound, never a key or value (422 body)."""
+    """A refused tree: a bound, a shape, or (from the deny-list) a sequence.
+
+    The message names the rule, never a key or value, and pydantic locates it
+    at the field itself, so no part of the posted tree reaches the 422 body.
+    """
     # conformance: ignore[E012] Pydantic validators must raise ValueError to report a validation error
     return ValueError(message)
+
+
+_FILTER_TREE_SHAPE_ERROR = (
+    "filter tree keys must be strings, and each value an object, a list of "
+    "strings, a string, a boolean or null"
+)
+"""The one message for any key or leaf ``FilterTreeNode`` would refuse.
+
+Fixed, so it names no key, value or position: the walk refuses every such
+shape before pydantic's own walk, which would report one error per bad leaf,
+each located by the full caller-chosen key path."""
+
+
+def _check_filter_tree_entry(key: object, child: object) -> None:
+    """Raise the fixed shape error unless ``FilterTreeNode`` accepts the entry."""
+    if not isinstance(key, str):
+        raise _filter_tree_error(_FILTER_TREE_SHAPE_ERROR)
+    # ``bool`` before anything numeric: ``True`` is an ``int`` too, and
+    # ``FilterTreeNode`` takes only a strict bool.
+    if child is None or isinstance(child, (bool, str, dict)):
+        return
+    if isinstance(child, list) and all(isinstance(item, str) for item in child):
+        return
+    raise _filter_tree_error(_FILTER_TREE_SHAPE_ERROR)
 
 
 def _filter_tree_strings(key: object, child: object) -> list[object]:
@@ -202,11 +230,14 @@ def _filter_tree_chars(strings: list[object]) -> int:
 
 
 def _check_filter_tree_bounds(value: dict[object, object]) -> None:
-    """Raise ``ValueError`` when *value* exceeds a ``FilterTree`` bound or
-    holds a sequence the SDK filters' SQL deny-list refuses.
+    """Raise ``ValueError`` when *value* exceeds a ``FilterTree`` bound, holds
+    a key or leaf ``FilterTreeNode`` refuses, or holds a sequence the SDK
+    filters' SQL deny-list refuses.
 
     Runs on the raw value before pydantic walks it, and iteratively, so an
     oversized or hostile tree is refused cheaply and cannot exhaust the stack.
+    Every refusal is one ``ValueError``, which pydantic reports as a single
+    error at the field itself; no message names a key or value.
     """
     nodes = 0
     chars = 0
@@ -222,6 +253,7 @@ def _check_filter_tree_bounds(value: dict[object, object]) -> None:
                 f"filter tree object has more than {FILTER_TREE_MAX_CHILDREN} keys"
             )
         for key, child in node.items():
+            _check_filter_tree_entry(key, child)
             strings = _filter_tree_strings(key, child)
             # The key, plus each list item; a scalar leaf adds no node.
             nodes += 1 + (len(child) if isinstance(child, list) else 0)
@@ -300,6 +332,17 @@ levels, ``FILTER_TREE_MAX_CHILDREN`` keys per object,
 items in all, strings of at most ``FILTER_TREE_MAX_STRING_LENGTH`` characters
 and ``FILTER_TREE_MAX_TOTAL_CHARS`` characters in all. Keys and strings must
 pass the same SQL-injection deny-list as ``ExtractionInput``'s filters.
+
+The walk that enforces the bounds also refuses any key that is not a string
+and any leaf of another type (a number, or a list holding a non-string), so a
+refused tree always yields exactly one validation error, located at the field
+and naming no key or value.
+
+The SQL extraction templates (``SqlApp``, ``SqlMetadataExtractor``) refuse an
+input whose ``include_filter`` / ``exclude_filter`` is retyped as
+``FilterTree``: their task inputs keep the two-level ``FilterMap`` shape, and
+legacy leaves would fail or widen there. An app that types its filters as
+``FilterTree`` normalises them to a ``FilterMap`` itself before calling them.
 
 Use it for a field that receives legacy filter trees. For flat database/schema
 filters use ``FilterMap``; for a tree widget whose every leaf is an object use
@@ -383,6 +426,35 @@ def _is_sdk_sql_filter_field(
         return False
     field = cls.model_fields.get(field_name)
     return field is not None and field.json_schema_extra == marker
+
+
+def _annotation_holds_filter_tree(annotation: object) -> bool:
+    """Whether *annotation* is, or wraps, ``FilterTreeNode`` (``FilterTree``)."""
+    if annotation is FilterTreeNode:
+        return True
+    return any(_annotation_holds_filter_tree(arg) for arg in get_args(annotation))
+
+
+def _is_filter_tree_field(cls: type, field_name: str | None) -> bool:
+    """Return True when a subclass retyped an SDK filter field as ``FilterTree``.
+
+    The field must have left the SDK declaration (``_is_sdk_sql_filter_field``
+    is False) and its annotation must hold ``FilterTree``, so a field retyped to
+    ``TreeSelection`` or a plain ``str`` is not matched.
+    """
+    if field_name is None or _is_sdk_sql_filter_field(cls, field_name):
+        return False
+    field = cls.model_fields.get(field_name)
+    return field is not None and _annotation_holds_filter_tree(field.annotation)
+
+
+def _filter_tree_filter_fields(cls: type) -> list[str]:
+    """The ``include_filter`` / ``exclude_filter`` fields *cls* retyped as ``FilterTree``."""
+    return [
+        name
+        for name in ("include_filter", "exclude_filter")
+        if _is_filter_tree_field(cls, name)
+    ]
 
 
 class ExtractionInput(Input):
@@ -604,8 +676,15 @@ class ExtractionInput(Input):
 
     @field_validator("include_filter", "exclude_filter", mode="after")
     @classmethod
-    def _validate_no_sql_injection(cls, v: FilterMap | str) -> FilterMap | str:
-        _validate_filter_no_sql_injection(v)
+    def _validate_no_sql_injection(
+        cls, v: FilterMap | str, info: ValidationInfo
+    ) -> FilterMap | str:
+        # A subclass that retyped the field as ``FilterTree`` has already run
+        # the deny-list at every level of the tree, under FilterTree's own
+        # depth bound. This walk stops at four levels and would cap the tree
+        # there, so it is skipped; the regex-syntax check below stays.
+        if not _is_filter_tree_field(cls, info.field_name):
+            _validate_filter_no_sql_injection(v)
         # FND-501: a pattern no regex dialect compiles is rejected at
         # submission, not at engine time.
         return validate_filter_regex_syntax(v)
@@ -811,8 +890,15 @@ class ExtractionTaskInput(Input):
 
     @field_validator("include_filter", "exclude_filter", mode="after")
     @classmethod
-    def _validate_no_sql_injection(cls, v: FilterMap | str) -> FilterMap | str:
-        _validate_filter_no_sql_injection(v)
+    def _validate_no_sql_injection(
+        cls, v: FilterMap | str, info: ValidationInfo
+    ) -> FilterMap | str:
+        # A subclass that retyped the field as ``FilterTree`` has already run
+        # the deny-list at every level of the tree, under FilterTree's own
+        # depth bound. This walk stops at four levels and would cap the tree
+        # there, so it is skipped; the regex-syntax check below stays.
+        if not _is_filter_tree_field(cls, info.field_name):
+            _validate_filter_no_sql_injection(v)
         # FND-501: a pattern no regex dialect compiles is rejected at
         # submission, not at engine time.
         return validate_filter_regex_syntax(v)

@@ -368,3 +368,131 @@ class TestBooleanLeaves:
         assert _validate(tree) == tree
         with pytest.raises(ValidationError, match="deeper than"):
             _validate({"top": tree})
+
+
+# A key no 422 body or log line may carry.
+_MARK = "PRIVATEKEY"
+
+
+def _deep(depth: int, leaf: Any) -> Any:
+    tree: Any = leaf
+    for level in range(depth):
+        tree = {f"{_MARK}{level}": tree}
+    return tree
+
+
+# Each refused tree, with the caller's chosen keys on the way to the bad leaf.
+_REFUSED_TREES: list[Any] = [
+    {_MARK: 1},
+    {_MARK: 0},
+    {_MARK: 1.5},
+    {_MARK: [1]},
+    {_MARK: ["ok", None]},
+    {_MARK: [True]},
+    {_MARK: [{"b": ""}]},
+    {_MARK: {"inner": 1}},
+    # Many bad leaves: pydantic's own walk would report one error per leaf.
+    {f"{_MARK}{i}": i for i in range(50)},
+    {_MARK: {f"{_MARK}{i}": [i, None, 2.5] for i in range(20)}},
+    _deep(FILTER_TREE_MAX_DEPTH - 1, 7),
+    _deep(FILTER_TREE_MAX_DEPTH + 1, ""),
+    {_MARK: {"x'y": ""}},
+]
+
+
+def _refusals(model: type[Input], field: str, tree: Any) -> list[Any]:
+    errors: list[Any] = []
+    for validate in (
+        lambda: model.model_validate({field: tree}),
+        lambda: model.model_validate_json(orjson.dumps({field: tree})),
+    ):
+        with pytest.raises(ValidationError) as info:
+            validate()
+        errors.append(info.value.errors())
+    return errors
+
+
+class TestOneLocatedErrorPerRefusal:
+    """Every refusal is one error, at the field, naming no key (L1)."""
+
+    @pytest.mark.parametrize("tree", _REFUSED_TREES)
+    @pytest.mark.parametrize(
+        ("model", "field"),
+        [(_TreeInput, "tree"), (_TreeExtractionInput, "include_filter")],
+    )
+    def test_single_error_at_the_field(
+        self, model: type[Input], field: str, tree: Any
+    ) -> None:
+        for errors in _refusals(model, field, tree):
+            assert len(errors) == 1
+            assert errors[0]["loc"] == (field,)
+            assert _MARK not in str(errors[0]["loc"])
+            assert _MARK not in errors[0]["msg"]
+
+    def test_non_string_key_is_refused(self) -> None:
+        with pytest.raises(ValidationError) as info:
+            _validate({"a": {1: ""}})
+        errors = info.value.errors()
+        assert len(errors) == 1
+        assert errors[0]["loc"] == ("tree",)
+        assert "keys must be strings" in errors[0]["msg"]
+
+    def test_every_shape_error_has_the_same_message(self) -> None:
+        messages = set()
+        for tree in ({"a": 1}, {"a": [None]}, {"a": {"b": 2.5}}, {1: ""}):
+            with pytest.raises(ValidationError) as info:
+                _validate(tree)
+            messages.add(info.value.errors()[0]["msg"])
+        assert len(messages) == 1
+
+
+class TestRetypedExtractionFilter:
+    """An ExtractionInput filter retyped as FilterTree uses FilterTree's bounds (L3).
+
+    ``ExtractionInput``'s inherited deny-list walk stops at four levels; it is
+    skipped for a FilterTree field, whose own walk runs the deny-list at every
+    level. The regex-syntax check still applies.
+    """
+
+    @pytest.mark.parametrize("depth", [5, 6, 10, FILTER_TREE_MAX_DEPTH])
+    def test_trees_deeper_than_the_inherited_walk_are_accepted(
+        self, depth: int
+    ) -> None:
+        tree = _nested(depth)
+        parsed = _TreeExtractionInput.model_validate({"include_filter": tree})
+        assert parsed.include_filter == tree
+
+    def test_depth_bound_still_applies(self) -> None:
+        with pytest.raises(ValidationError, match="deeper than"):
+            _TreeExtractionInput.model_validate(
+                {"include_filter": _nested(FILTER_TREE_MAX_DEPTH + 1)}
+            )
+
+    def test_deny_list_applies_below_four_levels(self) -> None:
+        tree = _nested(8)
+        tree["k7"]["k6"]["k5"]["k4"]["k3"]["k2"] = {"x;y": ""}
+        with pytest.raises(ValidationError, match="SQL-unsafe"):
+            _TreeExtractionInput.model_validate({"exclude_filter": tree})
+
+    def test_regex_syntax_check_still_applies(self) -> None:
+        with pytest.raises(ValidationError, match="unterminated group"):
+            _TreeExtractionInput.model_validate({"include_filter": {"^db(": ""}})
+
+    def test_pathological_regex_key_is_a_validation_error(self) -> None:
+        key = "(" * 2000 + ")" * 2000
+        with pytest.raises(ValidationError, match="nested too deeply") as info:
+            _TreeExtractionInput.model_validate({"include_filter": {key: ""}})
+        assert len(info.value.errors()) == 1
+
+    def test_other_retypes_keep_the_inherited_deny_list(self) -> None:
+        from application_sdk.templates.contracts import TreeSelectionExtractionInput
+
+        class _StrRetyped(ExtractionInput):
+            include_filter: str = ""  # pyright: ignore[reportIncompatibleVariableOverride]
+
+        with pytest.raises(ValidationError, match="SQL-unsafe"):
+            TreeSelectionExtractionInput.model_validate(
+                {"include_filter": {"a": {"b;": {}}}}
+            )
+        with pytest.raises(ValidationError, match="SQL-unsafe"):
+            _StrRetyped.model_validate({"include_filter": "a;b"})

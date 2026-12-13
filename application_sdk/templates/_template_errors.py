@@ -92,6 +92,19 @@ class SqlTreeFilterInputUnsupportedError(InvalidInputError):
 
 
 @dataclass(kw_only=True)
+class SqlFilterTreeInputUnsupportedError(InvalidInputError):
+    """An input whose filters are retyped as ``FilterTree`` was passed to a SQL extraction template."""
+
+    code: ClassVar[str] = "INVALID_INPUT_SQL_FILTER_TREE_UNSUPPORTED"
+    message: str = (
+        "include_filter / exclude_filter are typed FilterTree, whose legacy "
+        "tree leaves SQL extraction task inputs cannot keep; normalise them to "
+        "a FilterMap before calling the SQL extraction template"
+    )
+    field: str | None = None
+
+
+@dataclass(kw_only=True)
 class SqlSecretStoreMissingError(InvalidInputError):
     """No secret store available for SQL credential resolution."""
 

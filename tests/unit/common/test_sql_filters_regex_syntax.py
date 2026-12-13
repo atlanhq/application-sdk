@@ -70,3 +70,28 @@ def test_json_encoded_filter_map_is_checked() -> None:
 def test_non_string_shapes_pass_through() -> None:
     assert validate_filter_regex_syntax(None) is None
     assert validate_filter_regex_syntax(3) == 3
+
+
+_DEEPLY_NESTED = "(" * 2000 + ")" * 2000
+
+
+@pytest.mark.parametrize(
+    "value",
+    [_DEEPLY_NESTED, {_DEEPLY_NESTED: ""}, {"^db$": [_DEEPLY_NESTED]}],
+)
+def test_pathologically_nested_groups_are_invalid_input_not_recursion_error(
+    value: object,
+) -> None:
+    # ``re``'s parser recurses per group; the RecursionError must surface as
+    # the same ValueError every other refused pattern raises (a 422, not a 500).
+    with pytest.raises(ValueError, match="groups nested too deeply") as exc:
+        validate_filter_regex_syntax(value)
+    assert "((" not in str(exc.value)
+
+
+def test_pathologically_nested_groups_on_the_raw_path_are_typed() -> None:
+    from application_sdk.common.sql_filters import prepare_filters
+    from application_sdk.common.sql_filters_errors import InvalidSqlFilterValueError
+
+    with pytest.raises(InvalidSqlFilterValueError, match="groups nested too deeply"):
+        prepare_filters({_DEEPLY_NESTED: []}, {})

@@ -301,6 +301,15 @@ def _check_regex_structure(label: str, pattern: str) -> None:
             # ``re``; they are valid in the source dialects that use them.
             warnings.simplefilter("ignore")
             re.compile(pattern)
+    except RecursionError:
+        # ``re``'s parser recurses once per nested group, so a pattern of a
+        # few thousand ``(`` exhausts the stack. No source engine accepts that
+        # nesting either; refuse it as invalid input rather than let the
+        # RecursionError surface as a server error.
+        # conformance: ignore[E012] Pydantic @field_validator requires ValueError to collect validation errors; any other type bypasses Pydantic's error collection and propagates raw, breaking model instantiation for all callers
+        raise ValueError(
+            f"Invalid regex in filter {label}: groups nested too deeply"
+        ) from None
     except re.error as e:
         for prefix, description in _DIALECT_INDEPENDENT_REGEX_ERRORS.items():
             if e.msg.startswith(prefix):
@@ -813,6 +822,41 @@ def prepare_filters(
     return normalized_include_regex, normalized_exclude_regex
 
 
+def _check_filter_entry_types(key: object, value: object) -> None:
+    """Refuse a filter entry ``normalize_filters`` cannot map to patterns.
+
+    Names the offending type, never the key or value: the message reaches the
+    caller, and a filter key can carry a source object name.
+    """
+    if not isinstance(key, str):
+        raise InvalidSqlFilterValueError(
+            message=f"filter key must be a string, got {type(key).__name__}"
+        )
+    if value is None or isinstance(value, str):
+        return
+    if isinstance(value, dict):
+        # Its keys become the schema patterns.
+        for schema in value:
+            if not isinstance(schema, str):
+                raise InvalidSqlFilterValueError(
+                    message="filter schema keys must be strings, got "
+                    f"{type(schema).__name__}"
+                )
+        return
+    if isinstance(value, list):
+        for item in value:
+            if not isinstance(item, str):
+                raise InvalidSqlFilterValueError(
+                    message="filter list items must be strings, got "
+                    f"{type(item).__name__}"
+                )
+        return
+    raise InvalidSqlFilterValueError(
+        message="filter value must be a string, a list of strings, an object "
+        f"or null, got {type(value).__name__}"
+    )
+
+
 def normalize_filters(
     filter_dict: Mapping[str, FilterValue], is_include: bool
 ) -> list[str]:
@@ -839,9 +883,17 @@ def normalize_filters(
 
     Returns:
         List of anchored regex segments suitable for joining with ``|``.
+
+    Raises:
+        InvalidSqlFilterValueError: When a key is not a string, or a value is
+            not a string, a list of strings, a dict or ``None``. A boolean
+            leaf (``{"^db$": true}``) is refused rather than read: ``true``
+            would add no pattern, and an include list left empty matches
+            everything; ``false`` would read as "every schema in db".
     """
     normalized_filter_list: list[str] = []
     for filtered_db, filtered_schemas in filter_dict.items():
+        _check_filter_entry_types(filtered_db, filtered_schemas)
         db = filtered_db.strip("^$")
 
         if filtered_schemas == "*" or not filtered_schemas:
