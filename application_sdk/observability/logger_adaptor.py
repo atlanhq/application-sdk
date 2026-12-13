@@ -1544,11 +1544,11 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         - Adds correlation context if available
         """
         kwargs["logger_name"] = self.logger_name
-        # An explicit ``app_name`` (the preflight gate's outcome row names the
-        # app it gated) wins over the context default, as on the stdlib bridge.
-        # An empty one is no answer, so it still gets the default.
-        if not kwargs.get("app_name"):
-            kwargs["app_name"] = _context_app_name() or APPLICATION_NAME
+        # Always the context's app name, never a caller's: the run page reads a
+        # step's logs by its DAG node's ``app_name``, so a record stamped with
+        # any other value (e.g. the registered app name a preflight row or an
+        # App lifecycle line passes) vanishes from that run's log view.
+        kwargs["app_name"] = _context_app_name() or APPLICATION_NAME
         kwargs["deployment_name"] = DEPLOYMENT_NAME
         # Provenance (CNCT-106): stamp the record's origin automatically so
         # every line answers "who emitted this" (sdk / <app name> / ae /
