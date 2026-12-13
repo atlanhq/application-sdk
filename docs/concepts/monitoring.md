@@ -355,7 +355,7 @@ These fields appear on every log entry without any manual binding — use `self.
 > `ATLAN_APPLICATION_NAME` env — i.e. prior behaviour. The SDK logger always
 > stamps this value, even over an `app_name` the log call passes itself (as a
 > keyword or inside `extra=`), because a record under any other `app_name` drops
-> out of the run UI's log view. The per-entry-point value
+> out of the run UI's log view ([ADR-0025](../adr/0025-log-app-name-is-the-run-read-identity.md)). The per-entry-point value
 > is a **log-only** field: metrics (both the `temporal_*` lifecycle families and
 > `record_metric()` custom metrics) and the trace-level `app.name` (OTel
 > Resource) deliberately stay **connector-level**, so for a bundle a metric's or
