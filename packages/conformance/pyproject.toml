@@ -35,6 +35,8 @@ dependencies = [
     # and capping here downgrades the shared repo environment for every
     # consumer.
     "packaging>=24.0",
+    # P075/P076 parse lineage-capabilities.yaml.
+    "pyyaml>=6.0.2,<7.0.0",
 ]
 
 [project.optional-dependencies]

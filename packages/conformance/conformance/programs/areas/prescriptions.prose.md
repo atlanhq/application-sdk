@@ -1117,6 +1117,23 @@ consumes what it returns, before drafting.  For the human reading the brief:
   existence check.  State in the brief what the app used the keys for.  If it
   cannot move yet, propose `# conformance: ignore[P073] <reason>` naming why.
 
+**Lineage-capability-sheet rules (P074/P075/P076)** — EXPERIMENTAL, scope=app,
+suggest-only.  The sheet is `lineage-capabilities.yaml` at the repo root (schema
+`lineage-capabilities/v0`).  Never invent a fact: a fact the extractor cannot
+decide goes in `unknowns`.
+
+- **P074 LineageCapabilitySheetMissing** — the app builds lineage entities or
+  ships a miner/lineage manifest and has no sheet.  Draft: run the app's
+  lineage-capability extractor to produce the sheet; do not hand-write it.  If
+  the app emits no lineage (a heuristic false positive), name the signal the
+  finding cites in the brief.
+- **P075 LineageCapabilitySheetInvalid** — one finding per schema problem.
+  Fix the sheet at the named path (every leaf fact needs `by: script|ai` and a
+  `cite`); regenerate rather than patch by hand when the extractor wrote it.
+- **P076 LineageCapabilitySheetStale** — a file matching `watched_paths`
+  changed after the sheet was generated.  Draft: regenerate the sheet; the
+  extractor rewrites `commit` and `source_hash`.  Do not edit `source_hash` by hand.
+
 **Offload-cancel rules (P064/P065)** — scope=app, WARN-tier.  A cancel stops
 only the coroutine awaiting `run_in_thread`; the thread runs on.  Read the whole
 enclosing function and the offloaded function before drafting.  For the human

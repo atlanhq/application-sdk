@@ -524,6 +524,7 @@ dependencies = [
     { name = "jsonschema" },
     { name = "packaging" },
     { name = "pydantic" },
+    { name = "pyyaml" },
 ]
 
 [package.optional-dependencies]
@@ -549,6 +550,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3.3,<10.0.0" },
     { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=1.4.0,<2.0.0" },
     { name = "pytest-timeout", marker = "extra == 'test'", specifier = ">=2.3.0,<3.0.0" },
+    { name = "pyyaml", specifier = ">=6.0.2,<7.0.0" },
 ]
 provides-extras = ["test"]
 
