@@ -220,6 +220,7 @@ def introduced_since(
             return list(head), base_sha
         try:
             base = scan(target)
-        except Exception as exc:  # noqa: BLE001 - any scan crash fails strict
+        # Any scan crash fails strict, so the catch is deliberately broad.
+        except Exception as exc:
             raise BaseUnavailable(f"the base tree could not be scanned: {exc}") from exc
     return introduced(head, base, renames), base_sha
