@@ -213,8 +213,9 @@ class TestLogRecords:
             loguru_logger.remove(sink_id)
 
         assert result.structured_content is not None
-        task_records = [r for r in records if r.get("app_name") == APP_NAME]
+        # Found by run ID, not app_name: the SDK logger stamps app_name with the
+        # run's value (ADR-0025), which an MCP call outside a workflow doesn't set.
+        run_id = result.structured_content["run_id"]
+        task_records = [r for r in records if r.get("run_id") == run_id]
         assert task_records, records
-        (record,) = task_records
-        assert record["workflow_id"] == "mcp-uses_context"
-        assert record["run_id"] == result.structured_content["run_id"]
+        assert {r["workflow_id"] for r in task_records} == {"mcp-uses_context"}

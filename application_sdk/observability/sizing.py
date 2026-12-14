@@ -73,6 +73,12 @@ class SizingObservation:
     peak_working_set_bytes: int | None = None
     peak_working_set_fraction: float | None = None
 
+    # True when the file walk hit its cap, so input_bytes is a lower bound and
+    # the per-input-byte ratios are inflated: filter these rows out of a fit.
+    # False for a complete count (reported bytes are never capped); None when
+    # input size is unknown. Appended for the same reason as the fields above.
+    input_truncated: bool | None = None
+
     @property
     def mean_cpu_cores(self) -> float | None:
         """CPU per wall-clock second. Read with ``cpu_throttled_fraction``: a
@@ -155,6 +161,7 @@ class SizingObservation:
             input_bytes=input_size.bytes if input_size else None,
             input_file_count=input_size.file_count if input_size else None,
             input_basis=input_size.basis if input_size else None,
+            input_truncated=input_size.truncated if input_size else None,
             started_at=started_at,
             pod=pod,
             concurrency_max=concurrency_max,

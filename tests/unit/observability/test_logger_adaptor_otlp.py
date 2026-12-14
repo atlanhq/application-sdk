@@ -539,11 +539,11 @@ class TestOtlpShutdownFlush:
         ``_log_sink``. Without the guard each line is emitted back into the
         queue ``force_flush`` is draining, so it never empties.
         """
-        from opentelemetry.sdk._logs import LoggerProvider
-        from opentelemetry.sdk._logs.export import (
+        from opentelemetry.sdk.logs import LoggerProvider
+        from opentelemetry.sdk.logs.export import (
             BatchLogRecordProcessor,
-            LogExportResult,
             LogRecordExporter,
+            LogRecordExportResult,
         )
 
         from application_sdk.observability import logger_adaptor as la
@@ -570,9 +570,11 @@ class TestOtlpShutdownFlush:
                     "collector:4317",
                     "StatusCode.UNAVAILABLE",
                 )
-                return LogExportResult.FAILURE
+                return LogRecordExportResult.FAILURE
 
-            def shutdown(self):
+            # opentelemetry-sdk 1.46's LogRecordExporter.shutdown takes
+            # timeout_millis; the batch processor forwards it when accepted.
+            def shutdown(self, timeout_millis: float = 30_000) -> None:
                 pass
 
             def force_flush(self, timeout_millis=30000):

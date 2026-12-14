@@ -56,7 +56,7 @@ import hashlib
 import re
 import tempfile
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -731,14 +731,30 @@ async def merge_run_skips(run_prefix: str, scratch_dir: str) -> MergeResult:
     return await merge_run_log(run_prefix, scratch_dir, SKIPPED_RECORDS_LAYOUT)
 
 
+#: Appends one downloaded part to the merged file: ``(part, merged, room)`` ->
+#: (lines appended that count against the cap, lines appended outside it).
+_PartAppender = Callable[[Path, Path, int], tuple[int, int]]
+
+
+def _capped_only(part: Path, merged: Path, room: int) -> tuple[int, int]:
+    return _append_capped(part, merged, room), 0
+
+
 async def merge_run_log(
-    run_prefix: str, scratch_dir: str, layout: RunLogLayout
+    run_prefix: str,
+    scratch_dir: str,
+    layout: RunLogLayout,
+    append: _PartAppender | None = None,
 ) -> MergeResult:
     """Concatenate one run log's parts into one capped file and register the artifact.
 
     Parts are merged in key order. At most :data:`MAX_SKIPPED_RECORDS` lines
     are kept. Returns ``key=None`` when there were no parts to merge, in which
     case no artifact is added.
+
+    ``append`` replaces the default per-part copy when a log keeps some lines
+    outside the cap (the fetch-failures log keeps every scoped line). It is
+    then called for every part, even once the cap is full.
     """
     from application_sdk._runtime.offload import (  # noqa: PLC0415 — keep the workflow sandbox import set small
         run_in_thread,
@@ -758,14 +774,17 @@ async def merge_run_log(
     await run_in_thread(work.mkdir, parents=True, exist_ok=True)
     await run_in_thread(merged.write_bytes, b"")  # truncate a retried attempt's file
 
-    kept = 0
+    kept = capped = 0
     for index, part_key in enumerate(parts):
-        room = MAX_SKIPPED_RECORDS - kept
-        if room <= 0:
+        room = MAX_SKIPPED_RECORDS - capped
+        if room <= 0 and append is None:
             break
         local_part = work / f"part-{index}.ndjson"
         await download_file(part_key, local_path=local_part)
-        kept += await run_in_thread(_append_capped, local_part, merged, room)
+        in_cap, outside = await run_in_thread(
+            append or _capped_only, local_part, merged, room
+        )
+        capped, kept = capped + in_cap, kept + in_cap + outside
 
     key = f"{run_prefix}/{layout.file_name}"
     await upload_file(key, local_path=merged)

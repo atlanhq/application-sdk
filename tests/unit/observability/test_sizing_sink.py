@@ -213,10 +213,24 @@ class TestProcessRecord:
         # Usage stays beside it: the gap between the two is the page cache.
         assert row["peak_memory_bytes"] == 6 * 1024**3
 
-    def test_schema_version_marks_the_working_set_rows(self, sink):
-        """v4 added the working set; a v3 row has none and must not be pooled."""
-        assert SIZING_SCHEMA_VERSION == 4
-        assert sink.process_record(_observation())["schema_version"] == 4
+    def test_schema_version_marks_the_truncation_rows(self, sink):
+        """v5 added input_truncated; a v4 row has none and must not be pooled."""
+        assert SIZING_SCHEMA_VERSION == 5
+        assert sink.process_record(_observation())["schema_version"] == 5
+
+    def test_carries_input_truncated(self, sink):
+        """A capped walk's row says so, so a fit can leave its ratios out."""
+        row = sink.process_record(
+            _observation(input_basis="file_reference", input_truncated=True)
+        )
+        assert row["input_truncated"] is True
+
+    def test_input_truncated_is_none_when_input_is_unknown(self, sink):
+        """No input size means "unknown", never "complete"."""
+        row = sink.process_record(
+            _observation(input_bytes=None, input_file_count=None, input_basis=None)
+        )
+        assert row["input_truncated"] is None
 
     def test_carries_the_join_keys(self, sink):
         """pod + started_at + duration is how overlap is rebuilt at analysis time."""

@@ -686,6 +686,15 @@ class TestWalkIsolation:
 class TestAgainstTheRealTracker:
     """The doubles above pin the contract; this pins the wiring."""
 
+    @pytest.fixture(autouse=True)
+    def _no_host_cgroup_v2(self, tmp_path, monkeypatch):
+        """A plain file resets like cgroup v1; keep a Linux runner's real v2
+        memory.peak out of it, and start with no remembered failed reset."""
+        from application_sdk.observability import cgroup
+
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V2", str(tmp_path / "no-v2-peak"))
+        monkeypatch.setattr(cgroup, "_v2_peak_reset_unsupported", False)
+
     async def test_a_peak_reaches_the_observation(self, tmp_path, monkeypatch):
         from application_sdk.observability import cgroup
 
@@ -695,7 +704,7 @@ class TestAgainstTheRealTracker:
         current.write_text("1000")
         limit = tmp_path / "memory.max"
         limit.write_text("20000")
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (str(peak),))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", str(peak))
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (str(current),))
         monkeypatch.setattr(cgroup, "_MEMORY_LIMIT_PATHS", (str(limit),))
 
@@ -735,7 +744,7 @@ class TestAgainstTheRealTracker:
         stat.write_text("inactive_file 900\n")
         limit = tmp_path / "memory.max"
         limit.write_text("20000")
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (str(peak),))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", str(peak))
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (str(current),))
         monkeypatch.setattr(cgroup, "_MEMORY_STAT_PATHS", (str(stat),))
         monkeypatch.setattr(cgroup, "_MEMORY_LIMIT_PATHS", (str(limit),))
@@ -768,7 +777,7 @@ class TestAgainstTheRealTracker:
         from application_sdk.observability import cgroup
 
         missing = (str(tmp_path / "nope"),)
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", missing)
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", missing[0])
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", missing)
         monkeypatch.setattr(cgroup, "_MEMORY_LIMIT_PATHS", missing)
         monkeypatch.setattr(cgroup, "_CPU_STAT_V2", str(tmp_path / "nope"))
@@ -827,6 +836,37 @@ class TestInputSizeReachesTheRecord:
         assert obs.input_bytes == 1000
         assert obs.input_basis == "file_reference"
         assert obs.peak_per_input_byte == pytest.approx(3.0)
+        assert obs.input_truncated is False
+
+    async def test_capped_walk_is_recorded_as_truncated(
+        self, mock_next, tmp_path, monkeypatch
+    ):
+        """A partial count reaches the row labelled, not passed off as complete."""
+        from pydantic import BaseModel
+
+        import application_sdk.observability.sizing_inputs as sizing_inputs
+        from application_sdk.contracts.types import FileReference
+
+        monkeypatch.setattr(sizing_inputs, "_MAX_FILES_WALKED", 1)
+        d = tmp_path / "in"
+        d.mkdir()
+        for i in range(2):
+            (d / f"{i}.parquet").write_bytes(b"x" * 100)
+
+        class _In(BaseModel):
+            ref: FileReference
+
+        activity_input = ExecuteInput(
+            args=[object(), _In(ref=FileReference(local_path=str(d)))]
+        )
+        obs = await self._run(mock_next, activity_input)
+        assert obs.input_bytes == 100
+        assert obs.input_truncated is True
+
+    async def test_unknown_input_has_no_truncation_flag(self, mock_next):
+        """No input size means "unknown", never "complete"."""
+        obs = await self._run(mock_next, ExecuteInput())
+        assert obs.input_truncated is None
 
     async def test_no_input_args_is_not_an_error(self, mock_next):
         """Activities with no Input still produce a peak row, just no driver."""

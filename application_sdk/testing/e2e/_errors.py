@@ -69,6 +69,7 @@ __all__ = [
     "OffTenantRequestError",
     "ProgressWatchdogUnreachableError",
     "RequestDelivery",
+    "RouteBuildMismatchError",
     "RouteNotReadyError",
     "SeededConnectionNotSearchableError",
     "StoreAssertDisabledError",
@@ -479,6 +480,36 @@ class RouteNotReadyError(PreconditionError):
     attempts: int | None = None
     elapsed_seconds: float | None = None
     last_error: str | None = None
+
+
+@dataclass(kw_only=True)
+class RouteBuildMismatchError(RouteNotReadyError):
+    """The build answering a route suite is not the one CI installed.
+
+    Raised by :class:`~application_sdk.testing.e2e.route.RouteE2ETest` when CI
+    named the installed build (``E2E_EXPECTED_BUILD_ID``) and either:
+
+    * no response through the ingress showed that build within
+      ``readiness_timeout_seconds`` (``served_build`` is the last other build
+      seen, or ``None`` when no response carried the header at all), or
+    * a later response carried a different build: another run replaced the
+      install while the suite ran.
+
+    A subclass of :class:`RouteNotReadyError` because the outcome is the same:
+    the route is not serving the code under test, so the class stops.
+
+    Attributes:
+        expected_build: The build CI installed for this leg.
+        served_build: The build the last response reported, or ``None`` when no
+            response carried ``X-Atlan-Build-Id``.
+    """
+
+    code: ClassVar[str] = "PRECONDITION_ROUTE_BUILD_MISMATCH"
+    expected_state: str | None = (
+        "the build CI installed answering through the tenant ingress"
+    )
+    expected_build: str | None = None
+    served_build: str | None = None
 
 
 @dataclass(kw_only=True)
