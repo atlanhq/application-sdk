@@ -786,6 +786,21 @@ class ConnectionSelector extends UIElement {
   /// `emitMode = false`, which renders no `ui.mode` and so a single-select picker.
   hidden multiSelect: Boolean = false
 
+  /// The list bound of a multi-select field in `_input.py`:
+  /// `str | Annotated[list[str], MaxItems(<n>)]`. Default `null`: `MaxItems(1000)`.
+  ///
+  /// Set it to keep a tighter bound an app already enforces, e.g. one its
+  /// input model shipped with. Only `_input.py` changes; nothing is rendered
+  /// in the workflow config. Refused without `multiSelect` (and a rendered
+  /// `ui.mode`), where the field is a plain `str` with no list bound.
+  hidden multiSelectMaxItems: Int(isPositive)?
+
+  hidden _multiSelectMaxItemsCheck: Any =
+    if (multiSelectMaxItems == null || (multiSelect && emitMode)) null
+    else throw("ConnectionSelector.multiSelectMaxItems = \(multiSelectMaxItems) is set without multiSelect = true "
+      + "(and emitMode = true), so the field is a single-select `str` with no list bound and the setting "
+      + "would be dropped. Remove it, or set multiSelect = true.")
+
   hidden begin: Int = 1
 
   hidden emitMode: Boolean = true
@@ -807,7 +822,7 @@ class ConnectionSelector extends UIElement {
   hidden selectedCredentialGuid: String?
 
   fixed ui {
-    widget = "connectionSelector"
+    widget = let (_check = _multiSelectMaxItemsCheck) "connectionSelector"
     mode = if (emitMode) if (multiSelect) "multiple" else "" else null
     start = if (emitStart) begin else null
     connectorName = if (connectorFilters != null) connectorFilters.toList() else connectorFilter

@@ -2,8 +2,9 @@
 # To regenerate: pkl eval -m . contract/app.pkl
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import Annotated, ClassVar
 
+from application_sdk.contracts.types import MaxItems
 from application_sdk.credentials.ref import CredentialRef
 from application_sdk.templates.contracts import ExtractionInput
 
@@ -16,6 +17,7 @@ class AppInputContract(ExtractionInput):
         "publish_dry_run",
     }
 
+    lineage_connections: str | Annotated[list[str], MaxItems(50)] = ""
     legacy_form_keys_credential: CredentialRef | None = None
     output_dir: str = ""
     """Directory for output JSONL files."""

@@ -29,6 +29,19 @@
           "grid": 8,
           "connector": "postgres"
         }
+      },
+      "lineage-connections": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "connectionSelector",
+          "label": "Lineage connections",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "mode": "multiple",
+          "start": 1
+        }
       }
     },
     "anyOf": [],
@@ -46,7 +59,8 @@
         "description": "Connection Details",
         "id": "connection",
         "properties": [
-          "connection"
+          "connection",
+          "lineage-connections"
         ]
       }
     ]

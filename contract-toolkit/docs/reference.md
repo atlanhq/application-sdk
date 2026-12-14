@@ -1647,6 +1647,7 @@ class FieldSpec {
   fileMetadata: Boolean = true           // For upload widgets: emit metadata JSON mode
   removeBeforeUpload: Boolean = false    // For upload widgets: emit legacy remove-before-upload flag
   defaultValue: String?                  // Pre-filled value; "" renders an explicit empty default
+  defaultInE2eModel: Boolean = true      // false: defaultValue stays out of the e2e credential model
   validationRegex: String?               // Regex pattern
   width: Int = 8                         // Grid: 8=full, 4=half, 2=quarter
   rows: Int?                             // TextInput rows; set 1 for compact pasted-newline fields
@@ -1682,6 +1683,30 @@ include it, so the app adds the prefix itself. Nothing else changes.
 `defaultValue = ""` emits an explicit `"default": ""` on a text field, which
 some legacy credential forms carry. Unset emits no `default` key. The value is
 also the field's default in the generated `_e2e_credential.py` body.
+
+`defaultInE2eModel = false` keeps `defaultValue` in the credential config only.
+The form still renders `"default": <defaultValue>`, but the e2e model declares
+the field with no default, so a required field stays required and an e2e run
+must supply it:
+
+```pkl
+new FieldSpec { name = "host"; required = true; defaultValue = ""; defaultInE2eModel = false }
+// credential config: "host": {"type": "string", "required": true, "default": "", ...}
+// _e2e_credential.py: host: str = Field(alias="host")
+```
+
+Use it for a legacy form default that is not a usable value. With
+`default: ""` the frontend seeds the form value with `""` instead of leaving it
+unset, and the field's `required` rule still rejects an empty value, so the
+form behaves the same either way. Without the knob, the e2e model would accept
+a config that forgot the host and send `""`.
+
+Only the field's line in `_e2e_credential.py` changes; the credential config,
+`_input.py` and every other file are the same. A field inside an auth option
+always has a model default (only some auth types send it); there `false` makes
+that default empty instead of `defaultValue`. Refused when `defaultValue` is
+null, and with `required = false` (an optional field always gets an empty model
+default). Example: `examples/credential-form-default/`.
 
 The `rows` option is emitted under `ui.rows` when non-null. Use it with
 `fieldType = "textarea"` for compact multiline-capable fields, for example
@@ -2610,7 +2635,7 @@ them.
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `ConnectionCreator` | `connection` | `Connection \| None` | `placeholderText` |
-| `ConnectionSelector` | `connectionSelector` | `str`, or `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
+| `ConnectionSelector` | `connectionSelector` | `str`, or `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` | `multiSelect`, `multiSelectMaxItems` (list bound in `_input.py`), `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
 | `ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` or `list[ConnectionRef]` | Emits `ui.shouldIncludeConnectionInfo = true`. Use when the workflow needs both `attributes.qualifiedName` and `attributes.defaultCredentialGuid` from the selected connection. Supports `multiSelect`, `connectorFilter`, `connectorFilters`, `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `displayOnlyMultiConnections`, `emitMode`, `emitStart` |
 | `ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` | Pick connections from a tree grouped by connector. `connectorNames`, `restrictToSingleConnector`, `placeholderText`. Settings below. |
 | `CredentialInput` | `credential` | `str` | `credType` (required), `placeholderText`, `authTypeVsLabel`, `hiddenFields`, `additionalDisplayFields` — triggers credential form fetch |
@@ -2623,7 +2648,10 @@ with the default `""`, so a single string is still accepted. Single-select
 keeps `str = ""`, and so does `multiSelect = true` with
 `emitMode = false`, which renders no `ui.mode` and so a single-select picker.
 The workflow config, the manifest arg (`"{{key}}"`) and the e2e substitutions
-are unchanged.
+are unchanged. `multiSelectMaxItems` (default `null`: 1000) sets the list
+bound, e.g. `multiSelectMaxItems = 50` renders `MaxItems(50)`, for an app whose
+input model already shipped a tighter bound; only `_input.py` changes, and it
+is refused without a rendered multi-select.
 
 Earlier versions typed a multi-select field `str`, which the SDK's strict
 input validation rejected for every list value. The union keeps every value

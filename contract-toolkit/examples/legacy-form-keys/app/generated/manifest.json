@@ -17,7 +17,8 @@
           "agent_json": "{{agent-json}}",
           "extraction_method": "{{extraction-method}}",
           "credential_guid": "{{credential-guid}}",
-          "connection": "{{connection}}"
+          "connection": "{{connection}}",
+          "lineage_connections": "{{lineage-connections}}"
         }
       },
       "error_handling": {

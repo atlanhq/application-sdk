@@ -5,6 +5,8 @@
 ///     root, after `ui` (here alongside `byocDisabled`, which renders
 ///     `ui.BYOCdisabled`).
 ///   - `UIConfig.emitEmptyAnyOf`: `anyOf: []` when there are no `rules`.
+///   - `ConnectionSelector.multiSelectMaxItems`: the `_input.py` list bound a
+///     multi-select connection field already shipped with (`MaxItems(50)`).
 amends "../../src/App.pkl"
 
 import "../../src/Connectors.pkl"
@@ -60,6 +62,11 @@ uiConfig {
       inputs {
         ["connection"] = new ConnectionCreator {
           placeholderText = "Connection Name"
+        }
+        ["lineage-connections"] = new ConnectionSelector {
+          title = "Lineage connections"
+          multiSelect = true
+          multiSelectMaxItems = 50
         }
       }
     }

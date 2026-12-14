@@ -113,6 +113,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
 - [`examples/boolean-rules/`](examples/boolean-rules/) — `UIRule.whenInputs` with a Boolean value on a `BooleanInput` (a JSON boolean `const`) next to a String rule on a radio.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders; a `workflowConfigAliases` copy of the crawler's form and `FieldSpec.addonBefore` on the shared host field.
+- [`examples/credential-form-default/`](examples/credential-form-default/) — `FieldSpec.defaultInE2eModel = false`: a required host with a legacy empty form `default` that stays required in the e2e credential model.
 - [`examples/credential-extra-group/`](examples/credential-extra-group/) — `credentialRules` that require only shared extra fields render into the group's `extra.anyOf`: a private-link list required only in private-link mode.
 - [`examples/credential-reveal-field/`](examples/credential-reveal-field/) — a host and port revealed by a network-mode select in the shared `extra` group: `FieldSpec.conditions` and `uiDisabled`, a form-wide `credentialRules` entry in `config.anyOf`, and `credentialSharedExtraBefore` to render the group above the host.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
@@ -183,7 +184,10 @@ references, while typed reference values (for example secret-store keys or
 selected upload widget plus `ui.accept`, `ui.fileMetadata`, and opt-in
 `ui.removeBeforeUpload` when the widget is emitted. `addonBefore = "https://"`
 shows fixed text before the input (`ui.addonBefore`; display only), and
-`defaultValue = ""` emits an explicit empty `default`. When
+`defaultValue = ""` emits an explicit empty `default`. `defaultValue` is also
+the field's default in the generated e2e credential model; set
+`defaultInE2eModel = false` to keep it in the form only, so a required field
+stays required there (see [`examples/credential-form-default/`](examples/credential-form-default/)). When
 `credentialAuthOptions` has a single entry, the auth-type radio is auto-hidden —
 the generated default is still emitted, so no form input is required.
 For `credentialUrlGroup` forms, the visible auth panes live inside

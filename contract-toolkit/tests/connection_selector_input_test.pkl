@@ -28,6 +28,12 @@ local function selectorApp(withMulti: Boolean, withMode: Boolean) = (App) {
 
 local function inputPy(m: App): String = m.output.files["app/generated/_input.py"].text
 
+local function boundedApp(withMulti: Boolean) = (selectorApp(withMulti, true)) {
+  uiConfig { tasks { ["Configuration"] { inputs { ["conns"] { multiSelectMaxItems = 50 } } } } }
+}
+
+local function allFiles(m: App) = m.output.files.toMap().mapValues((_, f) -> f.text)
+
 facts {
   ["multi-select ConnectionSelector accepts a string or a bounded list[str] in _input.py"] {
     inputPy(selectorApp(true, true)).contains(
@@ -49,5 +55,15 @@ facts {
   ["connection-ref example types both ConnectionSelector fields"] {
     inputPy(connectionRefApp).contains("    source_connection: str = \"\"\n")
     inputPy(connectionRefApp).contains("    source_connections: str | Annotated[list[str], MaxItems(1000)] = \"\"\n")
+  }
+
+  ["multiSelectMaxItems bounds the list in _input.py and changes nothing else"] {
+    inputPy(boundedApp(true)).contains("    conns: str | Annotated[list[str], MaxItems(50)] = \"\"\n")
+    allFiles(boundedApp(true)).remove("app/generated/_input.py")
+      == allFiles(selectorApp(true, true)).remove("app/generated/_input.py")
+  }
+
+  ["refused: multiSelectMaxItems on a single-select ConnectionSelector"] {
+    module.catch(() -> allFiles(boundedApp(false))).contains("multiSelectMaxItems = 50 is set without multiSelect = true")
   }
 }
