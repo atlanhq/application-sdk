@@ -565,6 +565,8 @@ class SageCurl {
   addCredential: Boolean?
   /// Omitted when null.
   credentialConnectorType: String?
+  /// `extras`: a template string of extra request values. Omitted when null.
+  extras: String?
 }
 
 /// `errorMappingTemplate`: a help link and regex-to-message mappings.
@@ -577,6 +579,8 @@ class ErrorMappingTemplate {
 class ErrorMapping {
   errorRegex: String
   message: String
+  /// `hideDebugMessage`; omitted when null.
+  hideDebugMessage: Boolean?
 }
 
 /// Top-level `icon` / `logo` / `helpdeskLink` of the primary credential config.
@@ -4140,6 +4144,7 @@ local function renderCredentialTemplates(t: CredentialTemplates): Mapping<String
                 ["curl"] = c.curl
                 when (c.addCredential != null) { ["addCredential"] = c.addCredential }
                 when (c.credentialConnectorType != null) { ["credentialConnectorType"] = c.credentialConnectorType }
+                when (c.extras != null) { ["extras"] = c.extras }
               }
             }
           }
@@ -4154,7 +4159,11 @@ local function renderCredentialTemplates(t: CredentialTemplates): Mapping<String
       ["docLink"] = t.errorMappingTemplate!!.docLink
       ["errorMappings"] = new Listing {
         for (m in t.errorMappingTemplate!!.errorMappings) {
-          new Mapping { ["errorRegex"] = m.errorRegex; ["message"] = m.message }
+          new Mapping {
+            ["errorRegex"] = m.errorRegex
+            ["message"] = m.message
+            when (m.hideDebugMessage != null) { ["hideDebugMessage"] = m.hideDebugMessage }
+          }
         }
       }
     }
