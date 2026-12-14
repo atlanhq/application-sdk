@@ -70,7 +70,7 @@ tile, task or deployment). None of them is written by hand.
 | Workflow type, explicit `@entrypoint` | `{app}:{entrypoint}` | `powerbi:crawler` | (as above) | SDK (`app/entrypoint.py`) |
 | Activity type | `{app}:{task}` | `powerbi:preflight` | follows the registered name (74 / 90) | SDK (`get_activity_name`) |
 | Step name (DAG-node `app_name`, and the log `app_name`) | `{app}` for a one-tile app; `{app}-{tile}` for a multi-tile app | `powerbi-crawler` | 84 / 89 | Contract toolkit |
-| Task queue | `atlan-{app}-{deployment}` | `atlan-powerbi-production` | not scanned; the SDK derives it | SDK (`derive_task_queue`) |
+| Task queue | `atlan-{app}-{deployment}`; bare `{app}` when no deployment name is set (local runs) | `atlan-powerbi-production`; `powerbi` | not scanned; the SDK derives it | SDK (`derive_task_queue`) |
 | Credential configmap | `atlan-connectors-{app}` | `atlan-connectors-powerbi` | not scanned | Contract toolkit |
 | Run object-store prefix | `artifacts/apps/{app}/…` | `artifacts/apps/powerbi/workflows/…` | not scanned; the SDK builds it | SDK (`constants.py`) |
 | Persistent object-store prefix | `persistent-artifacts/apps/{app}/…` | `persistent-artifacts/apps/powerbi/connection/…` | not scanned; the SDK builds it | SDK (`constants.py`) |
@@ -90,14 +90,20 @@ renaming the repo is a separate decision.
 
 ### 3. The framework stamps names; callers never do
 
-The framework stamps two attributes on every log record, metric, span, the OTel
+The framework stamps two values on every log record, metric, span, the OTel
 Resource, event, preflight and validation outcome row, failure payload and sizing
-row:
+row: `app` (the marketplace name) and the step name. The keys they go under
+depend on the signal, because the existing keys already mean different things:
 
-- **`app`:** the marketplace name.
-- **`app_name`:** the step name. This is the same log attribute as today, with the
+- **Log records and outcome rows:** `app` is the marketplace name, and `app_name`
+  is the step name. That `app_name` is the same log attribute as today, with the
   same values for every app that already follows the convention. The run page keeps
   finding a step's logs by equality on it.
+- **Metrics and the OTel Resource:** the existing `app_name` label and the
+  Resource's `app.name` stay connector-level, as
+  [Metrics Standards](../standards/metrics.md) defines them today. Their value
+  becomes `app`. The step name goes under its own new key, not under `app_name`.
+  FND-6321 names that key.
 
 No call site can set or override either one: not with an `app_name=` keyword, not in
 `extra=`, not with `bind()`. This keeps ADR-0025's rule 1 and its tests.
@@ -113,8 +119,11 @@ What changes from ADR-0025:
   registered app out of an `{app}:` activity or workflow type; they read `app`.
 - **Metrics and the OTel Resource keep their existing series.** #2951 left them
   connector-level on purpose, to keep dashboards' series stable. They keep every
-  label they have today. The step name is added next to `app`; nothing is renamed or
-  removed.
+  label they have today, with the same connector-level meaning. The step name is
+  added under a new key; no existing label changes meaning or is renamed or
+  removed. For an app whose `ATLAN_APPLICATION_NAME` is wrong today (the four
+  outliers in the fleet table), the metric `app_name` value changes to `app` when
+  it switches over, in its pinned release.
 
 ### 4. Tile vs entrypoint
 
