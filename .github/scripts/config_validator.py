@@ -1011,7 +1011,7 @@ def validate_config(config_yaml: Any, sdk_version: str | None = None) -> None:
                         fix="Fix YAML syntax in atlan.yaml.",
                     )
                 ]
-            )
+            ) from e
 
     if not isinstance(cfg, dict):
         return

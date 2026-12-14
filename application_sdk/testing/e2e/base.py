@@ -508,7 +508,7 @@ class BaseE2ETest(_E2EAssetsMixin):
                 inputs["task_queue"] = _sub_queue(name, tq)
 
         subs_dict = self._mustache_substitutions().model_dump(by_alias=True)
-        for name, node in dag.items():
+        for node in dag.values():
             inputs = node.get("inputs")
             if not isinstance(inputs, dict):
                 continue

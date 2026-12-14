@@ -668,7 +668,7 @@ async def _publish_event_via_binding(
             f"direct HTTPS fallback to {url} also failed: "
             f"{type(direct_error).__name__}: {direct_error}"
         )
-        raise binding_error
+        raise binding_error  # noqa: B904 — re-raises the binding error it holds; `from direct_error` would overwrite its own __cause__
 
     logger.warning(
         "Published event via direct HTTPS fallback (Dapr eventstore binding "

@@ -114,7 +114,7 @@ def test_fetch_all_prs_raises_on_graphql_errors():
 
     try:
         rfs.fetch_all_prs("tok", "org:atlanhq is:pr", "number", post=fake_post)
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "boom" in str(exc)
 
@@ -125,7 +125,7 @@ def test_fetch_all_prs_trips_safety_backstop():
 
     try:
         rfs.fetch_all_prs("tok", "org:atlanhq is:pr", "number", post=fake_post)
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "safety backstop" in str(exc)
 
@@ -141,7 +141,7 @@ def test_fetch_all_prs_raises_when_search_api_cap_truncates_results():
 
     try:
         rfs.fetch_all_prs("tok", "org:atlanhq is:pr", "number", post=fake_post)
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "1500" in str(exc)
         assert "cap" in str(exc).lower()
@@ -632,7 +632,7 @@ def test_post_graphql_wraps_transport_errors_as_runtime_error(
         # _post_graphql_once, not _post_graphql: the wrapping under test lives
         # there now, and going through the retry wrapper would sleep for real.
         rfs._post_graphql_once("tok", {"query": "{}"})
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "name resolution failed" in str(exc)
 
@@ -646,7 +646,7 @@ def test_post_graphql_wraps_timeouts_as_runtime_error(monkeypatch: pytest.Monkey
     monkeypatch.setattr(rfs.urllib.request, "urlopen", boom)
     try:
         rfs._post_graphql_once("tok", {"query": "{}"})
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "timed out" in str(exc)
 
@@ -672,7 +672,7 @@ def test_post_graphql_wraps_a_truncated_body_as_runtime_error(
     )
     try:
         rfs._post_graphql_once("tok", {"query": "{}"})
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "IncompleteRead" in str(exc)
         assert rfs._is_retryable(exc)
@@ -698,7 +698,7 @@ def test_post_graphql_wraps_a_reset_during_read_as_runtime_error(
     )
     try:
         rfs._post_graphql_once("tok", {"query": "{}"})
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert rfs._is_retryable(exc)
 
@@ -770,7 +770,7 @@ def test_retry_gives_up_at_the_attempt_cap(monkeypatch: pytest.MonkeyPatch):
 
     try:
         rfs._post_graphql("tok", {}, sleep=lambda _: None)
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "502" in str(exc)
     assert post.calls == rfs.GRAPHQL_ATTEMPTS
@@ -793,7 +793,7 @@ def test_does_not_retry_an_auth_failure(monkeypatch: pytest.MonkeyPatch):
 
     try:
         rfs._post_graphql("tok", {}, sleep=lambda _: None)
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "401" in str(exc)
     assert post.calls == 1
@@ -806,7 +806,7 @@ def test_does_not_retry_a_malformed_query(monkeypatch: pytest.MonkeyPatch):
 
     try:
         rfs._post_graphql("tok", {}, sleep=lambda _: None)
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "422" in str(exc)
     assert post.calls == 1
@@ -860,7 +860,7 @@ def test_a_truncated_error_body_keeps_its_status_and_retries(
     monkeypatch.setattr(rfs.urllib.request, "urlopen", boom)
     try:
         rfs._post_graphql_once("tok", {"query": "{}"})
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "failed: 502 " in str(exc)
         assert rfs._is_retryable(exc)
@@ -875,7 +875,7 @@ def test_a_truncated_error_body_does_not_make_an_auth_failure_retryable(
     monkeypatch.setattr(rfs.urllib.request, "urlopen", boom)
     try:
         rfs._post_graphql_once("tok", {"query": "{}"})
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "failed: 401 " in str(exc)
         assert not rfs._is_retryable(exc)
@@ -963,7 +963,7 @@ def test_rate_limit_gives_up_at_the_attempt_cap(monkeypatch: pytest.MonkeyPatch)
 
     try:
         rfs._post_graphql("tok", {}, sleep=lambda _: None)
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "secondary rate limit" in str(exc)
     assert urlopen.calls == rfs.GRAPHQL_ATTEMPTS
@@ -978,7 +978,7 @@ def test_does_not_retry_a_403_that_is_not_a_rate_limit(monkeypatch: pytest.Monke
 
     try:
         rfs._post_graphql("tok", {}, sleep=lambda _: None)
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "Resource not accessible" in str(exc)
     assert urlopen.calls == 1
@@ -1092,7 +1092,7 @@ def test_a_server_error_in_the_body_still_fails_at_the_attempt_cap(
     )
     try:
         rfs._post_graphql("tok", {}, sleep=lambda _: None)
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "Something went wrong" in str(exc)
 
@@ -1265,7 +1265,7 @@ def test_fetch_by_author_still_raises_when_one_slice_is_truncated():
         rfs.fetch_prs_by_author(
             "tok", "org:atlanhq", "is:open", "number", post=fake_post
         )
-        assert False, "expected RuntimeError"
+        raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "cap" in str(exc).lower()
 

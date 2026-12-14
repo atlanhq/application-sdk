@@ -544,7 +544,7 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     runnable = names_e2e_path
     reason = "no workflow calls tests-reusable.yaml"
     if not runnable:
-        for rel, _text, suppressions, uses_idx in callers:
+        for rel, _text, _suppressions, uses_idx in callers:
             inputs = _reusable_inputs(_read_lines(root, rel), uses_idx)
             # An unparseable value (a `${{ }}` expression) may well enable the
             # job, and T021's claim is absolute — "nothing can run them" — so it

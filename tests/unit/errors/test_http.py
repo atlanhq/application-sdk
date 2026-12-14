@@ -39,7 +39,7 @@ def _raised_during(outer: Exception, inner: BaseException) -> Exception:
         try:
             raise inner
         except BaseException:
-            raise outer
+            raise outer  # noqa: B904 — builds an implicit __context__ chain on purpose
     except Exception as exc:
         return exc
 

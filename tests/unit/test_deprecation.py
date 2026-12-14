@@ -145,7 +145,7 @@ class TestModuleGetattr:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             with pytest.raises(AttributeError, match="'example_mod' has no attribute"):
-                module.MISSING
+                _ = module.MISSING
 
     def test_fallback_serves_names_outside_the_table_without_warning(self) -> None:
         module = _module_with(
@@ -186,7 +186,7 @@ class TestModuleGetattr:
         )
         with pytest.warns(DeprecationWarning):
             with pytest.raises(ModuleNotFoundError, match="fnd4300_absent_dependency"):
-                module.OLD
+                _ = module.OLD
 
     def test_lazy_resolver_imports_on_access(self) -> None:
         resolve = lazy_resolver({"Path": ("pathlib", "Path")})

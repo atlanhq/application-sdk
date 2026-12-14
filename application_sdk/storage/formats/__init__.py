@@ -849,7 +849,7 @@ class Writer(ABC):
             partitions=self.partitions,
         )
 
-    async def _finalize(self) -> None:
+    async def _finalize(self) -> None:  # noqa: B027 — optional hook, no-op by default
         """Finalize the writer before closing.
 
         Override this method in subclasses to perform any final flush operations,

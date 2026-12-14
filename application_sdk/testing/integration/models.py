@@ -51,13 +51,13 @@ class APIType(Enum):
         """
         try:
             return cls(value.lower())
-        except ValueError:
+        except ValueError as e:
             valid_values = [e.value for e in cls]
             raise HttpClientInputError(
                 message=f"Invalid API type: '{value}'. Must be one of: {valid_values}",
                 field="api_type",
                 value_summary=value,
-            )
+            ) from e
 
 
 # Import from assertions to avoid duplicate definition

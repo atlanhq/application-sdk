@@ -1062,7 +1062,7 @@ class E004Mixin:
         ):
             return False
         index = aliases
-        for index, stmt in enumerate(node.body[aliases:], start=aliases):
+        for index, stmt in enumerate(node.body[aliases:], start=aliases):  # noqa: B007 — `index` is read after the loop
             if not isinstance(stmt, ast.If):
                 break
             if stmt.orelse or not any(
