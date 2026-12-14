@@ -672,7 +672,7 @@ async def _download_listed(
         for obj in objects
     ]
 
-    todo = list(zip(objects, destinations))
+    todo = list(zip(objects, destinations, strict=True))
     if sync:
         # The tree this prefix maps to locally — and so the only tree a sync
         # may prune: a sibling prefix downloaded into the same local_dir is
@@ -724,7 +724,9 @@ async def _download_listed(
     if sync:
         await _run_drained(
             run_in_thread(
-                _write_downloaded_index, sync_root, list(zip(objects, destinations))
+                _write_downloaded_index,
+                sync_root,
+                list(zip(objects, destinations, strict=True)),
             )
         )
         await _run_drained(

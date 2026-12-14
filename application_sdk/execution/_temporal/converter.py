@@ -206,13 +206,16 @@ def _restore_non_finite(value: object, wire: object) -> object:
         # non-string key (int, enum) is written as a string.
         return {
             key: _restore_non_finite(item, wire_item)
-            for (key, wire_item), item in zip(wire.items(), value.values())
+            for (key, wire_item), item in zip(wire.items(), value.values(), strict=True)
         }
     if isinstance(wire, list) and isinstance(value, (list, tuple, set, frozenset)):
         if len(wire) != len(value):
             return wire
         # A set is written in its iteration order, which ``list()`` repeats.
-        return [_restore_non_finite(item, w) for item, w in zip(list(value), wire)]
+        return [
+            _restore_non_finite(item, w)
+            for item, w in zip(list(value), wire, strict=True)
+        ]
     return wire
 
 

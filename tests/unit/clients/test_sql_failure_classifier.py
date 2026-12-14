@@ -105,7 +105,7 @@ def test_case_insensitive(error_type: str, error_message: str) -> None:
 
 def _chain(*excs: BaseException) -> BaseException:
     """Link ``excs`` outermost first, each raised ``from`` the next."""
-    for outer, inner in zip(excs, excs[1:]):
+    for outer, inner in zip(excs, excs[1:], strict=False):
         outer.__cause__ = inner
     return excs[0]
 

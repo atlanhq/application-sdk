@@ -375,7 +375,9 @@ async def test_run_query_property_based(batches: list[list[tuple[str, ...]]]):
             yielded.append(batch)
 
     keys = [name.lower() for name in _COLUMN_NAMES]
-    assert yielded == [[dict(zip(keys, row)) for row in batch] for batch in batches]
+    assert yielded == [
+        [dict(zip(keys, row, strict=True)) for row in batch] for batch in batches
+    ]
 
 
 @given(error_type=sql_error_strategy)

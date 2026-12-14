@@ -210,7 +210,7 @@ class TestBoundProject:
             orchestrator.bound_project(project, "P7D", "origin/main", tmp_path)
 
         assert len(calls) == len(orchestrator.PROJECTS) == 1
-        for argv, project in zip(calls, orchestrator.PROJECTS):
+        for argv, project in zip(calls, orchestrator.PROJECTS, strict=True):
             assert argv[argv.index("--window") + 1] == "P7D"
             assert argv[argv.index("--baseline-ref") + 1] == "origin/main"
             assert argv[argv.index("--project-dir") + 1] == str(
