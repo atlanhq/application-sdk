@@ -997,6 +997,7 @@ output. See [`examples/legacy-form-keys/`](../examples/legacy-form-keys/).
 | `UIElement.emitUiWidget: Boolean` | `true` | no `ui.widget` on a `TextInput` or a `ConditionalInput`'s base `ui` (a condition's `ui.widget` still applies) | manifest, `_input.py`, e2e codegen |
 | `TextInput.placeholderText: String?` | `""` | `null` leaves `ui.placeholder` out | everything else |
 | `DropDown.emptyDefault: Boolean` | `false` | `"default": ""` on a multi-select; refused on a single-select and with `defaultSelection` | manifest, `_input.py` |
+| `ConnectionCreator.emitMultipleMode: Boolean` | `false` | `ui.mode: "multiple"` on the connection widget | manifest, `_input.py` |
 | `LineageNode.sessionKey: String?` | `"view-lineage"` | `null` leaves `args.session_key` out of the lineage node | every other arg and node |
 | `credentialTemplates: CredentialTemplates?` | `null`: none | the legacy top-level keys Heracles reads from the tenant ConfigMap on its non-native routes, after `config`, in class order: `TestAuthV2`, `jdbcCredentialTemplate`, `restCredentialTemplate`, `odbcCredentialTemplate`, `grpcCredentialTemplate`, `sodaConnectionTemplate`, `restMetadataTemplate`, `restMetadataOutputTransformerTemplate`, `sageTemplate` (typed `SageCheck` / `SageCurl`), `errorMappingTemplate` (typed `ErrorMappingTemplate` / `ErrorMapping`). Refused on a bundle root and without a primary credential config | `config`, every other file |
 

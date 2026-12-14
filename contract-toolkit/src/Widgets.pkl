@@ -774,11 +774,17 @@ class ConnectionCreator extends UIElement {
   /// in which case the key is omitted and behaviour is unchanged.
   hidden connectorType: String?
 
+  /// Render `ui.mode = "multiple"` after `ui.connector`, as some hand-written
+  /// forms carry on the connection widget. Default `false`: no `ui.mode`. Only
+  /// the workflow config changes; the manifest arg and `_input.py` do not.
+  hidden emitMultipleMode: Boolean = false
+
   fixed ui {
     widget = "connection"
     placeholder = placeholderText
     connectionOptions = showConnectionOptions
     connector = connectorType
+    mode = if (emitMultipleMode) "multiple" else null
   }
 }
 

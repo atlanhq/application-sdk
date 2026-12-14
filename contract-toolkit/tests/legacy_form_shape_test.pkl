@@ -35,6 +35,9 @@ local shaped = formApp(new Mapping {
 })
 local function props(m: App) = parse(m.output.files[wf].text)["config"]["properties"]
 
+local creatorBase = formApp(new Mapping { ["connection"] = new App.ConnectionCreator { placeholderText = "Connection Name" } })
+local creatorMulti = formApp(new Mapping { ["connection"] = new App.ConnectionCreator { placeholderText = "Connection Name"; emitMultipleMode = true } })
+
 local function lineageApp(key: String?) = (base) {
   extraNodes {
     ["lineage"] = new App.LineageNode { connectorName = "pg"; sqlUnquotedCase = "lower"; ignoreAllCase = false; sessionKey = key }
@@ -78,5 +81,11 @@ facts {
     lineageArgs(lineageApp("view-lineage"))["session_key"] == "view-lineage"
     !lineageArgs(lineageApp(null)).containsKey("session_key")
     lineageArgs(lineageApp(null)).toMap() == lineageArgs(lineageApp("view-lineage")).toMap().remove("session_key")
+  }
+
+  ["ConnectionCreator.emitMultipleMode renders ui.mode only"] {
+    props(creatorMulti)["connection"]["ui"]["mode"] == "multiple"
+    props(creatorMulti)["connection"]["ui"].toMap().remove("mode") == props(creatorBase)["connection"]["ui"].toMap()
+    !props(creatorBase)["connection"]["ui"].containsKey("mode")
   }
 }
