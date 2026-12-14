@@ -63,6 +63,7 @@ OTEL_API_SUBPACKAGES = frozenset(
         "baggage",
         "context",
         "environment_variables",
+        "logs",
         "metrics",
         "propagate",
         "propagators",

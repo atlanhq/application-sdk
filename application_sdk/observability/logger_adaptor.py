@@ -13,11 +13,11 @@ from typing import Any, ClassVar
 
 from loguru import logger
 from opentelemetry import trace as otel_trace
-from opentelemetry._logs import LogRecord, SeverityNumber
 from opentelemetry.context import Context
+from opentelemetry.logs import LogRecord, SeverityNumber
 from opentelemetry.metrics import Counter
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
 from typing_extensions import deprecated
 
 from application_sdk import _deprecation, _env
@@ -674,7 +674,7 @@ def _otlp_log_processor(endpoint: str) -> BatchLogRecordProcessor:
     otherwise pay for — including the handler on an API-only pod, which exports
     nothing over OTLP (FND-4257).
     """
-    from opentelemetry.exporter.otlp.proto.grpc._log_exporter import (  # noqa: PLC0415 — cold path: only when OTLP log export is enabled
+    from opentelemetry.exporter.otlp.proto.grpc.log_exporter import (  # noqa: PLC0415 — cold path: only when OTLP log export is enabled
         OTLPLogExporter,
     )
 

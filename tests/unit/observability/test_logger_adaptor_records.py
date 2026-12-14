@@ -782,7 +782,7 @@ class TestCreateLogRecord:
     def test_unknown_severity_falls_back_to_unspecified(
         self, logger_adapter: AtlanLoggerAdapter
     ):
-        from opentelemetry._logs import SeverityNumber
+        from opentelemetry.logs import SeverityNumber
 
         rec = {
             "timestamp": 1.0,
