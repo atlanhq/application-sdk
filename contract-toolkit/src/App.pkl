@@ -1509,6 +1509,80 @@ class ErrorHandlingConfig {
 /// would otherwise accept and then never match against a real entity.
 typealias AtlasIdentifier = String(matches(Regex("[A-Za-z_][A-Za-z0-9_]*")))
 
+/// Publish cache namespace — the publish app's `args["cache_namespace"]`.
+///
+/// Publish inserts it into every cache path between the connection qualified
+/// name and the cache name, so two publish runs on the same connection (a
+/// crawler and a miner, say) keep separate diff bases. Publish validates it
+/// against `[a-z0-9-]+` and accepts `""` (no namespace), so the toolkit checks
+/// the same shape at eval time instead of letting a typo fail the run.
+typealias CacheNamespace = String(isEmpty || matches(Regex("[a-z0-9-]+")))
+
+/// How publish builds the type-dependency graph it orders writes by — the
+/// publish app's `args["typedef_resolution_mode"]` (its `TypedefResolutionMode`
+/// enum). `"pyatlan_only"` uses pyatlan introspection only, `"hybrid"` falls
+/// back to the Atlas typedef API for types pyatlan lacks, and `"atlas_only"`
+/// skips pyatlan. Unset, publish uses its `ATLAN_TYPEDEF_RESOLUTION_MODE`
+/// deployment default.
+typealias TypedefResolutionMode = "pyatlan_only"|"hybrid"|"atlas_only"
+
+/// A publish activity whose start-to-close timeout a run may override — the
+/// keys of the publish app's `ActivityTimeoutOverrides` model, which rejects
+/// any other key.
+typealias PublishActivityName = "setup"|"partition"|"diff_compare"|"sync_publish_state"|"publish"
+
+/// Per-run publish activity timeouts in minutes, emitted as
+/// `args["activity_timeout_overrides_mins"]`. Keys are publish activity names,
+/// values positive minute counts; an activity left out keeps publish's own
+/// default.
+typealias PublishActivityTimeouts = Mapping<PublishActivityName, Int(this > 0)>
+
+/// A Boolean arg that may also be resolved at run time: a literal `true` /
+/// `false`, an upstream output (`"$.extract.outputs.lineage_enable_fallback_match"`)
+/// or an exact workflow parameter placeholder (`"{{enable-fallback-match}}"`).
+typealias BooleanArg = Boolean|DagRef
+
+/// Refuse a typed publish/lineage arg that is also set through the node's raw
+/// `extraArgs` or `args`, so the manifest never silently carries the raw value
+/// over the typed one (or the reverse).
+///
+/// `typed` maps each manifest key whose typed property is **set** (non-null) to
+/// `Pair(propertyName, renderedValue)`. Unset typed properties never reach this
+/// check, so a contract that keeps passing a key raw — the migration path for
+/// fleet apps — is unaffected. A raw `args` entry equal to the typed value is
+/// accepted, so the two can be swapped one at a time.
+local function checkTypedArgConflicts(
+  nodeLabel: String,
+  node: DAGNode,
+  extraArgs: Mapping<String, Any>?,
+  typed: Map<String, Pair<String, Any>>
+): Any =
+  let (extraClash = if (extraArgs == null) null else extraArgs.keys.findOrNull((k) -> typed.containsKey(k)))
+  if (extraClash != null)
+    throw("\(nodeLabel).\(typed[extraClash].first) and \(nodeLabel).extraArgs[\"\(extraClash)\"] are both set. "
+          + "Set the arg once: keep the typed property and drop the extraArgs entry.")
+  else
+    let (argClash = typed.keys.findOrNull((k) -> node.args.containsKey(k) && node.args[k] != typed[k].second))
+    if (argClash != null)
+      throw("\(nodeLabel).\(typed[argClash].first) and a raw args[\"\(argClash)\"] override with a different "
+            + "value are both set. Set the arg once: keep the typed property and drop the args entry.")
+    else null
+
+/// Run `checkTypedArgConflicts` for every node family that carries typed args
+/// which fleet contracts also pass raw.
+local function checkNodeTypedArgConflicts(node: DAGNode): Any =
+  if (node is PublishNode)
+    checkTypedArgConflicts("PublishNode", node, null, (node as PublishNode)._typedArgs)
+  else if (node is LineagePublishNode)
+    let (n = node as LineagePublishNode)
+    checkTypedArgConflicts("LineagePublishNode", node, n.extraArgs, n._typedArgs)
+  else if (node is LineageNode)
+    let (n = node as LineageNode)
+    checkTypedArgConflicts("LineageNode", node, n.extraArgs, n._typedArgs)
+  else if (node is QueryIntelligenceNode)
+    checkTypedArgConflicts("QueryIntelligenceNode", node, null, (node as QueryIntelligenceNode)._typedArgs)
+  else null
+
 /// Zero-out spec for cross-connection enrichers — the publish app's
 /// `args["zero_out_config"]`.
 ///
@@ -1677,7 +1751,12 @@ open class PublishNode extends DAGNode {
   /// Defaults to `false` as the safe base for direct use (e.g. `extraNodes`).
   /// When this node is created via the typed `pipeline.publish` step, the
   /// pipeline injects `true` from `PublishStep.currentStateEnabled`.
-  currentStateEnabled: Boolean = false
+  ///
+  /// Nullable: an explicit `null` **omits** `args["current_state_enabled"]`, so
+  /// the publish app's deployment default (`ATLAN_CURRENT_STATE_ENABLED`,
+  /// `true` unless the deployment overrides it) applies instead of a value
+  /// pinned in the contract. `null` is not `false`.
+  currentStateEnabled: Boolean? = false
 
   /// App-level gate for the current-state activity, paired with `currentStateEnabled`.
   ///
@@ -1756,6 +1835,75 @@ open class PublishNode extends DAGNode {
   /// routing a raw JSON string through `LineagePublishNode.extraArgs`.
   zeroOutConfig: ZeroOutSpec? = null
 
+  /// Value emitted as `args["current_state_prefix"]` in place of the default
+  /// `"$.<upstream>.outputs.current_state_prefix"`.
+  ///
+  /// Object-store prefix of the current-state snapshot publish diffs this run
+  /// against and (when the current-state flags allow) rewrites. Set it when the
+  /// upstream node exposes the prefix under another output name, e.g.
+  /// `"$.extract.outputs.argo_asset_current_state_prefix"`.
+  ///
+  /// Defaults to `null`, which keeps the default output reference. The arg is
+  /// always emitted, so `null` never omits it. `LineagePublishNode` and
+  /// `QueryIntelligenceNode` already carry a property of the same name.
+  currentStatePrefix: String? = null
+
+  /// Value emitted as `args["staging_data_prefix"]` when non-null.
+  ///
+  /// Object-store prefix where publish stages a run's ARS resolution output
+  /// (`<prefix>/ars_publish_final/`). Normally an upstream output such as
+  /// `"$.extract.outputs.staging_data_prefix"`. Defaults to `null`, which omits
+  /// the arg and leaves publish's own default (`""`) in place.
+  stagingDataPrefix: String? = null
+
+  /// Value emitted as `args["ars_lookup_connection_qns"]` when non-null.
+  ///
+  /// Explicit allowlist of connection qualified names whose publish caches the
+  /// ARS resolver joins against: a literal `Listing<String>`, or a `DagRef`
+  /// (`"$.extract.outputs.ars_lookup_connection_qns"`) when the upstream node
+  /// computes the list. Defaults to `null`, which omits the arg; publish then
+  /// discovers the connections from the connector types the payload references.
+  arsLookupConnectionQns: (Listing<String>|DagRef)? = null
+
+  /// Value emitted as `args["cache_namespace"]` when non-null.
+  ///
+  /// Separates this publish's cache (and so its diff base) from another publish
+  /// on the same connection, e.g. `"miner-popularity"` for a miner's popularity
+  /// publish beside the crawler's asset publish. Must match `[a-z0-9-]+` or be
+  /// `""`, as publish enforces (see `CacheNamespace`). Defaults to `null`,
+  /// which omits the arg so publish uses the connection's root cache.
+  cacheNamespace: CacheNamespace? = null
+
+  /// Value emitted as `args["typedef_resolution_mode"]` when non-null. See
+  /// `TypedefResolutionMode`. Defaults to `null`, which omits the arg so the
+  /// publish deployment's `ATLAN_TYPEDEF_RESOLUTION_MODE` applies.
+  typedefResolutionMode: TypedefResolutionMode? = null
+
+  /// Value emitted as `args["activity_timeout_overrides_mins"]` when non-null.
+  ///
+  /// Per-run start-to-close timeouts, in minutes, for publish's own internal
+  /// activities; see `PublishActivityTimeouts`. This is not the AE node's
+  /// timeout, which stays on `errorHandling`. Defaults to `null`, which omits
+  /// the arg so publish's built-in activity timeouts apply.
+  activityTimeoutOverridesMins: PublishActivityTimeouts? = null
+
+  /// Manifest key -> (property name, value) for each set typed arg that may
+  /// also arrive as a raw `args` override. Read by `checkTypedArgConflicts`.
+  hidden _typedArgs: Map<String, Pair<String, Any>> = new Mapping {
+    when (currentStatePrefix != null) { ["current_state_prefix"] = Pair("currentStatePrefix", currentStatePrefix) }
+    when (stagingDataPrefix != null) { ["staging_data_prefix"] = Pair("stagingDataPrefix", stagingDataPrefix) }
+    when (arsLookupConnectionQns != null) {
+      ["ars_lookup_connection_qns"] = Pair("arsLookupConnectionQns", arsLookupConnectionQns)
+    }
+    when (cacheNamespace != null) { ["cache_namespace"] = Pair("cacheNamespace", cacheNamespace) }
+    when (typedefResolutionMode != null) {
+      ["typedef_resolution_mode"] = Pair("typedefResolutionMode", typedefResolutionMode)
+    }
+    when (activityTimeoutOverridesMins != null) {
+      ["activity_timeout_overrides_mins"] = Pair("activityTimeoutOverridesMins", activityTimeoutOverridesMins)
+    }
+  }.toMap()
+
   displayName = "Publish to Atlas"
   workflowType = "PublishWorkflow"
   appName = "publish"
@@ -1763,7 +1911,7 @@ open class PublishNode extends DAGNode {
     ["connection_qualified_name"] = "$.\(upstream).outputs.connection_qualified_name"
     ["transformed_data_prefix"] = "$.\(upstream).outputs.transformed_data_prefix"
     ["publish_state_prefix"] = "$.\(upstream).outputs.publish_state_prefix"
-    ["current_state_prefix"] = "$.\(upstream).outputs.current_state_prefix"
+    ["current_state_prefix"] = currentStatePrefix ?? "$.\(upstream).outputs.current_state_prefix"
     ["connection_creation_enabled"] = connectionCreationEnabled
     ["executor_enabled"] = executorEnabled
     when (connectionEntity != null) { ["connection_entity"] = connectionEntity }
@@ -1775,8 +1923,15 @@ open class PublishNode extends DAGNode {
     }
     ["connection_cache_enabled"] = connectionCacheEnabled
     ["connection_cache_via_app_enabled"] = connectionCacheViaAppEnabled
-    ["current_state_enabled"] = currentStateEnabled
+    when (currentStateEnabled != null) { ["current_state_enabled"] = currentStateEnabled }
     ["current_state_via_app_enabled"] = currentStateViaAppEnabled
+    when (stagingDataPrefix != null) { ["staging_data_prefix"] = stagingDataPrefix }
+    when (arsLookupConnectionQns != null) { ["ars_lookup_connection_qns"] = arsLookupConnectionQns }
+    when (cacheNamespace != null) { ["cache_namespace"] = cacheNamespace }
+    when (typedefResolutionMode != null) { ["typedef_resolution_mode"] = typedefResolutionMode }
+    when (activityTimeoutOverridesMins != null) {
+      ["activity_timeout_overrides_mins"] = activityTimeoutOverridesMins
+    }
   }
   dependsOn { upstream }
 }
@@ -1927,6 +2082,71 @@ open class QueryIntelligenceNode extends DAGNode {
   @Deprecated { message = "Instance name is read from QI app environment, not workflow args; this field is ignored." }
   instanceName: String?
 
+  // ── In-QI popularity ─────────────────────────────────────────────────────
+  // QI computes popularity in the same run when these are set, replacing a
+  // separate `PopularityNode`. Names and types follow the QI app's input model
+  // (`popularity_*` in its `contract/query-intelligence.pkl`). Every property
+  // defaults to `null`, which omits its arg so QI's own default applies.
+
+  /// `args["popularity_output_prefix"]`: where QI writes popularity output
+  /// (`<prefix>/transformed/`, read by the popularity publish). Normally an
+  /// upstream output such as `"$.extract.outputs.popularity_output_prefix"`.
+  /// QI's default is `""`.
+  popularityOutputPrefix: String? = null
+
+  /// `args["popularity_window_days"]`: look-back window in days, an `Int >= 1`
+  /// or a `DagRef`. QI's default is `30`.
+  popularityWindowDays: (Int(this >= 1)|DagRef)? = null
+
+  /// `args["popularity_include_filter"]`: `{"<dimension>": ["<value>", ...]}`
+  /// to keep, or a `DagRef` when the upstream node builds it. QI's default is
+  /// no filter.
+  popularityIncludeFilter: (Mapping<String, Listing<String>>|DagRef)? = null
+
+  /// `args["popularity_exclude_filter"]`: same shape as
+  /// `popularityIncludeFilter`, for values to drop (e.g.
+  /// `"$.extract.outputs.popularity_exclude_filter"`).
+  popularityExcludeFilter: (Mapping<String, Listing<String>>|DagRef)? = null
+
+  /// `args["popularity_connection_name"]`: the Connection display name
+  /// popularity writes, e.g. `"$.extract.outputs.connection_name"`. QI's
+  /// default is `""`.
+  popularityConnectionName: String? = null
+
+  /// `args["popularity_enabled"]`: a Boolean or a `DagRef` such as
+  /// `"{{popularity-enabled}}"` carrying the form toggle. QI's default is
+  /// `true`.
+  popularityEnabled: BooleanArg? = null
+
+  /// `args["popularity_source"]`: the query-history columns popularity reads.
+  /// See `QueryPopularitySource`. Unset, QI falls back to its built-in
+  /// Snowflake column map.
+  popularitySource: QueryPopularitySource? = null
+
+  /// Manifest key -> (property name, value) for each set typed popularity arg.
+  /// Read by `checkTypedArgConflicts`.
+  hidden _typedArgs: Map<String, Pair<String, Any>> = new Mapping {
+    when (popularityOutputPrefix != null) {
+      ["popularity_output_prefix"] = Pair("popularityOutputPrefix", popularityOutputPrefix)
+    }
+    when (popularityWindowDays != null) {
+      ["popularity_window_days"] = Pair("popularityWindowDays", popularityWindowDays)
+    }
+    when (popularityIncludeFilter != null) {
+      ["popularity_include_filter"] = Pair("popularityIncludeFilter", popularityIncludeFilter)
+    }
+    when (popularityExcludeFilter != null) {
+      ["popularity_exclude_filter"] = Pair("popularityExcludeFilter", popularityExcludeFilter)
+    }
+    when (popularityConnectionName != null) {
+      ["popularity_connection_name"] = Pair("popularityConnectionName", popularityConnectionName)
+    }
+    when (popularityEnabled != null) { ["popularity_enabled"] = Pair("popularityEnabled", popularityEnabled) }
+    when (popularitySource != null) {
+      ["popularity_source"] = Pair("popularitySource", renderQueryPopularitySource(popularitySource!!))
+    }
+  }.toMap()
+
   hidden _qiArgsCheck: Any =
     if (vendorName == null && vendorKey == null)
       throw("QueryIntelligenceNode requires either vendorName or vendorKey.")
@@ -1957,9 +2177,71 @@ open class QueryIntelligenceNode extends DAGNode {
     when (connectionCacheKey != null) { ["connection_cache_key"] = connectionCacheKey }
     when (currentStatePrefix != null) { ["current_state_prefix"] = currentStatePrefix }
     when (instanceName != null) { ["instance_name"] = instanceName }
+    when (popularityOutputPrefix != null) { ["popularity_output_prefix"] = popularityOutputPrefix }
+    when (popularityWindowDays != null) { ["popularity_window_days"] = popularityWindowDays }
+    when (popularityIncludeFilter != null) { ["popularity_include_filter"] = popularityIncludeFilter }
+    when (popularityExcludeFilter != null) { ["popularity_exclude_filter"] = popularityExcludeFilter }
+    when (popularityConnectionName != null) { ["popularity_connection_name"] = popularityConnectionName }
+    when (popularityEnabled != null) { ["popularity_enabled"] = popularityEnabled }
+    when (popularitySource != null) { ["popularity_source"] = renderQueryPopularitySource(popularitySource!!) }
   }
   dependsOn { upstream }
 }
+
+/// Query-history columns QI's in-run popularity reads — the QI app's
+/// `args["popularity_source"]` (its `PopularitySourceContract`, which forbids
+/// unknown keys). Set it via `QueryIntelligenceNode.popularitySource`.
+///
+/// Each value names a column of the parse files QI writes. `userName`,
+/// `startTime` and `elapsedMs` are required; QI fails the run on a parse file
+/// missing one. Everything else defaults to `null` and is omitted, so QI's own
+/// default applies (no column; `costUnit` `"Credits"`; `tagsFormat` `"labels"`).
+class QueryPopularitySource {
+  /// `user_name`: column holding the user who ran the query.
+  userName: String
+  /// `start_time`: column holding the query start time.
+  startTime: String
+  /// `elapsed_ms`: column holding the query duration in milliseconds.
+  elapsedMs: String
+  /// `cost`: columns summed into the query's cost (at most 8).
+  cost: Listing<String>(length <= 8)?
+  /// `cost_unit`: unit label written with the cost. QI's default is `"Credits"`.
+  costUnit: String?
+  /// `warehouse_name`: column holding the warehouse / compute name.
+  warehouseName: String?
+  /// `role_name`: column holding the role the query ran under.
+  roleName: String?
+  /// `query_type`: column holding the statement type.
+  queryType: String?
+  /// `tags`: column holding query tags.
+  tags: String?
+  /// `tags_format`: how `tags` is encoded. QI's default is `"labels"`.
+  tagsFormat: ("labels"|"query_tag")?
+  /// `native_inputs_flag`: column flagging rows with native inputs.
+  nativeInputsFlag: String?
+  /// `native_inputs_payload`: column holding the native inputs payload.
+  nativeInputsPayload: String?
+  /// `ignored_query_types`: statement types popularity skips (at most 100).
+  ignoredQueryTypes: Listing<String>(length <= 100)?
+}
+
+/// Render a `QueryPopularitySource` with QI's wire keys, set fields only.
+const local function renderQueryPopularitySource(source: QueryPopularitySource): Mapping<String, Any> =
+  new Mapping {
+    ["user_name"] = source.userName
+    ["start_time"] = source.startTime
+    ["elapsed_ms"] = source.elapsedMs
+    when (source.cost != null) { ["cost"] = source.cost }
+    when (source.costUnit != null) { ["cost_unit"] = source.costUnit }
+    when (source.warehouseName != null) { ["warehouse_name"] = source.warehouseName }
+    when (source.roleName != null) { ["role_name"] = source.roleName }
+    when (source.queryType != null) { ["query_type"] = source.queryType }
+    when (source.tags != null) { ["tags"] = source.tags }
+    when (source.tagsFormat != null) { ["tags_format"] = source.tagsFormat }
+    when (source.nativeInputsFlag != null) { ["native_inputs_flag"] = source.nativeInputsFlag }
+    when (source.nativeInputsPayload != null) { ["native_inputs_payload"] = source.nativeInputsPayload }
+    when (source.ignoredQueryTypes != null) { ["ignored_query_types"] = source.ignoredQueryTypes }
+  }
 
 /// Source-specific column mapping for `PopularityNode`.
 class PopularityMineColumnMapping {
@@ -2165,9 +2447,45 @@ open class LineageNode extends DAGNode {
 
   enableParentJobScoping: Boolean?
 
-  enableFallbackMatch: Boolean?
+  /// `args["enable_fallback_match"]`: a Boolean, or a `DagRef` such as
+  /// `"$.extract.outputs.lineage_enable_fallback_match"` when the upstream node
+  /// decides at run time. `null` (default) omits the arg; the lineage app's
+  /// default is `true`, and it forces the match off under
+  /// `enableCrossConnection` unless the caller opts back in.
+  enableFallbackMatch: BooleanArg?
 
-  includeIndirectColumnRelations: Boolean?
+  /// `args["include_indirect_column_relations"]`: a Boolean or a `DagRef`.
+  /// `null` (default) omits the arg; the lineage app's default is `false`.
+  includeIndirectColumnRelations: BooleanArg?
+
+  /// `args["enable_cross_connection"]`: let the catalog hold entities from
+  /// several connections of the same connector type and resolve against their
+  /// union. A Boolean or a `DagRef`. `null` (default) omits the arg; the
+  /// lineage app's default is `false`.
+  enableCrossConnection: BooleanArg?
+
+  /// `args["combine"]`: merge this run's processes with the prior lineage
+  /// state instead of replacing it, so lineage from earlier mining windows
+  /// survives the lineage publish's current-state diff. A Boolean or a
+  /// `DagRef`. `null` (default) omits the arg; the lineage app's default is
+  /// `false`, and it pins `true` for parquet runs.
+  combine: BooleanArg?
+
+  /// Manifest key -> (property name, value) for each set typed arg that may
+  /// also arrive through `extraArgs` or a raw `args` override. Read by
+  /// `checkTypedArgConflicts`.
+  hidden _typedArgs: Map<String, Pair<String, Any>> = new Mapping {
+    when (enableFallbackMatch != null) {
+      ["enable_fallback_match"] = Pair("enableFallbackMatch", enableFallbackMatch)
+    }
+    when (includeIndirectColumnRelations != null) {
+      ["include_indirect_column_relations"] = Pair("includeIndirectColumnRelations", includeIndirectColumnRelations)
+    }
+    when (enableCrossConnection != null) {
+      ["enable_cross_connection"] = Pair("enableCrossConnection", enableCrossConnection)
+    }
+    when (combine != null) { ["combine"] = Pair("combine", combine) }
+  }.toMap()
 
   parsedViewsPath: String? = "$.\(upstream).outputs.view_lineage_output_prefix"
 
@@ -2244,6 +2562,8 @@ open class LineageNode extends DAGNode {
     when (enableParentJobScoping != null) { ["enable_parent_job_scoping"] = enableParentJobScoping }
     when (enableFallbackMatch != null) { ["enable_fallback_match"] = enableFallbackMatch }
     when (includeIndirectColumnRelations != null) { ["include_indirect_column_relations"] = includeIndirectColumnRelations }
+    when (enableCrossConnection != null) { ["enable_cross_connection"] = enableCrossConnection }
+    when (combine != null) { ["combine"] = combine }
     when (parsedViewsCurrentState != null) { ["parsed_views_current_state"] = parsedViewsCurrentState }
     when (processRoutines != null) { ["process_routines"] = processRoutines }
     when (routineMappingsPath != null) { ["routine_mappings_path"] = routineMappingsPath }
@@ -2328,6 +2648,49 @@ open class LineagePublishNode extends DAGNode {
 
   cacheNamespace: String = "lineage"
 
+  /// `args["current_state_enabled"]` when non-null. Defaults to `null`, which
+  /// omits the arg so the publish app's deployment default
+  /// (`ATLAN_CURRENT_STATE_ENABLED`, `true` unless the deployment overrides it)
+  /// applies — the shape every lineage publish has rendered so far. Set `true`
+  /// to pin it in the contract (what apps did through `extraArgs`), `false` to
+  /// skip the current-state snapshot.
+  currentStateEnabled: Boolean? = null
+
+  /// `args["staging_data_prefix"]` when non-null. Same semantics as
+  /// `PublishNode.stagingDataPrefix`.
+  stagingDataPrefix: String? = null
+
+  /// `args["ars_lookup_connection_qns"]` when non-null. Same semantics as
+  /// `PublishNode.arsLookupConnectionQns`.
+  arsLookupConnectionQns: (Listing<String>|DagRef)? = null
+
+  /// `args["typedef_resolution_mode"]` when non-null. Same semantics as
+  /// `PublishNode.typedefResolutionMode`.
+  typedefResolutionMode: TypedefResolutionMode? = null
+
+  /// `args["activity_timeout_overrides_mins"]` when non-null. Same semantics
+  /// as `PublishNode.activityTimeoutOverridesMins`.
+  activityTimeoutOverridesMins: PublishActivityTimeouts? = null
+
+  /// Manifest key -> (property name, value) for each set typed arg that may
+  /// also arrive through `extraArgs` or a raw `args` override. Read by
+  /// `checkTypedArgConflicts`.
+  hidden _typedArgs: Map<String, Pair<String, Any>> = new Mapping {
+    when (currentStateEnabled != null) {
+      ["current_state_enabled"] = Pair("currentStateEnabled", currentStateEnabled)
+    }
+    when (stagingDataPrefix != null) { ["staging_data_prefix"] = Pair("stagingDataPrefix", stagingDataPrefix) }
+    when (arsLookupConnectionQns != null) {
+      ["ars_lookup_connection_qns"] = Pair("arsLookupConnectionQns", arsLookupConnectionQns)
+    }
+    when (typedefResolutionMode != null) {
+      ["typedef_resolution_mode"] = Pair("typedefResolutionMode", typedefResolutionMode)
+    }
+    when (activityTimeoutOverridesMins != null) {
+      ["activity_timeout_overrides_mins"] = Pair("activityTimeoutOverridesMins", activityTimeoutOverridesMins)
+    }
+  }.toMap()
+
   extraArgs: Mapping<String, Any> = new Mapping {}
 
   displayName = "Publish Lineage to Atlas"
@@ -2346,6 +2709,13 @@ open class LineagePublishNode extends DAGNode {
     ["connection_cache_enabled"] = connectionCacheEnabled
     ["connection_cache_via_app_enabled"] = connectionCacheViaAppEnabled
     ["current_state_via_app_enabled"] = currentStateViaAppEnabled
+    when (currentStateEnabled != null) { ["current_state_enabled"] = currentStateEnabled }
+    when (stagingDataPrefix != null) { ["staging_data_prefix"] = stagingDataPrefix }
+    when (arsLookupConnectionQns != null) { ["ars_lookup_connection_qns"] = arsLookupConnectionQns }
+    when (typedefResolutionMode != null) { ["typedef_resolution_mode"] = typedefResolutionMode }
+    when (activityTimeoutOverridesMins != null) {
+      ["activity_timeout_overrides_mins"] = activityTimeoutOverridesMins
+    }
     ...extraArgs
   }
   dependsOn = if (waitForAssetPublish)
@@ -2452,8 +2822,9 @@ class PublishStep {
   ///
   /// Defaults to `true` so every crawler run records a fresh baseline that the
   /// next run can diff against. Set to `false` explicitly when this publish step
-  /// must not write to current-state storage.
-  currentStateEnabled: Boolean = true
+  /// must not write to current-state storage, or to `null` to omit the arg so
+  /// the publish deployment's `ATLAN_CURRENT_STATE_ENABLED` default applies.
+  currentStateEnabled: Boolean? = true
 
   /// App-level gate for the current-state activity, paired with `currentStateEnabled`.
   ///
@@ -2494,6 +2865,31 @@ class PublishStep {
   /// the shape and `PublishNode.zeroOutConfig` for the full semantics; this
   /// property is passed straight through to the generated node.
   zeroOutConfig: ZeroOutSpec? = null
+
+  /// Overrides the publish node's `args["current_state_prefix"]`. Passed
+  /// straight through to `PublishNode.currentStatePrefix`; `null` (default)
+  /// keeps `"$.extract.outputs.current_state_prefix"`.
+  currentStatePrefix: String? = null
+
+  /// Passed straight through to `PublishNode.stagingDataPrefix`
+  /// (`args["staging_data_prefix"]`). `null` (default) omits the arg.
+  stagingDataPrefix: String? = null
+
+  /// Passed straight through to `PublishNode.arsLookupConnectionQns`
+  /// (`args["ars_lookup_connection_qns"]`). `null` (default) omits the arg.
+  arsLookupConnectionQns: (Listing<String>|DagRef)? = null
+
+  /// Passed straight through to `PublishNode.cacheNamespace`
+  /// (`args["cache_namespace"]`). `null` (default) omits the arg.
+  cacheNamespace: CacheNamespace? = null
+
+  /// Passed straight through to `PublishNode.typedefResolutionMode`
+  /// (`args["typedef_resolution_mode"]`). `null` (default) omits the arg.
+  typedefResolutionMode: TypedefResolutionMode? = null
+
+  /// Passed straight through to `PublishNode.activityTimeoutOverridesMins`
+  /// (`args["activity_timeout_overrides_mins"]`). `null` (default) omits the arg.
+  activityTimeoutOverridesMins: PublishActivityTimeouts? = null
 
   /// Optional lineage-publish sub-step. When set, adds a `"lineage-publish"`
   /// node after the main publish step.
@@ -3693,6 +4089,12 @@ local function generateDAG(): Mapping<String, Any> = new Mapping {
           connectionEntity = ps.connectionEntity
           transformedNonDataPrefix = ps.transformedNonDataPrefix
           zeroOutConfig = ps.zeroOutConfig
+          currentStatePrefix = ps.currentStatePrefix
+          stagingDataPrefix = ps.stagingDataPrefix
+          arsLookupConnectionQns = ps.arsLookupConnectionQns
+          cacheNamespace = ps.cacheNamespace
+          typedefResolutionMode = ps.typedefResolutionMode
+          activityTimeoutOverridesMins = ps.activityTimeoutOverridesMins
         })
   }
   when (pipeline.publish != null && pipeline.publish!!.lineagePublish != null) {
@@ -3756,6 +4158,7 @@ local function renderNode(node: DAGNode): Mapping<String, Any> =
   let (_popularityFormRefCheck = if (node is PopularityNode) validatePopularityFormRefs(node as PopularityNode) else null)
   let (_ehCheck = if (node.errorHandling != null) node.errorHandling._timeoutOrderingCheck else null)
   let (_rawZeroOutCheck = checkNoRawZeroOutSpecArgs(node))
+  let (_typedArgConflictCheck = checkNodeTypedArgConflicts(node))
   new Mapping {
   ["activity_name"] = "execute_workflow"
   ["activity_display_name"] = node.displayName
