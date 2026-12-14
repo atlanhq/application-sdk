@@ -54,7 +54,7 @@ def test_pre_commit_isort_repo(tmp_path: pathlib.Path) -> None:
         "      - id: isort\n"
     )
     found = _scan(tmp_path, ".pre-commit-config.yaml", text)
-    assert [line for line, _ in found] == [2, 5]
+    assert [line for line, _ in found] == [2]
 
 
 @pytest.mark.parametrize(
@@ -150,3 +150,53 @@ def test_findings_carry_rule_id_and_relative_path(tmp_path: pathlib.Path) -> Non
     (finding,) = scan_path(path, tmp_path)
     assert finding.rule_id == "C005"
     assert finding.file == "pyproject.toml"
+
+
+def test_standard_hook_is_one_finding(tmp_path: pathlib.Path) -> None:
+    text = (
+        "repos:\n"
+        "  - repo: https://github.com/pycqa/isort\n"
+        "    rev: 5.13.2\n"
+        "    hooks:\n"
+        "      - id: isort\n"
+        "        args: [--profile, black]\n"
+        "  - repo: local\n"
+        "    hooks:\n"
+        "      - id: isort\n"
+    )
+    found = _scan(tmp_path, ".pre-commit-config.yaml", text)
+    assert [n for n, _ in found] == [2, 9]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '[project]\nname = "x"\ndependencies = ["isort>=5", "requests"]\n',
+        '[project.optional-dependencies]\ndev = ["requests", "isort[colors]"]\n',
+        '[dependency-groups]\ndev = ["Isort==5.13.2"]\n',
+        '[project]\nname = "x"\ndependencies = [\n  "requests",\n  "isort"\n]\n',
+    ],
+)
+def test_inline_and_normalised_dependency_arrays(
+    tmp_path: pathlib.Path, body: str
+) -> None:
+    found = _scan(tmp_path, "pyproject.toml", body)
+    assert len(found) == 1
+    assert "dependency" in found[0][1]
+
+
+def test_inline_array_reports_the_line_of_the_requirement(
+    tmp_path: pathlib.Path,
+) -> None:
+    body = '[project]\nname = "x"\ndependencies = [\n  "requests",\n  "isort>=5",\n]\n'
+    assert [n for n, _ in _scan(tmp_path, "pyproject.toml", body)] == [5]
+
+
+def test_ruff_config_naming_isort_is_not_a_dependency(tmp_path: pathlib.Path) -> None:
+    body = '[tool.ruff.lint.isort]\nknown-third-party = ["isort"]\n'
+    assert _scan(tmp_path, "pyproject.toml", body) == []
+
+
+def test_malformed_toml_still_reports_the_table(tmp_path: pathlib.Path) -> None:
+    body = '[tool.isort]\nprofile = "black"\nbroken = [\n'
+    assert [n for n, _ in _scan(tmp_path, "pyproject.toml", body)] == [1]

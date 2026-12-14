@@ -337,8 +337,9 @@ repo may call isort from a script this rule cannot see.
    required by another locked package, leave the block and say so in the
    residue note.
 4. If the `ruff-pre-commit` rev is older than the one in
-   `atlan-openapi-app`, move it up, run `pre-commit run ruff ruff-format
-   --all-files` twice, and commit what it rewrites separately from the isort
+   `atlan-openapi-app`, move it up, run `pre-commit run ruff --all-files` and then
+   `pre-commit run ruff-format --all-files` (one hook id per command), twice
+   over, and commit what it rewrites separately from the isort
    removal. Never move the rev down.
 5. Search the repo for isort run by hand (`git grep -n -w isort`): a poe task, a
    workflow step, a hook script, a test that reads the pre-commit file. Move
