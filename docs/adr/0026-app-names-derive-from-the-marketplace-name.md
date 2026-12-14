@@ -6,6 +6,9 @@ Keeps ADR-0025's rule that the framework stamps a log record's `app_name`, and
 widens it to every name an app has. Tracked as FND-6316, the first milestone of the
 "One app identity" project.
 
+Amended under FND-6324: rule 4 says a tile named after its app does not repeat
+the name, and the fleet counts are re-measured with the rule as built (P074).
+
 ## Context
 
 Nothing written says what an app is called. Most apps picked the same names anyway,
@@ -37,9 +40,14 @@ default branch. Most apps already follow one convention:
 | Marketplace name | plain lowercase-hyphenated, no `atlan-` prefix, no `-app` suffix | 95 / 98 |
 | Workflow-type prefix (= registered App name) | equals the marketplace name | 74 / 90 |
 | Workflow-type shape | `{app}` or `{app}:{entrypoint}` | 88 / 90 |
-| DAG-node `app_name` (step name) | `{app}`, or `{app}-{tile}` in a multi-tile app | 84 / 89 |
+| DAG-node `app_name` (step name) | `{app}`, or `{app}-{tile}` in a multi-tile app | 70 / 89 |
 | `ATLAN_APPLICATION_NAME` | equals the marketplace name, where set | 60 / 64 |
 | Repo | `atlan-{app}-app` | 89 / 98 |
+
+The step-name count was re-measured on 2026-12-14 by running the rule as built
+(P074) over the same repos. The first scan counted 84 / 89 because it accepted any
+`{app}-*` step name, including a one-tile app's `hive-crawler` and a multi-tile
+app's `bigquery-clean`. The same run found **59 of 98 repos follow every row**.
 
 So this ADR **writes down what the fleet already does** and fixes the outliers. It
 does not ask the apps that already behave to change anything.
@@ -69,7 +77,7 @@ tile, task or deployment). None of them is written by hand.
 | Workflow type, one implicit entrypoint | `{app}` | `mysql` | 88 / 90 follow one of the two shapes | SDK (`app/entrypoint.py`) |
 | Workflow type, explicit `@entrypoint` | `{app}:{entrypoint}` | `powerbi:crawler` | (as above) | SDK (`app/entrypoint.py`) |
 | Activity type | `{app}:{task}` | `powerbi:preflight` | follows the registered name (74 / 90) | SDK (`get_activity_name`) |
-| Step name (DAG-node `app_name`, and the log `app_name`) | `{app}` for a one-tile app; `{app}-{tile}` for a multi-tile app | `powerbi-crawler` | 84 / 89 | Contract toolkit |
+| Step name (DAG-node `app_name`, and the log `app_name`) | `{app}` for a one-tile app; `{app}-{tile}` for a multi-tile app, except `{app}` for a tile named after the app | `powerbi-crawler` | 70 / 89 | Contract toolkit |
 | Task queue | `atlan-{app}-{deployment}`; bare `{app}` when no deployment name is set (local runs) | `atlan-powerbi-production`; `powerbi` | not scanned; the SDK derives it | SDK (`derive_task_queue`) |
 | Credential configmap | `atlan-connectors-{app}` | `atlan-connectors-powerbi` | not scanned | Contract toolkit |
 | Run object-store prefix | `artifacts/apps/{app}/…` | `artifacts/apps/powerbi/workflows/…` | not scanned; the SDK builds it | SDK (`constants.py`) |
@@ -131,6 +139,9 @@ What changes from ADR-0025:
   the entrypoint `crawler`, giving workflow type `powerbi:crawler` and step name
   `powerbi-crawler`. A tile named differently from its method (Power BI's tile
   `crawler` on method `extract` today) is an outlier.
+- **A tile named after its app does not repeat the name.** anomalo's tile
+  `anomalo` is step `anomalo`, not `anomalo-anomalo`. Its other tiles keep
+  `{app}-{tile}` (`anomalo-check-run-sync`).
 - **A one-tile app may have several `@entrypoint` workflows under one step name.**
   metabase's `extract-metadata` and `extract-lineage` are two workflow types
   (`metabase:extract-metadata`, `metabase:extract-lineage`) that both run under the
@@ -196,7 +207,7 @@ platform.
 
 ### 7. Enforcement
 
-- **One blocking conformance rule** (FND-6324) checks every name an app writes
+- **One blocking conformance rule**, P074 `AppNameNotDerived` (FND-6324), checks every name an app writes
   (contract and generated manifests, `atlan.yaml`, `.env.example`, Dockerfile,
   `tests.yaml`, App classes, code and tests) against the table in rule 2. A name
   passes if it is the derived value, one of rule 5's exemptions, or a previous name
@@ -216,8 +227,9 @@ platform.
 
 ## Alternatives considered
 
-- **A new naming scheme.** Rejected. About 85% of the fleet already follows one
-  convention. Imposing a different one would rename the apps that behave, to fix the
+- **A new naming scheme.** Rejected. Most of the fleet already follows one
+  convention: each name in the table above is right in 79–98% of the apps that
+  have it, and 59 of 98 repos get every one right. Imposing a different one would rename the apps that behave, to fix the
   ones that don't.
 - **A standing alias registry** (each app lists its old names; global-marketplace
   resolves any old name to `(app, entrypoint)`). Rejected (FND-6318 was cancelled).
@@ -226,8 +238,8 @@ platform.
   promotion. A registry would keep every old name alive forever and give each reader
   one more lookup to get wrong.
 - **Have the run page read logs by `(app, entrypoint)`** instead of the step name.
-  Rejected (FND-6325 was cancelled). 84 of 89 apps' step names already follow the
-  convention, so the existing lookup works once the framework is the only writer.
+  Rejected (FND-6325 was cancelled). 70 of 89 apps' step names already follow the
+  convention exactly (84 are at least `{app}` or `{app}-*`), so the existing lookup works once the framework is the only writer.
 - **Keep ADR-0025 rule 3** (a separate key for another app's name). Rejected. With
   `app` stamped on every record, a caller-written app name has no job left, and each
   such key is one more spelling for a consumer to map.

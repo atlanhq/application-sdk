@@ -112,6 +112,14 @@ def _scan(tmp_path: Path, files: dict[str, str]) -> list:
     return scan_all(discover(tmp_path), tmp_path)
 
 
+def _placeholders(tmp_path: Path, files: dict[str, str]) -> list:
+    """The formerly-K009 placeholder findings, which P074 now reports."""
+    _scan(tmp_path, files)
+    return generated_freshness.scan_placeholders(
+        tmp_path, generated_freshness.discover(tmp_path), rule_id="P074"
+    )
+
+
 def _ids(findings: list) -> list[str]:
     return sorted(f.rule_id for f in findings)
 
@@ -874,7 +882,7 @@ def test_k008_suppressed(tmp_path: Path) -> None:
 def test_k009_placeholder_in_yaml(tmp_path: Path) -> None:
     files = _clean_files()
     files["atlan.yaml"] = _BANNER + "app_id: {app_name}\n"
-    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K009"]
+    findings = _placeholders(tmp_path, files)
     assert len(findings) == 1
     assert findings[0].file == "atlan.yaml"
 
@@ -882,7 +890,7 @@ def test_k009_placeholder_in_yaml(tmp_path: Path) -> None:
 def test_k009_placeholder_in_json(tmp_path: Path) -> None:
     files = _clean_files()
     files["app/generated/manifest.json"] = '{"conn": "{connection_name}"}\n'
-    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K009"]
+    findings = _placeholders(tmp_path, files)
     assert len(findings) == 1
     assert findings[0].file == "app/generated/manifest.json"
 
@@ -893,7 +901,7 @@ def test_k009_double_brace_runtime_token_excluded(tmp_path: Path) -> None:
     files["app/generated/manifest.json"] = (
         '{"cred": "{{credential}}", "name": "{{name}}"}\n'
     )
-    assert [f for f in _scan(tmp_path, files) if f.rule_id == "K009"] == []
+    assert _placeholders(tmp_path, files) == []
 
 
 def test_k009_deployment_name_token_is_legitimate(tmp_path: Path) -> None:
@@ -908,7 +916,7 @@ def test_k009_deployment_name_token_is_legitimate(tmp_path: Path) -> None:
         '  "args": {"connection": "{{connection}}"}\n'
         "}\n"
     )
-    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K009"]
+    findings = _placeholders(tmp_path, files)
     assert len(findings) == 1
     assert findings[0].line == 2  # only the {app_name} line
 
@@ -917,10 +925,10 @@ def test_k009_suppressed_in_yaml(tmp_path: Path) -> None:
     files = _clean_files()
     files["atlan.yaml"] = (
         _BANNER
-        + "# conformance: ignore[K009] legacy placeholder, migration tracked\n"
+        + "# conformance: ignore[P074] legacy placeholder, migration tracked\n"
         + "app_id: {app_name}\n"
     )
-    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K009"]
+    findings = _placeholders(tmp_path, files)
     assert len(findings) == 1
     assert findings[0].suppressed
     assert (
@@ -929,7 +937,7 @@ def test_k009_suppressed_in_yaml(tmp_path: Path) -> None:
 
 
 def test_k009_clean_no_finding(tmp_path: Path) -> None:
-    assert [f for f in _scan(tmp_path, _clean_files()) if f.rule_id == "K009"] == []
+    assert _placeholders(tmp_path, _clean_files()) == []
 
 
 def test_k009_non_utf8_artifact_does_not_crash(tmp_path: Path) -> None:
@@ -939,8 +947,12 @@ def test_k009_non_utf8_artifact_does_not_crash(tmp_path: Path) -> None:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
     (tmp_path / "app/generated/logo.bin").write_bytes(b"\xff\xfe\x00{app_name}")
-    findings = scan_all(discover(tmp_path), tmp_path)
-    assert [f for f in findings if f.rule_id == "K009"] == []
+    assert (
+        generated_freshness.scan_placeholders(
+            tmp_path, generated_freshness.discover(tmp_path), rule_id="P074"
+        )
+        == []
+    )
 
 
 def test_k009_suppressed_after_earlier_hash(tmp_path: Path) -> None:
@@ -948,9 +960,9 @@ def test_k009_suppressed_after_earlier_hash(tmp_path: Path) -> None:
     files = _clean_files()
     files["atlan.yaml"] = (
         _BANNER
-        + 'app_id: "{app_name}#frag"  # conformance: ignore[K009] migration tracked\n'
+        + 'app_id: "{app_name}#frag"  # conformance: ignore[P074] migration tracked\n'
     )
-    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K009"]
+    findings = _placeholders(tmp_path, files)
     assert len(findings) == 1
     assert findings[0].suppressed
     assert findings[0].suppression_justification == "migration tracked"
@@ -972,7 +984,7 @@ def test_k009_placeholder_in_yaml_comment_is_silent(tmp_path: Path) -> None:
         + "entrypoints:\n"
         + "  - crawl\n"
     )
-    assert [f for f in _scan(tmp_path, files) if f.rule_id == "K009"] == []
+    assert _placeholders(tmp_path, files) == []
 
 
 def test_k009_placeholder_in_yaml_value_still_fires(tmp_path: Path) -> None:
@@ -988,7 +1000,7 @@ def test_k009_placeholder_in_yaml_value_still_fires(tmp_path: Path) -> None:
         + "name: atlan-powerbi\n"
         + 'manifest_url: "https://tenant.atlan.com/#/workflows/v1/manifest?entrypoint={name}"\n'
     )
-    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K009"]
+    findings = _placeholders(tmp_path, files)
     assert len(findings) == 1
     assert findings[0].file == "atlan.yaml"
     assert findings[0].line == 3
@@ -1065,14 +1077,22 @@ def test_k003_is_block_tier() -> None:
     assert rule.rationale, "K003 must have a non-empty rationale"
 
 
-def test_k009_is_block_tier() -> None:
-    """K009 is the one BLOCK-tier K-rule: an unresolved {app_name} ships a wrong
-    artifact and is never a false positive, so it hard-fails the gate rather than
-    landing as WARN."""
-    rule = get_rule("K009")
+def test_k009_is_a_pointer_to_p074() -> None:
+    """K009 folded into P074 (FND-6324): the ID stays as a pointer, and P074
+    reports the placeholder, still blocking."""
+    assert get_rule("K009").superseded_by == "P074"
+    rule = get_rule("P074")
     assert rule.scope == RuleScope.APP
     assert rule.tier == EnforcementTier.BLOCK
-    assert rule.rationale
+
+
+def test_scan_all_no_longer_reports_placeholders(tmp_path: Path) -> None:
+    """generated_freshness.scan_all leaves the placeholder to P074, so a run of
+    the K series and a run of the P series never report it twice."""
+    files = _clean_files()
+    files["atlan.yaml"] = _BANNER + "name: {app_name}\n"
+    assert [f for f in _scan(tmp_path, files) if f.rule_id in ("K009", "P074")] == []
+    assert len(_placeholders(tmp_path, files)) == 1
 
 
 def test_module_compiles_without_syntax_warning() -> None:
