@@ -141,7 +141,7 @@ The single entry point for all native app contracts.
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `workflowType` | String? | null | Derived: `{app}`, or `{app}:{entrypoint}` on a bundle tile. Leave it unset. A hand-set value equal to the derived one (or to an exempt system type the app owns) is accepted. Any other is deprecated: it still applies, and `pkl eval` warns with the `legacy` entry that keeps it. One that differs from a `legacy` entry is refused. |
-| `taskQueuePrefix` | String | `"atlan-{app}"` | Derived; every entrypoint of a bundle shares the root's. A hand-set value that differs is deprecated: it still applies, with a warning; declare a legacy one as `legacy { taskQueuePrefix = "…" }`. On a bundle entrypoint's `contract` a differing value applies to that entrypoint only (`legacy` has no per-entrypoint queue); a system bundle's sub-contract ignores it. |
+| `taskQueuePrefix` | String | `"atlan-{app}"` | Derived; every entrypoint of a bundle shares the root's. A hand-set value that differs is deprecated: it still applies, with a warning; declare a legacy one as `legacy { taskQueuePrefix = "…" }`. On a bundle entrypoint's `contract` a differing value applies to that entrypoint only, with a warning naming `legacy { entrypoints { ["<ep>"] { taskQueuePrefix = "…" } } }`; a system bundle's sub-contract ignores it. |
 | `legacy` | LegacyNames? | null | The one place an outlier declares a non-derived name, on the root contract only. See [Names and `legacy`](#names-and-legacy). |
 
 ### Names and `legacy`
@@ -192,18 +192,19 @@ output).
 | `registeredAppName` | the registered App name; every derived workflow type uses it | app |
 | `workflowType` | the extract node's workflow type | single-entrypoint app |
 | `stepName` | the step name | single-entrypoint app |
+| `streamingWorkflowType` | the streaming workflow type, when it is not of the derived form `{registered}:{entrypoint}` (or `{registered}`); it is then the default of the contract's `streamingWorkflowType` | single-entrypoint app |
 | `nodeAppNames` | `app_name` of DAG nodes, by node id (a node on this app's queue, or on a system app's queue, that runs under another name today) | single-entrypoint app |
 | `taskQueuePrefix`, `connectorConfigName`, `persistentName` | those names | app |
 | `workflowTypeAliases`, `workflowTypeAliasesRemovalVersion` | `legacyWorkflowTypes` / `legacyWorkflowTypesRemovalVersion`; rendered into every entrypoint's manifest | app |
 | `argoPackageNames`, `argoTemplateName` | the deprecated top-level properties of the same names. Argo names are legacy by definition: nothing derives them, and the output is byte-identical (`argo_package_names` in `atlan.yaml`; the e2e harness's package and template). With none declared, the harness uses `@atlan/{name}` / `atlan-{name}`. A `legacy.argoTemplateName` equal to `atlan-{name}` is refused as redundant. | app |
 | `switchOver` | the app's switch-over release; see below | app |
-| `entrypoints { ["<ep>"] { … } }` | per-entrypoint `registeredAppName` (a tile with its own App class: its workflow type becomes that App's name), `workflowType`, `stepName`, `nodeAppNames` | bundle |
+| `entrypoints { ["<ep>"] { … } }` | per-entrypoint `registeredAppName` (a tile with its own App class: its workflow type becomes that App's name), `workflowType`, `stepName`, `streamingWorkflowType`, `nodeAppNames`; and `taskQueuePrefix` / `connectorConfigName` for an entrypoint that runs on its own queue or reads its own configmap today (each must differ from the bundle's) | bundle |
 
 Refused at `pkl eval`:
 
-- an entry equal to its derived value (`` `legacy.workflowType = "minimal"` equals its derived value ``);
+- an entry equal to its derived value (`` `legacy.workflowType = "minimal"` equals its derived value ``), a per-entrypoint `taskQueuePrefix` / `connectorConfigName` equal to the bundle's, and a `streamingWorkflowType` of the derived form;
 - `legacy` on a bundle entrypoint's `contract`;
-- `workflowType` / `stepName` / `nodeAppNames` at the top level of a bundle's block, `entrypoints` on a single-entrypoint app's, or an `entrypoints` key that is not an entrypoint;
+- `workflowType` / `stepName` / `streamingWorkflowType` / `nodeAppNames` at the top level of a bundle's block, `entrypoints` on a single-entrypoint app's, or an `entrypoints` key that is not an entrypoint;
 - a `nodeAppNames` key that is not a node of the DAG;
 - `legacyWorkflowTypes` together with `legacy.workflowTypeAliases`, and `argoPackageNames` together with `legacy.argoPackageNames`;
 - `switchOver = true` on a block that declares no name to switch over from;
@@ -222,8 +223,11 @@ not know, so older SDKs are unaffected:
 }
 ```
 
-`atlan.yaml` gets `names` with the app-level names, plus `by_entrypoint` (`registered_app_name`,
-`step_name`, `workflow_type` per entrypoint) on a bundle.
+A streaming entrypoint's `names` also carries `streaming_workflow_type`, the type its
+extract node dispatches. `atlan.yaml` gets `names` with the app-level names, plus
+`by_entrypoint` on a bundle: `registered_app_name`, `step_name`, `workflow_type` and
+`streaming_workflow_type` per entrypoint, and `task_queue_prefix` /
+`connector_config_name` for an entrypoint that runs on its own.
 
 **Switch-over (ADR-0026 rule 6, FND-6317).** In the app's switch-over release, set
 `legacy { switchOver = true }` and change nothing else. The app then runs on its
@@ -406,8 +410,9 @@ Put the streaming triggers on their own entrypoint — `examples/streaming` is t
 shape, and `examples/scheduled` is the batch-plus-schedules shape.
 
 ```pkl
-// Required whenever any trigger below streams.
-streamingWorkflowType = "example-app:cdc-stream"
+// Required whenever any trigger below streams. Derived form: `{registered}:{entrypoint}`,
+// the `@entrypoint` that handles the stream (ADR-0026).
+streamingWorkflowType = "streaming:cdc-stream"
 
 events {
   // Streaming: one short run per Kafka micro-batch.
@@ -974,7 +979,7 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `hasCredentialConfig` | Boolean | `true` (`false` when `type = "system"`) | Whether to generate credential JSON. |
-| `connectorConfigName` | String | `"atlan-connectors-{app}"` | Credential configmap name; every bundle entrypoint shares the root's. Derived: a hand-set value that differs is deprecated: it still applies, with a warning; declare a legacy one as `legacy { connectorConfigName = "…" }`. |
+| `connectorConfigName` | String | `"atlan-connectors-{app}"` | Credential configmap name; every bundle entrypoint shares the root's. Derived: a hand-set value that differs is deprecated: it still applies, with a warning; declare a legacy one as `legacy { connectorConfigName = "…" }`, or, for one entrypoint's own, `legacy { entrypoints { ["<ep>"] { connectorConfigName = "…" } } }`. |
 | `credentialConnectorType` | String | `"rest"` | Default connector type (`"jdbc"`, `"rest"`). |
 | `credentialCommonFields` | Listing<CredentialFieldEntry> | `[]` | Fields shared across all auth types. |
 | `credentialSharedExtraFields` | Listing<CredentialFieldEntry> | `[]` | Fields under shared top-level `extra`. |

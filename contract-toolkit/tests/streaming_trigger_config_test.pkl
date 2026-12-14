@@ -52,7 +52,7 @@ local appUiConfig = new App.UIConfig {
 
 // Real-time streaming: opted in, batching left at the default (one event per DAG run).
 local appStreamingRealtime = (App) {
-  streamingWorkflowType = "example-app:cdc-stream"
+  streamingWorkflowType = "app-streaming-realtime:cdc-stream"
   name = "app-streaming-realtime"
   displayName = "App Streaming Realtime"
   icon = "https://example.com/icon.svg"
@@ -192,7 +192,7 @@ facts {
   // still dispatched the batch workflow type with no events in its arguments, and
   // nothing errored — the run happened and applied nothing.
   ["streaming DAG dispatches the streaming workflow type"] {
-    appDag(appStreamingRealtime)["extract"]["inputs"]["workflow_type"] == "example-app:cdc-stream"
+    appDag(appStreamingRealtime)["extract"]["inputs"]["workflow_type"] == "app-streaming-realtime:cdc-stream"
   }
 
   // Both keys, always. AE sends the events inline at `batch` only when the
@@ -206,7 +206,7 @@ facts {
   }
 
   ["a non-streaming DAG keeps the batch workflow type and neither batch arg"] {
-    appDag(appNoStreaming)["extract"]["inputs"]["workflow_type"] != "example-app:cdc-stream"
+    appDag(appNoStreaming)["extract"]["inputs"]["workflow_type"] != "app-streaming-realtime:cdc-stream"
     !appDag(appNoStreaming)["extract"]["inputs"]["args"].containsKey("batch")
     !appDag(appNoStreaming)["extract"]["inputs"]["args"].containsKey("batch_key")
   }
@@ -261,7 +261,7 @@ facts {
   // Same "declared and inert" class as the batch knobs and ackPaths.
   ["a streaming workflow type with nothing streaming is refused"] {
     module.catch(() -> appDag((appNoStreaming) {
-      streamingWorkflowType = "example-app:cdc-stream"
+      streamingWorkflowType = "app-streaming-realtime:cdc-stream"
     })).contains("no event trigger has streaming.enabled")
   }
 
@@ -346,7 +346,7 @@ facts {
   // the workflow-type split actually lands.
   ["the extract node is retargeted under streaming"] {
     appDag(appStreamingRealtime)["extract"]["inputs"]["workflow_type"]
-      == "example-app:cdc-stream"
+      == "app-streaming-realtime:cdc-stream"
     // Both args: a batch that goes over the inline cap arrives as `batch = null`,
     // so rendering only `batch` would apply nothing and report success.
     appDag(appStreamingRealtime)["extract"]["inputs"]["args"].containsKey("batch")
@@ -354,7 +354,7 @@ facts {
   }
 
   ["the extract node is not retargeted without streaming"] {
-    appDag(appNoStreaming)["extract"]["inputs"]["workflow_type"] != "example-app:cdc-stream"
+    appDag(appNoStreaming)["extract"]["inputs"]["workflow_type"] != "app-streaming-realtime:cdc-stream"
   }
 
   // The SDK's `Input` drops undeclared keys, so the generated input model is the

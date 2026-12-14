@@ -52,6 +52,7 @@
     "workflow_type": "system-triggers:feed",
     "task_queue_prefix": "atlan-system-triggers",
     "connector_config_name": "atlan-connectors-system-triggers",
-    "persistent_name": "system-triggers"
+    "persistent_name": "system-triggers",
+    "streaming_workflow_type": "system-triggers:feed-stream"
   }
 }

@@ -23,6 +23,7 @@ names:
       registered_app_name: system-triggers
       step_name: system-triggers-feed
       workflow_type: system-triggers:feed
+      streaming_workflow_type: system-triggers:feed-stream
 entrypoints:
 - name: rollup
   display_name: Rollup

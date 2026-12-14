@@ -44,7 +44,7 @@ uiConfig = new UIConfig {
 // workflow that reads them from `args.batch` rather than the batch workflow, which
 // reads the Iceberg events table the streaming path never writes. Omitting this while any
 // trigger streams is refused at eval time — the failure it prevents is silent.
-streamingWorkflowType = "example-app:cdc-stream"
+streamingWorkflowType = "streaming:cdc-stream"
 
 // Every trigger here streams, and there are no `schedules`. Both are load-bearing:
 // see the note at the top of this file.

@@ -364,7 +364,16 @@ workflowType: String?
 /// node renders this workflow type and gains `args.batch = "$.event.batch"` — the
 /// list of `{id, topic, data}` envelopes AE delivers for one micro-batch, or `null`
 /// above its inline cap — `args.batch_key` is always set alongside it.
-streamingWorkflowType: String?
+///
+/// Names (ADR-0026): the streaming type is another `@entrypoint` of the app's
+/// registered App, so it takes the derived form `{registered}:{entrypoint}`
+/// (`"my-app:cdc-stream"`), or `{registered}` itself. Any other value is
+/// deprecated: it still applies, and generation warns with the `legacy` entry to
+/// declare instead (`legacy { streamingWorkflowType = "…" }`, or on a bundle
+/// `legacy { entrypoints { ["<tile>"] { streamingWorkflowType = "…" } } }`). The
+/// default is that `legacy` entry, so an outlier declares it once, there. Rendered
+/// into `names` as `streaming_workflow_type`.
+streamingWorkflowType: String? = baseNames.streamingWorkflowType
 
 /// Refuses both ways an entrypoint's single extract node can end up dispatching a
 /// workflow type that cannot apply what reaches it.
@@ -421,8 +430,9 @@ hidden _streamingEntrypointCheck: Any =
 /// A hand-set value that differs is deprecated: it still applies, and generation
 /// warns. An app on another queue today declares it as
 /// `legacy { taskQueuePrefix = "..." }`. On a bundle entrypoint's `contract` a
-/// differing value applies to that entrypoint only, as it always has (`legacy`
-/// has no per-entrypoint queue); a system bundle's sub-contract ignores it.
+/// differing value applies to that entrypoint only, as it always has, and the
+/// warning names `legacy { entrypoints { ["<ep>"] { taskQueuePrefix = "..." } } }`;
+/// a system bundle's sub-contract ignores it.
 taskQueuePrefix: String = defaultTaskQueuePrefix
 
 /// (Derived) `taskQueuePrefix`'s default. A bundle tile that hand-sets its
@@ -1068,12 +1078,28 @@ local names: ResolvedNames =
   let (step = if (handSetTileName) name else baseNames.stepName)
   let (tqp = handSetTaskQueuePrefix ?? baseNames.taskQueuePrefix)
   let (ccn = handSetConnectorConfigName ?? baseNames.connectorConfigName)
+  let (swt = if (isStreamingEntrypoint) module.streamingWorkflowType else null)
   (baseNames) {
     workflowType = wt
     stepName = step
     taskQueuePrefix = tqp
     connectorConfigName = ccn
+    streamingWorkflowType = swt
   }
+
+/// (Derived) Whether an event trigger of this entrypoint streams, so its extract
+/// node dispatches `streamingWorkflowType`.
+local isStreamingEntrypoint: Boolean = events.toList().any((e) -> e.triggerConfig.streaming.enabled)
+
+/// (Derived) A hand-set `streamingWorkflowType` that is neither of the derived
+/// form (`{registered}`, `{registered}:{entrypoint}`) nor the `legacy` entry
+/// (or the one a switch-over release replaces), or null.
+local handSetStreamingWorkflowType: String? =
+  if (!isStreamingEntrypoint || streamingWorkflowType == null || streamingWorkflowType == "") null
+  else if (streamingWorkflowType == baseNames.streamingWorkflowType
+      || streamingWorkflowType == baseNames.pinned?.streamingWorkflowType) null
+  else if (baseNames.streamingWorkflowType == null && isOwnWorkflowType(streamingWorkflowType!!, baseNames.registeredAppName)) null
+  else streamingWorkflowType
 
 /// (Internal; read by a bundle root) This contract's resolved names. Not a
 /// stable API.
@@ -1146,6 +1172,7 @@ local function selfNamesFor(l: LegacyNames?): ResolvedNames = new ResolvedNames 
   derivedConnectorConfigName = "atlan-connectors-\(selfApp)"
   connectorConfigName = l?.connectorConfigName ?? "atlan-connectors-\(selfApp)"
   persistentName = l?.persistentName ?? selfApp
+  streamingWorkflowType = l?.streamingWorkflowType
   nodeAppNames = l?.nodeAppNames ?? new Mapping {}
   // Aliases are not renamed by a switch-over: the old callers still need them.
   workflowTypeAliases = legacy?.workflowTypeAliases ?? new Listing {}
@@ -1187,6 +1214,7 @@ local function entrypointNamesFor(ep: Entrypoint, lb: LegacyNames?): ResolvedNam
   let (_ownRegistered = l?.registeredAppName)
   let (_registered = _ownRegistered ?? appNames.registeredAppName)
   let (_handWorkflowType = ep.contract!!.getPropertyOrNull("workflowType"))
+  let (_bundleQueue = if (lb == activeLegacy) handSetTaskQueuePrefix ?? appNames.taskQueuePrefix else appNames.taskQueuePrefix)
   let (_derivedStep =
     if (!_tile || bundleTileCount < 2 || ep.name == selfApp) selfApp else "\(selfApp)-\(ep.name)")
   // A tile with its own App class (several App classes, one per tile) has that
@@ -1210,12 +1238,15 @@ local function entrypointNamesFor(ep: Entrypoint, lb: LegacyNames?): ResolvedNam
        else throw("App.pkl: entrypoint \"\(ep.name)\" is a tile, so its step name is derived as \"\(_derivedStep)\", which is not lowercase kebab-case. Name the entrypoint in kebab-case, as its `@entrypoint` is; or, if the app runs on another step name today, declare it as `legacy { entrypoints { [\"\(ep.name)\"] { stepName = \"...\" } } }`."))
     derivedWorkflowType = _derivedWorkflowType
     workflowType = l?.workflowType ?? _derivedWorkflowType
-    derivedTaskQueuePrefix = appNames.derivedTaskQueuePrefix
+    // A tile's derived queue and configmap are the bundle's: its own `legacy`
+    // entry is the only way it differs from them.
+    derivedTaskQueuePrefix = _bundleQueue
     // The root's hand-set `taskQueuePrefix` (deprecated) applies to every tile.
-    taskQueuePrefix = if (lb == activeLegacy) handSetTaskQueuePrefix ?? appNames.taskQueuePrefix else appNames.taskQueuePrefix
-    derivedConnectorConfigName = appNames.derivedConnectorConfigName
-    connectorConfigName = appNames.connectorConfigName
+    taskQueuePrefix = l?.taskQueuePrefix ?? _bundleQueue
+    derivedConnectorConfigName = appNames.connectorConfigName
+    connectorConfigName = l?.connectorConfigName ?? appNames.connectorConfigName
     persistentName = appNames.persistentName
+    streamingWorkflowType = l?.streamingWorkflowType
     nodeAppNames = l?.nodeAppNames ?? new Mapping {}
     workflowTypeAliases = appNames.workflowTypeAliases
     workflowTypeAliasesRemovalVersion = appNames.workflowTypeAliasesRemovalVersion
@@ -1268,6 +1299,9 @@ local function handSetNameMessage(field: String, value: String, resolved: String
       + (if (onRoot) " on the bundle's root contract" else "")
       + ", which keeps it until the app's switch-over release (ADR-0026 rule 6)."
 
+local function derivedFormLegacyError(entry: String, value: String): String =
+  "App.pkl: `\(entry) = \"\(value)\"` is of the derived form `{registered}:{entrypoint}`, so it declares nothing. Set it as the contract's `streamingWorkflowType` instead: `legacy` lists only the names that differ from the derived ones (ADR-0026)."
+
 local function redundantLegacyError(entry: String, value: String): String =
   "App.pkl: `\(entry) = \"\(value)\"` equals its derived value, so it declares nothing. Remove it: `legacy` lists only the names that differ from the derived ones (ADR-0026)."
 
@@ -1277,7 +1311,7 @@ local function checkLegacyEntries(l: LegacyNames, block: String): Any =
   let (single = entrypoints.isEmpty)
   let (unknownEps = l.entrypoints.keys.filter((k) -> !entrypoints.toList().any((ep) -> ep.name == k)))
   let (contractlessEps = l.entrypoints.keys.filter((k) -> entrypoints.toList().any((ep) -> ep.name == k && ep.contract == null)))
-  let (epShaped = l.workflowType != null || l.stepName != null || !l.nodeAppNames.isEmpty)
+  let (epShaped = l.workflowType != null || l.stepName != null || l.streamingWorkflowType != null || !l.nodeAppNames.isEmpty)
   if (l.marketplaceName != null && l.marketplaceName == name)
     throw(redundantLegacyError("\(block).marketplaceName", l.marketplaceName!!))
   else if (l.registeredAppName != null && l.registeredAppName == selfApp)
@@ -1289,7 +1323,7 @@ local function checkLegacyEntries(l: LegacyNames, block: String): Any =
   else if (l.persistentName != null && l.persistentName == selfApp)
     throw(redundantLegacyError("\(block).persistentName", l.persistentName!!))
   else if (!single && epShaped)
-    throw("App.pkl: `\(block).workflowType`, `stepName` and `nodeAppNames` are per-entrypoint names. On a bundle, declare them under `\(block) { entrypoints { [\"<entrypoint>\"] { … } } }`.")
+    throw("App.pkl: `\(block).workflowType`, `stepName`, `streamingWorkflowType` and `nodeAppNames` are per-entrypoint names. On a bundle, declare them under `\(block) { entrypoints { [\"<entrypoint>\"] { … } } }`.")
   else if (single && !l.entrypoints.isEmpty)
     throw("App.pkl: `\(block).entrypoints` is set on a single-entrypoint app. Declare its workflowType, stepName and nodeAppNames at the top level of `\(block)`.")
   else if (!unknownEps.isEmpty)
@@ -1300,6 +1334,8 @@ local function checkLegacyEntries(l: LegacyNames, block: String): Any =
     throw(redundantLegacyError("\(block).workflowType", l.workflowType!!))
   else if (single && l.stepName != null && l.stepName == selfApp)
     throw(redundantLegacyError("\(block).stepName", l.stepName!!))
+  else if (single && l.streamingWorkflowType != null && isOwnWorkflowType(l.streamingWorkflowType!!, selfRegisteredFor(l)))
+    throw(derivedFormLegacyError("\(block).streamingWorkflowType", l.streamingWorkflowType!!))
   else
     let (_eps = entrypoints.toList().map((ep) ->
       let (e = l.entrypoints.getOrNull(ep.name))
@@ -1314,6 +1350,12 @@ local function checkLegacyEntries(l: LegacyNames, block: String): Any =
           throw(redundantLegacyError("\(path).workflowType", e.workflowType!!))
         else if (e.stepName != null && e.stepName == n.derivedStepName)
           throw(redundantLegacyError("\(path).stepName", e.stepName!!))
+        else if (e.taskQueuePrefix != null && e.taskQueuePrefix == n.derivedTaskQueuePrefix)
+          throw(redundantLegacyError("\(path).taskQueuePrefix", e.taskQueuePrefix!!))
+        else if (e.connectorConfigName != null && e.connectorConfigName == n.derivedConnectorConfigName)
+          throw(redundantLegacyError("\(path).connectorConfigName", e.connectorConfigName!!))
+        else if (e.streamingWorkflowType != null && isOwnWorkflowType(e.streamingWorkflowType!!, n.registeredAppName))
+          throw(derivedFormLegacyError("\(path).streamingWorkflowType", e.streamingWorkflowType!!))
         else null))
     null
 
@@ -1347,6 +1389,8 @@ local _namesCheck: Any =
     throw(handSetNameError("connectorConfigName", connectorConfigName, baseNames.connectorConfigName, baseNames.derivedConnectorConfigName, "", onRoot))
   else if (handSetTileName && baseNames.stepName != baseNames.derivedStepName)
     throw(handSetNameError("name", name, baseNames.stepName, baseNames.derivedStepName, "", onRoot))
+  else if (handSetStreamingWorkflowType != null && baseNames.streamingWorkflowType != null)
+    throw(handSetNameError("streamingWorkflowType", streamingWorkflowType!!, baseNames.streamingWorkflowType!!, "", "", onRoot))
   else if (uiConfig != null && !c.nodeAppNames.isEmpty
       && !c.nodeAppNames.keys.filter((k) -> !_dagNodeIds.contains(k)).isEmpty)
     throw("App.pkl: `legacy` nodeAppNames names \(c.nodeAppNames.keys.filter((k) -> !_dagNodeIds.contains(k)).toList().sort()), which are not nodes of \(if (n.entrypoint != null) "entrypoint \"\(n.entrypoint)\"'s" else "this app's") DAG (\(_dagNodeIds)).")
@@ -1359,15 +1403,16 @@ local namesDeprecations: List<String> =
   let (onRoot = bundleNames != null)
   let (ep = baseNames.entrypoint)
   List()
-  + (if (handSetWorkflowType != null) List(handSetNameMessage("workflowType", handSetWorkflowType!!, baseNames.derivedWorkflowType, baseNames.derivedWorkflowType, legacySnippet(ep, "workflowType", handSetWorkflowType!!), onRoot)) else List())
+  + (if (handSetWorkflowType != null) List(handSetNameMessage("workflowType", handSetWorkflowType!!, baseNames.derivedWorkflowType, baseNames.derivedWorkflowType, legacySnippet(ep, "workflowType", handSetWorkflowType!!), onRoot) + registeredAppHint(handSetWorkflowType!!, onRoot)) else List())
   + (if (handSetTileName) List(handSetNameMessage("name", name, baseNames.derivedStepName, baseNames.derivedStepName, legacySnippet(ep, "stepName", name), onRoot)
       + (if (workflowType == null && names.workflowType == name) " Until then it also keeps the workflow type \"\(name)\" (`legacy { entrypoints { [\"\(ep)\"] { workflowType = \"\(name)\" } } }`)." else "")
-      + (if (taskQueuePrefix == defaultTaskQueuePrefix && names.taskQueuePrefix != baseNames.taskQueuePrefix) " It also keeps the queue prefix \"\(names.taskQueuePrefix)\", which `legacy` cannot declare per entrypoint: set `taskQueuePrefix` on this contract until the entrypoint moves onto the bundle's \"\(baseNames.taskQueuePrefix)\"." else "")
-      + (if (connectorConfigName == defaultConnectorConfigName && names.connectorConfigName != baseNames.connectorConfigName) " It also keeps the configmap \"\(names.connectorConfigName)\" (`legacy { connectorConfigName = \"\(names.connectorConfigName)\" }` on the bundle's root contract)." else "")) else List())
+      + (if (taskQueuePrefix == defaultTaskQueuePrefix && names.taskQueuePrefix != baseNames.taskQueuePrefix) " It also keeps the queue prefix \"\(names.taskQueuePrefix)\" (`\(legacySnippet(ep, "taskQueuePrefix", names.taskQueuePrefix))`)." else "")
+      + (if (connectorConfigName == defaultConnectorConfigName && names.connectorConfigName != baseNames.connectorConfigName) " It also keeps the configmap \"\(names.connectorConfigName)\" (`\(legacySnippet(ep, "connectorConfigName", names.connectorConfigName))`)." else "")) else List())
   + (if (handSetTaskQueuePrefix != null && bundleNames == null) List(handSetNameMessage("taskQueuePrefix", taskQueuePrefix, baseNames.derivedTaskQueuePrefix, baseNames.derivedTaskQueuePrefix, legacySnippet(null, "taskQueuePrefix", taskQueuePrefix), false)) else List())
-  + (if (handSetTaskQueuePrefix != null && bundleNames != null && taskQueuePrefix != defaultTaskQueuePrefix) List("entrypoint \"\(ep)\": `taskQueuePrefix = \"\(taskQueuePrefix)\"` differs from the bundle's \"\(baseNames.taskQueuePrefix)\". It still applies to this entrypoint, but every entrypoint of a bundle runs on the bundle's queue (ADR-0026), and `legacy` has no per-entrypoint queue: move this entrypoint onto the bundle's queue, or into an app of its own.") else List())
+  + (if (handSetTaskQueuePrefix != null && bundleNames != null && taskQueuePrefix != defaultTaskQueuePrefix) List(handSetNameMessage("taskQueuePrefix", taskQueuePrefix, baseNames.derivedTaskQueuePrefix, baseNames.derivedTaskQueuePrefix, legacySnippet(ep, "taskQueuePrefix", taskQueuePrefix), onRoot)) else List())
   + (if (bundleNames != null && isSystemApp && taskQueuePrefix != baseNames.taskQueuePrefix) List("`taskQueuePrefix = \"\(taskQueuePrefix)\"` on a bundle entrypoint's `contract` is ignored: every entrypoint runs on the bundle's queue, \"\(baseNames.taskQueuePrefix)\". Remove it.") else List())
-  + (if (handSetConnectorConfigName != null && connectorConfigName != defaultConnectorConfigName) List(handSetNameMessage("connectorConfigName", connectorConfigName, baseNames.derivedConnectorConfigName, baseNames.derivedConnectorConfigName, legacySnippet(null, "connectorConfigName", connectorConfigName), onRoot)) else List())
+  + (if (handSetConnectorConfigName != null && connectorConfigName != defaultConnectorConfigName) List(handSetNameMessage("connectorConfigName", connectorConfigName, baseNames.derivedConnectorConfigName, baseNames.derivedConnectorConfigName, legacySnippet(ep, "connectorConfigName", connectorConfigName), onRoot)) else List())
+  + (if (handSetStreamingWorkflowType != null) List("`streamingWorkflowType = \"\(handSetStreamingWorkflowType)\"` is not of the derived form \"\(baseNames.registeredAppName):<entrypoint>\" (ADR-0026): the streaming type is another `@entrypoint` of the registered App. Use that form, or, if the app runs on \"\(handSetStreamingWorkflowType)\" today, declare it once instead, as `\(legacySnippet(ep, "streamingWorkflowType", handSetStreamingWorkflowType!!))`" + (if (onRoot) " on the bundle's root contract" else "") + " (and remove `streamingWorkflowType`), which keeps it until the app's switch-over release (ADR-0026 rule 6)." + registeredAppHint(handSetStreamingWorkflowType!!, onRoot)) else List())
 
 /// The deprecation warnings for DAG nodes whose `app_name` is a hand-set
 /// `appName` that differs from the name their queue derives. Read from the
@@ -1392,6 +1437,17 @@ local nodeNameDeprecations: List<String> =
     .filterNonNull()
     .toList() as List<String>
 
+/// For a hand-set `{X}:{entrypoint}` workflow type whose `X` is not the
+/// registered App name: the one `legacy` entry that makes every such type
+/// derived, when the App registers as `X`.
+local function registeredAppHint(value: String, onRoot: Boolean): String =
+  let (i = value.indexOfOrNull(":"))
+  if (i == null) ""
+  else
+    let (reg = value.take(i!!))
+    if (reg == baseNames.registeredAppName || !reg.matches(kebabSegment) || !value.drop(i!! + 1).matches(kebabSegment)) ""
+    else " If the App class registers as \"\(reg)\" (every workflow type of the app starts with \"\(reg):\"), declare that once instead of each type: `legacy { registeredAppName = \"\(reg)\" }`" + (if (onRoot) " on the bundle's root contract" else "") + "."
+
 local function deprecationWarning(message: String): String = "App.pkl: deprecated (ADR-0026): " + message
 
 /// Prints each of `namesDeprecations` (`pkl: TRACE: warning = "…"`). Generation
@@ -1413,12 +1469,16 @@ local function renderNames(n: ResolvedNames): Mapping<String, Any> = new Mapping
   ["task_queue_prefix"] = n.taskQueuePrefix
   ["connector_config_name"] = n.connectorConfigName
   ["persistent_name"] = n.persistentName
+  when (n.streamingWorkflowType != null) { ["streaming_workflow_type"] = n.streamingWorkflowType }
 }
 
 local function renderLegacyEntrypointNames(l: LegacyEntrypointNames): Mapping<String, Any> = new Mapping {
   when (l.registeredAppName != null) { ["registered_app_name"] = l.registeredAppName }
   when (l.workflowType != null) { ["workflow_type"] = l.workflowType }
   when (l.stepName != null) { ["step_name"] = l.stepName }
+  when (l.streamingWorkflowType != null) { ["streaming_workflow_type"] = l.streamingWorkflowType }
+  when (l.taskQueuePrefix != null) { ["task_queue_prefix"] = l.taskQueuePrefix }
+  when (l.connectorConfigName != null) { ["connector_config_name"] = l.connectorConfigName }
   when (!l.nodeAppNames.isEmpty) { ["node_app_names"] = l.nodeAppNames }
 }
 
@@ -1426,8 +1486,6 @@ local function renderLegacyEntrypointNames(l: LegacyEntrypointNames): Mapping<St
 /// a switch-over keeps (`marketplaceName`, Argo names, workflow type aliases).
 local function renderLegacyNames(l: LegacyNames): Mapping<String, Any> = new Mapping {
   for (k, v in renderLegacyEntrypointNames(l)) { [k] = v }
-  when (l.taskQueuePrefix != null) { ["task_queue_prefix"] = l.taskQueuePrefix }
-  when (l.connectorConfigName != null) { ["connector_config_name"] = l.connectorConfigName }
   when (l.persistentName != null) { ["persistent_name"] = l.persistentName }
   when (!l.entrypoints.isEmpty) {
     ["by_entrypoint"] = new Mapping {
@@ -1457,6 +1515,11 @@ local atlanYamlNames: Mapping<String, Any> = new Mapping {
             ["registered_app_name"] = n.registeredAppName
             ["step_name"] = n.stepName
             ["workflow_type"] = n.workflowType
+            when (n.streamingWorkflowType != null) { ["streaming_workflow_type"] = n.streamingWorkflowType }
+            // Only where the entrypoint runs on its own (a `legacy` entry, or a
+            // deprecated hand-set value), not the app's above.
+            when (n.taskQueuePrefix != names.taskQueuePrefix) { ["task_queue_prefix"] = n.taskQueuePrefix }
+            when (n.connectorConfigName != names.connectorConfigName) { ["connector_config_name"] = n.connectorConfigName }
           }
         }
       }
@@ -4142,6 +4205,23 @@ open class LegacyEntrypointNames {
   /// `{app}-{tile}`.
   stepName: String?
 
+  /// The streaming workflow type (see `streamingWorkflowType`), when it is not
+  /// of the derived form `{registered}` or `{registered}:{entrypoint}`.
+  streamingWorkflowType: String?
+
+  /// The task queue prefix, when it differs from `atlan-{app}`. At the top level
+  /// of `legacy` it is the app's (every entrypoint of a bundle runs on it). Under
+  /// `legacy.entrypoints` it is that entrypoint's own queue, for a bundle whose
+  /// entrypoints run on different queues today; it must differ from the app's.
+  taskQueuePrefix: String?
+
+  /// The credential configmap, when it differs from `atlan-connectors-{app}`. At
+  /// the top level of `legacy` it is the app's (every entrypoint of a bundle
+  /// shares it). Under `legacy.entrypoints` it is that entrypoint's own, for a
+  /// bundle whose entrypoints each read their own configmap today; it must
+  /// differ from the app's.
+  connectorConfigName: String?
+
   /// A DAG node's `app_name`, by node id, when it differs from the derived one.
   /// A node on the app's own queue derives the step name; a node on a system
   /// app's queue (publish, query-intelligence, lineage, popularity,
@@ -4180,12 +4260,6 @@ class LegacyNames extends LegacyEntrypointNames {
   /// not `"atlan-<name>"`. Not renamed by a switch-over.
   argoTemplateName: String?
 
-  /// The task queue prefix, when it differs from `atlan-{app}`.
-  taskQueuePrefix: String?
-
-  /// The credential configmap, when it differs from `atlan-connectors-{app}`.
-  connectorConfigName: String?
-
   /// The persistent object-store name (today the deployed
   /// `ATLAN_APPLICATION_NAME`), when it differs from `{app}`.
   persistentName: String?
@@ -4223,6 +4297,10 @@ class ResolvedNames {
   derivedConnectorConfigName: String
   connectorConfigName: String
   persistentName: String
+  /// The streaming workflow type: the `legacy` entry, on the names a bundle
+  /// hands an entrypoint; this contract's `streamingWorkflowType` when it
+  /// streams, on its resolved names. Null otherwise.
+  streamingWorkflowType: String? = null
   nodeAppNames: Mapping<String, String>
   workflowTypeAliases: Listing<LegacyWorkflowTypeSpec>
   workflowTypeAliasesRemovalVersion: String

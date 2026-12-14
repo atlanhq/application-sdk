@@ -55,6 +55,28 @@ local twoTileBundle = (App) {
 
 local crawlerManifest = manifestOf(bundle, "app/generated/crawler/manifest.json")
 
+local streamingEvents = new Listing<App.EventTriggerSpec> {
+  new App.EventTriggerSpec {
+    name = "cdc"
+    source = new App.EventSource { name = "atlan-kafka"; topic = "example.cdc" }
+    triggerConfig = new App.EventTriggerConfig { streaming { enabled = true } }
+  }
+}
+
+/// `minimal`, streaming.
+local streamingApp = (minimal) {
+  pipeline { publish = null }
+  events = streamingEvents
+}
+
+/// `twoTileBundle`, its crawler tile streaming.
+local function streamingBundle(crawler: Mixin, root: Mixin): App = (twoTileBundle) {
+  entrypoints = new Listing {
+    new App.Entrypoint { name = "crawler"; contract = (tileContract) { pipeline { publish = null }; events = streamingEvents } |> crawler }
+    new App.Entrypoint { name = "miner"; contract = tileContract }
+  }
+} |> root
+
 facts {
   // ── Derivation ────────────────────────────────────────────────────────────
   ["A one-tile app derives every name from `name`"] {
@@ -401,5 +423,117 @@ facts {
       }
       legacy { entrypoints { ["extract"] { workflowType = "two-tile:extract" } } }
     }).contains("`legacy.entrypoints` names List(\"extract\"), which have no `contract`")
+  }
+
+  // ── Per-entrypoint queue and configmap ────────────────────────────────────
+  ["A tile's own queue and configmap are declared under legacy.entrypoints"] {
+    let (m = (twoTileBundle) {
+      legacy { entrypoints { ["crawler"] { taskQueuePrefix = "atlan-crawler-queue"; connectorConfigName = "atlan-connectors-crawler" } } }
+    })
+      let (crawler = manifestOf(m, "app/generated/crawler/manifest.json"))
+        crawler["dag"]["extract"]["inputs"]["task_queue"] == "atlan-crawler-queue-{deployment_name}"
+          && crawler["names"]["task_queue_prefix"] == "atlan-crawler-queue"
+          && crawler["names"]["connector_config_name"] == "atlan-connectors-crawler"
+          && manifestOf(m, "app/generated/miner/manifest.json")["names"]["task_queue_prefix"] == "atlan-two-tile"
+          && warnings(m).isEmpty
+    // An entry equal to the bundle's is refused as redundant.
+    err((twoTileBundle) { legacy { entrypoints { ["crawler"] { taskQueuePrefix = "atlan-two-tile" } } } })
+      .contains("`legacy.entrypoints[\"crawler\"].taskQueuePrefix = \"atlan-two-tile\"` equals its derived value")
+    err((twoTileBundle) { legacy { connectorConfigName = "atlan-connectors-old"; entrypoints { ["crawler"] { connectorConfigName = "atlan-connectors-old" } } } })
+      .contains("`legacy.entrypoints[\"crawler\"].connectorConfigName = \"atlan-connectors-old\"` equals its derived value")
+  }
+
+  ["A tile's hand-set queue or configmap still applies, and warns with the per-entrypoint legacy entry"] {
+    let (m = (twoTileBundle) {
+      entrypoints = new Listing {
+        new App.Entrypoint { name = "crawler"; contract = (tileContract) { taskQueuePrefix = "atlan-crawler-queue"; connectorConfigName = "atlan-connectors-crawler" } }
+        new App.Entrypoint { name = "miner"; contract = tileContract }
+      }
+    })
+      let (crawler = manifestOf(m, "app/generated/crawler/manifest.json"))
+        crawler["dag"]["extract"]["inputs"]["task_queue"] == "atlan-crawler-queue-{deployment_name}"
+          && crawler["names"]["connector_config_name"] == "atlan-connectors-crawler"
+          && warnings(m).any((w) -> w.contains("`legacy { entrypoints { [\"crawler\"] { taskQueuePrefix = \"atlan-crawler-queue\" } } }` on the bundle's root contract"))
+          && warnings(m).any((w) -> w.contains("`legacy { entrypoints { [\"crawler\"] { connectorConfigName = \"atlan-connectors-crawler\" } } }` on the bundle's root contract"))
+    // Moved into `legacy`, the same output with no warning.
+    let (moved = (twoTileBundle) {
+      legacy { entrypoints { ["crawler"] { taskQueuePrefix = "atlan-crawler-queue"; connectorConfigName = "atlan-connectors-crawler" } } }
+    })
+      warnings(moved).isEmpty
+        && manifestOf(moved, "app/generated/crawler/manifest.json")["dag"] == manifestOf((twoTileBundle) {
+          entrypoints = new Listing {
+            new App.Entrypoint { name = "crawler"; contract = (tileContract) { taskQueuePrefix = "atlan-crawler-queue"; connectorConfigName = "atlan-connectors-crawler" } }
+            new App.Entrypoint { name = "miner"; contract = tileContract }
+          }
+        }, "app/generated/crawler/manifest.json")["dag"]
+  }
+
+  ["A per-entrypoint queue is in atlan.yaml's names and in previous_names"] {
+    let (m = (twoTileBundle) { legacy { entrypoints { ["crawler"] { taskQueuePrefix = "atlan-crawler-queue" } } } })
+      m.output.files["atlan.yaml"].text.contains("""
+            task_queue_prefix: atlan-crawler-queue
+        """)
+    let (m = (twoTileBundle) { legacy { switchOver = true; entrypoints { ["crawler"] { taskQueuePrefix = "atlan-crawler-queue" } } } })
+      let (crawler = manifestOf(m, "app/generated/crawler/manifest.json"))
+        crawler["names"]["task_queue_prefix"] == "atlan-two-tile"
+          && crawler["previous_names"]["task_queue_prefix"] == "atlan-crawler-queue"
+  }
+
+  // ── Streaming workflow type ───────────────────────────────────────────────
+  ["A streaming workflow type of the derived form renders into names, with no warning"] {
+    let (m = (streamingApp) { streamingWorkflowType = "\(minimal.name):stream" })
+      let (man = manifestOf(m, "app/generated/manifest.json"))
+        man["dag"]["extract"]["inputs"]["workflow_type"] == "\(minimal.name):stream"
+          && man["names"]["streaming_workflow_type"] == "\(minimal.name):stream"
+          && man["names"]["workflow_type"] == minimal.name
+          && warnings(m).isEmpty
+    !minimalManifest["names"].containsKey("streaming_workflow_type")
+    let (b = streamingBundle((it) -> (it) { streamingWorkflowType = "two-tile:crawler-stream" }, (it) -> it))
+      manifestOf(b, "app/generated/crawler/manifest.json")["names"]["streaming_workflow_type"] == "two-tile:crawler-stream"
+        && warnings(b).isEmpty
+  }
+
+  ["Any other streaming workflow type still applies, and warns with the legacy entry"] {
+    let (m = (streamingApp) { streamingWorkflowType = "OtherStream" })
+      manifestOf(m, "app/generated/manifest.json")["dag"]["extract"]["inputs"]["workflow_type"] == "OtherStream"
+        && warnings(m).single.contains("`streamingWorkflowType = \"OtherStream\"` is not of the derived form \"\(minimal.name):<entrypoint>\"")
+        && warnings(m).single.contains("`legacy { streamingWorkflowType = \"OtherStream\" }`")
+    let (b = streamingBundle((it) -> (it) { streamingWorkflowType = "OtherStream" }, (it) -> it))
+      warnings(b).single.contains("`legacy { entrypoints { [\"crawler\"] { streamingWorkflowType = \"OtherStream\" } } }` on the bundle's root contract")
+  }
+
+  ["legacy.streamingWorkflowType is the default, refused when hand-set otherwise or of the derived form"] {
+    let (m = (streamingApp) { legacy { streamingWorkflowType = "OtherStream" } })
+      manifestOf(m, "app/generated/manifest.json")["dag"]["extract"]["inputs"]["workflow_type"] == "OtherStream"
+        && warnings(m).isEmpty
+    let (b = streamingBundle((it) -> it, (it) -> (it) { legacy { entrypoints { ["crawler"] { streamingWorkflowType = "OtherStream" } } } }))
+      manifestOf(b, "app/generated/crawler/manifest.json")["names"]["streaming_workflow_type"] == "OtherStream"
+    err((streamingApp) { streamingWorkflowType = "Third"; legacy { streamingWorkflowType = "OtherStream" } })
+      .contains("`streamingWorkflowType = \"Third\"` differs from \"OtherStream\", which `legacy` declares for it.")
+    err((streamingApp) { legacy { streamingWorkflowType = "\(minimal.name):stream" } })
+      .contains("`legacy.streamingWorkflowType = \"\(minimal.name):stream\"` is of the derived form")
+    err((twoTileBundle) { legacy { streamingWorkflowType = "OtherStream" } })
+      .contains("are per-entrypoint names")
+  }
+
+  ["A hand-set {X}:{entrypoint} type also names the registeredAppName entry that derives it"] {
+    let (b = streamingBundle((it) -> (it) { workflowType = "old-app:crawler"; streamingWorkflowType = "old-app:crawler-stream" }, (it) -> it))
+      warnings(b).length == 2
+        && warnings(b).every((w) -> w.contains("declare that once instead of each type: `legacy { registeredAppName = \"old-app\" }` on the bundle's root contract."))
+    // Declared, both types are derived: no warning, and the same types.
+    let (b = streamingBundle((it) -> (it) { workflowType = "old-app:crawler"; streamingWorkflowType = "old-app:crawler-stream" }, (it) -> (it) { legacy { registeredAppName = "old-app" } }))
+      warnings(b).isEmpty
+        && manifestOf(b, "app/generated/crawler/manifest.json")["names"]["workflow_type"] == "old-app:crawler"
+        && manifestOf(b, "app/generated/crawler/manifest.json")["dag"]["extract"]["inputs"]["workflow_type"] == "old-app:crawler-stream"
+    // `MinimalWorkflow` has no `{X}:` prefix: no hint.
+    !warnings((minimal) { workflowType = "MinimalWorkflow" }).single.contains("registeredAppName")
+  }
+
+  ["A switch-over renders the legacy streaming type as previous_names"] {
+    let (m = (streamingApp) { streamingWorkflowType = "\(minimal.name):stream"; legacy { switchOver = true; streamingWorkflowType = "OtherStream" } })
+      let (man = manifestOf(m, "app/generated/manifest.json"))
+        man["names"]["streaming_workflow_type"] == "\(minimal.name):stream"
+          && man["previous_names"]["streaming_workflow_type"] == "OtherStream"
+          && warnings(m).isEmpty
   }
 }

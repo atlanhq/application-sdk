@@ -475,6 +475,7 @@ A contract does not set them:
 | Task queue prefix | `atlan-{app}` | `atlan-{app}` |
 | Credential configmap | `atlan-connectors-{app}` | `atlan-connectors-{app}` |
 | Persistent name | `{app}` | `{app}` |
+| Streaming workflow type (`streamingWorkflowType`) | `{app}:{stream-entrypoint}` | `{app}:{stream-entrypoint}` |
 | Argo package / template | `@atlan/{app}` / `atlan-{app}` | same |
 
 A bundle entrypoint's `contract` takes all of these from the bundle: it sets no
@@ -484,8 +485,13 @@ seven system workflow types (`PublishWorkflow`, `QueryIntelligenceWorkflow`,
 `PowerQueryParserApp`, `PopularityWorkflow`) are exempt: the app that owns one
 keeps it as its `workflowType`.
 
-A hand-set `workflowType`, `taskQueuePrefix`, `connectorConfigName`, node
-`appName` or tile `name` that equals its derived value still evaluates, and
+A streaming entrypoint's `streamingWorkflowType` names another `@entrypoint` of the
+registered App, so it is still set by hand, in the derived form
+`{registered}:{entrypoint}` (or `{registered}`).
+
+A hand-set `workflowType`, `streamingWorkflowType`, `taskQueuePrefix`,
+`connectorConfigName`, node `appName` or tile `name` that equals its derived value
+(or, for a streaming type, is of the derived form) still evaluates, and
 changes nothing. One that differs is deprecated: it still applies, and `pkl eval`
 prints a warning that names the `legacy` entry that would keep it. A later major
 version refuses it. One that differs from a `legacy` entry is refused now.
@@ -508,6 +514,9 @@ legacy {
       workflowType = "example-app:extract"
       stepName = "example-app"
       nodeAppNames { ["process-lineage"] = "example-app" }  // a node on this tile's DAG
+      streamingWorkflowType = "ExampleStream"  // not `{registered}:{entrypoint}`
+      taskQueuePrefix = "atlan-ex-crawler"     // this tile's own queue and configmap,
+      connectorConfigName = "atlan-connectors-ex-crawler"  // when not the bundle's
     }
     ["miner"] { registeredAppName = "example-miner" }  // a tile with its own App class
   }
@@ -518,15 +527,21 @@ legacy {
 - `legacy` is refused on a bundle entrypoint's `contract`. The root
   contract is the one place an outlier is declared, so it is the one place a P074
   suppression can live (FND-6423).
-- A bundle declares `workflowType`, `stepName` and `nodeAppNames` under `entrypoints`;
-  a single-entrypoint app declares them at the top level.
+- A bundle declares `workflowType`, `stepName`, `streamingWorkflowType` and
+  `nodeAppNames` under `entrypoints`; a single-entrypoint app declares them at the
+  top level. A bundle declares its app-wide `taskQueuePrefix` and `connectorConfigName`
+  at the top level, and a tile's own, where it differs, under `entrypoints`.
+- When every workflow type of an app is `{X}:{entrypoint}` for an `X` that is not the
+  marketplace name, declare `legacy { registeredAppName = "X" }` once instead of each
+  type; the deprecation warning names that entry.
 - `legacy.marketplaceName` sets the marketplace name when `name` must differ from it
   (`name = "auth"`, `legacy { marketplaceName = "atlan-auth" }`); every name derives from
   the marketplace name.
 
 Every generated `manifest.json` carries the resolved `names` (`app`, `registered_app_name`,
 `entrypoint` on a bundle, `step_name`, `workflow_type`, `task_queue_prefix`,
-`connector_config_name`, `persistent_name`), the only names the SDK reads
+`connector_config_name`, `persistent_name`, and `streaming_workflow_type` on a streaming
+entrypoint), the only names the SDK reads
 (FND-6319). `atlan.yaml` carries the app-level names, plus `by_entrypoint` on a bundle.
 
 Argo package and template names are legacy by definition: nothing derives them. Declare
