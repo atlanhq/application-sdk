@@ -172,7 +172,7 @@ These workflow types stay as they are:
 | `KeifuWorkflow` | 8 |
 | `NotificationWorkflow` | 1 |
 | `PowerQueryParserApp` | 2 |
-| `PopularityWorkflow` | 0 (the Argo popularity template starts it; see below) |
+| `PopularityWorkflow` | 1, popularity's own; no other app's manifest starts it (the Argo popularity template does; see below) |
 
 Each is declared once, on the system app and on its toolkit node class, and the
 apps' names already follow the convention (`publish`, `query-intelligence`,
