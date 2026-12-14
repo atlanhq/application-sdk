@@ -29,15 +29,23 @@ What a suite declares:
   to the time left, and an answer that lands after the deadline does not
   count. If it never answers, the rest of the class fails at once instead of
   waiting again.
+* ``oauth_scopes`` — optional. For a route the gateway guards with a scoped
+  Keycloak token rather than an API key. When set, ``self.api`` signs with a
+  ``client_credentials`` token minted from the tenant OAuth client
+  (``SDR_CLIENT_ID`` / ``SDR_CLIENT_SECRET``, the pair CI already resolves for
+  each leg) that asks for these scopes, instead of the e2e API key. The token
+  is minted in ``setup_method`` and renewed before it expires. Keycloak leaves
+  out a scope the client is not allowed rather than refusing the request, so
+  a client without the scope still gets a token; the route then answers 403.
 
 What a suite gets:
 
 * ``self.api`` — an ``httpx.Client`` on ``<base_url><ingress_path>`` that sends
-  the e2e API key as a bearer token. The key is bound to the tenant's origin: a
-  request to any other scheme, host or port (an absolute URL, or an absolute
-  ``readiness_path``) raises
-  :class:`~application_sdk.testing.e2e._errors.OffTenantRequestError` before
-  anything is sent.
+  the e2e API key (or, with ``oauth_scopes``, the scoped token) as a bearer
+  token. The credential is bound to the tenant's origin: a request to any other
+  scheme, host or port (an absolute URL, or an absolute ``readiness_path``)
+  raises :class:`~application_sdk.testing.e2e._errors.OffTenantRequestError`
+  before anything is sent.
 * ``self.anonymous`` — an ``httpx.Client`` on the tenant base URL with no
   credentials, for pages and for checking that a route refuses anonymous calls.
 * :meth:`RouteE2ETest.add_cleanup` — undo steps that run after each test,
@@ -57,6 +65,8 @@ from typing import ClassVar, ParamSpec
 
 import httpx
 
+from application_sdk.credentials.oauth import OAuthTokenService
+from application_sdk.credentials.types import OAuthClientCredential
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.testing.e2e._errors import (
     MissingHarnessClassAttrError,
@@ -65,13 +75,18 @@ from application_sdk.testing.e2e._errors import (
     RouteNotReadyError,
 )
 from application_sdk.testing.harness._errors import MissingTenantEnvError
-from application_sdk.testing.harness.identity import read_tenant_auth
+from application_sdk.testing.harness.bridge import run_sync
+from application_sdk.testing.harness.identity import TenantAuth, read_tenant_auth
 
 logger = get_logger(__name__)
 
 __all__ = ["RouteE2ETest"]
 
 _BODY_EXCERPT_CHARS = 500
+
+#: The tenant's Keycloak token endpoint, below ``ATLAN_BASE_URL``: realm
+#: ``default``, the realm the tenant's gateway validates tokens against.
+_KEYCLOAK_TOKEN_PATH = "/auth/realms/default/protocol/openid-connect/token"
 
 _P = ParamSpec("_P")
 
@@ -88,12 +103,21 @@ class _TenantBearerAuth(httpx.Auth):
     A client-level ``Authorization`` header rides on every request the client
     sends, including one to an absolute URL on another host. Signing here
     instead checks each request first and refuses one that leaves the tenant,
-    so the e2e API key cannot be sent anywhere else.
+    so the credential cannot be sent anywhere else.
+
+    Args:
+        token: Returns the bearer token to send. Called per request, so a token
+            that expires can be renewed in between.
+        tenant: The tenant's base URL; only its origin is kept.
+        credential: What the token is, for the refusal message.
     """
 
-    def __init__(self, api_key: str, tenant: httpx.URL) -> None:
-        self._header = f"Bearer {api_key}"
+    def __init__(
+        self, token: Callable[[], str], tenant: httpx.URL, *, credential: str
+    ) -> None:
+        self._token = token
         self._origin = _origin(tenant)
+        self._credential = credential
 
     def auth_flow(
         self, request: httpx.Request
@@ -102,14 +126,14 @@ class _TenantBearerAuth(httpx.Auth):
         if origin != self._origin:
             raise OffTenantRequestError(
                 message=(
-                    f"Refusing to send the e2e API key to {origin}: self.api only "
-                    f"calls the tenant ({self._origin}). Use self.anonymous or a "
-                    "client of your own for other hosts."
+                    f"Refusing to send {self._credential} to {origin}: self.api "
+                    f"only calls the tenant ({self._origin}). Use self.anonymous "
+                    "or a client of your own for other hosts."
                 ),
                 url=origin,
                 tenant_origin=self._origin,
             )
-        request.headers["Authorization"] = self._header
+        request.headers["Authorization"] = f"Bearer {self._token()}"
         yield request
 
 
@@ -118,6 +142,7 @@ class RouteE2ETest:
 
     ingress_path: ClassVar[str] = ""
     readiness_path: ClassVar[str | None] = None
+    oauth_scopes: ClassVar[tuple[str, ...]] = ()
     readiness_timeout_seconds: ClassVar[float] = 300.0
     readiness_interval_seconds: ClassVar[float] = 5.0
     request_timeout_seconds: ClassVar[float] = 30.0
@@ -133,8 +158,11 @@ class RouteE2ETest:
 
         Raises:
             MissingHarnessEnvError: ``ATLAN_BASE_URL`` or ``ATLAN_API_KEY`` is
-                absent or blank.
+                absent or blank, or ``oauth_scopes`` is set and
+                ``SDR_CLIENT_ID`` or ``SDR_CLIENT_SECRET`` is.
             MissingHarnessClassAttrError: ``ingress_path`` is not set.
+            OAuthTokenError: ``oauth_scopes`` is set and Keycloak refused the
+                ``client_credentials`` exchange.
             OffTenantRequestError: ``readiness_path`` is an absolute URL on
                 another host.
             RouteNotReadyError: ``readiness_path`` never answered 2xx within
@@ -166,7 +194,7 @@ class RouteE2ETest:
         self.base_url = auth.base_url
         self.api = self._client(
             base_url=f"{auth.base_url}{prefix}",
-            auth=_TenantBearerAuth(auth.api_key, httpx.URL(auth.base_url)),
+            auth=self._api_auth(auth),
             timeout=timeout,
         )
         self.anonymous = self._client(base_url=auth.base_url, timeout=timeout)
@@ -243,6 +271,55 @@ class RouteE2ETest:
         auth: httpx.Auth | None = None,
     ) -> httpx.Client:
         return httpx.Client(base_url=base_url, timeout=timeout, auth=auth)
+
+    def _token_service(self, credential: OAuthClientCredential) -> OAuthTokenService:
+        return OAuthTokenService(credential)
+
+    def _api_auth(self, auth: TenantAuth) -> _TenantBearerAuth:
+        """Sign ``self.api`` with the e2e API key, or a scoped token if asked.
+
+        With ``oauth_scopes`` set, the first token is minted here rather than on
+        the first request, so a client Keycloak refuses fails setup instead of
+        the first test.
+        """
+        tenant = httpx.URL(auth.base_url)
+        scopes = type(self).oauth_scopes
+        if not scopes:
+            return _TenantBearerAuth(
+                lambda: auth.api_key, tenant, credential="the e2e API key"
+            )
+        client_id, client_secret = auth.oauth_client_id, auth.oauth_client_secret
+        if not client_id or not client_secret:
+            missing = [
+                name
+                for name, value in (
+                    ("SDR_CLIENT_ID", client_id),
+                    ("SDR_CLIENT_SECRET", client_secret),
+                )
+                if not value
+            ]
+            raise MissingHarnessEnvError(
+                message=(
+                    f"{type(self).__name__} sets oauth_scopes, so it needs "
+                    f"{' and '.join(missing)}: the tenant OAuth client its "
+                    "scoped token is minted from."
+                ),
+                field=",".join(missing),
+            )
+        service = self._token_service(
+            OAuthClientCredential(
+                client_id=client_id,
+                client_secret=client_secret,
+                token_url=f"{auth.base_url}{_KEYCLOAK_TOKEN_PATH}",
+                scopes=scopes,
+            )
+        )
+
+        def token() -> str:
+            return run_sync(service.get_token())
+
+        token()
+        return _TenantBearerAuth(token, tenant, credential="the scoped OAuth token")
 
     def _close_clients(self) -> None:
         for name in ("api", "anonymous"):

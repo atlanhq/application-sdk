@@ -16,7 +16,7 @@ This doc covers what the SDK ships — the composite action, the reusable workfl
 | `build-app-image` composite action | `.github/actions/build-app-image/action.yaml` | SDK-ref repin → manifest regeneration → buildx build/push → platform assert → interpreter assert. Extracted from `sdr-e2e` so the image can be built **once per run** ahead of the e2e matrix, and optionally multi-arch (see [Building the image once](#building-the-image-once)). |
 | `e2e-apps` cross-repo dispatcher | `.github/actions/e2e-apps/action.yaml` | Fires `workflow_dispatch` on the connector repo with the apps-sdk PR's head SHA. Polls for completion, surfaces a sticky status comment on the SDK PR. |
 | ~~`BaseSDRIntegrationTest`~~ | `application_sdk/testing/sdr/` | pytest base for the SDR pipeline. Connector test class declares `Scenario(...)` instances. **Deprecated since 3.23.0, removed in v4.0** — it emits a `DeprecationWarning` on subclass and conformance B001 flags consumers fleet-wide. There is no single replacement because SDR is a deployment mode, not a test tier: see [The SDR base class](#the-sdr-base-class). |
-| `RouteE2ETest` | `application_sdk/testing/e2e/route.py` | pytest base for an app whose work is an HTTP route on the tenant. Calls the routes through the tenant ingress with the e2e API key; see [Route suites](#route-suites). |
+| `RouteE2ETest` | `application_sdk/testing/e2e/route.py` | pytest base for an app whose work is an HTTP route on the tenant. Calls the routes through the tenant ingress with the e2e API key, or a scoped OAuth token (`oauth_scopes`); see [Route suites](#route-suites). |
 | `BaseE2ETest` / `SQLAppE2ETest` | `application_sdk/testing/e2e/` | pytest base for the full-DAG pipeline. `BaseE2ETest` is connector-agnostic and is what the codegen'd `app/generated/_e2e_base.py` subclasses; SQL connectors use `SQLAppE2ETest` on top of it, subclassing with `include_filter`, `expected_min_asset_counts`, `database_spec()`, etc. |
 | ~~`SQLAppE2EFullTest` / `BaseFullDAGE2ETest`~~ | `application_sdk/testing/full_dag/` | **Deprecated, removed in v4.0.** The predecessor of the row above; it emits a `DeprecationWarning` on import and its client / error types are already re-exports of the `testing/e2e` ones. Do not start a new suite here — see [Which harness](#which-harness). |
 
@@ -198,6 +198,23 @@ the tenant's ingress, the same way the UI does.
   `request_timeout_seconds`), and a 2xx that lands after the deadline does not
   count. If it never answers 2xx in time, the test fails with
   `RouteNotReadyError`, which carries the last answer seen.
+- Optionally declare `oauth_scopes`, for a route the gateway guards with a
+  scoped Keycloak token instead of an API key. `self.api` then signs with a
+  `client_credentials` token for those scopes, minted from `SDR_CLIENT_ID` /
+  `SDR_CLIENT_SECRET` (the tenant OAuth client CI already resolves for each leg)
+  against the tenant's `default` realm, instead of the e2e API key. The token
+  is minted in `setup_method` and renewed before it expires, under the same
+  tenant-origin binding. Setup fails with `MissingHarnessEnvError` when the pair
+  is unset and with `OAuthTokenError` when Keycloak refuses the exchange.
+  Keycloak drops a scope the client is not allowed rather than refusing, so a
+  client without the scope still gets a token and the route answers 403: grant
+  the scope to the tenant's CI client.
+
+  ```python
+  class TestEventsRoute(RouteE2ETest):
+      ingress_path = "/api/demo-events"
+      oauth_scopes = ("demo-events-scope",)
+  ```
 - Register undo steps with `self.add_cleanup(fn, *args)`. They run after each
   test, last added first, even when the test failed.
 - `self.assert_status(response, status)` asserts the status with the method,
