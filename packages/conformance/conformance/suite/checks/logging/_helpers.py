@@ -600,6 +600,22 @@ def _function_nonlocal_names(
     }
 
 
+def _function_parameter_names(
+    function: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> set[str]:
+    arguments = function.args
+    parameters = [
+        *arguments.posonlyargs,
+        *arguments.args,
+        *arguments.kwonlyargs,
+    ]
+    if arguments.vararg is not None:
+        parameters.append(arguments.vararg)
+    if arguments.kwarg is not None:
+        parameters.append(arguments.kwarg)
+    return {argument.arg for argument in parameters}
+
+
 def _is_read_only_loop_binding(
     target: ast.Name,
     function: ast.FunctionDef | ast.AsyncFunctionDef,
@@ -686,6 +702,69 @@ def _literal_mapping_get_loop_cap(
     return _literal_mapping_get_cap(mapping, default, shadowed)
 
 
+def _captured_mapping_items_loop_cap(
+    loop: ast.For | ast.AsyncFor,
+    function: ast.FunctionDef | ast.AsyncFunctionDef,
+    parents: dict[ast.AST, ast.AST],
+    shadowed: frozenset[str],
+) -> int | None:
+    """Prove the cap of a nested function's read-only captured mapping loop."""
+    receiver = _mapping_items_receiver(loop.iter)
+    if not isinstance(receiver, ast.Name):
+        return None
+
+    enclosing = _enclosing_function(function, parents)
+    if enclosing is None:
+        return None
+
+    name = receiver.id
+    if (
+        name in _function_parameter_names(function)
+        or _function_store_counts(function).get(name)
+        or name in _function_nonlocal_names(function)
+        or _function_store_counts(enclosing).get(name) != 1
+        or name in _function_nonlocal_names(enclosing)
+    ):
+        return None
+
+    binding = next(
+        (
+            (target, value, statement)
+            for target, value, statement in _direct_assignment_values(enclosing)
+            if isinstance(target, ast.Name) and target.id == name
+        ),
+        None,
+    )
+    if binding is None:
+        return None
+    target, mapping_literal, statement = binding
+    if (
+        not isinstance(mapping_literal, ast.Dict)
+        or _literal_iterable_cap(mapping_literal, shadowed) is None
+        or statement.lineno >= function.lineno
+    ):
+        return None
+
+    for reference in ast.walk(enclosing):
+        if (
+            not isinstance(reference, ast.Name)
+            or reference.id != name
+            or reference is target
+        ):
+            continue
+        scope = _enclosing_function(reference, parents)
+        if scope is not enclosing and scope is not function:
+            return None
+        if not isinstance(reference.ctx, ast.Load) or not (
+            _is_loop_source_reference(reference, parents, shadowed)
+            or _is_length_reference(reference, parents, shadowed)
+            or _is_truthiness_reference(reference, parents)
+        ):
+            return None
+
+    return _literal_iterable_cap(mapping_literal, shadowed)
+
+
 def _function_loop_caps(
     function: ast.FunctionDef | ast.AsyncFunctionDef,
     local_bindings: dict[str, tuple[int, int]],
@@ -701,6 +780,8 @@ def _function_loop_caps(
         )
         if cap is None:
             cap = _literal_mapping_get_loop_cap(node, function, parents, shadowed)
+        if cap is None:
+            cap = _captured_mapping_items_loop_cap(node, function, parents, shadowed)
         if cap is not None:
             loop_caps[node] = cap
     return loop_caps
@@ -740,10 +821,13 @@ def collect_bounded_loop_caps(tree: ast.Module) -> dict[ast.For | ast.AsyncFor, 
 
     Beyond literal loop expressions, recognize an unambiguous local name
     assigned a small literal collection and only ever read as a loop (or
-    builtin ``zip``) source in the same function. Caps never cross a function
-    boundary: a method's return value can be rebuilt by its constructor or
-    replaced by a subclass override, so it is not a proof. Calls spelled
-    ``range``/``zip`` count only when the module never rebinds those names.
+    builtin ``zip``) source in the same function. A nested function may also
+    use a directly enclosing literal mapping as a read-only ``.items()`` source
+    when its binding and references prove the cap. Other values do not cross a
+    function boundary: a method's return value can be rebuilt by its
+    constructor or replaced by a subclass override, so it is not a proof.
+    Calls spelled ``range``/``zip`` count only when the module never rebinds
+    those names.
     """
     parents = _parent_map(tree)
     shadowed = _shadowed_builtins(tree)
