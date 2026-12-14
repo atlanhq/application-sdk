@@ -13,6 +13,7 @@ import datetime
 import os
 import subprocess
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 import renovate_uv_lock_bounded as bounded
@@ -1021,7 +1022,7 @@ class TestBaselineRef:
     or the window is worth nothing while every check still passes.
     """
 
-    GIT_ENV = {
+    GIT_ENV: ClassVar[dict[str, str]] = {
         "GIT_AUTHOR_NAME": "t",
         "GIT_AUTHOR_EMAIL": "t@t",
         "GIT_COMMITTER_NAME": "t",
@@ -1294,7 +1295,7 @@ class TestWithholds:
     lane runs.
     """
 
-    GIT_ENV = {
+    GIT_ENV: ClassVar[dict[str, str]] = {
         "GIT_AUTHOR_NAME": "t",
         "GIT_AUTHOR_EMAIL": "t@t",
         "GIT_COMMITTER_NAME": "t",

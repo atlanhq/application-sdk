@@ -14,7 +14,7 @@ import json
 import warnings
 from contextlib import ExitStack, contextmanager
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 from unittest import mock
 
 import pytest
@@ -407,7 +407,7 @@ class TestPreflightGateActivity:
         # A multi-credential app declares its named guid fields as a class
         # attribute; the gate carries them onto the envelope (secret-free).
         class _MultiInp:
-            preflight_credential_refs = {
+            preflight_credential_refs: ClassVar[dict[str, str]] = {
                 "api": "api_credential_guid",
                 "object_store": "object_store_credential_guid",
             }
@@ -530,7 +530,7 @@ class TestPreflightGateActivity:
         class _Inp:
             extraction_method = "direct"
             credential_guid = "g-9"
-            agent_json = {
+            agent_json: ClassVar[dict[str, str]] = {
                 "agent-name": "agent-name",
                 "host": "host",
                 "port": "port",
@@ -702,11 +702,11 @@ class TestPreflightGateMultiCredential:
     credential becomes an empty group so the handler decides.
     """
 
-    _FIELDS = {
+    _FIELDS: ClassVar[dict[str, str]] = {
         "api": "api_credential_guid",
         "object_store": "object_store_credential_guid",
     }
-    _SNAPSHOT = {
+    _SNAPSHOT: ClassVar[dict[str, str]] = {
         "api_credential_guid": "guid-a",
         "object_store_credential_guid": "guid-o",
     }
@@ -998,12 +998,16 @@ class TestGateFallsBackToConnectionCredentialGuid:
 
     def test_declared_named_refs_skip_the_fallback(self) -> None:
         class _MultiInp:
-            preflight_credential_refs = {"api": "api_credential_guid"}
+            preflight_credential_refs: ClassVar[dict[str, str]] = {
+                "api": "api_credential_guid"
+            }
             extraction_method = ""
             credential_guid = ""
             agent_json = None
             credential_ref = None
-            connection = {"attributes": {"defaultCredentialGuid": "conn-guid"}}
+            connection: ClassVar[dict[str, dict[str, str]]] = {
+                "attributes": {"defaultCredentialGuid": "conn-guid"}
+            }
 
         gate_input = PreflightGateInput.from_extraction_input(_MultiInp(), "mine")
         assert gate_input.credential_guid == ""

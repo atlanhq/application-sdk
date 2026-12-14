@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import pytest
 from _lens_fixtures import *  # noqa: F403 - pytest collects the shared fixtures from here
@@ -694,7 +694,7 @@ def test_every_gateway_request_carries_the_lens_user_agent(
 
     class _Resp:
         status = 200
-        headers: dict[str, str] = {}
+        headers: ClassVar[dict[str, str]] = {}
 
         def read(self):
             return b'{"data": [], "output": [], "usage": {}}'
@@ -1075,7 +1075,7 @@ def test_a_streamed_http_response_is_read_as_events(monkeypatch: pytest.MonkeyPa
 
     class _Stream:
         status = 200
-        headers = {
+        headers: ClassVar[dict[str, str]] = {
             "Content-Type": "text/event-stream; charset=utf-8",
             "x-gateway-model-price": json.dumps({"input": 0.1, "output": 0.5}),
         }
@@ -1125,7 +1125,7 @@ def test_an_upper_case_event_stream_media_type_is_still_read_as_events(
 
     class _Stream:
         status = 200
-        headers = {"Content-Type": "Text/Event-Stream"}
+        headers: ClassVar[dict[str, str]] = {"Content-Type": "Text/Event-Stream"}
 
         def __iter__(self):
             return iter(events)

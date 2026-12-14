@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from typing import Any, ClassVar
 
 import pytest
 import renovate_approval_conditions as gate
@@ -1571,7 +1572,7 @@ class TestExtractionParity:
     regression.
     """
 
-    CASES = [
+    CASES: ClassVar[list[tuple[str, dict[str, Any], bool, list[str]]]] = [
         (
             "clean renovate PR",
             {},

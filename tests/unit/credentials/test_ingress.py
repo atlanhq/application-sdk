@@ -8,6 +8,7 @@ here, so this file is where the tolerance is pinned.
 from __future__ import annotations
 
 import json
+from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict
 
@@ -140,7 +141,11 @@ class TestLiftAgentJson:
     freshest copy at the canonical top-level ``agent_json`` key, typed.
     """
 
-    _FRESH = {"agent-name": "acme", "basic.username": "USERNAME", "host": "h"}
+    _FRESH: ClassVar[dict[str, str]] = {
+        "agent-name": "acme",
+        "basic.username": "USERNAME",
+        "host": "h",
+    }
     _STALE = '{"agent-name": "acme", "basic.username": "username", "host": "h"}'
 
     @staticmethod

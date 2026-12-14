@@ -991,7 +991,7 @@ class TestConfigHash:
 
     def test_set_and_frozenset_hash_by_members(self) -> None:
         class MyInput(Input):
-            tables: Annotated[set[str], MaxItems(10)] = set()
+            tables: Annotated[set[str], MaxItems(10)] = Field(default_factory=set)
             ids: Annotated[frozenset[int], MaxItems(10)] = frozenset()
 
         a = MyInput(tables={"orders", "users", "items"}, ids=frozenset({3, 1, 2}))
@@ -1008,7 +1008,7 @@ class TestConfigHash:
             VIEW = "view"
 
         class MyInput(Input):
-            kinds: Annotated[set[Kind], MaxItems(10)] = set()
+            kinds: Annotated[set[Kind], MaxItems(10)] = Field(default_factory=set)
 
         assert (
             MyInput(kinds={Kind.TABLE, Kind.VIEW}).config_hash()
@@ -1045,7 +1045,9 @@ class TestConfigHash:
             when: datetime.datetime | None = None
             ident: uuid.UUID | None = None
             inner: Inner | None = None
-            mapping: Annotated[dict[str, int], MaxItems(10)] = {}
+            mapping: Annotated[dict[str, int], MaxItems(10)] = Field(
+                default_factory=dict
+            )
             pair: tuple[str, int] | None = None
             # PurePosixPath, not Path: a WindowsPath renders with backslashes.
             path: PurePosixPath | None = None

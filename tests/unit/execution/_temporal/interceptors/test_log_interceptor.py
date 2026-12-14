@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from typing import ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -1114,7 +1115,7 @@ class TestAppNameResolution:
         class FakeExtraBagModel:
             # Pydantic v2 extra='allow' stows unknown fields here; no attr.
             app_name = None
-            __pydantic_extra__ = {"app_name": "bundle-miner"}
+            __pydantic_extra__: ClassVar[dict[str, str]] = {"app_name": "bundle-miner"}
 
         await self._run(
             interceptor,

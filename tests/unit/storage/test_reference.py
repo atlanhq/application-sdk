@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 import pytest
@@ -254,7 +255,7 @@ class TestDirectoryLocalSidecars:
     the first same-pod materialize re-downloaded every file of the handoff.
     """
 
-    _FILES = {
+    _FILES: ClassVar[dict[str, bytes]] = {
         "chunk-0-part0.json": b'{"row": 0}\n',
         "chunk-1-part0.json": b'{"row": 1}\n',
         "sub/chunk-2-part0.json": b'{"row": 2}\n',
