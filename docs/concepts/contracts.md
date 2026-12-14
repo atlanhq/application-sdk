@@ -169,6 +169,41 @@ Real selections are far smaller (Unity Catalog, for example, allows 1,000 catalo
 
 Overriding `ExtractionInput`'s `include_filter` / `exclude_filter` with `FilterTree` keeps every level of the tree: the base class's coercion, which collapses an APITree selection to two levels, applies only to its own declaration. On such a field the inherited four-level SQL-injection walk is skipped, because `FilterTree`'s own walk runs the deny-list at every level up to its depth bound; the regex-syntax check still applies. The SQL extraction templates read the two-level `FilterMap` shape, so `SqlApp` and `SqlMetadataExtractor` refuse an input whose filters are retyped as `FilterTree`, with `SqlFilterTreeInputUnsupportedError`. Use `FilterTree` only in an app that reads the filters itself, and normalise them to a `FilterMap` before handing an input to those templates. In contract-toolkit, set `filterTree = true` on the widget to generate this type.
 
+### OpaqueJson
+
+For a field whose value the app interprets itself and the SDK never reads, such as a tree widget's selection whose leaves can be numbers or booleans, a list of ids that mixes strings and numbers, or a nested config object:
+
+```python
+from application_sdk.contracts import Input
+from application_sdk.templates.contracts import OpaqueJson
+from pydantic import Field
+
+class ExtractInput(Input):
+    include_workspaces: OpaqueJson = Field(default_factory=dict)
+
+ExtractInput(include_workspaces={"ws-1": {"retries": 3, "enabled": True}})
+ExtractInput(include_workspaces=["3", 4])
+```
+
+`OpaqueJson` accepts any JSON value (object, list, string, number, boolean or `null`) and passes it through as posted. Two forms are normalised: `None` and a blank string become `{}`, and a string holding a JSON object or array is decoded. Any other string is kept exactly as posted, including the setup form's `"[object Object]"` and an unsubstituted `"{{key}}"` placeholder, because apps read those differently: one treats `"[object Object]"` as "no selection", another refuses it. An app that must refuse a sentinel does so in its own validator.
+
+It is payload-safe with no `allow_unbounded_fields` opt-out, and its bounds are enforced at validation time, before pydantic walks the value. They reuse `FilterTree`'s 4 MiB budget and depth bound (constants in `application_sdk.templates.contracts.sql_metadata`):
+
+| Bound | Limit | Why |
+|---|---|---|
+| Characters in the whole value (`OPAQUE_JSON_MAX_TOTAL_CHARS`) | 4,194,304 | A character is at least one byte of JSON |
+| Characters per key or string (`OPAQUE_JSON_MAX_STRING_LENGTH`) | 4,194,304 | The whole value's bound; a longer string is refused before it is decoded |
+| Keys and list items in the whole value (`OPAQUE_JSON_MAX_NODES`) | 2,097,152 | Each is at least two bytes of JSON (`0,`) |
+| Keys per object (`OPAQUE_JSON_MAX_CHILDREN`) | 2,097,152 | The whole value's bound |
+| Items per list (`OPAQUE_JSON_MAX_LIST_ITEMS`) | 2,097,152 | The whole value's bound |
+| Object or list levels, the root included (`OPAQUE_JSON_MAX_DEPTH`) | 16 | `FilterTree`'s depth bound |
+| Integers (`OPAQUE_JSON_MIN_INT` to `OPAQUE_JSON_MAX_INT`) | signed 64-bit | A Python `int` has no size limit |
+| Floats | finite | JSON has no NaN or infinity |
+
+Keys must be strings, and a value of any other type (a tuple, a set, bytes, a `Decimal`, a date) is refused. A boolean stays a boolean and a numeric string stays a string. Every refusal is a single validation error located at the field, and its message names the rule, never a key or value. The served JSON schema accepts any JSON value, with the per-string, per-object, per-list and integer bounds; its number branch takes any number, so the 64-bit integer range is enforced by the model (`/validate`), not the schema.
+
+`OpaqueJson` applies no SQL deny-list, so it is not a filter type. `SqlApp` and `SqlMetadataExtractor` refuse an input whose `include_filter` / `exclude_filter` is retyped as `OpaqueJson`, with `SqlOpaqueJsonFilterInputUnsupportedError`; type SQL filters as `FilterTree` or `FilterMap`. In contract-toolkit, set `opaqueJson = true` on an `APITree` or apitree `ConditionalInput` to generate this type.
+
 ---
 
 ## FileReference

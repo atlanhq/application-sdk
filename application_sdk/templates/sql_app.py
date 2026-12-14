@@ -160,6 +160,7 @@ from application_sdk.templates._sql_app_finalize import _SqlFinalizeMixin
 from application_sdk.templates._sql_app_prime import _SqlPrimeAuthMixin
 from application_sdk.templates._template_errors import (
     SqlFilterTreeInputUnsupportedError,
+    SqlOpaqueJsonFilterInputUnsupportedError,
     SqlTreeFilterInputUnsupportedError,
 )
 from application_sdk.templates.contracts.sql_metadata import (
@@ -171,6 +172,7 @@ from application_sdk.templates.contracts.sql_metadata import (
     TransformOutput,
     TreeSelectionExtractionInput,
     _filter_tree_filter_fields,
+    _opaque_json_filter_fields,
 )
 from application_sdk.templates.contracts.sql_metadata import (
     ExtractionOutput as _ExtractionOutput,
@@ -400,6 +402,8 @@ class SqlApp(_SqlPrimeAuthMixin, _SqlFinalizeMixin, App):
             raise SqlTreeFilterInputUnsupportedError()
         if _filter_tree_filter_fields(type(src)):
             raise SqlFilterTreeInputUnsupportedError()
+        if _opaque_json_filter_fields(type(src)):
+            raise SqlOpaqueJsonFilterInputUnsupportedError()
         return input_cls(
             workflow_id=src.workflow_id,
             connection=src.connection,

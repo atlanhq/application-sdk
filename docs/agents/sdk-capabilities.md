@@ -37,7 +37,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.preflight` | _(no description)_ | 78 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 31 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 149 |
-| `application_sdk.templates` | SQL metadata extractor templates and their contracts | 39 |
+| `application_sdk.templates` | SQL metadata extractor templates and their contracts | 48 |
 | `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 528 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
@@ -11638,6 +11638,70 @@ SQL metadata extractor templates and their contracts
 - **Signature:** `MAX_CONCURRENT_COLUMN_BATCHES: int`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/templates/incremental_sql_metadata_extractor.py`
+
+#### `OPAQUE_JSON_MAX_CHILDREN`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MAX_CHILDREN`
+- **Signature:** `OPAQUE_JSON_MAX_CHILDREN`
+- **Summary:** Most keys in one object of an ``OpaqueJson`` (the whole value's bound).
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OPAQUE_JSON_MAX_DEPTH`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MAX_DEPTH`
+- **Signature:** `OPAQUE_JSON_MAX_DEPTH`
+- **Summary:** Most container (object or list) levels in an ``OpaqueJson``, the root included.
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OPAQUE_JSON_MAX_INT`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MAX_INT`
+- **Signature:** `OPAQUE_JSON_MAX_INT`
+- **Summary:** Largest integer an ``OpaqueJson`` holds (signed 64-bit).
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OPAQUE_JSON_MAX_LIST_ITEMS`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MAX_LIST_ITEMS`
+- **Signature:** `OPAQUE_JSON_MAX_LIST_ITEMS`
+- **Summary:** Most items in one list of an ``OpaqueJson`` (the whole value's bound).
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OPAQUE_JSON_MAX_NODES`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MAX_NODES`
+- **Signature:** `OPAQUE_JSON_MAX_NODES`
+- **Summary:** Most object keys and list items in one ``OpaqueJson``, over the whole value.
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OPAQUE_JSON_MAX_STRING_LENGTH`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MAX_STRING_LENGTH`
+- **Signature:** `OPAQUE_JSON_MAX_STRING_LENGTH`
+- **Summary:** Longest key or string in an ``OpaqueJson`` (the whole value's bound).
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OPAQUE_JSON_MAX_TOTAL_CHARS`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MAX_TOTAL_CHARS`
+- **Signature:** `OPAQUE_JSON_MAX_TOTAL_CHARS`
+- **Summary:** Most characters of keys and strings in one ``OpaqueJson``.
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OPAQUE_JSON_MIN_INT`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MIN_INT`
+- **Signature:** `OPAQUE_JSON_MIN_INT`
+- **Summary:** Smallest integer an ``OpaqueJson`` holds (signed 64-bit).
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OpaqueJson`
+
+- **Import:** `from application_sdk.templates.contracts import OpaqueJson`
+- **Also importable from:** `application_sdk.templates.contracts.sql_metadata`
+- **Signature:** `OpaqueJson`
+- **Summary:** Any JSON value the app interprets itself, bounded at every level and payload-safe.
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
 
 #### `_error_from_failure_details` (deprecated)
 

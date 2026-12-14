@@ -658,6 +658,60 @@ class TestTreeSelectionExtractionInput:
         with pytest.raises(SqlFilterTreeInputUnsupportedError):
             await SqlMetadataExtractor.run(None, _Retyped())  # type: ignore[arg-type]
 
+    @pytest.mark.parametrize("field", ["include_filter", "exclude_filter"])
+    @pytest.mark.parametrize("builder", ["sql_app", "sql_metadata_extractor"])
+    def test_sql_templates_refuse_opaque_json_input(self, builder, field):
+        """An OpaqueJson-retyped filter is refused: it applies no SQL deny-list."""
+        from application_sdk.templates._template_errors import (
+            SqlOpaqueJsonFilterInputUnsupportedError,
+        )
+        from application_sdk.templates.contracts import OpaqueJson
+        from application_sdk.templates.sql_app import SqlApp
+        from application_sdk.templates.sql_metadata_extractor import _task_input
+
+        class _Retyped(ExtractionInput):
+            include_filter: OpaqueJson = Field(default_factory=dict)  # pyright: ignore[reportIncompatibleVariableOverride]
+
+        class _RetypedExclude(ExtractionInput):
+            exclude_filter: OpaqueJson = Field(default_factory=dict)  # pyright: ignore[reportIncompatibleVariableOverride]
+
+        cls = _Retyped if field == "include_filter" else _RetypedExclude
+        src = cls.model_validate({field: {"^db$": ["^only_s$"]}})
+        with pytest.raises(SqlOpaqueJsonFilterInputUnsupportedError) as exc_info:
+            if builder == "sql_app":
+                SqlApp.build_task_input(ExtractionTaskInput, src)
+            else:
+                _task_input(ExtractionTaskInput, src, cred_ref=None)
+        assert "OpaqueJson" in exc_info.value.message
+        assert "only_s" not in str(exc_info.value)
+
+    async def test_sql_metadata_extractor_run_refuses_opaque_json_input(self):
+        from application_sdk.templates._template_errors import (
+            SqlOpaqueJsonFilterInputUnsupportedError,
+        )
+        from application_sdk.templates.contracts import OpaqueJson
+        from application_sdk.templates.sql_metadata_extractor import (
+            SqlMetadataExtractor,
+        )
+
+        class _Retyped(ExtractionInput):
+            exclude_filter: OpaqueJson = Field(default_factory=dict)  # pyright: ignore[reportIncompatibleVariableOverride]
+
+        with pytest.raises(SqlOpaqueJsonFilterInputUnsupportedError):
+            await SqlMetadataExtractor.run(None, _Retyped())  # type: ignore[arg-type]
+
+    def test_sql_templates_accept_opaque_json_on_other_fields(self):
+        """OpaqueJson on a field the templates do not read is not refused."""
+        from application_sdk.templates.contracts import OpaqueJson
+        from application_sdk.templates.sql_app import SqlApp
+
+        class _Selection(ExtractionInput):
+            warehouse: OpaqueJson = Field(default_factory=dict)
+
+        src = _Selection(include_filter={"^db$": ["^s$"]}, warehouse={"id": 3})
+        task = SqlApp.build_task_input(ExtractionTaskInput, src)
+        assert task.include_filter == {"^db$": ["^s$"]}
+
     def test_sql_templates_still_accept_other_retyped_filters(self):
         """Only FilterTree is refused: a plain ``str`` retype works as before."""
         from application_sdk.templates.sql_app import SqlApp

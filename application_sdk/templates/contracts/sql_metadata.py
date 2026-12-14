@@ -6,6 +6,7 @@ These replace the ``Dict[str, Any]`` interfaces used by
 
 from __future__ import annotations
 
+import math
 from typing import Annotated, Any, ClassVar, get_args
 
 import orjson
@@ -14,6 +15,8 @@ from pydantic import (
     Field,
     JsonValue,
     StrictBool,
+    StrictFloat,
+    StrictInt,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -73,6 +76,15 @@ __all__ = [
     "FILTER_TREE_MAX_TOTAL_CHARS",
     "FilterMap",
     "FilterTree",
+    "OPAQUE_JSON_MAX_CHILDREN",
+    "OPAQUE_JSON_MAX_DEPTH",
+    "OPAQUE_JSON_MAX_INT",
+    "OPAQUE_JSON_MAX_LIST_ITEMS",
+    "OPAQUE_JSON_MAX_NODES",
+    "OPAQUE_JSON_MAX_STRING_LENGTH",
+    "OPAQUE_JSON_MAX_TOTAL_CHARS",
+    "OPAQUE_JSON_MIN_INT",
+    "OpaqueJson",
     "PrimeAuthOutput",
     "TransformInput",
     "TransformOutput",
@@ -349,6 +361,241 @@ filters use ``FilterMap``; for a tree widget whose every leaf is an object use
 ``TreeSelection``.
 """
 
+# ---------------------------------------------------------------------------
+# OpaqueJson: FilterTree's opaque sibling (FND-6343).
+#
+# Some tree-widget fields hold a value the app interprets itself and the SDK
+# never reads: a selection whose leaves can be numbers or booleans, a list of
+# ids that mixes strings and numbers, a nested config object, or a string the
+# setup form left behind ("[object Object]", an unsubstituted "{{key}}"). Each
+# app's runtime reads these its own way, and they disagree on what a sentinel
+# string means, so OpaqueJson accepts any JSON value and passes it through as
+# posted: it only bounds the value's size and shape.
+#
+# It reuses FilterTree's budget (one 4 MiB Temporal payload) and depth bound.
+# Two bounds differ, for two reasons:
+#
+# - nodes: a list item can be a number, whose cheapest JSON is two bytes
+#   ("0,"), so the node bound is half the budget rather than FilterTree's
+#   third; a tree under the budget is still never refused;
+# - numbers: an integer must fit in 64 bits (a Python int has no size limit,
+#   and no consumer of these fields reads a wider one), and a float must be
+#   finite (JSON has no NaN or infinity).
+#
+# It applies no SQL deny-list: the value is never a SQL filter. The SQL
+# extraction templates refuse an input whose include_filter / exclude_filter
+# is retyped as OpaqueJson, and the contract toolkit refuses the option there.
+# ---------------------------------------------------------------------------
+
+OPAQUE_JSON_MAX_DEPTH = FILTER_TREE_MAX_DEPTH
+"""Most container (object or list) levels in an ``OpaqueJson``, the root included."""
+
+OPAQUE_JSON_MAX_NODES = _FILTER_TREE_BUDGET_BYTES // 2
+"""Most object keys and list items in one ``OpaqueJson``, over the whole value."""
+
+OPAQUE_JSON_MAX_CHILDREN = OPAQUE_JSON_MAX_NODES
+"""Most keys in one object of an ``OpaqueJson`` (the whole value's bound)."""
+
+OPAQUE_JSON_MAX_LIST_ITEMS = OPAQUE_JSON_MAX_NODES
+"""Most items in one list of an ``OpaqueJson`` (the whole value's bound)."""
+
+OPAQUE_JSON_MAX_TOTAL_CHARS = FILTER_TREE_MAX_TOTAL_CHARS
+"""Most characters of keys and strings in one ``OpaqueJson``."""
+
+OPAQUE_JSON_MAX_STRING_LENGTH = FILTER_TREE_MAX_STRING_LENGTH
+"""Longest key or string in an ``OpaqueJson`` (the whole value's bound)."""
+
+OPAQUE_JSON_MIN_INT = -(2**63)
+"""Smallest integer an ``OpaqueJson`` holds (signed 64-bit)."""
+
+OPAQUE_JSON_MAX_INT = 2**63 - 1
+"""Largest integer an ``OpaqueJson`` holds (signed 64-bit)."""
+
+_OpaqueJsonString = Annotated[str, Field(max_length=OPAQUE_JSON_MAX_STRING_LENGTH)]
+
+OpaqueJsonNode = TypeAliasType(
+    "OpaqueJsonNode",
+    Annotated[
+        dict[_OpaqueJsonString, "OpaqueJsonNode"],
+        MaxItems(OPAQUE_JSON_MAX_CHILDREN),
+        Field(max_length=OPAQUE_JSON_MAX_CHILDREN),
+    ]
+    | Annotated[
+        list["OpaqueJsonNode"],
+        MaxItems(OPAQUE_JSON_MAX_LIST_ITEMS),
+        Field(max_length=OPAQUE_JSON_MAX_LIST_ITEMS),
+    ]
+    | _OpaqueJsonString
+    | StrictBool
+    | Annotated[StrictInt, Field(ge=OPAQUE_JSON_MIN_INT, le=OPAQUE_JSON_MAX_INT)]
+    | Annotated[StrictFloat, Field(allow_inf_nan=False)]
+    | None,
+)
+
+_OPAQUE_JSON_SHAPE_ERROR = (
+    "opaque JSON keys must be strings, and each value an object, a list, a "
+    "string, a 64-bit integer, a finite number, a boolean or null"
+)
+"""The one message for any key or value ``OpaqueJsonNode`` would refuse.
+
+Fixed, so it names no key, value or position (see ``_FILTER_TREE_SHAPE_ERROR``)."""
+
+
+def _opaque_json_scalar_chars(value: object) -> int:
+    """Characters *value* adds to the budget; raise unless it is a JSON scalar.
+
+    ``bool`` is tested before ``int``: ``True`` is an ``int`` too, and stays a
+    boolean.
+    """
+    if isinstance(value, str):
+        if len(value) > OPAQUE_JSON_MAX_STRING_LENGTH:
+            raise _filter_tree_error(
+                "opaque JSON string is longer than "
+                f"{OPAQUE_JSON_MAX_STRING_LENGTH} characters"
+            )
+        return len(value)
+    if value is None or isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        if not OPAQUE_JSON_MIN_INT <= value <= OPAQUE_JSON_MAX_INT:
+            raise _filter_tree_error(_OPAQUE_JSON_SHAPE_ERROR)
+        return 0
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise _filter_tree_error(_OPAQUE_JSON_SHAPE_ERROR)
+        return 0
+    raise _filter_tree_error(_OPAQUE_JSON_SHAPE_ERROR)
+
+
+def _check_opaque_json_container(
+    node: dict[object, object] | list[object], depth: int
+) -> None:
+    """Raise unless a container at *depth* is within the depth and size bounds."""
+    if depth > OPAQUE_JSON_MAX_DEPTH:
+        raise _filter_tree_error(
+            f"opaque JSON nests deeper than {OPAQUE_JSON_MAX_DEPTH} levels"
+        )
+    if isinstance(node, dict) and len(node) > OPAQUE_JSON_MAX_CHILDREN:
+        raise _filter_tree_error(
+            f"opaque JSON object has more than {OPAQUE_JSON_MAX_CHILDREN} keys"
+        )
+    if isinstance(node, list) and len(node) > OPAQUE_JSON_MAX_LIST_ITEMS:
+        raise _filter_tree_error(
+            f"opaque JSON list has more than {OPAQUE_JSON_MAX_LIST_ITEMS} items"
+        )
+
+
+def _check_opaque_json_bounds(value: object) -> None:
+    """Raise ``ValueError`` when *value* exceeds an ``OpaqueJson`` bound or
+    holds a key or value that is not JSON.
+
+    Runs on the raw value before pydantic walks it, iteratively, so an
+    oversized or hostile value is refused cheaply and cannot exhaust the
+    stack. The node bound is checked before a container's children are queued,
+    so the queue never outgrows it. Every refusal is one ``ValueError``,
+    reported as a single error at the field; no message names a key or value.
+    """
+    nodes = 0
+    chars = 0
+    stack: list[tuple[object, int]] = [(value, 1)]
+    while stack:
+        node, depth = stack.pop()
+        if not isinstance(node, (dict, list)):
+            chars += _opaque_json_scalar_chars(node)
+        else:
+            _check_opaque_json_container(node, depth)
+            nodes += len(node)
+            if nodes > OPAQUE_JSON_MAX_NODES:
+                raise _filter_tree_error(
+                    f"opaque JSON has more than {OPAQUE_JSON_MAX_NODES} keys and items"
+                )
+            if isinstance(node, list):
+                stack.extend((item, depth + 1) for item in node)
+            else:
+                for key, child in node.items():
+                    if not isinstance(key, str):
+                        raise _filter_tree_error(_OPAQUE_JSON_SHAPE_ERROR)
+                    chars += _opaque_json_scalar_chars(key)
+                    stack.append((child, depth + 1))
+        if chars > OPAQUE_JSON_MAX_TOTAL_CHARS:
+            raise _filter_tree_error(
+                f"opaque JSON holds more than {OPAQUE_JSON_MAX_TOTAL_CHARS} characters"
+            )
+
+
+def _coerce_opaque_json(value: object) -> object:
+    """Prepare a posted value for validation as ``OpaqueJsonNode``.
+
+    - ``None`` and a blank string become ``{}`` (no value).
+    - A string holding a JSON object or array is decoded, so a form that posts
+      the value as JSON text validates the same as one that posts it as JSON.
+    - Any other string, a sentinel such as ``"[object Object]"`` or ``"{{key}}"``
+      included, is kept exactly as posted: the app decides what it means.
+    - The result is checked against every bound.
+    """
+    if value is None:
+        return {}
+    if isinstance(value, str):
+        if len(value) > OPAQUE_JSON_MAX_STRING_LENGTH:
+            raise _filter_tree_error(
+                "opaque JSON string is longer than "
+                f"{OPAQUE_JSON_MAX_STRING_LENGTH} characters"
+            )
+        stripped = value.strip()
+        if not stripped:
+            return {}
+        if stripped[0] in "{[":
+            try:
+                parsed = orjson.loads(stripped)
+            except orjson.JSONDecodeError:
+                # Not JSON after all: kept as the string it is. The value is
+                # never logged; it may hold source object names.
+                parsed = None
+            if isinstance(parsed, (dict, list)):
+                value = parsed
+    _check_opaque_json_bounds(value)
+    return value
+
+
+OpaqueJson = Annotated[OpaqueJsonNode, BeforeValidator(_coerce_opaque_json)]
+"""Any JSON value the app interprets itself, bounded at every level and payload-safe.
+
+Use it for a field, usually a tree widget's selection, whose value the SDK
+never reads and whose shape is the app's own: nested objects and lists with
+strings, numbers, booleans or ``null`` at the leaves, for example::
+
+    {"root": {"D|domain-1,RDU|unit-1": {"P|project-1": {}, "P|project-2": True}}}
+    {"warehouse-1": {"retries": 3, "ratio": 0.5}}
+    ["3", 4]
+
+The value reaches the app as posted. Two forms are normalised:
+
+- ``None`` and a blank string become ``{}``;
+- a string holding a JSON object or array is decoded.
+
+Any other string is kept exactly as posted, including the setup form's
+``"[object Object]"`` and an unsubstituted ``"{{key}}"`` placeholder: apps read
+those differently (as "no selection", or as an error), so the SDK does not
+choose for them. An app that must refuse one does so in its own validator.
+
+Unlike ``dict[str, Any]`` it passes the payload-safety check with no
+``allow_unbounded_fields`` opt-out, and its bounds are enforced when a payload
+is validated: at most ``OPAQUE_JSON_MAX_DEPTH`` object or list levels,
+``OPAQUE_JSON_MAX_CHILDREN`` keys per object, ``OPAQUE_JSON_MAX_LIST_ITEMS``
+items per list, ``OPAQUE_JSON_MAX_NODES`` keys and items in all, strings of at
+most ``OPAQUE_JSON_MAX_STRING_LENGTH`` characters and
+``OPAQUE_JSON_MAX_TOTAL_CHARS`` characters in all, integers between
+``OPAQUE_JSON_MIN_INT`` and ``OPAQUE_JSON_MAX_INT``, and finite floats. Keys
+must be strings. Every refusal is one validation error, located at the field
+and naming no key or value. The JSON schema it publishes accepts any JSON
+value, with the per-string, per-object, per-list and integer bounds.
+
+It applies no SQL deny-list, so it is not a filter type: the SQL extraction
+templates refuse an input whose ``include_filter`` / ``exclude_filter`` is
+retyped as ``OpaqueJson``. For a filter tree use ``FilterTree``; for a tree
+whose every leaf is an object use ``TreeSelection``.
+"""
+
 # Backward-compatible aliases: the deny-list moved to ``common.sql_filters``
 # in BLDX-518 so the same validation can be applied to raw-dict helper
 # callers (``prepare_query``, ``prepare_filters``, ``get_database_names``)
@@ -454,6 +701,29 @@ def _filter_tree_filter_fields(cls: type) -> list[str]:
         name
         for name in ("include_filter", "exclude_filter")
         if _is_filter_tree_field(cls, name)
+    ]
+
+
+def _annotation_holds_opaque_json(annotation: object) -> bool:
+    """Whether *annotation* is, or wraps, ``OpaqueJsonNode`` (``OpaqueJson``)."""
+    if annotation is OpaqueJsonNode:
+        return True
+    return any(_annotation_holds_opaque_json(arg) for arg in get_args(annotation))
+
+
+def _opaque_json_filter_fields(cls: type) -> list[str]:
+    """The ``include_filter`` / ``exclude_filter`` fields *cls* retyped as ``OpaqueJson``.
+
+    ``OpaqueJson`` applies no SQL deny-list and keeps any JSON leaf, so the
+    SQL extraction templates refuse such an input, as they refuse ``FilterTree``.
+    """
+    fields = getattr(cls, "model_fields", {})
+    return [
+        name
+        for name in ("include_filter", "exclude_filter")
+        if name in fields
+        and not _is_sdk_sql_filter_field(cls, name)
+        and _annotation_holds_opaque_json(fields[name].annotation)
     ]
 
 
