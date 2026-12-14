@@ -388,7 +388,10 @@ def check_input_base() -> list[str]:
 
     reconcile = classes.get("reconcile")
     if reconcile is not None:
-        reconcile()
+        try:
+            reconcile()
+        except ValidationError as exc:
+            errors.append(f"reconcile: empty payload refused: {exc}")
         leaked = set(reconcile.model_fields) & (
             set(ExtractionInput.model_fields) - set(Input.model_fields)
         )
