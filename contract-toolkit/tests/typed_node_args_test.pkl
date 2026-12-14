@@ -172,7 +172,7 @@ facts {
   ["arsLookupConnectionQns refuses a string that is neither a list nor a DagRef"] {
     module.catch(() -> forceAll(publishWith(new App.PublishStep {
       arsLookupConnectionQns = "default/snowflake/1"
-    }))).contains("Expected value of type")
+    }))).contains("Expected value of type `Listing<String>|DagRef`, but got a different `String`.")
   }
 
   ["Control: the same publish steps with valid values generate"] {
@@ -204,6 +204,30 @@ facts {
       ["publish"] = new App.PublishNode {
         stagingDataPrefix = "$.extract.outputs.staging_data_prefix"
         args { ["staging_data_prefix"] = "$.extract.outputs.staging_data_prefix" }
+      }
+    }), "publish")["staging_data_prefix"] == "$.extract.outputs.staging_data_prefix"
+  }
+
+  // `args = new Mapping { ... }` replaces the node's args, typed entries
+  // included, so a set typed value would vanish without a word.
+  ["A typed arg dropped by replacing args wholesale is refused"] {
+    module.catch(() -> forceAll(withExtraNodes(new Mapping {
+      ["publish"] = new App.PublishNode {
+        stagingDataPrefix = "$.extract.outputs.staging_data_prefix"
+        args = new Mapping {
+          ["connection_qualified_name"] = "$.extract.outputs.connection_qualified_name"
+        }
+      }
+    }))).contains("PublishNode.stagingDataPrefix is set, but the node's args were replaced wholesale")
+  }
+
+  ["Control: replacing args wholesale with no typed property set still generates"] {
+    nodeArgs(withExtraNodes(new Mapping {
+      ["publish"] = new App.PublishNode {
+        args = new Mapping {
+          ["connection_qualified_name"] = "$.extract.outputs.connection_qualified_name"
+          ["staging_data_prefix"] = "$.extract.outputs.staging_data_prefix"
+        }
       }
     }), "publish")["staging_data_prefix"] == "$.extract.outputs.staging_data_prefix"
   }
@@ -361,7 +385,7 @@ facts {
       ["qi"] = (qiNode()) {
         popularitySource = new App.QueryPopularitySource { userName = "USER_NAME"; startTime = "START_TIME" }
       }
-    }))).contains("elapsedMs")
+    }))).contains("Tried to read property `elapsedMs` but its value is undefined.")
   }
 
   ["QueryPopularitySource caps cost at 8 columns"] {
@@ -423,7 +447,7 @@ facts {
   ["KeifuNode requires inputPrefix"] {
     module.catch(() -> forceAll(withExtraNodes(new Mapping {
       ["qi"] = new App.KeifuNode { outputPrefix = "$.extract.outputs.lineage_output_prefix" }
-    }))).contains("inputPrefix")
+    }))).contains("Tried to read property `inputPrefix` but its value is undefined.")
   }
 
   ["KeifuNode refuses an unknown qnStrategy"] {

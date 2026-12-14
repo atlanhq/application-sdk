@@ -3444,7 +3444,10 @@ property and passing the same key raw is refused at eval time:
   `"LineageNode.combine and LineageNode.extraArgs[\"combine\"] are both set. ..."`;
 - via a raw `args { ... }` override (`PublishNode`, `QueryIntelligenceNode`):
   when the raw value differs from the typed one. An identical raw value is
-  accepted.
+  accepted;
+- via `args = new Mapping { ... }`, which replaces the node's args wholesale:
+  whenever the replacement lacks the typed key, since the typed value would
+  otherwise be dropped silently. Amend `args { ... }` instead.
 
 The refusal covers only the properties in the table above. `PublishNode`'s
 pre-existing flags (`currentStateEnabled`, the connection-cache flags,

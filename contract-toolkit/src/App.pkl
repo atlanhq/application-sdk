@@ -1550,7 +1550,9 @@ typealias BooleanArg = Boolean|DagRef
 /// `Pair(propertyName, renderedValue)`. Unset typed properties never reach this
 /// check, so a contract that keeps passing a key raw — the migration path for
 /// fleet apps — is unaffected. A raw `args` entry equal to the typed value is
-/// accepted, so the two can be swapped one at a time.
+/// accepted, so the two can be swapped one at a time. Args replaced wholesale
+/// (`args = new Mapping { ... }`) without a set typed key are refused, since
+/// the typed value would otherwise be dropped silently.
 local function checkTypedArgConflicts(
   nodeLabel: String,
   node: DAGNode,
@@ -1562,8 +1564,13 @@ local function checkTypedArgConflicts(
     throw("\(nodeLabel).\(typed[extraClash].first) and \(nodeLabel).extraArgs[\"\(extraClash)\"] are both set. "
           + "Set the arg once: keep the typed property and drop the extraArgs entry.")
   else
+    let (dropped = typed.keys.findOrNull((k) -> !node.args.containsKey(k)))
     let (argClash = typed.keys.findOrNull((k) -> node.args.containsKey(k) && node.args[k] != typed[k].second))
-    if (argClash != null)
+    if (dropped != null)
+      throw("\(nodeLabel).\(typed[dropped].first) is set, but the node's args were replaced wholesale "
+            + "(`args = new Mapping { ... }`) without args[\"\(dropped)\"], so the typed value would be dropped. "
+            + "Amend args (`args { ... }`) instead of replacing them.")
+    else if (argClash != null)
       throw("\(nodeLabel).\(typed[argClash].first) and a raw args[\"\(argClash)\"] override with a different "
             + "value are both set. Set the arg once: keep the typed property and drop the args entry.")
     else null
