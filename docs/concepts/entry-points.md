@@ -412,6 +412,12 @@ Discovery is best-effort and conservative: a missing module / wrong-shaped attri
 
 A bundle's UI-less system entry point (its contract is `type = "system"` with no `uiConfig`) is the exception: the toolkit writes its contract dir as `app/generated/<segment>/`, so `app.generated.<segment>._input` imports. The SDK already imports that module path. `validation.sources.artifact_schema_paths` and the registration-time artifact-schema guard look for its `artifact_schemas.json` under the wire-name dir, then the snake_case dir. Conformance K016 does not check it, because K016 only sees entry-point dirs that hold a `manifest.json`.
 
+Every other hyphenated bundle entry point keeps its wire-name dir, and the toolkit (FND-6070) also writes its `_input.py` byte-identical to `app/generated/<segment>/_input.py`, a package holding only that file and `__init__.py`, so app code can import it. The input-contract resolution behind `/workflows/v1/input-contract` and `/workflows/v1/validate` treats that copy as follows:
+
+- A registered `@entrypoint` tries `app.generated.<segment>._input`, then `app.generated._input`, then its runtime `input_type`.
+- A marketplace entry point that exists only as a generated dir (the worker) and every nested entry point on the API host try the app's own `app.<segment>._input` first, then `app.generated.<segment>._input`. An app that relocates, and possibly edits, its `_input.py` keeps serving that copy.
+- Every resolver skips `app.generated.<segment>._input` when the wire-name dir holds a `manifest.json` but no `_input.py`. An app whose `contract/post-generate.sh` deletes that file has opted out of the generated contract, and the snake_case copy does not opt it back in (`generated_input_withdrawn`).
+
 ### Dockerfile
 
 One App = one `ATLAN_APP_MODULE` entry (no comma-separated list):
