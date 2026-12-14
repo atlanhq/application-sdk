@@ -22,7 +22,12 @@ import re
 import tomllib
 from pathlib import Path
 
-from conformance.suite.checks._ast_common import make_scan_path
+from conformance.suite.checks._ast_common import (
+    SuppressionsMap,
+    make_scan_path,
+    make_toml_finding,
+    parse_toml_suppressions,
+)
 from conformance.suite.schema.findings import Finding
 
 SERIES = "C"
@@ -50,12 +55,22 @@ def discover(root: Path) -> list[Path]:
     return [root / _PRE_COMMIT, root / _PYPROJECT]
 
 
-def _finding(rel: str, line: int, message: str) -> Finding:
-    return Finding(rule_id=RULE_ID, file=rel, line=line, column=1, message=message)
+def _finding(
+    rel: str, line: int, message: str, suppressions: SuppressionsMap
+) -> Finding:
+    return make_toml_finding(
+        rule_id=RULE_ID,
+        file=rel,
+        line=line,
+        column=1,
+        message=message,
+        suppressions=suppressions,
+    )
 
 
 def _scan_pre_commit(rel: str, text: str) -> list[Finding]:
     """One finding per isort hook: its repo line, or its id when the repo is local."""
+    suppressions = parse_toml_suppressions(text)
     findings: list[Finding] = []
     in_isort_repo = False
     for number, line in enumerate(text.splitlines(), start=1):
@@ -63,11 +78,18 @@ def _scan_pre_commit(rel: str, text: str) -> list[Finding]:
             in_isort_repo = bool(_HOOK_REPO.match(line))
             if in_isort_repo:
                 findings.append(
-                    _finding(rel, number, f"pre-commit runs the isort repo. {_FIX}")
+                    _finding(
+                        rel,
+                        number,
+                        f"pre-commit runs the isort repo. {_FIX}",
+                        suppressions,
+                    )
                 )
         elif _HOOK_ID.match(line) and not in_isort_repo:
             findings.append(
-                _finding(rel, number, f"pre-commit has an isort hook. {_FIX}")
+                _finding(
+                    rel, number, f"pre-commit has an isort hook. {_FIX}", suppressions
+                )
             )
     return findings
 
@@ -97,8 +119,9 @@ def _line_of(lines: list[str], requirement: str) -> int:
 
 def _scan_pyproject(rel: str, text: str) -> list[Finding]:
     lines = text.splitlines()
+    suppressions = parse_toml_suppressions(text)
     findings: list[Finding] = [
-        _finding(rel, number, f"pyproject.toml has [tool.isort]. {_FIX}")
+        _finding(rel, number, f"pyproject.toml has [tool.isort]. {_FIX}", suppressions)
         for number, line in enumerate(lines, start=1)
         if _TOOL_TABLE.match(line)
     ]
@@ -113,7 +136,12 @@ def _scan_pyproject(rel: str, text: str) -> list[Finding]:
             if number not in seen:
                 seen.add(number)
                 findings.append(
-                    _finding(rel, number, f"isort is a declared dependency. {_FIX}")
+                    _finding(
+                        rel,
+                        number,
+                        f"isort is a declared dependency. {_FIX}",
+                        suppressions,
+                    )
                 )
     return sorted(findings, key=lambda f: f.line)
 

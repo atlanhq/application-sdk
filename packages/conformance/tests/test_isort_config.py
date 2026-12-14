@@ -200,3 +200,79 @@ def test_ruff_config_naming_isort_is_not_a_dependency(tmp_path: pathlib.Path) ->
 def test_malformed_toml_still_reports_the_table(tmp_path: pathlib.Path) -> None:
     body = '[tool.isort]\nprofile = "black"\nbroken = [\n'
     assert [n for n, _ in _scan(tmp_path, "pyproject.toml", body)] == [1]
+
+
+def _scan_findings(tmp_path: pathlib.Path, name: str, text: str):
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+    return scan_path(path, tmp_path)
+
+
+def test_pre_commit_directive_suppresses_the_hook(tmp_path: pathlib.Path) -> None:
+    text = (
+        "repos:\n"
+        "  # conformance: ignore[C005] generated sources need isort's profile\n"
+        "  - repo: https://github.com/pycqa/isort\n"
+        "    hooks:\n"
+        "      - id: isort\n"
+    )
+    (finding,) = _scan_findings(tmp_path, ".pre-commit-config.yaml", text)
+    assert finding.suppressed is True
+    assert "generated sources" in (finding.suppression_justification or "")
+
+
+def test_pre_commit_directive_on_the_same_line(tmp_path: pathlib.Path) -> None:
+    text = (
+        "repos:\n"
+        "  - repo: local\n"
+        "    hooks:\n"
+        "      - id: isort  # conformance: ignore[C005] runs on a vendored tree\n"
+    )
+    (finding,) = _scan_findings(tmp_path, ".pre-commit-config.yaml", text)
+    assert finding.suppressed is True
+
+
+def test_pyproject_directive_suppresses_table_and_dependency(
+    tmp_path: pathlib.Path,
+) -> None:
+    text = (
+        "[project]\n"
+        'name = "x"\n'
+        "dependencies = [\n"
+        '  "isort>=5",  # conformance: ignore[C005] called by the codegen script\n'
+        "]\n"
+        "# conformance: ignore[C005] same reason\n"
+        "[tool.isort]\n"
+        'profile = "black"\n'
+    )
+    findings = _scan_findings(tmp_path, "pyproject.toml", text)
+    assert len(findings) == 2
+    assert all(f.suppressed for f in findings)
+
+
+def test_directive_without_a_reason_does_not_suppress(tmp_path: pathlib.Path) -> None:
+    text = "# conformance: ignore[C005]\n[tool.isort]\n"
+    (finding,) = _scan_findings(tmp_path, "pyproject.toml", text)
+    assert finding.suppressed is False
+
+
+def test_directive_for_another_rule_does_not_suppress(tmp_path: pathlib.Path) -> None:
+    text = "# conformance: ignore[C003] unrelated\n[tool.isort]\n"
+    (finding,) = _scan_findings(tmp_path, "pyproject.toml", text)
+    assert finding.suppressed is False
+
+
+def test_a_directive_does_not_reach_a_second_hook(tmp_path: pathlib.Path) -> None:
+    text = (
+        "repos:\n"
+        "  # conformance: ignore[C005] one exception\n"
+        "  - repo: https://github.com/pycqa/isort\n"
+        "    hooks:\n"
+        "      - id: isort\n"
+        "  - repo: local\n"
+        "    hooks:\n"
+        "      - id: isort\n"
+    )
+    first, second = _scan_findings(tmp_path, ".pre-commit-config.yaml", text)
+    assert first.suppressed is True
+    assert second.suppressed is False
