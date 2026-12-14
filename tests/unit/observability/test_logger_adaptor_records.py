@@ -796,6 +796,51 @@ class TestCreateLogRecord:
         otel = logger_adapter._create_log_record(rec)
         assert otel.severity_number == SeverityNumber.UNSPECIFIED
 
+    @pytest.mark.parametrize(
+        ("level", "wire_severity"),
+        [
+            ("DEBUG", 5),
+            ("INFO", 9),
+            ("WARNING", 13),
+            ("ERROR", 17),
+            ("CRITICAL", 21),
+            ("ACTIVITY", 9),
+            ("METRIC", 5),
+            ("TRACING", 5),
+        ],
+    )
+    def test_otlp_wire_severity_is_on_the_otel_scale(
+        self, logger_adapter: AtlanLoggerAdapter, level: str, wire_severity: int
+    ):
+        """The encoded OTLP record carries OTel's severity, not the stdlib number.
+
+        opentelemetry-sdk 1.46 sends a plain int severity as is, so a stdlib
+        INFO (20) reached the collector as OTel ERROR4. Encodes through the real
+        OTLP log encoder, the bytes a collector receives.
+        """
+        from opentelemetry.exporter.otlp.proto.common.log_encoder import encode_logs
+        from opentelemetry.sdk.logs import ReadWriteLogRecord
+        from opentelemetry.sdk.resources import Resource
+        from opentelemetry.sdk.util.instrumentation import InstrumentationScope
+
+        rec = {
+            "timestamp": 1.0,
+            "level": level,
+            "message": "x",
+            "file": "f.py",
+            "line": 1,
+            "function": "fn",
+            "extra": {},
+        }
+        record = ReadWriteLogRecord(
+            logger_adapter._create_log_record(rec),
+            resource=Resource.create({}),
+            instrumentation_scope=InstrumentationScope("test"),
+        )
+        wire = encode_logs([record]).resource_logs[0].scope_logs[0].log_records[0]
+        assert wire.severity_number == wire_severity
+        assert wire.severity_text == level
+
 
 class TestLoggingMethodsForwardToLoguru:
     """The level-specific methods must call into the loguru logger correctly.
