@@ -1,0 +1,202 @@
+// Tests for `opaqueJson` on `APITree` and apitree `ConditionalInput`, and for
+// `OpaqueJsonField` in `inputs`.
+//
+// Background: some tree widgets hold a value the app reads itself, whose leaves
+// can be numbers, booleans, strings or null as well as objects and lists, plus
+// the setup form's "[object Object]" and unsubstituted "{{key}}" strings. No
+// other bounded type accepts all of these, so apps typed the field
+// `dict[str, Any]` and opted the generated class out of the SDK's payload-safety
+// check. `opaqueJson = true` types it as the SDK's bounded `OpaqueJson` instead;
+// nothing but the Python type changes.
+
+amends "pkl:test"
+
+import "../examples/system-app/app.pkl" as systemApp
+import "../src/App.pkl" as App
+import "../src/Connectors.pkl"
+
+local function opaqueApp(props: Mapping<String, App.UIElement>) = (App) {
+  name = "opaque-json-test"
+  displayName = "Opaque JSON Test"
+  connector = Connectors.API
+  icon = "https://example.com/icon.svg"
+  credentialConnectorType = "rest"
+
+  credentialAuthOptions {
+    ["basic"] = new App.AuthOption {
+      label = "Basic"
+      fields {
+        new App.FieldSpec { name = "username"; displayName = "Username" }
+        new App.FieldSpec { name = "password"; displayName = "Password"; sensitive = true }
+      }
+    }
+  }
+
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Metadata"] {
+        inputs = props
+      }
+    }
+  }
+}
+
+local function apiTree(on: Boolean) = new App.APITree {
+  title = "Include projects"
+  credentialType = "atlan-connectors-opaque-json-test"
+  opaqueJson = on
+}
+
+local function conditional(on: Boolean, base: String) = new App.ConditionalInput {
+  title = "Include workspaces"
+  baseWidgetType = base
+  connectorConfig = "atlan-connectors-opaque-json-test"
+  credentialRef = "credential-guid"
+  additionalProperties = new Dynamic { type = "array" }
+  outputValueType = "object"
+  opaqueJson = on
+}
+
+local function text(on: Boolean) = new App.TextInput {
+  title = "Filter (JSON)"
+  hide = true
+  defaultValue = "{}"
+  filterTree = on
+}
+
+local function forceAll(m: Module): Map<String, String> =
+  m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local function inputPy(app) = app.output.files["app/generated/_input.py"].text
+local function configJson(app) = app.output.files["app/generated/opaque-json-test.json"].text
+local function manifestJson(app) = app.output.files["app/generated/manifest.json"].text
+
+local function trees(on: Boolean) = opaqueApp(new Mapping {
+  ["projects-include-filter"] = apiTree(on)
+  ["include-workspaces"] = conditional(on, "apitree")
+})
+local treesOn = trees(true)
+local treesOff = trees(false)
+
+facts {
+  ["Default: nothing changes; the fields stay dict[str, Any] with JSON coercion"] {
+    !inputPy(treesOff).contains("OpaqueJson")
+    inputPy(treesOff).contains("projects_include_filter: Annotated[dict[str, Any], MaxItems(1000)]")
+    inputPy(treesOff).contains("include_workspaces: Annotated[dict[str, Any], MaxItems(1000)]")
+    inputPy(treesOff).contains("_coerce_json_object_strings")
+  }
+
+  ["APITree and apitree ConditionalInput are typed as OpaqueJson"] {
+    inputPy(treesOn).contains("    projects_include_filter: OpaqueJson = Field(default_factory=dict)\n")
+    inputPy(treesOn).contains("    include_workspaces: OpaqueJson = Field(default_factory=dict)\n")
+    inputPy(treesOn).contains("\nclass AppInputContract(ExtractionInput):\n")
+  }
+
+  ["OpaqueJson is imported with the base class; no opt-out, no coercion, no sentinel reader"] {
+    local py = inputPy(treesOn)
+    py.contains("from application_sdk.templates.contracts import ExtractionInput, OpaqueJson\n")
+    !py.contains("allow_unbounded_fields")
+    !py.contains("dict[str, Any]")
+    !py.contains("_coerce_json_object_strings")
+    !py.contains("_read_stringified_default_as_empty")
+    !py.contains("[object Object]")
+    !py.contains("field_validator")
+    !py.contains("import orjson")
+    !py.contains("pyright")
+  }
+
+  ["Only _input.py changes: workflow config, manifest and e2e files are identical"] {
+    configJson(treesOn) == configJson(treesOff)
+    manifestJson(treesOn) == manifestJson(treesOff)
+    treesOn.output.files["app/generated/_e2e_substitutions.py"].text
+      == treesOff.output.files["app/generated/_e2e_substitutions.py"].text
+    treesOn.output.files["app/generated/_e2e_base.py"].text
+      == treesOff.output.files["app/generated/_e2e_base.py"].text
+  }
+
+  ["OpaqueJson beside FilterTree imports both from the SDK templates"] {
+    local py = inputPy(opaqueApp(new Mapping {
+      ["include-filter"] = text(true)
+      ["projects-include-filter"] = apiTree(true)
+    }))
+    py.contains("from application_sdk.templates.contracts import ExtractionInput, FilterTree, OpaqueJson\n")
+    py.contains("    include_filter: FilterTree = Field(default_factory=dict)\n")
+    py.contains("    projects_include_filter: OpaqueJson = Field(default_factory=dict)\n")
+  }
+
+  ["The opaque-json example generates OpaqueJson fields with no opt-out"] {
+    local py = read("../examples/opaque-json/app/generated/_input.py").text
+    py.contains("    projects_include_filter: OpaqueJson = Field(default_factory=dict)\n")
+    py.contains("    include_workspaces: OpaqueJson = Field(default_factory=dict)\n")
+    !py.contains("allow_unbounded_fields")
+    !py.contains("field_validator")
+  }
+
+  ["inputs: OpaqueJsonField renders OpaqueJson and imports it"] {
+    local app = (systemApp) { inputs { ["selection"] = new App.OpaqueJsonField {} } }
+    local py = inputPy(app)
+    py.contains("    selection: OpaqueJson = Field(default_factory=dict)\n")
+    py.contains("from application_sdk.templates.contracts import OpaqueJson\n")
+    py.contains("from application_sdk.contracts.base import Input\n")
+  }
+
+  ["Refused: opaqueJson on a non-apitree ConditionalInput"] {
+    module.catch(() -> forceAll(opaqueApp(new Mapping { ["include-workspaces"] = conditional(true, "sqltree") })))
+      .contains("opaqueJson applies only to baseWidgetType = \"apitree\".")
+    // Control: the same widget without opaqueJson generates.
+    forceAll(opaqueApp(new Mapping { ["include-workspaces"] = conditional(false, "sqltree") })).length > 0
+  }
+
+  ["Refused: opaqueJson together with treeSelection"] {
+    module.catch(() -> forceAll(opaqueApp(new Mapping {
+      ["projects-include-filter"] = (apiTree(true)) { treeSelection = true }
+    }))).contains("set opaqueJson together with treeSelection, filterTree or stringMap")
+    forceAll(opaqueApp(new Mapping {
+      ["projects-include-filter"] = (apiTree(false)) { treeSelection = true }
+    })).length > 0
+  }
+
+  ["Refused: opaqueJson together with filterTree"] {
+    module.catch(() -> forceAll(opaqueApp(new Mapping {
+      ["projects-include-filter"] = (apiTree(true)) { filterTree = true }
+    }))).contains("set opaqueJson together with treeSelection, filterTree or stringMap")
+    forceAll(opaqueApp(new Mapping {
+      ["projects-include-filter"] = (apiTree(false)) { filterTree = true }
+    })).length > 0
+  }
+
+  ["Refused: opaqueJson together with stringMap"] {
+    module.catch(() -> forceAll(opaqueApp(new Mapping {
+      ["include-workspaces"] = (conditional(true, "apitree")) { stringMap = true }
+    }))).contains("set opaqueJson together with treeSelection, filterTree or stringMap")
+    forceAll(opaqueApp(new Mapping {
+      ["include-workspaces"] = (conditional(false, "apitree")) { stringMap = true }
+    })).length > 0
+  }
+
+  // OpaqueJson applies no SQL deny-list, so it may never retype a SQL filter.
+  ["Refused: opaqueJson on include-filter / exclude-filter"] {
+    module.catch(() -> forceAll(opaqueApp(new Mapping { ["include-filter"] = apiTree(true) })))
+      .contains("OpaqueJson applies no SQL deny-list; type a filter tree with filterTree instead.")
+    module.catch(() -> forceAll(opaqueApp(new Mapping {
+      ["exclude-filter"] = (conditional(true, "apitree"))
+    }))).contains("OpaqueJson applies no SQL deny-list")
+    forceAll(opaqueApp(new Mapping { ["include-filter"] = apiTree(false) })).length > 0
+  }
+
+  ["Refused: opaqueJson on another base-class field"] {
+    module.catch(() -> forceAll(opaqueApp(new Mapping { ["temp-table-regex"] = apiTree(true) })))
+      .contains("set opaqueJson on a field ExtractionInput declares or a SQL filter.")
+    forceAll(opaqueApp(new Mapping { ["temp-table-regex"] = apiTree(false) })).length > 0
+  }
+
+  // The refusal must not depend on the field being emitted into _input.py.
+  ["Refused even when the field is excluded from _input.py"] {
+    module.catch(() -> forceAll(opaqueApp(new Mapping {
+      ["include-filter"] = (apiTree(true)) { includeInInput = false }
+    }))).contains("OpaqueJson applies no SQL deny-list")
+    forceAll(opaqueApp(new Mapping {
+      ["include-filter"] = (apiTree(false)) { includeInInput = false }
+    })).length > 0
+  }
+}

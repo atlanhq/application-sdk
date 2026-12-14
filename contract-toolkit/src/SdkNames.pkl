@@ -81,6 +81,7 @@ inputModuleNames: Set<String> = Set(
   "MaxItems",
   "TreeSelection",
   "FilterTree",
+  "OpaqueJson",
   "CredentialRef",
   "Annotated",
   "Any",

@@ -1,0 +1,28 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "extract": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Extract Opaque JSON Example Metadata",
+      "app_name": "opaque-json",
+      "inputs": {
+        "workflow_type": "opaque-json",
+        "app_name": "opaque-json",
+        "app_id": "",
+        "argo_workflow_slug": "",
+        "task_queue": "atlan-opaque-json-{deployment_name}",
+        "args": {
+          "app_name": "opaque-json",
+          "credential": "{{credential}}",
+          "agent_json": "{{agent-json}}",
+          "projects_include_filter": "{{projects-include-filter}}",
+          "include_workspaces": "{{include-workspaces}}",
+          "extraction_method": "{{extraction-method}}"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    }
+  }
+}

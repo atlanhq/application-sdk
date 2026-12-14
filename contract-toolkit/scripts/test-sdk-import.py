@@ -7,7 +7,8 @@ copies by hand must match the installed SDK, and every default in a generated
 generated beside it. The connector constants ``src/Connectors.pkl`` copies by
 hand must match pyatlan's ``AtlanConnectorType``. A ``stringMap``
 ConditionalInput's generated validator must coerce and refuse the documented
-value matrix (``check_string_map_matrix``).
+value matrix (``check_string_map_matrix``), and an ``opaqueJson`` field must
+accept and refuse its documented values (``check_opaque_json_matrix``).
 
 Importing ``_input.py`` also proves it is valid Python and that the SDK's
 payload-safety check accepts it: ``Input.__init_subclass__`` refuses an
@@ -303,6 +304,83 @@ def check_string_map_matrix() -> list[str]:
             errors.append(
                 f"{_STRING_MAP_FIELD}={value!r}: got {got!r}, expected {expected!r}"
             )
+    return errors
+
+
+# APITree / apitree ConditionalInput (opaqueJson = true) in the `opaque-json`
+# example (the rendered shape is pinned by tests/opaque_json_test.pkl).
+_OPAQUE_JSON_INPUT = EXAMPLES_DIR / "opaque-json" / "app" / "generated" / "_input.py"
+_OPAQUE_JSON_FIELDS = ("projects_include_filter", "include_workspaces")
+_REFUSED = object()
+
+
+def _deep(levels: int) -> object:
+    value: object = 1
+    for _ in range(levels):
+        value = {"k": value}
+    return value
+
+
+# (input value, expected field value), or _REFUSED for "refused".
+_OPAQUE_JSON_CASES: list[tuple[object, object]] = [
+    (
+        {"P|project-1": {}, "P|project-2": True},
+        {"P|project-1": {}, "P|project-2": True},
+    ),
+    (
+        {"ws-1": {"retries": 3, "ratio": 0.5, "off": None}},
+        {"ws-1": {"retries": 3, "ratio": 0.5, "off": None}},
+    ),
+    (["3", 4], ["3", 4]),
+    ('{"ws-1": {}}', {"ws-1": {}}),
+    ('["ws-1"]', ["ws-1"]),
+    ("[object Object]", "[object Object]"),
+    ("{{include-workspaces}}", "{{include-workspaces}}"),
+    ("", {}),
+    (None, {}),
+    (_deep(16), _deep(16)),
+    (_deep(17), _REFUSED),
+    ({"n": 2**63}, _REFUSED),
+    ({"n": float("nan")}, _REFUSED),
+    ({1: "a"}, _REFUSED),
+]
+
+
+def check_opaque_json_matrix() -> list[str]:
+    """Run the generated ``opaqueJson`` fields against real values.
+
+    The pkl tests only match emitted source. This instantiates the generated
+    contract, so the fields must accept numbers, booleans, lists and the
+    form's sentinel strings unchanged, and refuse a value over the bounds
+    with one error at the field.
+    """
+    from pydantic import ValidationError
+
+    mod, err = _load_module(_OPAQUE_JSON_INPUT)
+    if mod is None:
+        return [f"{_OPAQUE_JSON_INPUT}: cannot load ({err})"]
+    cls = getattr(mod, "AppInputContract", None)
+    if cls is None:
+        return [f"{_OPAQUE_JSON_INPUT}: AppInputContract not found"]
+    errors: list[str] = []
+    for field in _OPAQUE_JSON_FIELDS:
+        if field not in cls.model_fields:
+            errors.append(f"{_OPAQUE_JSON_INPUT}: AppInputContract.{field} not found")
+            continue
+        for value, expected in _OPAQUE_JSON_CASES:
+            try:
+                got = getattr(cls.model_validate({field: value}), field)
+            except ValidationError as exc:
+                mine = [e for e in exc.errors() if e["loc"][:1] == (field,)]
+                if expected is not _REFUSED or len(mine) != 1:
+                    errors.append(f"{field}={value!r}: refused, expected {expected!r}")
+                continue
+            if expected is _REFUSED:
+                errors.append(
+                    f"{field}={value!r}: accepted as {got!r}, expected refusal"
+                )
+            elif got != expected:
+                errors.append(f"{field}={value!r}: got {got!r}, expected {expected!r}")
     return errors
 
 
@@ -677,6 +755,15 @@ def main() -> int:
             "  OK: %d stringMap cases behave as documented", len(_STRING_MAP_CASES)
         )
 
+    logger.info(":: Validating the opaqueJson field value matrix...")
+    opaque_json_errors = check_opaque_json_matrix()
+    for err in opaque_json_errors:
+        logger.error("FAIL: %s", err)
+    if not opaque_json_errors:
+        logger.info(
+            "  OK: %d opaqueJson cases behave as documented", len(_OPAQUE_JSON_CASES)
+        )
+
     logger.info(":: Comparing SdkNames.pkl with the SDK...")
     name_errors = check_sdk_names(input_files)
     for err in name_errors:
@@ -698,6 +785,7 @@ def main() -> int:
         or name_errors
         or round_trip_errors
         or connector_errors
+        or opaque_json_errors
         or string_map_errors
     ):
         logger.error(

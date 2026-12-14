@@ -1362,6 +1362,33 @@ class APITree extends UIElement {
   /// release after 3.64.0.
   hidden filterTree: Boolean = false
 
+  /// Types the generated `_input.py` field as the SDK's bounded `OpaqueJson`
+  /// (`application_sdk.templates.contracts`) instead of
+  /// `Annotated[dict[str, Any], MaxItems(1000)]`, which the SDK refuses at
+  /// import without an `allow_unbounded_fields` opt-out.
+  ///
+  /// Use it when the app reads the value itself and its leaves can be anything
+  /// JSON: numbers, booleans, strings or `null` as well as objects and lists,
+  /// such as `{"ws-1": {"retries": 3, "enabled": true}}` or `["3", 4]`. The
+  /// value reaches the app as posted. `None` and a blank string become `{}`; a
+  /// JSON-object or JSON-array string is decoded. Any other string is kept
+  /// exactly as posted, including the setup form's `"[object Object]"` and an
+  /// unsubstituted `"{{key}}"` placeholder: apps read those differently, so
+  /// the toolkit emits no validator for them and the app decides. The bounds
+  /// (16 levels, 2,097,152 keys and items, 4,194,304 characters, 64-bit
+  /// integers, finite floats) are enforced at validation time.
+  ///
+  /// Not for SQL filters: it applies no SQL deny-list. Evaluation fails if it is
+  /// set on a field the SDK base class declares (`include-filter` /
+  /// `exclude-filter` included, even with `includeInInput = false`), or together
+  /// with `treeSelection` or `filterTree`; use `filterTree` for a filter tree.
+  ///
+  /// Default `false` keeps the existing type. Only `_input.py` changes: the
+  /// workflow config, manifest and e2e files do not, and the field gets no JSON
+  /// coercion validator (the SDK type decodes its own input). Requires the
+  /// first SDK release with `OpaqueJson` (after 3.65.0).
+  hidden opaqueJson: Boolean = false
+
   fixed ui {
     widget = "apitree"
     flattenValue = flatten
@@ -1831,6 +1858,13 @@ class ConditionalInput extends UIElement {
   /// widget, or together with `treeSelection` or `stringMap`. Default `false`
   /// keeps the existing type.
   hidden filterTree: Boolean = false
+
+  /// For `baseWidgetType = "apitree"`: types the generated `_input.py` field as
+  /// the SDK's bounded `OpaqueJson`. Same behaviour and caveats as
+  /// `APITree.opaqueJson`; evaluation fails if it is set with any other base
+  /// widget, or together with `treeSelection`, `stringMap` or `filterTree`.
+  /// Default `false` keeps the existing type.
+  hidden opaqueJson: Boolean = false
 
   hidden uiType: String?
 

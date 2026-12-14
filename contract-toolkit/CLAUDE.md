@@ -66,6 +66,9 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `filter-tree`: legacy filter trees with `filterTree = true` on hidden
   `include-filter` / `exclude-filter` text inputs and an `APITree`; the fields are
   the SDK's bounded `FilterTree`, with no opt-out.
+- `opaque-json`: `opaqueJson = true` on an `APITree` and an apitree
+  `ConditionalInput`; the fields are the SDK's bounded `OpaqueJson` (any JSON
+  value, sentinel strings kept), with no opt-out and no coercion validator.
 - `legacy-widget-keys`: `SageV2.cred` (`ui.credential`) with trees whose
   `cred` names the same property; every `APITree` renders `"default": "{}"`.
 - `full`: shows every overridable feature: JDBC URL auth, all pipeline steps,

@@ -1,0 +1,67 @@
+/// Opaque-JSON example — tree widgets whose value the app reads itself, with
+/// leaves that can be anything JSON: objects, lists, strings, numbers, booleans
+/// or `null`, and the setup form's `"[object Object]"` or an unsubstituted
+/// `"{{key}}"`. `opaqueJson = true` types those fields as the SDK's bounded
+/// `OpaqueJson`, so the generated class needs no `allow_unbounded_fields`
+/// opt-out and gets no coercion validator:
+///
+/// - on a multi-select `APITree` (a project tree whose nodes can carry flags);
+/// - on an apitree `ConditionalInput` that falls back to a JSON text input in
+///   agent mode (a workspace list that can be typed as `["ws-1"]`).
+///
+/// It is refused on `include-filter` / `exclude-filter`: those are SQL filters,
+/// and `OpaqueJson` applies no SQL deny-list (use `filterTree`).
+amends "../../src/App.pkl"
+
+name = "opaque-json"
+displayName = "Opaque JSON Example"
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+hasCredentialConfig = false
+
+pipeline {
+  publish = null
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Metadata"] {
+      inputs {
+        ["projects-include-filter"] = new APITree {
+          title = "Include projects"
+          credentialType = "atlan-connectors-opaque-json"
+          cred = "credential-guid"
+          opaqueJson = true
+        }
+        ["include-workspaces"] = new ConditionalInput {
+          baseWidgetType = "apitree"
+          title = "Include workspaces"
+          credentialRef = "credential-guid"
+          connectorConfig = "atlan-connectors-opaque-json"
+          additionalProperties = new Dynamic { type = "array" }
+          opaqueJson = true
+          conditions {
+            new Condition {
+              property = "extraction-method"
+              value = "agent"
+              overrideRequired = false
+              overrideUi = new Widget {
+                widget = "input"
+                label = "Include workspaces"
+                placeholder = "{\"<workspace-id>\": {}}"
+                grid = 4
+              }
+            }
+          }
+        }
+        ["extraction-method"] = new Radio {
+          title = "Extraction method"
+          possibleValues {
+            ["direct"] = "Direct"
+            ["agent"] = "Agent"
+          }
+          default = "direct"
+        }
+      }
+    }
+  }
+}

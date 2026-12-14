@@ -1201,6 +1201,7 @@ inputs {
 | `ObjectField` | its own model class | `className` must be unique. `extra="forbid"` by default; `allowExtra = true` renders `extra="ignore"`. |
 | `ConnectionRefField` / `FileReferenceField` / `TreeSelectionField` | the SDK types of the same name | `FileReferenceField` is the way to hand over large or binary payloads. |
 | `FilterTreeField` | the SDK's `FilterTree` | A legacy filter tree; see [Legacy filter trees](#legacy-filter-trees-filtertree). |
+| `OpaqueJsonField` | the SDK's `OpaqueJson` | Any JSON value the app reads itself; see [Opaque JSON values](#opaque-json-values-opaquejson). |
 | `JsonObjectField` | `Annotated[dict[str, Any], MaxItems(n)]` | Opaque. Exists for widgets that post free-form JSON; `inputs` refuses it. |
 
 Every field also takes `doc` (rendered as a docstring), `required`, `nullable` (renders `T | None`), `lifecycle` / `lifecycleMessage` (as on widgets) and `coerceJsonString` (also accept the value as a JSON-encoded string, via one generated `field_validator`).
@@ -1291,7 +1292,7 @@ How each input becomes a property:
 | `EnumField` | A union of its string values |
 | `ListField` / `MapField` | `Listing<T>` / `Mapping<String, V>`, length-bounded by `maxItems` |
 | `ObjectField` | A generated class of the same `className`, rendered to its wire mapping |
-| `ConnectionRefField` / `FileReferenceField` / `TreeSelectionField` / `FilterTreeField` | `DagRef` only: these values come from upstream nodes at run time |
+| `ConnectionRefField` / `FileReferenceField` / `TreeSelectionField` / `FilterTreeField` / `OpaqueJsonField` | `DagRef` only: these values come from upstream nodes at run time |
 | `lifecycle` not `active` | `@Deprecated`, with `lifecycleMessage` |
 
 Every non-string property also accepts a `DagRef`: an upstream node's output (`$.extract.outputs.x`) or an exact workflow parameter placeholder (`{{window-days}}`). Because the property type is a union, a literal collection or object is written with `new` (`typesToIgnore = new Listing { "SHOW" }`), not amended in place.
@@ -2625,7 +2626,7 @@ form looks the same:
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `SqlTree` | `sqltree` | `dict[str, Any]` | `sqlQuery`, `cred`, `excludePatterns`, `databaseExcludePatterns`, `desc`, `multiSelect` (emits `ui.multiple`), `dependsOn` (scope to sibling field), `databasesUnselectable` (lock DB-level selection), `additionalPropertiesToIncludeInCredentialBody`, `validationRules`, `includeDefault`, `placeholderText` |
-| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true`, or `FilterTree` with `filterTree = true` | Legacy API tree. Emits the string `"{}"` as the config default (see [SageV2.cred and the APITree default](#sagev2cred-and-the-apitree-default)); generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
+| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true`, or `FilterTree` with `filterTree = true`, or `OpaqueJson` with `opaqueJson = true` | Legacy API tree. Emits the string `"{}"` as the config default (see [SageV2.cred and the APITree default](#sagev2cred-and-the-apitree-default)); generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
 | `ApiTreeSelect` | `apiTreeSelect` | `dict[str, Any]` | Workflows-v2 API tree selector used by Power BI-style metadata pickers. Emits `{}` as the config default; generated input also accepts JSON object strings. `credentialType`, `cred`, `metadataTemplate`, `metadataTransformer`, `strict`, `multiSelect`, `desc`, `placeholderText` |
 | `DsnTreeMap` | `dsnTreeMap` | `dict[str, Any]` | Maps DSN names to connection qualified names. `mapConfig` carries heading/content/input/connection labels. `placeholderText` applies to the input on every DSN row. |
 | `GlossarySelector` | `GlossarySelector` | `str` | Glossary picker. `selectorMode = "multiple"`, `showGlossaryIcon`, `showGlossaryCount`, `placeholderText` |
@@ -2640,7 +2641,7 @@ form looks the same:
 | `AgentSelector` | `agent` | `dict[str, Any]` | `agentConfigEntries` — use `Listing<Any>` with `Mapping` for nested objects needing `"default"` keys |
 | `InfoBanner` | `infoBanner` | omitted by default | Static markdown banner with `bannerType`, `content`, optional `iconName`, `hideBannerIcon`, and `linkConfig`. Defaults to `includeInManifest=false` and `includeInInput=false`. Use `widgetName = "InfoBanner"` for credential banners that need that casing. |
 | `Switcher` | `switcher` | `bool` | Boolean switch with `switchTitle`, `defaultSelection`, optional `begin`, and `toastConfig`. Can be used in credential configs through `NamedWidget`. |
-| `ConditionalInput` | configurable | `str` or `dict` | `baseWidgetType` (default `"radio"`), `conditions`, sqltree/connection/credential-specific properties, generic InfoBanner props, `outputValueType` for object-returning branches, and `stringMap` (see [String-map conditionals](#string-map-conditionals-stringmap)) |
+| `ConditionalInput` | configurable | `str` or `dict` | `baseWidgetType` (default `"radio"`), `conditions`, sqltree/connection/credential-specific properties, generic InfoBanner props, `outputValueType` for object-returning branches, `stringMap` (see [String-map conditionals](#string-map-conditionals-stringmap)), and for an apitree base `treeSelection`, `filterTree` and `opaqueJson` (see [Opaque JSON values](#opaque-json-values-opaquejson)) |
 | `CustomWidget` | `<widgetName>` | `str` | Escape hatch for bespoke frontend components. `widgetName` picks the component; `props` pass through verbatim into the `ui` object; optional `defaultValue` renders a top-level `default`. Use sparingly — prefer typed widgets. |
 | `AssetSelection` | `AssetSelection` | omitted | Composer that draws other inputs, per case. `cases` (`AssetSelectionCase`: `property`, `value`, `inputs`), `fieldMappings`. See [Composer widgets](#composer-widgets-assetselection-and-criteriabuilder). |
 | `CriteriaBuilder` | `CriteriaBuilder` | omitted | Composer whose rows each edit one nested input. `inputs`, `criteria` (`CriteriaGroup` / `CriteriaOption`). See [Composer widgets](#composer-widgets-assetselection-and-criteriabuilder). |
@@ -4691,6 +4692,48 @@ class AppInputContract(ExtractionInput):
 - on a filter widget while another filter widget sets `treeSelection`, which selects `TreeSelectionExtractionInput`.
 
 See [`examples/filter-tree/`](../examples/filter-tree/).
+
+---
+
+## Opaque JSON values (`opaqueJson`)
+
+`opaqueJson: Boolean = false` on `APITree` and on a `ConditionalInput` with `baseWidgetType = "apitree"`. For `inputs`, declare an `OpaqueJsonField`.
+
+**Why.** Some tree widgets hold a value the app reads itself, whose leaves can be anything JSON: a project tree whose nodes carry flags or numbers, a list of ids that mixes strings and numbers, a nested config object, and the setup form's leftovers (`"[object Object]"`, an unsubstituted `"{{key}}"`):
+
+```json
+{"root": {"D|domain-1": {"P|project-1": true, "P|project-2": {"retries": 3}}}}
+["3", 4]
+```
+
+No other bounded type accepts all of these: `TreeSelection` allows only object leaves, `FilterTree` refuses numbers and any string but JSON, and `dict[str, Any]` needs the `allow_unbounded_fields` opt-out. The apps also disagree on what the sentinel strings mean (one reads `"[object Object]"` as "no selection", another refuses it), so the type must not choose for them. `opaqueJson = true` types the field as the SDK's `OpaqueJson` (`application_sdk.templates.contracts`), which accepts any JSON value and needs no opt-out.
+
+**Generated output.**
+
+```python
+from application_sdk.templates.contracts import ExtractionInput, OpaqueJson
+from pydantic import Field
+
+
+class AppInputContract(ExtractionInput):
+    projects_include_filter: OpaqueJson = Field(default_factory=dict)
+    include_workspaces: OpaqueJson = Field(default_factory=dict)
+```
+
+- The value reaches the app as posted. The SDK type turns `None` or a blank string into `{}` and decodes a JSON-object or JSON-array string. Any other string is kept exactly as posted, sentinels included; an app that must refuse one does so in its own validator.
+- The field gets no `_coerce_json_object_strings` validator and no `"[object Object]"` reader: the SDK type does its own decoding.
+- The bounds are enforced when a payload is validated: 16 object or list levels, 2,097,152 keys and list items (in all, per object and per list), 4,194,304 characters (in all and per string), signed 64-bit integers, finite floats, string keys. Each refusal is one error at the field that names no key or value. The served JSON schema accepts any JSON value with the per-string, per-object, per-list and integer bounds.
+- **Not for SQL filters.** `OpaqueJson` applies no SQL deny-list, so the toolkit refuses it on `include-filter` / `exclude-filter`, and the SDK's SQL templates refuse an input whose filters are retyped as `OpaqueJson` (`SqlOpaqueJsonFilterInputUnsupportedError`). Use `filterTree` for a filter tree.
+- **Unchanged:** the workflow config, the manifest and the e2e files. Default `false` changes nothing.
+- **Minimum SDK: the first release with `OpaqueJson` (after 3.65.0).** Raise the app's SDK floor in the same change.
+
+**Refused at evaluation** (each with its message):
+
+- on a `ConditionalInput` whose `baseWidgetType` is not `"apitree"`;
+- together with `treeSelection`, `filterTree` or `stringMap` on the same widget;
+- on `include-filter` / `exclude-filter`, or any other field the SDK base class declares, even with `includeInInput = false`.
+
+See [`examples/opaque-json/`](../examples/opaque-json/).
 
 
 ---
