@@ -1,0 +1,81 @@
+/// Example: ETL lineage through the typed `KeifuNode`.
+///
+/// The extract workflow writes ETL lineage records; the query-intelligence
+/// app's `KeifuWorkflow` resolves them into `Process` / `ColumnProcess`
+/// entities; a `LineagePublishNode` writes those after the asset publish:
+///
+///     extract -> publish -> qi (KeifuNode) -> lineage-publish
+///
+/// Before `KeifuNode`, contracts hand-wrote this as a raw `DAGNode` with
+/// `workflowType = "KeifuWorkflow"` and unchecked args. The typed node checks
+/// each arg's name and type against keifu's input model and renders its
+/// envelope (app, task queue, 1-day timeout) for you.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "keifu-lineage"
+displayName = "Keifu Lineage Example"
+connector = Connectors.TRINO
+icon = "https://assets.atlan.com/assets/trino.svg"
+credentialConnectorType = "jdbc"
+
+credentialCommonFields {
+  new FieldSpec { name = "host"; displayName = "Host"; width = 6 }
+}
+
+credentialAuthOptions {
+  ["basic"] = new AuthOption {
+    label = "Basic"
+    fields {
+      new FieldSpec { name = "username"; displayName = "Username"; width = 4 }
+      new FieldSpec { name = "password"; sensitive = true; displayName = "Password"; width = 4 }
+    }
+  }
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Credential"] {
+      inputs {
+        ["credential-guid"] = new CredentialInput {
+          credType = "atlan-connectors-keifu-lineage"
+        }
+      }
+    }
+    ["Connection"] {
+      inputs {
+        ["connection"] = new ConnectionCreator {
+          placeholderText = "Connection Name"
+        }
+      }
+    }
+  }
+}
+
+extraNodes {
+  ["qi"] = new KeifuNode {
+    displayName = "Build Lineage (Keifu)"
+    connectionName = "$.extract.outputs.connection_name"
+    inputPrefix = "$.extract.outputs.lineage_input_prefix"
+    outputPrefix = "$.extract.outputs.lineage_output_prefix"
+    // Resolve targets from the connection cache the asset publish just wrote,
+    // across every connection the extract found the ETL jobs reading from.
+    useCache = true
+    connectionQualifiedNames = "$.extract.outputs.lineage_connection_qualified_names"
+    matchConnectionAttributeKeys = new Listing { "host"; "name" }
+    partitionExcludeFields = new Listing { "databaseName"; "schemaName" }
+    qnStrategy = "perEdge"
+    createPartialAssets = false
+    // Run after the asset publish, so the cache holds this run's assets.
+    // Assign a new listing: amending `dependsOn { ... }` would keep the
+    // default `extract` parent as well.
+    dependsOn = new Listing { "publish" }
+  }
+  ["lineage-publish"] = new LineagePublishNode {
+    upstream = "qi"
+    transformedDataPrefix = "$.extract.outputs.lineage_output_prefix"
+    publishStatePrefix = "$.extract.outputs.lineage_publish_state_prefix"
+    currentStatePrefix = "$.extract.outputs.lineage_current_state_prefix"
+  }
+}

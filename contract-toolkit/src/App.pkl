@@ -1581,6 +1581,7 @@ local function checkNodeTypedArgConflicts(node: DAGNode): Any =
     checkTypedArgConflicts("LineageNode", node, n.extraArgs, n._typedArgs)
   else if (node is QueryIntelligenceNode)
     checkTypedArgConflicts("QueryIntelligenceNode", node, null, (node as QueryIntelligenceNode)._typedArgs)
+  else if (node is KeifuNode) (node as KeifuNode)._keifuExtraArgsCheck
   else null
 
 /// Zero-out spec for cross-connection enrichers — the publish app's
@@ -2223,6 +2224,144 @@ class QueryPopularitySource {
   nativeInputsPayload: String?
   /// `ignored_query_types`: statement types popularity skips (at most 100).
   ignoredQueryTypes: Listing<String>(length <= 100)?
+}
+
+/// A target field keifu may leave out of a record's partition hash — the QI
+/// app's `partition_exclude_fields` values (`TargetField` in its keifu
+/// partitioner).
+typealias KeifuTargetField =
+  "tableName"|"targetName"|"databaseName"|"schemaName"|"databaseVendor"|"databaseConnectionString"
+  |"matchConnection"|"partialAssetType"|"partialColumnAssetType"|"partialColumnParentQnKey"|"partialQnStrategy"
+
+/// keifu's Process qualifiedName strategy: `perTarget`, `perEdge`,
+/// `sameAsTarget`, or `template:<path>` (e.g. `template:uc-lineage/{md5}`).
+typealias KeifuQnStrategy = String(matches(Regex("perTarget|perEdge|sameAsTarget|template:.+")))
+
+/// Every arg `KeifuNode` models, by wire name. `extraArgs` may not set one of
+/// these, in snake_case or kebab-case (keifu folds `-` to `_` on launch).
+const local keifuTypedArgKeys: Set<String> = Set(
+  "connection_qualified_name", "input_prefix", "output_prefix", "connection_name",
+  "connection_qualified_names", "match_connection_attribute_keys", "indirect_lineage", "use_cache",
+  "reconciliation_strategy", "partition_exclude_fields", "qn_strategy", "ttl_days",
+  "max_process_inputs", "enable_cll", "create_partial_assets", "bundle_prefix", "connector_metrics"
+)
+
+/// Pre-built keifu node: the query-intelligence app's `KeifuWorkflow`, which
+/// turns a connector's ETL lineage records into `Process` / `ColumnProcess`
+/// entities for a lineage publish to write.
+///
+/// Arg names and types follow the QI app's keifu input model
+/// (`contract/keifu.pkl` in the QI app). Args render snake_case; keifu also
+/// accepts the kebab-case spelling older hand-written nodes used, so the two
+/// are the same launch. `inputPrefix` and `outputPrefix` are required; every
+/// other property defaults to `null`, which omits its arg so keifu's own
+/// default applies.
+///
+/// Add it to `extraNodes` (conventionally as `"qi"` or `"keifu"`) and point a
+/// `LineagePublishNode` at it (`upstream = "<node id>"`). Defaults: depends on
+/// `upstream` (`"extract"`), 1-day `startToCloseTimeoutSeconds`, task queue
+/// `atlan-query-intelligence-{deployment_name}`.
+open class KeifuNode extends DAGNode {
+  hidden upstream: String = "extract"
+
+  /// `connection_qualified_name`: connection the lineage belongs to.
+  connectionQualifiedName: String = "$.\(upstream).outputs.connection_qualified_name"
+
+  /// `input_prefix` (required): object-store prefix of the ETL records, e.g.
+  /// `"$.extract.outputs.lineage_input_prefix"`.
+  inputPrefix: String
+
+  /// `output_prefix` (required): object-store prefix keifu writes publish
+  /// input to; the lineage publish's `transformedDataPrefix` reads it.
+  outputPrefix: String
+
+  /// `connection_name`: the connection's display name. keifu's default is `""`.
+  connectionName: String?
+
+  /// `connection_qualified_names`: connections keifu may resolve targets in, a
+  /// literal list or a `DagRef`. keifu's default (empty) means every connection.
+  connectionQualifiedNames: (Listing<String>|DagRef)?
+
+  /// `match_connection_attribute_keys`: Connection attribute keys a record's
+  /// `matchConnection` rules may reference, e.g. `"host"`.
+  matchConnectionAttributeKeys: (Listing<String>|DagRef)?
+
+  /// `indirect_lineage`. keifu's default is `false`.
+  indirectLineage: BooleanArg?
+
+  /// `use_cache`: resolve targets from the object-store connection cache
+  /// instead of the lakehouse. keifu's default is `false`.
+  useCache: BooleanArg?
+
+  /// `reconciliation_strategy`. keifu's default is `"MERGE_WITHIN_RUN"`.
+  reconciliationStrategy: ("MERGE_WITHIN_RUN"|"LATEST"|"MERGE_ALL")?
+
+  /// `partition_exclude_fields`: target fields left out of a record's
+  /// partition hash (at most 11). keifu's default is none.
+  partitionExcludeFields: Listing<KeifuTargetField>(length <= 11)?
+
+  /// `qn_strategy`: a `KeifuQnStrategy` or a `DagRef`. keifu's default is
+  /// `"perTarget"`.
+  qnStrategy: (KeifuQnStrategy|DagRef)?
+
+  /// `ttl_days`: days a record with no `source.statementType` survives in
+  /// compaction; `-1` never expires (keifu's default).
+  ttlDays: (Int(this >= -1)|DagRef)?
+
+  /// `max_process_inputs`: inputs kept per process, newest first; `0` keeps
+  /// every input (keifu's default).
+  maxProcessInputs: (Int(this >= 0)|DagRef)?
+
+  /// `enable_cll`: column-level lineage switch. keifu's default is `true`.
+  enableCll: BooleanArg?
+
+  /// `create_partial_assets`: create placeholder assets on a resolve miss.
+  /// keifu's default is `false`.
+  createPartialAssets: BooleanArg?
+
+  /// `bundle_prefix`. keifu's default is `""`.
+  bundlePrefix: String?
+
+  /// `connector_metrics`: opaque connector JSON keifu passes through, e.g.
+  /// `"$.extract.outputs.connector_metrics"`.
+  connectorMetrics: String?
+
+  /// Args keifu's model does not declare, passed through verbatim. May not
+  /// set a modeled arg in either spelling; use the typed property instead.
+  extraArgs: Mapping<String, Any> = new Mapping {}
+
+  hidden _keifuExtraArgsCheck: Any =
+    let (clash = extraArgs.keys.toList().filter((k) -> keifuTypedArgKeys.contains(k.replaceAll("-", "_"))))
+    if (!clash.isEmpty)
+      throw("KeifuNode.extraArgs cannot set modeled arg(s): \(clash.join(", ")). "
+            + "Use the typed KeifuNode property instead; extraArgs is only for args keifu's input model does not declare.")
+    else null
+
+  displayName = "Build Lineage (Keifu)"
+  workflowType = "KeifuWorkflow"
+  appName = "query-intelligence"
+  taskQueue = "atlan-query-intelligence-{deployment_name}"
+  args {
+    ["connection_qualified_name"] = connectionQualifiedName
+    ["input_prefix"] = inputPrefix
+    ["output_prefix"] = outputPrefix
+    when (connectionName != null) { ["connection_name"] = connectionName }
+    when (connectionQualifiedNames != null) { ["connection_qualified_names"] = connectionQualifiedNames }
+    when (matchConnectionAttributeKeys != null) { ["match_connection_attribute_keys"] = matchConnectionAttributeKeys }
+    when (indirectLineage != null) { ["indirect_lineage"] = indirectLineage }
+    when (useCache != null) { ["use_cache"] = useCache }
+    when (reconciliationStrategy != null) { ["reconciliation_strategy"] = reconciliationStrategy }
+    when (partitionExcludeFields != null) { ["partition_exclude_fields"] = partitionExcludeFields }
+    when (qnStrategy != null) { ["qn_strategy"] = qnStrategy }
+    when (ttlDays != null) { ["ttl_days"] = ttlDays }
+    when (maxProcessInputs != null) { ["max_process_inputs"] = maxProcessInputs }
+    when (enableCll != null) { ["enable_cll"] = enableCll }
+    when (createPartialAssets != null) { ["create_partial_assets"] = createPartialAssets }
+    when (bundlePrefix != null) { ["bundle_prefix"] = bundlePrefix }
+    when (connectorMetrics != null) { ["connector_metrics"] = connectorMetrics }
+    ...extraArgs
+  }
+  dependsOn { upstream }
 }
 
 /// Render a `QueryPopularitySource` with QI's wire keys, set fields only.
@@ -4157,8 +4296,10 @@ local function renderNode(node: DAGNode): Mapping<String, Any> =
   let (_popularityCheck = if (node is PopularityNode) (node as PopularityNode)._popularityDependencyCheck else null)
   let (_popularityFormRefCheck = if (node is PopularityNode) validatePopularityFormRefs(node as PopularityNode) else null)
   let (_ehCheck = if (node.errorHandling != null) node.errorHandling._timeoutOrderingCheck else null)
-  let (_rawZeroOutCheck = checkNoRawZeroOutSpecArgs(node))
+  // Before anything reads `node.args`: a typed arg also spread from
+  // `extraArgs` would otherwise surface as pkl's bare duplicate-member error.
   let (_typedArgConflictCheck = checkNodeTypedArgConflicts(node))
+  let (_rawZeroOutCheck = checkNoRawZeroOutSpecArgs(node))
   new Mapping {
   ["activity_name"] = "execute_workflow"
   ["activity_display_name"] = node.displayName

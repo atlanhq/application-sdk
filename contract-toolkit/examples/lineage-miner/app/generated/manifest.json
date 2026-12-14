@@ -1,0 +1,175 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "extract": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Extract Lineage Miner Example Metadata",
+      "app_name": "lineage-miner",
+      "inputs": {
+        "workflow_type": "lineage-miner",
+        "app_name": "lineage-miner",
+        "app_id": "",
+        "argo_workflow_slug": "",
+        "task_queue": "atlan-lineage-miner-{deployment_name}",
+        "args": {
+          "app_name": "lineage-miner",
+          "credential": "{{credential}}",
+          "agent_json": "{{agent-json}}",
+          "extraction_method": "{{extraction-method}}",
+          "credential_guid": "{{credential-guid}}",
+          "connection": "{{connection}}",
+          "popularity_enabled": "{{popularity-enabled}}"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    },
+    "qi": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Parse SQL Queries",
+      "app_name": "query-intelligence",
+      "inputs": {
+        "workflow_type": "QueryIntelligenceWorkflow",
+        "app_name": "query-intelligence",
+        "task_queue": "atlan-query-intelligence-{deployment_name}",
+        "args": {
+          "connection_qualified_name": "$.extract.outputs.connection_qualified_name",
+          "input_prefix": "$.extract.outputs.qi_input_prefix",
+          "output_prefix": "$.extract.outputs.qi_output_prefix",
+          "sql_key": "QUERY_TEXT",
+          "catalog_key": "DATABASE_NAME",
+          "schema_key": "SCHEMA_NAME",
+          "timestamp_key": "START_TIME",
+          "mine_output_type": "json",
+          "parsing_mode": "fallback",
+          "vendor_name": "trino",
+          "popularity_output_prefix": "$.extract.outputs.popularity_output_prefix",
+          "popularity_window_days": 30,
+          "popularity_exclude_filter": "$.extract.outputs.popularity_exclude_filter",
+          "popularity_connection_name": "$.extract.outputs.connection_name",
+          "popularity_enabled": "{{popularity-enabled}}",
+          "popularity_source": {
+            "user_name": "USER_NAME",
+            "start_time": "START_TIME",
+            "elapsed_ms": "ELAPSED_TIME",
+            "query_type": "QUERY_TYPE"
+          },
+          "app_name": "query-intelligence"
+        }
+      },
+      "depends_on": {
+        "node_id": "extract",
+        "tag": "success"
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    },
+    "lineage-app": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Build Lineage Entities",
+      "app_name": "lineage",
+      "inputs": {
+        "workflow_type": "LineageWorkflow",
+        "app_name": "lineage",
+        "task_queue": "atlan-lineage-{deployment_name}",
+        "args": {
+          "connection_qualified_name": "$.extract.outputs.connection_qualified_name",
+          "connector_name": "trino",
+          "session_key": "view-lineage",
+          "sql_unquoted_case": "lower",
+          "ignore_all_case": true,
+          "input_path": "",
+          "parsed_views_path": "$.extract.outputs.qi_output_prefix",
+          "lineage_output_path": "$.extract.outputs.lineage_stage_prefix",
+          "cache_path": "connection-cache",
+          "file_type": "json",
+          "enable_fallback_match": "$.extract.outputs.lineage_enable_fallback_match",
+          "include_indirect_column_relations": "$.extract.outputs.lineage_include_indirect_column_relations",
+          "enable_cross_connection": "$.extract.outputs.lineage_enable_cross_connection",
+          "combine": true,
+          "app_name": "lineage"
+        }
+      },
+      "depends_on": {
+        "node_id": "qi",
+        "tag": "success"
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    },
+    "publish": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Publish to Atlas",
+      "app_name": "publish",
+      "inputs": {
+        "workflow_type": "PublishWorkflow",
+        "app_name": "publish",
+        "task_queue": "atlan-publish-{deployment_name}",
+        "args": {
+          "connection_qualified_name": "$.extract.outputs.connection_qualified_name",
+          "transformed_data_prefix": "$.extract.outputs.transformed_data_prefix",
+          "publish_state_prefix": "$.extract.outputs.publish_state_prefix",
+          "current_state_prefix": "$.extract.outputs.current_state_prefix",
+          "connection_creation_enabled": true,
+          "executor_enabled": true,
+          "connection_entity": "{{connection}}",
+          "connection_cache_enabled": true,
+          "connection_cache_via_app_enabled": true,
+          "current_state_enabled": true,
+          "current_state_via_app_enabled": true,
+          "app_name": "publish"
+        }
+      },
+      "depends_on": {
+        "node_id": "extract",
+        "tag": "success"
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 259200
+      }
+    },
+    "lineage-publish": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Publish Lineage to Atlas",
+      "app_name": "publish",
+      "inputs": {
+        "workflow_type": "PublishWorkflow",
+        "app_name": "publish",
+        "task_queue": "atlan-publish-{deployment_name}",
+        "args": {
+          "connection_qualified_name": "$.extract.outputs.connection_qualified_name",
+          "transformed_data_prefix": "$.extract.outputs.lineage_stage_prefix",
+          "publish_state_prefix": "$.extract.outputs.lineage_publish_state_prefix",
+          "current_state_prefix": "$.extract.outputs.lineage_current_state_prefix",
+          "connection_creation_enabled": false,
+          "executor_enabled": true,
+          "cache_namespace": "lineage",
+          "connection_entity": "{{connection}}",
+          "connection_cache_enabled": false,
+          "connection_cache_via_app_enabled": false,
+          "current_state_via_app_enabled": true,
+          "current_state_enabled": true,
+          "app_name": "publish"
+        }
+      },
+      "depends_on": {
+        "and_conditions": [
+          {
+            "node_id": "lineage-app",
+            "tag": "success"
+          },
+          {
+            "node_id": "publish",
+            "tag": "success"
+          }
+        ]
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 259200
+      }
+    }
+  }
+}

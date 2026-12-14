@@ -37,7 +37,7 @@
           "connection_qualified_name": "$.extract.outputs.connection_qualified_name",
           "transformed_data_prefix": "$.extract.outputs.transformed_data_prefix",
           "publish_state_prefix": "$.extract.outputs.publish_state_prefix",
-          "current_state_prefix": "$.extract.outputs.current_state_prefix",
+          "current_state_prefix": "$.extract.outputs.asset_current_state_prefix",
           "connection_creation_enabled": true,
           "executor_enabled": "{{load-to-atlan}}",
           "connection_entity": "{{connection}}",
@@ -47,6 +47,14 @@
           "connection_cache_via_app_enabled": true,
           "current_state_enabled": true,
           "current_state_via_app_enabled": true,
+          "staging_data_prefix": "$.extract.outputs.staging_data_prefix",
+          "ars_lookup_connection_qns": "$.extract.outputs.ars_lookup_connection_qns",
+          "typedef_resolution_mode": "hybrid",
+          "activity_timeout_overrides_mins": {
+            "partition": 180,
+            "diff_compare": 180,
+            "publish": 720
+          },
           "app_name": "publish"
         }
       },

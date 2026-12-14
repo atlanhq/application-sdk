@@ -1,0 +1,17 @@
+# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
+# To regenerate: pkl eval -m . contract/app.pkl
+name: keifu-lineage
+display_name: Keifu Lineage Example
+type: connector
+execution_mode: native
+icon_url: https://assets.atlan.com/assets/trino.svg
+visibility: public
+build_tag: v1
+self_deployed_runtime: true
+entrypoints:
+- name: keifu-lineage
+  display_name: Keifu Lineage Example
+  icon_url: https://assets.atlan.com/assets/trino.svg
+  type: connector
+  package_id: '@atlan/keifu-lineage'
+  marketplace_card: true

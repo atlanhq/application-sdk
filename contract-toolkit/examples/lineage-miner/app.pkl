@@ -1,0 +1,97 @@
+/// Example: a query-history miner with in-QI popularity and SQL lineage.
+///
+///     extract -> qi (parse + popularity) -> lineage-app -> publish
+///                                                      -> lineage-publish
+///
+/// Shows the typed args fleet miners used to pass raw:
+///   - `ParseQueriesStep` popularity args (`popularity_*`): QI computes
+///     popularity in the parse run, with the connector's query-history columns
+///     declared as a `QueryPopularitySource`.
+///   - `LineageStep` flags `combine`, `enableCrossConnection`,
+///     `enableFallbackMatch` and `includeIndirectColumnRelations`, each a
+///     Boolean or a run-time `DagRef`.
+///   - `LineagePublishStep.currentStateEnabled`, which a lineage publish
+///     omits unless set.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "lineage-miner"
+displayName = "Lineage Miner Example"
+connector = Connectors.TRINO
+icon = "https://assets.atlan.com/assets/trino.svg"
+credentialConnectorType = "jdbc"
+
+credentialCommonFields {
+  new FieldSpec { name = "host"; displayName = "Host"; width = 6 }
+}
+
+credentialAuthOptions {
+  ["basic"] = new AuthOption {
+    label = "Basic"
+    fields {
+      new FieldSpec { name = "username"; displayName = "Username"; width = 4 }
+      new FieldSpec { name = "password"; sensitive = true; displayName = "Password"; width = 4 }
+    }
+  }
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Credential"] {
+      inputs {
+        ["credential-guid"] = new CredentialInput {
+          credType = "atlan-connectors-lineage-miner"
+        }
+      }
+    }
+    ["Connection"] {
+      inputs {
+        ["connection"] = new ConnectionSelector {
+          title = "Connection"
+        }
+        ["popularity-enabled"] = new BooleanInput {
+          title = "Calculate popularity"
+          defaultSelection = true
+          width = 4
+        }
+      }
+    }
+  }
+}
+
+pipeline {
+  parseQueries = new ParseQueriesStep {
+    sqlKey = "QUERY_TEXT"
+    vendorName = "trino"
+    popularityOutputPrefix = "$.extract.outputs.popularity_output_prefix"
+    popularityWindowDays = 30
+    popularityConnectionName = "$.extract.outputs.connection_name"
+    popularityEnabled = "{{popularity-enabled}}"
+    popularityExcludeFilter = "$.extract.outputs.popularity_exclude_filter"
+    popularitySource = new QueryPopularitySource {
+      userName = "USER_NAME"
+      startTime = "START_TIME"
+      elapsedMs = "ELAPSED_TIME"
+      queryType = "QUERY_TYPE"
+    }
+  }
+  lineage = new LineageStep {
+    connectorName = "trino"
+    sqlUnquotedCase = "lower"
+    ignoreAllCase = true
+    parsedViewsPath = "$.extract.outputs.qi_output_prefix"
+    dependsOn = new Listing { "qi" }
+    // Keep earlier mining windows' processes across runs.
+    combine = true
+    // Decided per run by the extract workflow from the form's settings.
+    enableCrossConnection = "$.extract.outputs.lineage_enable_cross_connection"
+    enableFallbackMatch = "$.extract.outputs.lineage_enable_fallback_match"
+    includeIndirectColumnRelations = "$.extract.outputs.lineage_include_indirect_column_relations"
+  }
+  publish {
+    lineagePublish = new LineagePublishStep {
+      currentStateEnabled = true
+    }
+  }
+}

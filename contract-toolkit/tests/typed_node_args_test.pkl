@@ -1,0 +1,481 @@
+// Tests the typed args FND-6343 added for what fleet contracts passed raw:
+//
+// - PublishNode / PublishStep: currentStatePrefix, a nullable
+//   currentStateEnabled, stagingDataPrefix, arsLookupConnectionQns,
+//   cacheNamespace, typedefResolutionMode, activityTimeoutOverridesMins.
+// - LineagePublishNode: currentStateEnabled, stagingDataPrefix,
+//   arsLookupConnectionQns, typedefResolutionMode, activityTimeoutOverridesMins.
+// - LineageNode: combine, enableCrossConnection, and enableFallbackMatch /
+//   includeIndirectColumnRelations widened to accept a DagRef.
+// - QueryIntelligenceNode: the in-QI popularity args.
+// - KeifuNode: the QI app's KeifuWorkflow.
+//
+// Every new property defaults to null and renders nothing, so a contract that
+// sets none of them generates what it did before (the examples stay
+// byte-identical). A typed property set alongside the same key passed raw is
+// refused; the raw key on its own keeps working, which is how fleet contracts
+// migrate one key at a time.
+
+amends "pkl:test"
+
+import "pkl:json"
+import "../src/App.pkl" as App
+import "../examples/publish-controls/app.pkl" as publishControlsApp
+import "../examples/keifu-lineage/app.pkl" as keifuApp
+import "../examples/lineage-miner/app.pkl" as lineageMinerApp
+
+local base = (App) {
+  name = "typed-args"
+  displayName = "Typed Args"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Configuration"] {
+        inputs {
+          ["connection"] = new App.ConnectionCreator { placeholderText = "Connection Name" }
+          ["popularity-enabled"] = new App.BooleanInput { title = "Popularity" }
+        }
+      }
+    }
+  }
+}
+
+local function forceAll(m: Module): Map<String, String> =
+  m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local function dag(m: Module): Map =
+  new json.Parser { useMapping = false }.parse(m.output.files["app/generated/manifest.json"].text)
+    .toMap()["dag"].toMap()
+
+local function nodeArgs(m: Module, id: String): Map =
+  dag(m)[id].toMap()["inputs"].toMap()["args"].toMap()
+
+// ── PublishNode / PublishStep ─────────────────────────────────────────────────
+
+local newPublishKeys = List(
+  "staging_data_prefix", "ars_lookup_connection_qns", "cache_namespace",
+  "typedef_resolution_mode", "activity_timeout_overrides_mins"
+)
+
+local publishAll = (base) {
+  pipeline {
+    publish {
+      currentStatePrefix = "$.extract.outputs.argo_asset_current_state_prefix"
+      stagingDataPrefix = "$.extract.outputs.staging_data_prefix"
+      arsLookupConnectionQns = "$.extract.outputs.ars_lookup_connection_qns"
+      cacheNamespace = "miner-popularity"
+      typedefResolutionMode = "hybrid"
+      activityTimeoutOverridesMins = new Mapping { ["partition"] = 180; ["diff_compare"] = 180; ["publish"] = 720 }
+    }
+  }
+}
+
+local function publishWith(step: App.PublishStep): Module = (base) {
+  pipeline { publish = step }
+}
+
+// ── LineagePublishNode / LineageNode ──────────────────────────────────────────
+
+local function withExtraNodes(nodes: Mapping<String, App.DAGNode>): Module = (base) {
+  extraNodes { ...nodes }
+}
+
+local function lineageNode(): App.LineageNode = new App.LineageNode {
+  connectorName = "postgres"
+  sqlUnquotedCase = "lower"
+  ignoreAllCase = true
+}
+
+// ── QI ───────────────────────────────────────────────────────────────────────
+
+local function qiNode(): App.QueryIntelligenceNode = new App.QueryIntelligenceNode {
+  sqlKey = "QUERY_TEXT"
+  vendorName = "redshift"
+}
+
+facts {
+  // ---- PublishNode defaults: nothing new renders ------------------------------
+
+  ["Default publish renders none of the new keys and keeps the current-state defaults"] {
+    local args = nodeArgs(base, "publish")
+    newPublishKeys.every((k) -> !args.containsKey(k))
+    args["current_state_prefix"] == "$.extract.outputs.current_state_prefix"
+    args["current_state_enabled"] == true
+  }
+
+  ["A direct PublishNode keeps current_state_enabled = false by default"] {
+    new App.PublishNode {}.args["current_state_enabled"] == false
+  }
+
+  // ---- PublishStep pass-through: every field reaches the generated node -------
+
+  ["Every typed PublishStep arg reaches the generated publish node"] {
+    local args = nodeArgs(publishAll, "publish")
+    args["current_state_prefix"] == "$.extract.outputs.argo_asset_current_state_prefix"
+    args["staging_data_prefix"] == "$.extract.outputs.staging_data_prefix"
+    args["ars_lookup_connection_qns"] == "$.extract.outputs.ars_lookup_connection_qns"
+    args["cache_namespace"] == "miner-popularity"
+    args["typedef_resolution_mode"] == "hybrid"
+    args["activity_timeout_overrides_mins"].toMap() == Map("partition", 180, "diff_compare", 180, "publish", 720)
+  }
+
+  ["arsLookupConnectionQns accepts a literal list"] {
+    nodeArgs(publishWith(new App.PublishStep {
+      arsLookupConnectionQns = new Listing { "default/snowflake/1"; "default/bigquery/2" }
+    }), "publish")["ars_lookup_connection_qns"].toList() == List("default/snowflake/1", "default/bigquery/2")
+  }
+
+  ["cacheNamespace accepts the empty namespace publish allows"] {
+    nodeArgs(publishWith(new App.PublishStep { cacheNamespace = "" }), "publish")["cache_namespace"] == ""
+  }
+
+  // ---- Nullable currentStateEnabled: null omits, it does not mean false -------
+
+  ["PublishStep.currentStateEnabled = null omits current_state_enabled"] {
+    !nodeArgs(publishWith(new App.PublishStep { currentStateEnabled = null }), "publish")
+      .containsKey("current_state_enabled")
+  }
+
+  ["PublishStep.currentStateEnabled = false still renders false"] {
+    nodeArgs(publishWith(new App.PublishStep { currentStateEnabled = false }), "publish")["current_state_enabled"] == false
+  }
+
+  ["PublishNode.currentStateEnabled = null omits the arg on a direct node"] {
+    !new App.PublishNode { currentStateEnabled = null }.args.containsKey("current_state_enabled")
+  }
+
+  // ---- Type-constraint refusals (with controls) --------------------------------
+
+  ["cacheNamespace refuses a value publish would reject"] {
+    module.catch(() -> forceAll(publishWith(new App.PublishStep { cacheNamespace = "Miner_Popularity" })))
+      .contains("Type constraint `isEmpty || matches(Regex(\"[a-z0-9-]+\"))` violated")
+  }
+
+  ["typedefResolutionMode refuses an unknown mode"] {
+    module.catch(() -> forceAll(publishWith(new App.PublishStep { typedefResolutionMode = "fast" })))
+      .contains("Expected value of type `\"pyatlan_only\"|\"hybrid\"|\"atlas_only\"`, but got `\"fast\"`")
+  }
+
+  ["activityTimeoutOverridesMins refuses an activity publish does not have"] {
+    module.catch(() -> forceAll(publishWith(new App.PublishStep {
+      activityTimeoutOverridesMins = new Mapping { ["compact"] = 60 }
+    }))).contains("but got `\"compact\"`")
+  }
+
+  ["activityTimeoutOverridesMins refuses a non-positive timeout"] {
+    module.catch(() -> forceAll(publishWith(new App.PublishStep {
+      activityTimeoutOverridesMins = new Mapping { ["setup"] = 0 }
+    }))).contains("Type constraint `this > 0` violated")
+  }
+
+  ["arsLookupConnectionQns refuses a string that is neither a list nor a DagRef"] {
+    module.catch(() -> forceAll(publishWith(new App.PublishStep {
+      arsLookupConnectionQns = "default/snowflake/1"
+    }))).contains("Expected value of type")
+  }
+
+  ["Control: the same publish steps with valid values generate"] {
+    forceAll(publishAll).containsKey("app/generated/manifest.json")
+  }
+
+  // ---- Raw-args conflict on an extraNodes publish -------------------------------
+
+  ["A typed PublishNode arg and a differing raw args override are refused"] {
+    module.catch(() -> forceAll(withExtraNodes(new Mapping {
+      ["publish"] = new App.PublishNode {
+        stagingDataPrefix = "$.extract.outputs.staging_data_prefix"
+        args { ["staging_data_prefix"] = "$.process.outputs.staging_data_prefix" }
+      }
+    }))).contains("PublishNode.stagingDataPrefix and a raw args[\"staging_data_prefix\"] override with a different value are both set")
+  }
+
+  ["A typed currentStatePrefix and a differing raw current_state_prefix are refused"] {
+    module.catch(() -> forceAll(withExtraNodes(new Mapping {
+      ["publish"] = new App.PublishNode {
+        currentStatePrefix = "$.extract.outputs.argo_asset_current_state_prefix"
+        args { ["current_state_prefix"] = "$.process.outputs.argo_asset_current_state_prefix" }
+      }
+    }))).contains("PublishNode.currentStatePrefix and a raw args[\"current_state_prefix\"]")
+  }
+
+  ["Control: a raw args override equal to the typed value generates"] {
+    nodeArgs(withExtraNodes(new Mapping {
+      ["publish"] = new App.PublishNode {
+        stagingDataPrefix = "$.extract.outputs.staging_data_prefix"
+        args { ["staging_data_prefix"] = "$.extract.outputs.staging_data_prefix" }
+      }
+    }), "publish")["staging_data_prefix"] == "$.extract.outputs.staging_data_prefix"
+  }
+
+  ["Control: the raw-only fleet shape (no typed property) still generates"] {
+    local args = nodeArgs(withExtraNodes(new Mapping {
+      ["publish"] = new App.PublishNode {
+        args {
+          ["current_state_prefix"] = "$.process.outputs.argo_asset_current_state_prefix"
+          ["staging_data_prefix"] = "$.process.outputs.staging_data_prefix"
+          ["cache_namespace"] = "lineage"
+          ["current_state_enabled"] = true
+        }
+      }
+    }), "publish")
+    args["current_state_prefix"] == "$.process.outputs.argo_asset_current_state_prefix"
+    args["staging_data_prefix"] == "$.process.outputs.staging_data_prefix"
+    args["cache_namespace"] == "lineage"
+    args["current_state_enabled"] == true
+  }
+
+  // ---- LineagePublishNode -----------------------------------------------------
+
+  ["LineagePublishNode renders none of the new keys by default"] {
+    local args = new App.LineagePublishNode {}.args.toMap()
+    List("current_state_enabled", "staging_data_prefix", "ars_lookup_connection_qns",
+      "typedef_resolution_mode", "activity_timeout_overrides_mins").every((k) -> !args.containsKey(k))
+  }
+
+  ["LineagePublishNode renders each typed arg when set"] {
+    local args = nodeArgs(withExtraNodes(new Mapping {
+      ["lineage-publish"] = new App.LineagePublishNode {
+        waitForAssetPublish = false
+        currentStateEnabled = true
+        stagingDataPrefix = "$.lineage.outputs.staging_data_prefix"
+        arsLookupConnectionQns = "$.lineage.outputs.ars_lookup_connection_qns"
+        typedefResolutionMode = "atlas_only"
+        activityTimeoutOverridesMins = new Mapping { ["publish"] = 720 }
+      }
+    }), "lineage-publish")
+    args["current_state_enabled"] == true
+    args["staging_data_prefix"] == "$.lineage.outputs.staging_data_prefix"
+    args["ars_lookup_connection_qns"] == "$.lineage.outputs.ars_lookup_connection_qns"
+    args["typedef_resolution_mode"] == "atlas_only"
+    args["activity_timeout_overrides_mins"].toMap() == Map("publish", 720)
+  }
+
+  ["LineagePublishNode refuses a typed arg also set in extraArgs"] {
+    module.catch(() -> forceAll(withExtraNodes(new Mapping {
+      ["lineage-publish"] = new App.LineagePublishNode {
+        waitForAssetPublish = false
+        currentStateEnabled = true
+        extraArgs { ["current_state_enabled"] = true }
+      }
+    }))).contains("LineagePublishNode.currentStateEnabled and LineagePublishNode.extraArgs[\"current_state_enabled\"] are both set")
+  }
+
+  ["Control: LineagePublishNode with the key only in extraArgs still generates"] {
+    nodeArgs(withExtraNodes(new Mapping {
+      ["lineage-publish"] = new App.LineagePublishNode {
+        waitForAssetPublish = false
+        extraArgs { ["current_state_enabled"] = true }
+      }
+    }), "lineage-publish")["current_state_enabled"] == true
+  }
+
+  // ---- LineageNode ------------------------------------------------------------
+
+  ["LineageNode renders none of combine / enable_cross_connection by default"] {
+    local args = lineageNode().args.toMap()
+    !args.containsKey("combine") && !args.containsKey("enable_cross_connection")
+    !args.containsKey("enable_fallback_match") && !args.containsKey("include_indirect_column_relations")
+  }
+
+  ["LineageNode accepts a Boolean or a DagRef for each lineage flag"] {
+    local args = nodeArgs(withExtraNodes(new Mapping {
+      ["lineage-app"] = (lineageNode()) {
+        combine = true
+        enableCrossConnection = "$.extract.outputs.lineage_enable_cross_connection"
+        enableFallbackMatch = "{{enable-fallback-match}}"
+        includeIndirectColumnRelations = false
+      }
+    }), "lineage-app")
+    args["combine"] == true
+    args["enable_cross_connection"] == "$.extract.outputs.lineage_enable_cross_connection"
+    args["enable_fallback_match"] == "{{enable-fallback-match}}"
+    args["include_indirect_column_relations"] == false
+  }
+
+  ["LineageNode refuses a flag string that is not a DagRef"] {
+    module.catch(() -> forceAll(withExtraNodes(new Mapping {
+      ["lineage-app"] = (lineageNode()) { combine = "true" }
+    }))).contains("Expected value of type `Boolean|DagRef`")
+  }
+
+  ["LineageNode refuses a typed flag also set in extraArgs"] {
+    module.catch(() -> forceAll(withExtraNodes(new Mapping {
+      ["lineage-app"] = (lineageNode()) {
+        combine = true
+        extraArgs { ["combine"] = true }
+      }
+    }))).contains("LineageNode.combine and LineageNode.extraArgs[\"combine\"] are both set")
+  }
+
+  ["Control: LineageNode flags passed only through extraArgs still generate"] {
+    local args = nodeArgs(withExtraNodes(new Mapping {
+      ["lineage-app"] = (lineageNode()) {
+        extraArgs {
+          ["combine"] = true
+          ["enable_cross_connection"] = "$.extract.outputs.lineage_enable_cross_connection"
+        }
+      }
+    }), "lineage-app")
+    args["combine"] == true
+    args["enable_cross_connection"] == "$.extract.outputs.lineage_enable_cross_connection"
+  }
+
+  // ---- QueryIntelligenceNode popularity ---------------------------------------
+
+  ["QI renders no popularity arg by default"] {
+    qiNode().args.keys.every((k) -> !k.startsWith("popularity_"))
+  }
+
+  ["QI renders each typed popularity arg with QI's wire names"] {
+    local args = nodeArgs(withExtraNodes(new Mapping {
+      ["qi"] = (qiNode()) {
+        popularityOutputPrefix = "$.extract.outputs.popularity_output_prefix"
+        popularityWindowDays = 30
+        popularityConnectionName = "$.extract.outputs.connection_name"
+        popularityEnabled = "{{popularity-enabled}}"
+        popularityIncludeFilter = new Mapping { ["WAREHOUSE"] = new Listing { "ANALYTICS" } }
+        popularityExcludeFilter = "$.extract.outputs.popularity_exclude_filter"
+        popularitySource = new App.QueryPopularitySource {
+          userName = "USER_NAME"
+          startTime = "START_TIME"
+          elapsedMs = "TOTAL_ELAPSED_TIME"
+          cost = new Listing { "DATA_SCANNED_BYTES" }
+          tagsFormat = "query_tag"
+        }
+      }
+    }), "qi")
+    args["popularity_output_prefix"] == "$.extract.outputs.popularity_output_prefix"
+    args["popularity_window_days"] == 30
+    args["popularity_connection_name"] == "$.extract.outputs.connection_name"
+    args["popularity_enabled"] == "{{popularity-enabled}}"
+    args["popularity_include_filter"].toMap()["WAREHOUSE"].toList() == List("ANALYTICS")
+    args["popularity_exclude_filter"] == "$.extract.outputs.popularity_exclude_filter"
+    // Only the set source fields render: QI's model forbids unknown keys and
+    // treats an absent one as its own default.
+    args["popularity_source"].toMap().keys == Set("user_name", "start_time", "elapsed_ms", "cost", "tags_format")
+  }
+
+  ["QueryPopularitySource requires elapsedMs"] {
+    module.catch(() -> forceAll(withExtraNodes(new Mapping {
+      ["qi"] = (qiNode()) {
+        popularitySource = new App.QueryPopularitySource { userName = "USER_NAME"; startTime = "START_TIME" }
+      }
+    }))).contains("elapsedMs")
+  }
+
+  ["QueryPopularitySource caps cost at 8 columns"] {
+    module.catch(() -> forceAll(withExtraNodes(new Mapping {
+      ["qi"] = (qiNode()) {
+        popularitySource = new App.QueryPopularitySource {
+          userName = "U"; startTime = "S"; elapsedMs = "E"
+          cost = new Listing { "C1"; "C2"; "C3"; "C4"; "C5"; "C6"; "C7"; "C8"; "C9" }
+        }
+      }
+    }))).contains("Type constraint `length <= 8` violated")
+  }
+
+  ["QI refuses a popularity window below one day"] {
+    module.catch(() -> forceAll(withExtraNodes(new Mapping {
+      ["qi"] = (qiNode()) { popularityWindowDays = 0 }
+    }))).contains("Expected value of type `Int(this >= 1)|DagRef`")
+  }
+
+  ["QI refuses a typed popularity arg and a differing raw args override"] {
+    module.catch(() -> forceAll(withExtraNodes(new Mapping {
+      ["qi"] = (qiNode()) {
+        popularityWindowDays = 30
+        args { ["popularity_window_days"] = 14 }
+      }
+    }))).contains("QueryIntelligenceNode.popularityWindowDays and a raw args[\"popularity_window_days\"]")
+  }
+
+  ["Control: QI popularity args passed raw only still generate"] {
+    nodeArgs(withExtraNodes(new Mapping {
+      ["qi"] = (qiNode()) { args { ["popularity_window_days"] = 14 } }
+    }), "qi")["popularity_window_days"] == 14
+  }
+
+  // ---- KeifuNode --------------------------------------------------------------
+
+  ["KeifuNode renders the KeifuWorkflow envelope and only the set args"] {
+    local node = dag(withExtraNodes(new Mapping {
+      ["qi"] = new App.KeifuNode {
+        inputPrefix = "$.extract.outputs.lineage_input_prefix"
+        outputPrefix = "$.extract.outputs.lineage_output_prefix"
+        useCache = true
+        qnStrategy = "template:uc-lineage/{md5}"
+        partitionExcludeFields = new Listing { "databaseName"; "schemaName" }
+      }
+    }))["qi"].toMap()
+    local inputs = node["inputs"].toMap()
+    inputs["workflow_type"] == "KeifuWorkflow"
+    inputs["app_name"] == "query-intelligence"
+    inputs["task_queue"] == "atlan-query-intelligence-{deployment_name}"
+    node["depends_on"].toMap()["node_id"] == "extract"
+    node["error_handling"].toMap()["start_to_close_timeout_seconds"] == 86400
+    inputs["args"].toMap().keys == Set(
+      "connection_qualified_name", "input_prefix", "output_prefix", "use_cache",
+      "qn_strategy", "partition_exclude_fields", "app_name"
+    )
+  }
+
+  ["KeifuNode requires inputPrefix"] {
+    module.catch(() -> forceAll(withExtraNodes(new Mapping {
+      ["qi"] = new App.KeifuNode { outputPrefix = "$.extract.outputs.lineage_output_prefix" }
+    }))).contains("inputPrefix")
+  }
+
+  ["KeifuNode refuses an unknown qnStrategy"] {
+    module.catch(() -> forceAll(withExtraNodes(new Mapping {
+      ["qi"] = new App.KeifuNode {
+        inputPrefix = "in"; outputPrefix = "out"
+        qnStrategy = "perColumn"
+      }
+    }))).contains("Expected value of type `KeifuQnStrategy|DagRef`")
+  }
+
+  ["KeifuNode refuses a modeled arg in extraArgs, in kebab-case too"] {
+    module.catch(() -> forceAll(withExtraNodes(new Mapping {
+      ["qi"] = new App.KeifuNode {
+        inputPrefix = "in"; outputPrefix = "out"
+        extraArgs { ["use-cache"] = true }
+      }
+    }))).contains("KeifuNode.extraArgs cannot set modeled arg(s): use-cache")
+  }
+
+  ["Control: KeifuNode passes an unmodeled extraArgs key through"] {
+    nodeArgs(withExtraNodes(new Mapping {
+      ["qi"] = new App.KeifuNode {
+        inputPrefix = "in"; outputPrefix = "out"
+        extraArgs { ["parsing-mode"] = "competitive" }
+      }
+    }), "qi")["parsing-mode"] == "competitive"
+  }
+
+  // ---- Examples ---------------------------------------------------------------
+
+  ["publish-controls renders its typed publish args"] {
+    local args = nodeArgs(publishControlsApp, "publish")
+    args["current_state_prefix"] == "$.extract.outputs.asset_current_state_prefix"
+    args["staging_data_prefix"] == "$.extract.outputs.staging_data_prefix"
+    args["ars_lookup_connection_qns"] == "$.extract.outputs.ars_lookup_connection_qns"
+    args["typedef_resolution_mode"] == "hybrid"
+    args["activity_timeout_overrides_mins"].toMap() == Map("partition", 180, "diff_compare", 180, "publish", 720)
+    !args.containsKey("cache_namespace")
+  }
+
+  ["keifu-lineage runs keifu after the asset publish and feeds the lineage publish"] {
+    local d = dag(keifuApp)
+    d["qi"].toMap()["inputs"].toMap()["workflow_type"] == "KeifuWorkflow"
+    d["qi"].toMap()["depends_on"].toMap() == Map("node_id", "publish", "tag", "success")
+    nodeArgs(keifuApp, "lineage-publish")["transformed_data_prefix"] == "$.extract.outputs.lineage_output_prefix"
+  }
+
+  ["lineage-miner renders the popularity, lineage-flag and lineage-publish args"] {
+    nodeArgs(lineageMinerApp, "qi")["popularity_enabled"] == "{{popularity-enabled}}"
+    nodeArgs(lineageMinerApp, "lineage-app")["combine"] == true
+    nodeArgs(lineageMinerApp, "lineage-app")["enable_cross_connection"] == "$.extract.outputs.lineage_enable_cross_connection"
+    nodeArgs(lineageMinerApp, "lineage-publish")["current_state_enabled"] == true
+  }
+}

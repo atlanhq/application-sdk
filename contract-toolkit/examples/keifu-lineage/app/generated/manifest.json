@@ -1,0 +1,134 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "extract": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Extract Keifu Lineage Example Metadata",
+      "app_name": "keifu-lineage",
+      "inputs": {
+        "workflow_type": "keifu-lineage",
+        "app_name": "keifu-lineage",
+        "app_id": "",
+        "argo_workflow_slug": "",
+        "task_queue": "atlan-keifu-lineage-{deployment_name}",
+        "args": {
+          "app_name": "keifu-lineage",
+          "credential": "{{credential}}",
+          "agent_json": "{{agent-json}}",
+          "extraction_method": "{{extraction-method}}",
+          "credential_guid": "{{credential-guid}}",
+          "connection": "{{connection}}"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    },
+    "publish": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Publish to Atlas",
+      "app_name": "publish",
+      "inputs": {
+        "workflow_type": "PublishWorkflow",
+        "app_name": "publish",
+        "task_queue": "atlan-publish-{deployment_name}",
+        "args": {
+          "connection_qualified_name": "$.extract.outputs.connection_qualified_name",
+          "transformed_data_prefix": "$.extract.outputs.transformed_data_prefix",
+          "publish_state_prefix": "$.extract.outputs.publish_state_prefix",
+          "current_state_prefix": "$.extract.outputs.current_state_prefix",
+          "connection_creation_enabled": true,
+          "executor_enabled": true,
+          "connection_entity": "{{connection}}",
+          "connection_cache_enabled": true,
+          "connection_cache_via_app_enabled": true,
+          "current_state_enabled": true,
+          "current_state_via_app_enabled": true,
+          "app_name": "publish"
+        }
+      },
+      "depends_on": {
+        "node_id": "extract",
+        "tag": "success"
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 259200
+      }
+    },
+    "qi": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Build Lineage (Keifu)",
+      "app_name": "query-intelligence",
+      "inputs": {
+        "workflow_type": "KeifuWorkflow",
+        "app_name": "query-intelligence",
+        "task_queue": "atlan-query-intelligence-{deployment_name}",
+        "args": {
+          "connection_qualified_name": "$.extract.outputs.connection_qualified_name",
+          "input_prefix": "$.extract.outputs.lineage_input_prefix",
+          "output_prefix": "$.extract.outputs.lineage_output_prefix",
+          "connection_name": "$.extract.outputs.connection_name",
+          "connection_qualified_names": "$.extract.outputs.lineage_connection_qualified_names",
+          "match_connection_attribute_keys": [
+            "host",
+            "name"
+          ],
+          "use_cache": true,
+          "partition_exclude_fields": [
+            "databaseName",
+            "schemaName"
+          ],
+          "qn_strategy": "perEdge",
+          "create_partial_assets": false,
+          "app_name": "query-intelligence"
+        }
+      },
+      "depends_on": {
+        "node_id": "publish",
+        "tag": "success"
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    },
+    "lineage-publish": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Publish Lineage to Atlas",
+      "app_name": "publish",
+      "inputs": {
+        "workflow_type": "PublishWorkflow",
+        "app_name": "publish",
+        "task_queue": "atlan-publish-{deployment_name}",
+        "args": {
+          "connection_qualified_name": "$.extract.outputs.connection_qualified_name",
+          "transformed_data_prefix": "$.extract.outputs.lineage_output_prefix",
+          "publish_state_prefix": "$.extract.outputs.lineage_publish_state_prefix",
+          "current_state_prefix": "$.extract.outputs.lineage_current_state_prefix",
+          "connection_creation_enabled": false,
+          "executor_enabled": true,
+          "cache_namespace": "lineage",
+          "connection_entity": "{{connection}}",
+          "connection_cache_enabled": false,
+          "connection_cache_via_app_enabled": false,
+          "current_state_via_app_enabled": true,
+          "app_name": "publish"
+        }
+      },
+      "depends_on": {
+        "and_conditions": [
+          {
+            "node_id": "qi",
+            "tag": "success"
+          },
+          {
+            "node_id": "publish",
+            "tag": "success"
+          }
+        ]
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 259200
+      }
+    }
+  }
+}

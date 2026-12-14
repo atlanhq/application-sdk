@@ -1,0 +1,66 @@
+{
+  "id": "lineage-miner",
+  "name": "Lineage Miner Example",
+  "logo": "https://assets.atlan.com/assets/trino.svg",
+  "config": {
+    "properties": {
+      "credential-guid": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "credential",
+          "label": "",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "credentialType": "atlan-connectors-lineage-miner",
+          "isTestAuthenticationDisabled": false
+        }
+      },
+      "connection": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "connectionSelector",
+          "label": "Connection",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "mode": "",
+          "start": 1
+        }
+      },
+      "popularity-enabled": {
+        "type": "boolean",
+        "required": false,
+        "ui": {
+          "widget": "boolean",
+          "label": "Calculate popularity",
+          "hidden": false,
+          "help": "",
+          "grid": 4
+        },
+        "default": true
+      }
+    },
+    "steps": [
+      {
+        "title": "Credential",
+        "description": "",
+        "id": "credential",
+        "properties": [
+          "credential-guid"
+        ]
+      },
+      {
+        "title": "Connection",
+        "description": "",
+        "id": "connection",
+        "properties": [
+          "connection",
+          "popularity-enabled"
+        ]
+      }
+    ]
+  }
+}

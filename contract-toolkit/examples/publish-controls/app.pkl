@@ -1,7 +1,9 @@
 /// Minimal example demonstrating publish input opt-out, publish executor
 /// templating, the optional non-data prefix hand-off, the typed zero-out spec,
-/// compact activity labels, and workflow-safe error handling for
-/// toolkit-managed extract/publish nodes.
+/// the typed publish args (current-state prefix, staging prefix, ARS lookup
+/// allowlist, typedef resolution mode, activity timeout overrides), compact
+/// activity labels, and workflow-safe error handling for toolkit-managed
+/// extract/publish nodes.
 ///
 /// The app keeps the standard extract -> publish DAG, suppresses toolkit
 /// scaffolding fields from _input.py, and declares its own load-to-atlan UI
@@ -48,6 +50,21 @@ pipeline {
       rootAttrs {
         ["classifications"] = new Listing {}
       }
+    }
+    // Typed publish args (each defaults to null and renders nothing):
+    // this app's extract names its current-state output differently, stages
+    // ARS resolution under its own prefix, and computes the ARS lookup
+    // allowlist at run time.
+    currentStatePrefix = "$.extract.outputs.asset_current_state_prefix"
+    stagingDataPrefix = "$.extract.outputs.staging_data_prefix"
+    arsLookupConnectionQns = "$.extract.outputs.ars_lookup_connection_qns"
+    typedefResolutionMode = "hybrid"
+    // Publish's own internal activity timeouts, in minutes — not the AE
+    // node's timeout, which is `errorHandling` below.
+    activityTimeoutOverridesMins = new Mapping {
+      ["partition"] = 180
+      ["diff_compare"] = 180
+      ["publish"] = 720
     }
     errorHandling = new ErrorHandlingConfig {
       startToCloseTimeoutSeconds = 14400
