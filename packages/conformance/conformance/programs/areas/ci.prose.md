@@ -10,7 +10,7 @@ description: >
   step — but always routed to residue for mandatory human sign-off afterward,
   since a live-resolved SHA cannot itself be judged trustworthy by any
   recheck; this is assisted, not autonomous, remediation.  C003's
-  missing-entry case, C004, and drifted `tests.yaml`/`renovate.json` route to
+  missing-entry case, C004, C005 and drifted `tests.yaml`/`renovate.json` route to
   residue for manual triage — the two drifted scaffolds with a concrete
   `--resync` remedy quoted for the human, the rest with no authored
   prescription at all.
@@ -36,7 +36,7 @@ Postcondition:
 > human sign-off (`external_influence`); a C001 fix whose recheck fails is
 > reverted and residues via the ordinary "recheck failed" path instead, like
 > any other rule.  Any C-series findings that remain
-> (C003 missing-entry, C004, drifted `tests.yaml`/`renovate.json`) are not yet
+> (C003 missing-entry, C004, C005, drifted `tests.yaml`/`renovate.json`) are not yet
 > remediable in this phase and are routed to residue for manual triage — see
 > the Fix Prescription for exactly which findings that covers and why.
 
@@ -310,3 +310,39 @@ always escalated to residue.
    resolved SHA, and the preserved ref comment) before it merges. A recheck
    that fails takes the ordinary `detect-fix-recheck` path instead — reverted
    and residued as "recheck failed" — and never reaches this branch.
+
+---
+
+**C005 IsortAlongsideRuff** — the repo still configures isort next to ruff.
+`classification = "judgment"` — apply the edit below, then route to residue
+for review.
+
+Ruff is the only sorter in the reference apps (`atlan-openapi-app`,
+`atlan-mysql-app`) and in the SDK (FND-4247). The edit is small, but it is not
+purely mechanical: the ruff bump it usually comes with reformats code, and a
+repo may call isort from a script this rule cannot see.
+
+*Procedure*, per repo (the three finding shapes are one edit):
+
+1. In `.pre-commit-config.yaml`, delete the whole isort hook (the `repo:` item
+   that carries it, or the one `- id: isort` entry for a `repo: local` hook).
+   Leave every other hook alone.
+2. In `pyproject.toml`, delete the `[tool.isort]` table and the `isort`
+   requirement from every list that names it (`dependencies`, an
+   optional-dependencies list, a dependency group). A `[tool.ruff.lint.isort]`
+   table is ruff's own and stays.
+3. In `uv.lock`, delete the `[[package]] name = "isort"` block and the two
+   `isort` lines under the root package (its `dependencies` entry and its
+   `requires-dist` entry), then run `uv lock --check`. If `isort` is also
+   required by another locked package, leave the block and say so in the
+   residue note.
+4. If the `ruff-pre-commit` rev is older than the one in
+   `atlan-openapi-app`, move it up, run `pre-commit run ruff ruff-format
+   --all-files` twice, and commit what it rewrites separately from the isort
+   removal. Never move the rev down.
+5. Search the repo for isort run by hand (`git grep -n -w isort`): a poe task, a
+   workflow step, a hook script, a test that reads the pre-commit file. Move
+   each to `ruff check --select I --fix` or delete it, and list them in the
+   residue note.
+
+Residue: always, with the commands run and any `isort` reference left behind.
