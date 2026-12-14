@@ -516,6 +516,7 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
     # P070: a small-object read written to a local file — the SDK's own
     # storage modules define these readers and are not the consumer of them.
     assert app_scoped == {
+        "C005",
         "B001",
         "B007",
         "B008",
@@ -765,7 +766,7 @@ def test_catalog_c_series_present() -> None:
     """The C-series CI/workflow supply-chain rules are all present."""
     rules = load_catalog()
     c_ids = {r.id for r in rules if r.id.startswith("C")}
-    expected = {"C001", "C002", "C003", "C004"}
+    expected = {"C001", "C002", "C003", "C004", "C005"}
     missing = expected - c_ids
     assert not missing, f"Missing C-series rules: {missing}"
 

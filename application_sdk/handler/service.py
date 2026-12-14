@@ -66,6 +66,7 @@ from application_sdk.common._generated_tree import (  # noqa: F401 — MANIFEST_
     names_entrypoint,
 )
 from application_sdk.common.build_identity import (  # noqa: F401 — re-exported (served here before metadata_routes)
+    BUILD_ID_ENV,
     BUILD_IDENTITY_CONFIGMAP_ID,
     build_identity,
 )
@@ -1501,6 +1502,7 @@ def create_app_handler_service(
 
     from application_sdk.server.middleware import (  # noqa: PLC0415 — cold path: middleware setup at app creation
         EXCLUDED_LOG_PATHS,
+        BuildIdentityHeaderMiddleware,
         LogMiddleware,
     )
 
@@ -1526,6 +1528,14 @@ def create_app_handler_service(
         excluded_urls=",".join(sorted(EXCLUDED_LOG_PATHS)),
     )
     app.add_middleware(LogMiddleware)
+
+    # An e2e image answers every request with its build identity, so a route
+    # suite can check which build served it through the tenant ingress
+    # (FND-6348). The ENV is the e2e carrier only: released images, which carry
+    # the identity in the baked file instead, send no header.
+    stamped_build_id = os.environ.get(BUILD_ID_ENV, "").strip()
+    if stamped_build_id:
+        app.add_middleware(BuildIdentityHeaderMiddleware, build_id=stamped_build_id)
 
     # One request normalization for every route that reads a body (/start,
     # /validate and the shared routes), built from the handler once.
