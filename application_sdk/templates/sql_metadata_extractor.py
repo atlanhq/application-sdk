@@ -50,6 +50,7 @@ from application_sdk.templates._template_errors import (
     SqlFilterTreeInputUnsupportedError,
     SqlMetadataExtractionError,
     SqlMetadataExtractorNotImplementedError,
+    SqlOpaqueJsonFilterInputUnsupportedError,
     SqlSecretStoreMissingError,
     SqlTreeFilterInputUnsupportedError,
 )
@@ -72,6 +73,7 @@ from application_sdk.templates.contracts.sql_metadata import (
     TransformOutput,
     TreeSelectionExtractionInput,
     _filter_tree_filter_fields,
+    _opaque_json_filter_fields,
 )
 
 if TYPE_CHECKING:
@@ -99,6 +101,8 @@ def _task_input(
         raise SqlTreeFilterInputUnsupportedError()
     if _filter_tree_filter_fields(type(src)):
         raise SqlFilterTreeInputUnsupportedError()
+    if _opaque_json_filter_fields(type(src)):
+        raise SqlOpaqueJsonFilterInputUnsupportedError()
     return input_cls(
         workflow_id=src.workflow_id,
         connection=src.connection,
@@ -470,6 +474,8 @@ class SqlMetadataExtractor(BaseMetadataExtractor):
             raise SqlTreeFilterInputUnsupportedError()
         if _filter_tree_filter_fields(type(input)):
             raise SqlFilterTreeInputUnsupportedError()
+        if _opaque_json_filter_fields(type(input)):
+            raise SqlOpaqueJsonFilterInputUnsupportedError()
         workflow_id = input.workflow_id
         logger.info("Starting SQL metadata extraction: %s", workflow_id)
 

@@ -264,4 +264,60 @@ RULES: tuple[RuleDefinition, ...] = (
             target="programs/areas/ci.prose.md",
         ),
     ),
+    RuleDefinition(
+        id="C005",
+        canonical_reference=(
+            "atlan-openapi-app .pre-commit-config.yaml — ruff and ruff-format, then "
+            "pyright, and nothing else that sorts or formats Python. No isort hook, no "
+            "isort dev dependency and no isort config table; atlan-mysql-app is the "
+            "same. The SDK itself dropped isort the same way (FND-4247)."
+        ),
+        fix_locus=FixLocus.CI,
+        scope=RuleScope.APP,
+        name="IsortAlongsideRuff",
+        tier=EnforcementTier.BLOCK,
+        category="ci-consistency",
+        autofixable=True,
+        orthogonal_gate="skip",
+        since="0.68.0",
+        rationale=(
+            "Ruff already formats, lints and sorts imports (its `I` rule), so an isort "
+            "hook next to it is a second sorter that can disagree with the first: each "
+            "rewrites what the other accepted, and the pre-commit run never settles. The "
+            "isort hook and the isort in the dev group are also pinned separately, so "
+            "`uv run isort` can rewrite files CI accepted (FND-4247). One sorter, pinned "
+            "once, is the SDK's own setup and that of the reference apps.\n"
+            "Customer impact: the connector's pre-commit and CI lint jobs can fail on "
+            "import order that one sorter wrote and the other rejects, which blocks "
+            "its release train and a customer's fix from shipping until someone "
+            "untangles it by hand."
+        ),
+        short_description=(
+            "isort is configured next to ruff (pre-commit hook, `[tool.isort]` or a "
+            "dependency)"
+        ),
+        full_description=(
+            "Flags three signs of isort in an app repo, one finding each: a "
+            "`.pre-commit-config.yaml` hook that is isort (a `pycqa/isort` repo, or a "
+            "hook with `id: isort`); a `[tool.isort]` table in `pyproject.toml`; and an "
+            "`isort` requirement in `pyproject.toml` (`dependencies`, an optional "
+            "dependency list or a dependency group).\n\n"
+            "The fix removes all three, and the `isort` entries in `uv.lock`, and "
+            "leaves ruff as the only sorter. Import order stays enforced only if the "
+            "repo selects ruff's `I` rule; the reference apps do not, and this rule "
+            "does not require it. A repo that runs isort from its own scripts (a poe "
+            "task, a hook, a workflow step) has to move those to `ruff check --select "
+            "I --fix` or drop them; this rule does not look for them.\n\n"
+            "A repo that must keep isort for a reason (say, a script that calls it) "
+            "suppresses the one site with `# conformance: ignore[C005] <why>` on that "
+            "line or the line above; the reason is required.\n\n"
+            "Scope `app`: the SDK has no use for it (it dropped isort itself). BLOCK: "
+            "the fleet sweep (FND-6344) removed isort from every app that had it, so "
+            "a finding here is a regression or an app the sweep did not reach."
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.PRESCRIPTION,
+            target="programs/areas/ci.prose.md",
+        ),
+    ),
 )

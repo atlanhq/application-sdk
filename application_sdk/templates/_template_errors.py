@@ -105,6 +105,20 @@ class SqlFilterTreeInputUnsupportedError(InvalidInputError):
 
 
 @dataclass(kw_only=True)
+class SqlOpaqueJsonFilterInputUnsupportedError(InvalidInputError):
+    """An input whose filters are retyped as ``OpaqueJson`` was passed to a SQL extraction template."""
+
+    code: ClassVar[str] = "INVALID_INPUT_SQL_OPAQUE_JSON_FILTER_UNSUPPORTED"
+    message: str = (
+        "include_filter / exclude_filter are typed OpaqueJson, which applies no "
+        "SQL deny-list and keeps leaves SQL extraction task inputs cannot keep; "
+        "type them FilterTree, or normalise them to a FilterMap before calling "
+        "the SQL extraction template"
+    )
+    field: str | None = None
+
+
+@dataclass(kw_only=True)
 class SqlSecretStoreMissingError(InvalidInputError):
     """No secret store available for SQL credential resolution."""
 

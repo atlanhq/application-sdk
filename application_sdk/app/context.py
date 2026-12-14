@@ -168,7 +168,10 @@ class _WorkflowSafeLogger:
           connector name this context was built with.
 
         A field the caller chose wins over both: one bound with ``bind()``, one
-        in a stdlib-style ``extra={...}``, or a keyword argument (highest).
+        in a stdlib-style ``extra={...}``, or a keyword argument (highest). The
+        exception is ``app_name``: the adapter always stamps the run's value
+        over it, because the run page reads a step's logs by that name
+        (ADR-0025).
         """
         # Imported here, not at module scope: this module runs inside the
         # Temporal workflow sandbox, and the adapter pulls in OTel.

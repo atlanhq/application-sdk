@@ -76,12 +76,36 @@ def _outcome_record(records: list[dict[str, Any]]) -> dict[str, Any]:
 class TestPreflightGateOutcomeEvent:
     """The activity emits the queryable 'Preflight gate outcome' event (connector-pulse)."""
 
-    async def test_row_carries_the_gates_app_name(
+    async def test_blocked_row_is_filed_under_the_runs_app_name(
         self, capture_preflight_outcomes
     ) -> None:
-        out = PreflightOutput(status=PreflightStatus.READY, checks=[])
-        await _verdict_gate(out)(PreflightGateInput(entrypoint="crawl"))
-        assert capture_preflight_outcomes.one["app_name"] == "myapp"
+        """The run page reads a step's logs by its DAG node's ``app_name``, and
+        a blocked run's ERROR outcome row is the only record carrying the reason
+        at the default Error filter. Stamped with the gate's registered name
+        (``myapp``) instead of the node's, it vanished from the run page while
+        the WARN lifecycle lines stayed — "No error logs available" on a run
+        that plainly said why it stopped."""
+        from application_sdk.observability.context import (
+            ExecutionContext,
+            _execution_ctx,
+        )
+
+        out = PreflightOutput(
+            status=PreflightStatus.NOT_READY,
+            checks=[
+                PreflightCheck(name="auth", passed=False, error=AuthError(message="x"))
+            ],
+        )
+        token = _execution_ctx.set(ExecutionContext(app_name="myapp-crawler"))
+        try:
+            with pytest.raises(ApplicationError):
+                await _verdict_gate(out)(PreflightGateInput(entrypoint="crawl"))
+        finally:
+            _execution_ctx.reset(token)
+        assert capture_preflight_outcomes.level == "error"
+        row = capture_preflight_outcomes.one
+        assert row["outcome"] == "blocked"
+        assert row["app_name"] == "myapp-crawler"
 
     async def test_proceeded_ready(self, capture_preflight_outcomes) -> None:
         out = PreflightOutput(

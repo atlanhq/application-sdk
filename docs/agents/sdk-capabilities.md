@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 74 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 61 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 250 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 251 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 85 |
@@ -32,12 +32,12 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 155 |
-| `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
+| `application_sdk.outputs` | Output collectors and record models for Automation Engine | 51 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.preflight` | _(no description)_ | 78 |
-| `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
+| `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 31 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 149 |
-| `application_sdk.templates` | SQL metadata extractor templates and their contracts | 39 |
+| `application_sdk.templates` | SQL metadata extractor templates and their contracts | 48 |
 | `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 528 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
@@ -2670,6 +2670,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 
 - **Import:** `from application_sdk.common.build_identity import BUILD_ID_ENV`
 - **Signature:** `BUILD_ID_ENV`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/common/build_identity.py`
+
+#### `BUILD_ID_HEADER`
+
+- **Import:** `from application_sdk.common.build_identity import BUILD_ID_HEADER`
+- **Signature:** `BUILD_ID_HEADER`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/common/build_identity.py`
 
@@ -8471,7 +8478,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 
 - **Import:** `from application_sdk.observability.cgroup import memory_peak_bytes`
 - **Signature:** `memory_peak_bytes() -> int | None`
-- **Summary:** Kernel high-water mark. Un-reset it is pod-lifetime, so attributable to
+- **Summary:** Kernel high-water mark, as a fresh descriptor sees it. Un-reset it is
 - **Defined in:** `application_sdk/observability/cgroup.py`
 
 #### `memory_usage_bytes`
@@ -8526,7 +8533,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 
 - **Import:** `from application_sdk.observability.cgroup import prepare_memory_watermark`
 - **Signature:** `prepare_memory_watermark(current: int | None = None) -> bool`
-- **Summary:** Whether ``memory.peak`` can later be read as this block's peak: either a
+- **Summary:** Whether the shared peak (a fresh descriptor's read) can later be read as
 - **Defined in:** `application_sdk/observability/cgroup.py`
 
 #### `record_observation`
@@ -8561,7 +8568,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 
 - **Import:** `from application_sdk.observability.cgroup import reset_memory_peak`
 - **Signature:** `reset_memory_peak() -> bool`
-- **Summary:** Reset the high-water mark; ``True`` only if *proven* by reading it back.
+- **Summary:** Reset the cgroup v1 high-water mark; ``True`` only if *proven* by reading
 - **Defined in:** `application_sdk/observability/cgroup.py`
 
 #### `sample`
@@ -9135,6 +9142,14 @@ Output collectors and record models for Automation Engine
 - **Summary:** Why an item could not be fetched. A closed set, so failures aggregate across the fleet.
 - **Defined in:** `application_sdk/outputs/fetch_failures.py`
 
+#### `FetchFailureScope`
+
+- **Import:** `from application_sdk.outputs import FetchFailureScope`
+- **Also importable from:** `application_sdk.outputs.fetch_failures`
+- **Signature:** `class FetchFailureScope(prefix: str, types: tuple[str, ...] | None = None)`
+- **Summary:** The part of the source a fetch failure left unfetched, by qualified-name prefix.
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
 #### `FetchFailureSink`
 
 - **Import:** `from application_sdk.outputs.fetch_failures import FetchFailureSink`
@@ -9145,7 +9160,7 @@ Output collectors and record models for Automation Engine
 #### `FetchFailureSnapshot`
 
 - **Import:** `from application_sdk.outputs.fetch_failures import FetchFailureSnapshot`
-- **Signature:** `class FetchFailureSnapshot(seen: int, by_reason: dict[FetchFailureReason, int], lines: tuple[bytes, ...]) -> None`
+- **Signature:** `class FetchFailureSnapshot(seen: int, ...)`
 - **Summary:** What one activity recorded, taken once when its sink is closed.
 - **Defined in:** `application_sdk/outputs/fetch_failures.py`
 
@@ -9246,7 +9261,7 @@ Output collectors and record models for Automation Engine
 #### `merge_run_log`
 
 - **Import:** `from application_sdk.outputs.skipped import merge_run_log`
-- **Signature:** `merge_run_log(run_prefix: str, scratch_dir: str, layout: RunLogLayout) -> MergeResult`
+- **Signature:** `merge_run_log(run_prefix: str, ...)`
 - **Summary:** Concatenate one run log's parts into one capped file and register the artifact.
 - **Defined in:** `application_sdk/outputs/skipped.py`
 
@@ -9340,6 +9355,13 @@ Output collectors and record models for Automation Engine
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/outputs/fetch_failures.py`
 
+#### `FETCH_FAILURES_INCOMPLETE_FILE`
+
+- **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_INCOMPLETE_FILE`
+- **Signature:** `FETCH_FAILURES_INCOMPLETE_FILE: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
 #### `FETCH_FAILURES_LAYOUT`
 
 - **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_LAYOUT`
@@ -9361,6 +9383,27 @@ Output collectors and record models for Automation Engine
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/outputs/fetch_failures.py`
 
+#### `FETCH_FAILURES_SCOPED_DUPLICATES_METRIC`
+
+- **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_SCOPED_DUPLICATES_METRIC`
+- **Signature:** `FETCH_FAILURES_SCOPED_DUPLICATES_METRIC: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
+#### `FETCH_FAILURES_SCOPED_TRUNCATED_METRIC`
+
+- **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_SCOPED_TRUNCATED_METRIC`
+- **Signature:** `FETCH_FAILURES_SCOPED_TRUNCATED_METRIC: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
+#### `FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC`
+
+- **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC`
+- **Signature:** `FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
 #### `FETCH_FAILURES_TRUNCATED_METRIC`
 
 - **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_TRUNCATED_METRIC`
@@ -9372,6 +9415,13 @@ Output collectors and record models for Automation Engine
 
 - **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_UNPERSISTED_METRIC`
 - **Signature:** `FETCH_FAILURES_UNPERSISTED_METRIC: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
+#### `MAX_SCOPED_FETCH_FAILURES`
+
+- **Import:** `from application_sdk.outputs.fetch_failures import MAX_SCOPED_FETCH_FAILURES`
+- **Signature:** `MAX_SCOPED_FETCH_FAILURES: Final`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/outputs/fetch_failures.py`
 
@@ -10017,6 +10067,14 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 FastAPI server, MCP integration, middleware, health endpoint
 
 ### Classes
+
+#### `BuildIdentityHeaderMiddleware`
+
+- **Import:** `from application_sdk.server.middleware import BuildIdentityHeaderMiddleware`
+- **Also importable from:** `application_sdk.server.middleware.build_identity`
+- **Signature:** `class BuildIdentityHeaderMiddleware(app: ASGIApp, *, build_id: str)`
+- **Summary:** Add :data:`BUILD_ID_HEADER` with *build_id* to every HTTP response.
+- **Defined in:** `application_sdk/server/middleware/build_identity.py`
 
 #### `HealthStatus`
 
@@ -11580,6 +11638,70 @@ SQL metadata extractor templates and their contracts
 - **Signature:** `MAX_CONCURRENT_COLUMN_BATCHES: int`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/templates/incremental_sql_metadata_extractor.py`
+
+#### `OPAQUE_JSON_MAX_CHILDREN`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MAX_CHILDREN`
+- **Signature:** `OPAQUE_JSON_MAX_CHILDREN`
+- **Summary:** Most keys in one object of an ``OpaqueJson`` (the whole value's bound).
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OPAQUE_JSON_MAX_DEPTH`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MAX_DEPTH`
+- **Signature:** `OPAQUE_JSON_MAX_DEPTH`
+- **Summary:** Most container (object or list) levels in an ``OpaqueJson``, the root included.
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OPAQUE_JSON_MAX_INT`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MAX_INT`
+- **Signature:** `OPAQUE_JSON_MAX_INT`
+- **Summary:** Largest integer an ``OpaqueJson`` holds (signed 64-bit).
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OPAQUE_JSON_MAX_LIST_ITEMS`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MAX_LIST_ITEMS`
+- **Signature:** `OPAQUE_JSON_MAX_LIST_ITEMS`
+- **Summary:** Most items in one list of an ``OpaqueJson`` (the whole value's bound).
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OPAQUE_JSON_MAX_NODES`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MAX_NODES`
+- **Signature:** `OPAQUE_JSON_MAX_NODES`
+- **Summary:** Most object keys and list items in one ``OpaqueJson``, over the whole value.
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OPAQUE_JSON_MAX_STRING_LENGTH`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MAX_STRING_LENGTH`
+- **Signature:** `OPAQUE_JSON_MAX_STRING_LENGTH`
+- **Summary:** Longest key or string in an ``OpaqueJson`` (the whole value's bound).
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OPAQUE_JSON_MAX_TOTAL_CHARS`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MAX_TOTAL_CHARS`
+- **Signature:** `OPAQUE_JSON_MAX_TOTAL_CHARS`
+- **Summary:** Most characters of keys and strings in one ``OpaqueJson``.
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OPAQUE_JSON_MIN_INT`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import OPAQUE_JSON_MIN_INT`
+- **Signature:** `OPAQUE_JSON_MIN_INT`
+- **Summary:** Smallest integer an ``OpaqueJson`` holds (signed 64-bit).
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `OpaqueJson`
+
+- **Import:** `from application_sdk.templates.contracts import OpaqueJson`
+- **Also importable from:** `application_sdk.templates.contracts.sql_metadata`
+- **Signature:** `OpaqueJson`
+- **Summary:** Any JSON value the app interprets itself, bounded at every level and payload-safe.
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
 
 #### `_error_from_failure_details` (deprecated)
 
@@ -16773,6 +16895,8 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `output_path: str` `= ''` — SDK output path. Used to derive ``transformed_data_prefix``.
   - `output_prefix: str` `= ''` — Prefix to strip from ``output_path`` before deriving transformed prefix.
   - `transformed_data_prefix: str` `= ''` — Object-store-relative path to transformed data files.
+  - `fetch_failures_path: str` `= ''` — Object-store key of the run's merged ``fetch-failures.ndjson``.
+  - `fetch_failure_count: int` `= -1` — The run's ``fetch-failures`` metric, set by the framework on the
   - `connection_qualified_name: str` `= ''` — Qualified name of the Atlan connection.
   - `publish_state_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.
   - `staging_data_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.
@@ -17268,6 +17392,8 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `output_path: str` `= ''` — Resolved local base path used during extraction. Subclasses that need
   - `output_prefix: str` `= ''` — Prefix to strip from ``output_path`` before deriving transformed prefix.
   - `transformed_data_prefix: str` `= ''` — Object-store-relative path to transformed data files.
+  - `fetch_failures_path: str` `= ''` — Object-store key of the run's merged ``fetch-failures.ndjson``.
+  - `fetch_failure_count: int` `= -1` — The run's ``fetch-failures`` metric, set by the framework on the
   - `connection_qualified_name: str` `= ''` — Qualified name of the Atlan connection.
   - `publish_state_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.
   - `staging_data_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.
@@ -17635,6 +17761,8 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `output_path: str` `= ''` — Resolved local base path used during extraction. Subclasses that need
   - `output_prefix: str` `= ''` — Prefix to strip from ``output_path`` before deriving transformed prefix.
   - `transformed_data_prefix: str` `= ''` — Object-store-relative path to transformed data files.
+  - `fetch_failures_path: str` `= ''` — Object-store key of the run's merged ``fetch-failures.ndjson``.
+  - `fetch_failure_count: int` `= -1` — The run's ``fetch-failures`` metric, set by the framework on the
   - `connection_qualified_name: str` `= ''` — Qualified name of the Atlan connection.
   - `publish_state_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.
   - `staging_data_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.

@@ -334,6 +334,20 @@ inputs:
       be resolved, which the reusable workflows do before invoking this action.
     required: false
     default: ""
+  expected-route-build:
+    description: |
+      The build a route suite (RouteE2ETest) must see answer through the tenant
+      ingress: the e2e image tag the caller installed, which that image stamps
+      on every response as X-Atlan-Build-Id. Exported to pytest as
+      E2E_EXPECTED_BUILD_ID (FND-6348).
+
+      Separate from expected-app-version because the two can differ: a hosted
+      api app's routes are answered by the common app server, not by the app's
+      own image, so the caller passes empty for it. Empty (the default) turns
+      the route suite's build check off; suites other than RouteE2ETest ignore
+      it.
+    required: false
+    default: ""
   expected-python-version:
     description: |
       The Python major.minor the built worker image is expected to ship — the
@@ -742,6 +756,9 @@ runs:
         # Read by BaseE2ETest.setup_method(): "false" degrades the full-DAG
         # e2e to a worker-up-only check when no source is provisioned.
         E2E_SOURCE_AVAILABLE: ${{ inputs.source-available }}
+        # Read by RouteE2ETest.setup_method(): the build that must answer through
+        # the tenant ingress. Empty disables the check (FND-6348).
+        E2E_EXPECTED_BUILD_ID: ${{ inputs.expected-route-build }}
         # The host pytest harness is a test CLIENT: no daprd, and no components
         # directory. `ObservabilityBase._components_dir()` resolves to
         # `DAPR_COMPONENTS_PATH` or `./components`, and neither exists here --
