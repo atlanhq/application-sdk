@@ -454,7 +454,9 @@ def _case_values(
     if len(argnames) == 1:
         return {argnames[0]: _value(elt, env)}
     if isinstance(elt, (ast.Tuple, ast.List)) and len(elt.elts) == len(argnames):
-        return {name: _value(v, env) for name, v in zip(argnames, elt.elts)}
+        return {
+            name: _value(v, env) for name, v in zip(argnames, elt.elts, strict=True)
+        }
     return dict.fromkeys(argnames, UNKNOWN)
 
 
@@ -479,7 +481,9 @@ def _parametrize(
             )
             marks = _marks(marks_kw, mod, bound, depth) if marks_kw else ()
             if len(elt.args) == len(argnames):
-                values = {n: _value(v, bound) for n, v in zip(argnames, elt.args)}
+                values = {
+                    n: _value(v, bound) for n, v in zip(argnames, elt.args, strict=True)
+                }
             else:
                 values = dict.fromkeys(argnames, UNKNOWN)
             params.append(_Param(marks, values))
@@ -542,14 +546,17 @@ def _helper_marks(
     if len(call.args) > len(names) or helper.args.vararg or helper.args.kwarg:
         raise _Unresolved(helper.name)
     bound: dict[str, object] = dict(mod.constants)
-    for arg_name, value in zip(names, call.args):
+    # Not strict: the call may pass fewer arguments; defaults fill the rest below.
+    for arg_name, value in zip(names, call.args, strict=False):
         bound[arg_name] = _literal(value, env)
     for kw in call.keywords:
         if kw.arg is None:
             raise _Unresolved(helper.name)
         bound[kw.arg] = _literal(kw.value, env)
     defaults = helper.args.defaults
-    for arg_name, default in zip(names[len(names) - len(defaults) :], defaults):
+    for arg_name, default in zip(
+        names[len(names) - len(defaults) :], defaults, strict=True
+    ):
         bound.setdefault(arg_name, _literal(default, mod.constants))
     if any(arg_name not in bound for arg_name in names):
         raise _Unresolved(helper.name)

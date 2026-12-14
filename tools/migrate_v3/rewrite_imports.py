@@ -407,7 +407,7 @@ class V3ImportRewriter(cst.CSTTransformer):
         assert not isinstance(original_aliases, cst.ImportStar)
         self._current_planned = {
             updated
-            for original, updated in zip(original_aliases, aliases)
+            for original, updated in zip(original_aliases, aliases, strict=True)
             if original in self._planned_aliases
         }
 
@@ -588,7 +588,7 @@ class V3ImportRewriter(cst.CSTTransformer):
         statements = list(line.body)
         assert len(statements) == len(later_notes) + 1  # one per target module
         lines = [line.with_changes(body=[statements[0]], leading_lines=first_leading)]
-        for statement, note in zip(statements[1:], later_notes):
+        for statement, note in zip(statements[1:], later_notes, strict=True):
             leading = (
                 [
                     cst.EmptyLine(

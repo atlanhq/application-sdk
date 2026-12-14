@@ -82,7 +82,9 @@ async def test_fast_request_finishing_does_not_kill_concurrent_slow_requests() -
     finally:
         await client.close()
 
-    failed = [path for path, resp in zip(_PATHS, responses) if resp is None]
+    failed = [
+        path for path, resp in zip(_PATHS, responses, strict=True) if resp is None
+    ]
     assert failed == [], f"{len(failed)} of {len(_PATHS)} requests failed: {failed}"
     assert [resp.text for resp in responses] == _PATHS
 

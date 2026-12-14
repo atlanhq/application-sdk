@@ -60,7 +60,7 @@ def _resolved_kwargs(call: ast.Call, tree: ast.Module) -> dict[str, ast.expr] | 
         if kw.arg is not None:
             result[kw.arg] = value
         elif isinstance(value, ast.Dict):
-            for key, item in zip(value.keys, value.values):
+            for key, item in zip(value.keys, value.values, strict=True):
                 if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
                     return None
                 result[key.value] = resolve(item)
