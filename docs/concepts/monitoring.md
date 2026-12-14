@@ -352,14 +352,23 @@ These fields appear on every log entry without any manual binding — use `self.
 > name, so each entry-point's logs are queryable on their own. This is the value
 > the run UI queries a node's logs by. When the workflow input carries no
 > `app_name` (an older, not-yet-regenerated app), it falls back to the process-wide
-> `ATLAN_APPLICATION_NAME` env — i.e. prior behaviour. A log call that passes its
-> own non-empty `app_name` (as a keyword or inside `extra=`) keeps it; the SDK
-> fills in the default only when the call names none. The per-entry-point value
+> `ATLAN_APPLICATION_NAME` env — i.e. prior behaviour. The SDK logger always
+> stamps this value, even over an `app_name` the log call passes itself (as a
+> keyword or inside `extra=`), because a record under any other `app_name` drops
+> out of the run UI's log view ([ADR-0026](../adr/0026-app-names-derive-from-the-marketplace-name.md),
+> which supersedes [ADR-0025](../adr/0025-log-app-name-is-the-run-read-identity.md)). The per-entry-point value
 > is a **log-only** field: metrics (both the `temporal_*` lifecycle families and
 > `record_metric()` custom metrics) and the trace-level `app.name` (OTel
 > Resource) deliberately stay **connector-level**, so for a bundle a metric's or
 > trace's `app_name` may differ from the `app_name` on its correlated log lines
 > — by design. See [Metrics Standards](../standards/metrics.md).
+>
+> **Naming convention.** The step name is `{app}` for a one-tile app and
+> `{app}-{tile}` for a multi-tile app, where `app` is the marketplace name. Every
+> other app name (registered App, workflow and activity types, task queue,
+> object-store prefixes) derives from `app` too. See
+> [ADR-0026](../adr/0026-app-names-derive-from-the-marketplace-name.md) for the full
+> table and the plan to stamp `app` and the step name on every signal.
 
 ```python
 class MyConnector(App):

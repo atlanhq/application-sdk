@@ -37,7 +37,7 @@ both ``System``/``system`` and ``Utility``/``utility``:
 
 ``type`` is read with a column-0 regex rather than a YAML parser, matching every
 other ``atlan.yaml`` reader in this package (``sdr_test_checks``,
-``app_name_alignment``, ``release_contract``): the package carries no YAML
+``app_identity``, ``release_contract``): the package carries no YAML
 dependency, and the toolkit-generated file always writes ``type:`` as a plain
 top-level scalar. The indented ``type:`` lines under ``entrypoints:`` never
 match.

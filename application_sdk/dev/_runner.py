@@ -32,6 +32,23 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+#: Background credential-provisioning tasks. The event loop holds a task only
+#: weakly, so one nothing else references can be garbage-collected mid-await:
+#: provisioning would then silently never finish. Held here until done.
+_PROVISION_TASKS: set[asyncio.Task[None]] = set()
+
+
+def _on_provision_done(task: asyncio.Task[None]) -> None:
+    """Release a finished provisioning task and log any exception it raised."""
+    _PROVISION_TASKS.discard(task)
+    if task.cancelled():
+        return
+    if (error := task.exception()) is not None:
+        logger.error(
+            "Background credential provisioning or workflow start failed",
+            exc_info=error,
+        )
+
 
 def _build_dev_config(
     app_module: str,
@@ -395,7 +412,9 @@ async def _run_dev_combined_inner(
             print(f"\n  curl {base}/workflows/v1/result/{workflow_id}\n")
 
         # Schedule provisioning + start as a background task — runs after the server starts
-        asyncio.create_task(_provision_and_start())
+        task = asyncio.create_task(_provision_and_start())
+        _PROVISION_TASKS.add(task)
+        task.add_done_callback(_on_provision_done)
     else:
         # conformance: ignore[L005] direct dev-mode terminal banner; existing tests assert on this via capsys, not the logging pipeline
         print(

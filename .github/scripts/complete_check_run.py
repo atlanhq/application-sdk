@@ -154,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
         except OSError as e:
             raise SystemExit(
                 f"::error::could not read --summary-file {args.summary_file}: {e}"
-            )
+            ) from e
     else:
         summary = args.summary
 

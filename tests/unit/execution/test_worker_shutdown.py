@@ -86,13 +86,14 @@ class TestShutdownDrainDelay:
             await asyncio.sleep(0)
             activity_completed = True
 
-        asyncio.create_task(inflight_activity())
+        activity = asyncio.create_task(inflight_activity())
 
         await app_worker.__aexit__(None, None, None)
 
         # PROVES THE BUG: activity completion never ran before shutdown
         assert activity_completed is False
         inner.__aexit__.assert_called_once()
+        await activity
 
     async def test_with_drain_delay_activity_completes_before_shutdown(self) -> None:
         """WITH the drain delay, the activity completion runs before
@@ -113,12 +114,13 @@ class TestShutdownDrainDelay:
             await asyncio.sleep(0)
             activity_completed = True
 
-        asyncio.create_task(inflight_activity())
+        activity = asyncio.create_task(inflight_activity())
 
         await app_worker.__aexit__(None, None, None)
 
         # PROVES THE FIX: activity completion ran before shutdown
         assert activity_completed is True
+        assert activity.done()
         inner.__aexit__.assert_called_once()
 
     async def test_drain_delay_flushes_multiple_pending_completions(self) -> None:
@@ -134,13 +136,14 @@ class TestShutdownDrainDelay:
             await asyncio.sleep(0)
             completions.append(activity_id)
 
-        asyncio.create_task(inflight_activity("activity_1"))
-        asyncio.create_task(inflight_activity("activity_2"))
-        asyncio.create_task(inflight_activity("activity_3"))
+        activities = [
+            asyncio.create_task(inflight_activity(f"activity_{i}")) for i in (1, 2, 3)
+        ]
 
         await app_worker.__aexit__(None, None, None)
 
         assert set(completions) == {"activity_1", "activity_2", "activity_3"}
+        assert all(activity.done() for activity in activities)
 
     async def test_aexit_completes_even_with_zero_delay(self) -> None:
         """Shutdown doesn't hang even when drain delay is 0 and there are
@@ -276,7 +279,7 @@ class TestDescribeExceptionChain:
             try:
                 raise ValueError("inner")
             except ValueError:
-                raise RuntimeError("outer")
+                raise RuntimeError("outer")  # noqa: B904 — the test needs __context__ with no __cause__
         except RuntimeError as top:
             chain = describe_exception_chain(top)
 

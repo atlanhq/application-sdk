@@ -656,7 +656,7 @@ class _FreshIamToken:
             with self._lock:
                 self._cargs = {
                     i: new
-                    for i, (old, new) in enumerate(zip(old_args, new_args))
+                    for i, (old, new) in enumerate(zip(old_args, new_args, strict=True))
                     if old != new
                 }
                 self._cparams = {
@@ -1464,7 +1464,9 @@ class BaseSQLClient(ClientInterface):
                     if not rows:
                         break
 
-                    results = [dict(zip(column_names, row)) for row in rows]
+                    results = [
+                        dict(zip(column_names, row, strict=True)) for row in rows
+                    ]
                     yield results
             except BaseException:
                 # Cancellation, an early aclose(), or a failure. A driver call may
@@ -1882,7 +1884,7 @@ class AsyncBaseSQLClient(BaseSQLClient):
                     )
                     if not rows:
                         break
-                    yield [dict(zip(column_names, row)) for row in rows]
+                    yield [dict(zip(column_names, row, strict=True)) for row in rows]
 
         logger.info("Query execution completed")
 

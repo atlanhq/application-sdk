@@ -1028,7 +1028,7 @@ def _assert_call_sites_mask_first() -> None:
             "written to $GITHUB_ENV before ::add-mask:: registers them leak in "
             "cleartext from the next step that renders its env: group."
         )
-        for mask, write in zip(calls[::2], calls[1::2]):
+        for mask, write in zip(calls[::2], calls[1::2], strict=True):
             assert mask["var"] == write["var"], (
                 f"{where} masks {mask['var']} but writes {write['var']} — the "
                 "masked payload must be the one written."

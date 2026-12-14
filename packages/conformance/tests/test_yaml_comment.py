@@ -19,7 +19,8 @@ from conformance.suite.checks.e2e_deployment_name import (
     scan_text as scan_deployment_name,
 )
 from conformance.suite.checks.e2e_workflow_shape import discover, scan_all
-from conformance.suite.checks.generated_freshness import _scan_placeholders
+from conformance.suite.checks.generated_freshness import discover as gf_discover
+from conformance.suite.checks.generated_freshness import scan_placeholders
 
 _SHA = "df4cb1c069e1874edd31b4311f1884172cec0e10"
 
@@ -156,5 +157,5 @@ def test_k009_placeholder_in_a_quoted_flow_map_value_is_found(tmp_path: Path) ->
     (tmp_path / "atlan.yaml").write_text(
         'extra: {"note":"a # {app_name}"}\n', encoding="utf-8"
     )
-    findings = _scan_placeholders(tmp_path, {"contract/app.pkl", "atlan.yaml"})
-    assert [f.rule_id for f in findings] == ["K009"]
+    findings = scan_placeholders(tmp_path, gf_discover(tmp_path), rule_id="P074")
+    assert [f.rule_id for f in findings] == ["P074"]

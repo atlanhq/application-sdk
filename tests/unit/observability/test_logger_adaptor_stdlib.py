@@ -532,7 +532,7 @@ class TestSecondaryWorkflowLogsExporter:
             # Patched at its source: the adaptor imports the exporter on first
             # use rather than at module level (FND-4257).
             mock.patch(
-                "opentelemetry.exporter.otlp.proto.grpc._log_exporter.OTLPLogExporter"
+                "opentelemetry.exporter.otlp.proto.grpc.log_exporter.OTLPLogExporter"
             ) as mock_exporter,
             mock.patch(
                 "application_sdk.observability.logger_adaptor.BatchLogRecordProcessor"

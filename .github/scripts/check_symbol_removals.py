@@ -487,7 +487,7 @@ def _signature(
     if args.vararg:
         names.append(f"*{args.vararg.arg}")
         kinds.append(VAR_POSITIONAL)
-    for kwarg, default in zip(args.kwonlyargs, args.kw_defaults):
+    for kwarg, default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
         names.append(kwarg.arg)
         kinds.append(KEYWORD_ONLY)
         if default is None:
@@ -543,7 +543,7 @@ def _call_shape(node: ast.FunctionDef | ast.AsyncFunctionDef) -> CallShape:
         len(positional) - len(args.defaults)
     ) + list(args.defaults)
     params: list[ParamShape] = []
-    for index, (arg, default) in enumerate(zip(positional, pos_defaults)):
+    for index, (arg, default) in enumerate(zip(positional, pos_defaults, strict=True)):
         if index == 0 and binding != "static" and arg.arg in ("self", "cls"):
             continue
         params.append(
@@ -566,7 +566,7 @@ def _call_shape(node: ast.FunctionDef | ast.AsyncFunctionDef) -> CallShape:
                 annotation=_source(args.vararg.annotation),
             )
         )
-    for arg, default in zip(args.kwonlyargs, args.kw_defaults):
+    for arg, default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
         params.append(
             ParamShape(
                 name=arg.arg,
@@ -642,11 +642,15 @@ def _param_defaults(
     defaults: dict[str, ast.expr] = {
         a.arg: d
         for a, d in zip(
-            positional[len(positional) - len(args.defaults) :], args.defaults
+            positional[len(positional) - len(args.defaults) :],
+            args.defaults,
+            strict=True,
         )
     }
     defaults.update(
-        (a.arg, d) for a, d in zip(args.kwonlyargs, args.kw_defaults) if d is not None
+        (a.arg, d)
+        for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=True)
+        if d is not None
     )
     return defaults
 
@@ -880,7 +884,7 @@ def _lazy_names(tree: ast.Module) -> dict[str, tuple[str, str]]:
             continue
         if not isinstance(node.value, ast.Dict):
             continue
-        for k, v in zip(node.value.keys, node.value.values):
+        for k, v in zip(node.value.keys, node.value.values, strict=True):
             if (
                 isinstance(k, ast.Constant)
                 and isinstance(k.value, str)
@@ -915,7 +919,7 @@ def _alias_targets(tree: ast.Module, package: str) -> dict[str, tuple[str, str]]
             continue
         if ALIAS_MAPPING_NAME not in names or not isinstance(node.value, ast.Dict):
             continue
-        for k, v in zip(node.value.keys, node.value.values):
+        for k, v in zip(node.value.keys, node.value.values, strict=True):
             if not (isinstance(k, ast.Constant) and isinstance(k.value, str)):
                 continue
             if not (
@@ -1579,9 +1583,11 @@ def _narrowing(base: Symbol, head: Symbol) -> str | None:
     if dropped:
         return f"parameter(s) {', '.join(dropped)} removed from {base.qualname}()"
 
-    head_kinds = dict(zip(head.params, head.param_kinds))
+    # Not strict: a snapshot recorded before param_kinds existed has none, and
+    # an empty param_kinds skips this check instead of failing it.
+    head_kinds = dict(zip(head.params, head.param_kinds, strict=False))
     tightened = []
-    for name, base_kind in zip(base.params, base.param_kinds):
+    for name, base_kind in zip(base.params, base.param_kinds, strict=False):
         head_kind = head_kinds.get(name)
         if head_kind is None or head_kind == base_kind:
             continue
@@ -1754,7 +1760,7 @@ def _shape_changes(
         and base_params[p.name].kind in _POSITIONAL
     ]
     if old_order != new_order:
-        moved = [a for a, b in zip(old_order, new_order) if a != b]
+        moved = [a for a, b in zip(old_order, new_order, strict=True) if a != b]
         add(
             f"positional parameters reordered: ({', '.join(old_order)}) → "
             f"({', '.join(new_order)})",
@@ -1821,7 +1827,9 @@ def override_changes(base: Symbol, head: Symbol) -> list[tuple[str, tuple[str, .
             )
         )
     else:
-        for index, (old, new) in enumerate(zip(base.overloads, head.overloads), 1):
+        for index, (old, new) in enumerate(
+            zip(base.overloads, head.overloads, strict=True), 1
+        ):
             record(_shape_changes(old, new), f"@overload {index}")
     if not base.overloads and not head.overloads:
         return [*lines, *((c, needs[c]) for c in where)]

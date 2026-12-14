@@ -132,7 +132,7 @@ async def _run_bounded(
                 # group, and any caller walking the cause chain for the real
                 # reason would find only the wrapper. Raised in this handler,
                 # the group is still attached as __context__.
-                raise leaves[0]
+                raise leaves[0]  # noqa: B904 — see the comment above: `from` would overwrite the leaf's __cause__
             raise
         except BaseException:
             await drain_offloads(pending)

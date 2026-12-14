@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "atlan-application-sdk-conformance"
-version = "0.66.0"
+version = "0.67.0"
 description = "Conformance suite, remediation programs, and CLI for the Atlan Application SDK"
 license = "Apache-2.0"
 authors = [
@@ -106,9 +106,11 @@ extend-select = [
     "S110",    # try-except-pass detected
     "S112",    # try-except-continue detected
     "LOG009",  # logger.warn() is deprecated — use .warning()
-    "B017",    # `pytest.raises(Exception)`: passes whatever went wrong
+    "B",       # flake8-bugbear, as the root (FND-4191); covers B017
     "PT011",   # broad `pytest.raises` with no `match=`
 ]
+# Same reason as the root: getattr / setattr with a constant name is deliberate.
+ignore = ["B009", "B010"]
 
 # Function size and complexity (FND-4668). The thresholds are ruff's defaults,
 # spelled out because tests/test_complexity_baseline.py measures C901 and

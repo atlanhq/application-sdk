@@ -113,7 +113,7 @@ class ConfigMixin(_MixinBase):
             return  # variable arg — cannot analyse statically
 
         # Look for "disable_existing_loggers" key
-        for key_node, val_node in zip(cfg.keys, cfg.values):
+        for key_node, val_node in zip(cfg.keys, cfg.values, strict=True):
             if not isinstance(key_node, ast.Constant):
                 continue
             if key_node.value != "disable_existing_loggers":

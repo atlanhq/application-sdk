@@ -37,6 +37,7 @@ from application_sdk.app.context import (
     _utc_now,
     _WorkflowSafeLogger,
 )
+from application_sdk.constants import APPLICATION_NAME
 from application_sdk.contracts.base import HeartbeatDetails
 from application_sdk.execution.heartbeat import NoopHeartbeatController
 from application_sdk.observability.context import (
@@ -215,7 +216,7 @@ class TestAppContextIdentity:
 
         with patch("temporalio.workflow.in_workflow", return_value=True):
             with pytest.raises(SingleStoreUnknownInWorkflowError) as exc_info:
-                ctx.single_store
+                _ = ctx.single_store
 
         # The message must send the reader to the fix, not just name the rule.
         assert "@task" in (exc_info.value.suggested_action or "")
@@ -484,37 +485,47 @@ class TestWorkflowSafeLoggerActivityPath:
         assert extra["run_id"] == "run-1"
         assert extra["schema"] == "s"
 
-    def test_app_name_falls_back_to_the_context_without_an_entrypoint_name(
+    def test_app_name_falls_back_to_the_process_name_without_an_entrypoint_name(
         self, reset_execution_context, loguru_records
     ) -> None:
+        """No entrypoint name: the SDK logger's own fallback, as for any record."""
         set_execution_context(_activity_execution_context(app_name=""))
         _WorkflowSafeLogger("n", "app", "run", "corr").info("hi")
-        assert loguru_records[-1]["extra"]["app_name"] == "app"
+        assert loguru_records[-1]["extra"]["app_name"] == APPLICATION_NAME
 
-    def test_explicit_app_name_kwarg_wins(
+    def test_a_callers_app_name_never_replaces_the_entrypoint_name(
         self, reset_execution_context, loguru_records
     ) -> None:
+        """ADR-0025: the run page reads a step's logs by its entrypoint
+        ``app_name``, so no keyword, ``extra=`` or ``bind()`` value replaces it."""
         set_execution_context(_activity_execution_context())
-        _WorkflowSafeLogger("n", "app", "run", "corr").info("hi", app_name="mine")
-        assert loguru_records[-1]["extra"]["app_name"] == "mine"
+        log = _WorkflowSafeLogger("n", "app", "run", "corr")
+        log.info("hi", app_name="mine")
+        log.info("hi", extra={"app_name": "manual"})
+        log.bind(app_name="bound").info("hi")
+        AppContext(app_name="app", app_version="1").logger.bind(app_name="manual").info(
+            "hi"
+        )
+        assert [r["extra"]["app_name"] for r in loguru_records[-4:]] == [
+            "app-crawler"
+        ] * 4
 
-    def test_bound_app_name_wins_over_the_entrypoint_name(
+    def test_bound_field_wins_over_the_contexts_default(
         self, reset_execution_context, loguru_records
     ) -> None:
         """F-706422: a value chosen with ``bind()`` is the caller's, not a default."""
         set_execution_context(_activity_execution_context())
-        ctx = AppContext(app_name="app", app_version="1")
-        ctx.logger.bind(app_name="manual").info("hi")
-        assert loguru_records[-1]["extra"]["app_name"] == "manual"
+        _WorkflowSafeLogger("n", "app", "run", "corr").bind(run_id="manual").info("hi")
+        assert loguru_records[-1]["extra"]["run_id"] == "manual"
 
-    def test_extra_app_name_wins_over_the_entrypoint_and_context_names(
+    def test_extra_fields_are_flattened_and_win_over_the_contexts_default(
         self, reset_execution_context, loguru_records
     ) -> None:
         set_execution_context(_activity_execution_context())
         log = _WorkflowSafeLogger("n", "app", "run", "corr")
-        log.info("hi", extra={"app_name": "manual", "table": "t"})
+        log.info("hi", extra={"run_id": "manual", "table": "t"})
         extra = loguru_records[-1]["extra"]
-        assert extra["app_name"] == "manual"
+        assert extra["run_id"] == "manual"
         assert extra["table"] == "t"
         assert "extra" not in extra
 
@@ -522,9 +533,9 @@ class TestWorkflowSafeLoggerActivityPath:
         self, reset_execution_context, loguru_records
     ) -> None:
         set_execution_context(_activity_execution_context())
-        log = _WorkflowSafeLogger("n", "app", "run", "corr").bind(app_name="bound")
-        log.info("hi", app_name="kw", extra={"app_name": "extra"})
-        assert loguru_records[-1]["extra"]["app_name"] == "kw"
+        log = _WorkflowSafeLogger("n", "app", "run", "corr").bind(table="bound")
+        log.info("hi", table="kw", extra={"table": "extra"})
+        assert loguru_records[-1]["extra"]["table"] == "kw"
 
     def test_bound_correlation_id_wins_over_contextvar(
         self, reset_execution_context, loguru_records

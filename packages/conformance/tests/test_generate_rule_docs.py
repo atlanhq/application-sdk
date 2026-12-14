@@ -161,12 +161,17 @@ def test_by_id_file_prints_a_directive_for_its_own_rule(tmp_path) -> None:
     from conformance.tools import generate_rule_docs as g
 
     g.main(["--outdir", str(tmp_path)])
-    for rule_id in CATALOG:
+    for rule_id, rule in CATALOG.items():
         text = (tmp_path / "by-id" / f"{rule_id}.md").read_text()
-        assert f"ignore[{rule_id}]" in text, rule_id
+        # A rule another rule took over reports nothing: its file prints the
+        # successor's directive, the only one that suppresses its findings.
+        target = rule_id
+        if rule.superseded_by and not rule.superseded_by.startswith("sdk>="):
+            target = rule.superseded_by
+        assert f"conformance: ignore[{target}]" in text, rule_id
         # No other rule id may appear inside a suppression directive.
         assert not re.findall(
-            r"ignore\[(?!" + re.escape(rule_id) + r"\])[A-Z]\d+\]", text
+            r"conformance: ignore\[(?!" + re.escape(target) + r"\])[A-Z]\d+\]", text
         ), rule_id
 
 
