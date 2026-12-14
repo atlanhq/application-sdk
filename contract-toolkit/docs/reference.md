@@ -119,7 +119,7 @@ The single entry point for all native app contracts.
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `name` | String | required | App slug (e.g. `"snowflake"`). Drives configmap names, task queues, file names. |
+| `name` | String | required on a root; derived on a bundle entrypoint's `contract` | The app's marketplace name (e.g. `"snowflake"`). Every other name derives from it: see [Names and `legacy`](#names-and-legacy). A bundle entrypoint's `contract` derives its `name` (its step name) from the bundle; a tile that hand-sets a different one fails at `pkl eval`. |
 | `displayName` | String | `name.capitalize()` | UI display name. |
 | `connector` | Connectors.Type? | null | Connector from the registry. Required when `hasCredentialConfig = true`. |
 | `icon` | String | required | Icon URL. |
@@ -140,8 +140,84 @@ The single entry point for all native app contracts.
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `workflowType` | String? | null | Workflow type emitted verbatim into `manifest.json` as `workflow_type`. When unset (the default), the toolkit kebab-cases `name` to derive the value. Set explicitly only when the runtime keys on a string that must not be transformed (e.g. `"NetSuiteMetadataExtractionWorkflow"` or `"teradata-app:crawler"`). |
-| `taskQueuePrefix` | String | `"atlan-{name}"` | Task queue prefix. Override for multi-entrypoint apps sharing a deployment. |
+| `workflowType` | String? | null | Derived: `{app}`, or `{app}:{entrypoint}` on a bundle tile. Leave it unset. A hand-set value equal to the derived one (or to an exempt system type the app owns) is accepted; any other fails at `pkl eval`, naming the `legacy` entry that keeps it. |
+| `taskQueuePrefix` | String | `"atlan-{app}"` | Derived; every entrypoint of a bundle shares the root's. A hand-set value that differs fails at `pkl eval`; declare a legacy one as `legacy { taskQueuePrefix = "…" }`. |
+| `legacy` | LegacyNames? | null | The one place an outlier declares a non-derived name, on the root contract only. See [Names and `legacy`](#names-and-legacy). |
+| `previousNames` | LegacyNames? | null | The switch-over release's record of the names `legacy` kept (FND-6317): rendered as `previous_names`, changes no name the app runs on. Refused with `legacy`. |
+
+### Names and `legacy`
+
+ADR-0026 derives every name an app runs on from its marketplace name (`app`, which
+is `name` unless `legacy.marketplaceName` sets it) and its tile (entrypoint) names.
+A tile is an entrypoint whose contract has a `uiConfig`, so it renders a manifest.
+
+| Name | One-tile app | Bundle entrypoint `<ep>` |
+|---|---|---|
+| Registered App name | `{app}` | `{app}` |
+| Workflow type (extract node) | `{app}` | `{app}:{ep}` |
+| Step name: extract node `app_name`, form id (`{step}.json`), caller-node `appName` | `{app}` | a tile of 2+ tiles: `{app}-{ep}` (`{app}` when `ep` is `{app}`); otherwise `{app}` |
+| Task queue prefix | `atlan-{app}` | `atlan-{app}` |
+| Credential configmap | `atlan-connectors-{app}` | `atlan-connectors-{app}` |
+| Persistent name | `{app}` | `{app}` |
+| Argo package / template | `@atlan/{app}` / `atlan-{app}` | same |
+
+The seven system workflow types (`PublishWorkflow`, `QueryIntelligenceWorkflow`,
+`KeifuWorkflow`, `LineageWorkflow`, `NotificationWorkflow`, `PowerQueryParserApp`,
+`PopularityWorkflow`) are exempt for the app that owns each (ADR-0026 rule 5): that
+app's `workflowType` keeps it. A `DAGNode` on a system app's queue derives that
+app's step name as its `app_name`.
+
+**Hand-set names.** A contract that sets `workflowType`, `taskQueuePrefix`,
+`connectorConfigName`, or a tile contract's `name`, to its derived value generates
+the same output as one that does not. A value that differs fails at `pkl eval`:
+
+```
+App.pkl: `workflowType = "MinimalWorkflow"` differs from the derived "minimal" (ADR-0026).
+Remove `workflowType` to take the derived name. If the app runs on "MinimalWorkflow" today,
+declare it once instead, as `legacy { workflowType = "MinimalWorkflow" }`, which keeps it
+until the app's switch-over release (ADR-0026 rule 6).
+```
+
+**`legacy`.** An outlier declares each non-derived name once, in the root
+contract's `legacy` block. The generated files carry only the resolved names, so the
+root contract is the one place a divergence is visible, and the one place conformance
+(P074) accepts a suppression.
+
+| `LegacyNames` field | Replaces | Scope |
+|---|---|---|
+| `marketplaceName` | the marketplace name, when `name` differs from it (`name = "auth"`, `marketplaceName = "atlan-auth"`) | app |
+| `appName` | the registered App name; every derived workflow type uses it | app |
+| `workflowType` | the extract node's workflow type | single-entrypoint app |
+| `stepName` | the step name | single-entrypoint app |
+| `nodeAppNames` | `app_name` of DAG nodes, by node id (a node on this app's queue, or on a system app's queue, that runs under another name today) | single-entrypoint app |
+| `taskQueuePrefix`, `connectorConfigName`, `persistentName` | those names | app |
+| `workflowTypeAliases`, `workflowTypeAliasesRemovalVersion` | `legacyWorkflowTypes` / `legacyWorkflowTypesRemovalVersion`; rendered into every entrypoint's manifest | app |
+| `entrypoints { ["<ep>"] { … } }` | per-entrypoint `appName` (a tile with its own App class: its workflow type becomes that App's name), `workflowType`, `stepName`, `nodeAppNames` | bundle |
+
+Refused at `pkl eval`:
+
+- an entry equal to its derived value (`` `legacy.workflowType = "minimal"` equals its derived value ``);
+- `legacy` or `previousNames` on a bundle entrypoint's `contract`;
+- `workflowType` / `stepName` / `nodeAppNames` at the top level of a bundle's block, `entrypoints` on a single-entrypoint app's, or an `entrypoints` key that is not an entrypoint;
+- a `nodeAppNames` key that is not a node of the DAG;
+- `legacy` together with `previousNames`, and `legacyWorkflowTypes` together with `legacy.workflowTypeAliases`.
+
+**Output.** Every `manifest.json` gets a `names` block with the resolved names, the
+only names the SDK reads (FND-6319); the SDK's manifest model ignores keys it does
+not know, so older SDKs are unaffected:
+
+```json
+"names": {
+  "app": "bundle", "app_name": "bundle", "entrypoint": "crawler",
+  "step_name": "bundle-crawler", "workflow_type": "bundle:crawler",
+  "task_queue_prefix": "atlan-bundle", "connector_config_name": "atlan-connectors-bundle",
+  "persistent_name": "bundle"
+}
+```
+
+`atlan.yaml` gets `names` with the app-level names, plus `by_entrypoint` (`app_name`,
+`step_name`, `workflow_type` per entrypoint) on a bundle. `previousNames`, when
+declared, renders `previous_names` in both, in the block's own shape.
 
 ### Schedules (background jobs)
 
@@ -387,7 +463,8 @@ reading any other `$.event.*` path fails its node with `did not match any value`
 ### Legacy Workflow Type Aliases
 
 A migration renames an app's Temporal workflow type, but external callers keep
-dispatching the old one. `legacyWorkflowTypes` declares those old types as **inbound-only
+dispatching the old one. `legacy.workflowTypeAliases` (or the older top-level
+`legacyWorkflowTypes`, refused together with it) declares those old types as **inbound-only
 aliases**: the worker keeps accepting them, while every SDK-initiated dispatch still
 emits the canonical `{app-name}:{entrypoint-name}` type. Because an alias is accepted but
 never produced, the `temporal.workflow.type` telemetry dimension counts exactly the
@@ -879,7 +956,7 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `hasCredentialConfig` | Boolean | `true` (`false` when `type = "system"`) | Whether to generate credential JSON. |
-| `connectorConfigName` | String | `"atlan-connectors-{name}"` | Credential configmap name. Override to share credentials across entrypoints. |
+| `connectorConfigName` | String | `"atlan-connectors-{app}"` | Credential configmap name; every bundle entrypoint shares the root's. Derived: a hand-set value that differs fails at `pkl eval`; declare a legacy one as `legacy { connectorConfigName = "…" }`. |
 | `credentialConnectorType` | String | `"rest"` | Default connector type (`"jdbc"`, `"rest"`). |
 | `credentialCommonFields` | Listing<CredentialFieldEntry> | `[]` | Fields shared across all auth types. |
 | `credentialSharedExtraFields` | Listing<CredentialFieldEntry> | `[]` | Fields under shared top-level `extra`. |
@@ -1213,7 +1290,7 @@ How each input becomes a property:
 
 Every non-string property also accepts a `DagRef`: an upstream node's output (`$.extract.outputs.x`) or an exact workflow parameter placeholder (`{{window-days}}`). Because the property type is a union, a literal collection or object is written with `new` (`typesToIgnore = new Listing { "SHOW" }`), not amended in place.
 
-The node takes `appName = name`, `workflowType` (or `name`), `taskQueue = "<taskQueuePrefix>-{deployment_name}"` and `displayName` from the app's contract. In a system bundle, `appName` and `taskQueue` come from the bundle root instead; see [Multi-Entrypoint Bundle](#multi-entrypoint-bundle). A caller may override any of them, and sets `dependsOn` / `dependsOnCondition` itself.
+The node takes `appName` (the contract's step name), `workflowType` (its resolved workflow type), `taskQueue = "<taskQueuePrefix>-{deployment_name}"` and `displayName` from the app's contract; see [Names and `legacy`](#names-and-legacy). In a system bundle, they are the bundle's names for that entrypoint; see [Multi-Entrypoint Bundle](#multi-entrypoint-bundle). A caller may override any of them, and sets `dependsOn` / `dependsOnCondition` itself.
 
 **Refused:**
 
@@ -1305,7 +1382,7 @@ app/generated/
     └── ...
 ```
 
-Credential files are hoisted by matching `connectorConfigName`. If two entrypoints produce the same filename with different content, generation fails — use unique `connectorConfigName` values for genuinely different credentials.
+Credential files are hoisted by matching `connectorConfigName`, which every entrypoint shares: the bundle's `atlan-connectors-{app}`. If two entrypoints produce the same filename with different content, generation fails; declare a genuinely different credential with `additionalCredentialConfigs`.
 
 **Per-entrypoint input class names:** in a bundle, each entrypoint's `_input.py` declares its class as `<PascalCase(entrypoint name)>AppInputContract` (`crawler` → `CrawlerAppInputContract`, `query-miner` → `QueryMinerAppInputContract`; `-` and `_` both split words) and ends with `AppInputContract = <that class>`, so existing `from app.generated.<entrypoint>._input import AppInputContract` imports keep working. Give each entrypoint a distinct class name so tools that key contracts by class name (the conformance contract ledger) do not conflate them; import the unique name in new code. Generation fails when two entrypoints map to the same class name (`foo-bar` and `foo_bar`) or a name does not start with a letter. Single-entrypoint contracts are unchanged: `app/generated/_input.py` still declares `class AppInputContract` and emits no alias.
 
@@ -1313,7 +1390,7 @@ Credential files are hoisted by matching `connectorConfigName`. If two entrypoin
 
 - Its files go to `app/generated/<entrypoint_snake>/` (`usage-analysis` → `usage_analysis`), so `from app.generated.usage_analysis._input import UsageAnalysisAppInputContract` imports. A hyphen-free name is unchanged. The SDK already imports `app.generated.<entrypoint_snake>._input`. The SDK's artifact-schema readers (`validation.sources.artifact_schema_paths` and the registration-time guard) look for `artifact_schemas.json` under the wire-name dir, then the snake_case dir. Conformance K016 does not check these entrypoints: it only sees entrypoint dirs that hold a `manifest.json`.
 - Its caller node goes to `contract/generated/<entrypoint>/input.pkl` instead of `app/generated/<entrypoint>/contract/generated/input.pkl`. This also applies to a system sub-contract that has a `uiConfig`; that entrypoint otherwise keeps its wire-name dir, because the SDK reads its manifest and form under the wire name. Each sub-contract's `inputContractToolkitImport` default (`../App.pkl`) is written for its own planned toolkit home, `src/system/<contract name>.pkl`, as for a single-entrypoint system app.
-- Its caller node takes `appName` from the bundle root's `name` and `taskQueue` from the root's `<taskQueuePrefix>-{deployment_name}` (default `atlan-<root name>-{deployment_name}`), not from the sub-contract. A system bundle is one App class, run by one worker on one queue for every entrypoint, so a node that names the sub-contract would route to an app and queue that nothing serves. `workflowType` still comes from the sub-contract: set `workflowType` there to keep a legacy name such as `KeifuWorkflow`. The file's header and planned toolkit home (`src/system/<contract name>.pkl`) still name the sub-contract.
+- Its caller node takes `appName` from the entrypoint's step name (the bundle's `name` for a UI-less entrypoint) and `taskQueue` from the root's `<taskQueuePrefix>-{deployment_name}` (default `atlan-<root name>-{deployment_name}`), not from the sub-contract. A system bundle is one App class, run by one worker on one queue for every entrypoint, so a node that names the sub-contract would route to an app and queue that nothing serves. `workflowType` is the entrypoint's `{app}:{entrypoint}`; declare a legacy one on the root, as `legacy { entrypoints { ["<ep>"] { workflowType = "…" } } }`. The file's header and planned toolkit home (`src/system/<contract name>.pkl`) still name the sub-contract.
 - Any system entrypoint's `_e2e_base.py` (with or without a `uiConfig`) extends `SystemAppE2ETest` and names no `argo_*`, `app_service_url` or `connector_config_name`: `type` decides the base class, as for a single-entrypoint system app. A UI-less one also has no `manifest_path`, `required_dag_nodes` or `expect_*` lines (it has no manifest or extract/publish DAG), a comment telling the suite to set `manifest_path` and `required_dag_nodes`, and `entrypoint = "<entrypoint>"`.
 
 See [`examples/system-bundle/`](examples/system-bundle/).
@@ -1413,8 +1490,8 @@ To enable, set `notifications = true`. To retarget the alert (different
 ### Per-node `app_name` in `inputs.args` (CNCT-93)
 
 Every generated DAG node carries its own `app_name` inside `inputs.args`, equal
-to that node's `app_name` (`node.appName`, or the contract `name` for the extract
-node). The SDK reads it from the workflow input at runtime and stamps it on every
+to that node's `app_name` (the step name for the extract node and any node on the
+app's own queue; `node.appName` otherwise; see [Names and `legacy`](#names-and-legacy)). The SDK reads it from the workflow input at runtime and stamps it on every
 log line, so a multi-entrypoint bundle attributes its logs to the right
 entrypoint (e.g. `powerbi-crawler` / `powerbi-miner`) instead of the connector-level
 `ATLAN_APPLICATION_NAME`. This is the value the UI / heracles query a node's logs
@@ -1454,13 +1531,13 @@ generation with an explicit error naming the offending property. Rename the fiel
 fields**: all are declared on the SDK's base `Input`, so — like `workflow_id` — they are
 skipped by `_input.py` codegen and never redeclared from a `uiConfig` property.
 
-> **`appName` must match `taskQueue`.** `appName` and `taskQueue` are independent
-> properties; a raw `DAGNode` defaults `appName` to `"automation-engine"`. If you
-> set `taskQueue` to run a node on a specific worker (e.g. the connector's own
-> worker) you **must** set `appName` to match — otherwise the node stamps
-> `app_name: "automation-engine"` while running elsewhere, and its logs
-> misattribute to AE. When `taskQueue` is left unset it is derived from `appName`,
-> so the two stay consistent automatically.
+> **`appName` follows `taskQueue`.** A node on the app's own queue, or on a system
+> app's queue (`atlan-publish-…`, `atlan-lineage-…`, …), derives `appName` from it:
+> the app's step name, or the system app's. A node with neither `appName` nor
+> `taskQueue` is `"automation-engine"`. When `taskQueue` is left unset it is derived
+> from `appName`, so the two stay consistent. A hand-set `appName` that differs from
+> the derived one fails at `pkl eval`; a node that runs under another name today
+> declares it in `legacy`'s `nodeAppNames`.
 
 ---
 
@@ -2405,7 +2482,7 @@ open class DAGNode {
   nodeType: "activity"|"workflow" = "workflow"  // Discriminator — gates heartbeatTimeoutSeconds
   displayName: String
   workflowType: String
-  appName: String = "automation-engine"
+  appName: String?                              // Derived from taskQueue; else "automation-engine"
   taskQueue: String?                            // Default: "atlan-{appName}-{deployment_name}"
   args: Mapping<String, Any>
   dependsOn: Listing<String>?
@@ -3451,12 +3528,8 @@ extraNodes {
   ["transform"] = new DAGNode {
     displayName = "Transform & Enrich"
     workflowType = "TransformWorkflow"
+    // On the app's own queue, appName derives from it: the step name, "redshift".
     taskQueue = "atlan-redshift-{deployment_name}"
-    // Set appName to match the worker this node runs on. Because taskQueue is set
-    // explicitly, appName does NOT default from it — leaving it at the DAGNode
-    // default "automation-engine" would stamp app_name: "automation-engine" on a
-    // node that runs on the redshift worker, misattributing its logs.
-    appName = "redshift"
     args {
       ["qi_output"] = "$.extract.outputs.qi_output_prefix"
     }

@@ -2,8 +2,8 @@
 ///   Gap 1 — Widgets.CredentialInput renders `placeholderText` as `ui.placeholder`.
 ///   Gap 2 — `argoPackageNames` renders to atlan.yaml as `argo_package_names`,
 ///           in canonical position between `visibility` and `build_tag`.
-///   Gap 3 — `workflowType` emits its value verbatim when set; when unset the
-///           `name` is kebab-cased to derive the default `workflow_type`.
+///   Gap 3 — a non-derived workflow type, declared in `legacy`, is emitted
+///           verbatim; when nothing is declared it is derived from `name`.
 amends "pkl:test"
 
 import "pkl:json"
@@ -111,7 +111,7 @@ local appWorkflowVerbatim = (App) {
   icon = "https://example.com/icon.svg"
   hasCredentialConfig = false
   pipeline { publish = null }
-  workflowType = "WfVerbatimTest"
+  legacy = new App.LegacyNames { workflowType = "WfVerbatimTest" }
   uiConfig = workflowUiConfig
 }
 
@@ -157,11 +157,11 @@ facts {
     noArgoE2eBase.contains("argo_package_name = \"@atlan/no-argo-pkgs-test\"")
   }
 
-  ["Gap 3: workflowType when set is emitted verbatim with no conversion"] {
+  ["Gap 3: a legacy workflowType is emitted verbatim with no conversion"] {
     verbatimWorkflowType == "WfVerbatimTest"
   }
 
-  ["Gap 3: workflowType when unset defaults to kebab-cased name"] {
+  ["Gap 3: workflowType when unset is derived from name"] {
     defaultWorkflowType == "wf-default-test"
   }
 }

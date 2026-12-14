@@ -4,15 +4,15 @@
     "extract": {
       "activity_name": "execute_workflow",
       "activity_display_name": "Extract Report Metadata",
-      "app_name": "report",
+      "app_name": "credential-configs-report",
       "inputs": {
-        "workflow_type": "report",
-        "app_name": "report",
+        "workflow_type": "credential-configs:report",
+        "app_name": "credential-configs-report",
         "app_id": "",
         "argo_workflow_slug": "",
-        "task_queue": "atlan-report-{deployment_name}",
+        "task_queue": "atlan-credential-configs-{deployment_name}",
         "args": {
-          "app_name": "report",
+          "app_name": "credential-configs-report",
           "credential": "{{credential}}",
           "agent_json": "{{agent-json}}",
           "extraction_method": "{{extraction-method}}",
@@ -54,5 +54,15 @@
         "start_to_close_timeout_seconds": 259200
       }
     }
+  },
+  "names": {
+    "app": "credential-configs",
+    "app_name": "credential-configs",
+    "entrypoint": "report",
+    "step_name": "credential-configs-report",
+    "workflow_type": "credential-configs:report",
+    "task_queue_prefix": "atlan-credential-configs",
+    "connector_config_name": "atlan-connectors-credential-configs",
+    "persistent_name": "credential-configs"
   }
 }

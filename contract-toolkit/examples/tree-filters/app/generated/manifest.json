@@ -24,5 +24,14 @@
         "start_to_close_timeout_seconds": 86400
       }
     }
+  },
+  "names": {
+    "app": "tree-filters",
+    "app_name": "tree-filters",
+    "step_name": "tree-filters",
+    "workflow_type": "tree-filters",
+    "task_queue_prefix": "atlan-tree-filters",
+    "connector_config_name": "atlan-connectors-tree-filters",
+    "persistent_name": "tree-filters"
   }
 }

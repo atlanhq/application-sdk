@@ -1,0 +1,247 @@
+// FND-6322: every name is derived from the marketplace `name` and the tile
+// (entrypoint) names (ADR-0026). A hand-set name that equals its derived value
+// still evaluates and changes nothing; one that differs fails generation and
+// names the `legacy` entry that would keep it. `legacy` lives only on the root
+// contract (app.pkl), and an entry equal to its derived value is refused.
+
+amends "pkl:test"
+
+import "pkl:json"
+
+import "../examples/minimal/app.pkl" as minimal
+import "../examples/bundle/app.pkl" as bundle
+import "../src/App.pkl" as App
+
+local parser = new json.Parser { useMapping = true }
+
+/// Every output file's text, forced the way `pkl eval -m` does.
+local function render(m: Module): Map<String, String> =
+  m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local function err(m: Module): String = module.catch(() -> render(m))
+
+local function manifestOf(m: Module, path: String): Mapping =
+  parser.parse(m.output.files[path].text) as Mapping
+
+local minimalManifest = manifestOf(minimal, "app/generated/manifest.json")
+
+local setupForm = new App.UIConfig {
+  tasks { ["Settings"] { inputs { ["target"] = new App.TextInput { title = "Target" } } } }
+}
+
+local tileContract = (App) {
+  displayName = "Tile"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  uiConfig = setupForm
+}
+
+local twoTileBundle = (App) {
+  name = "two-tile"
+  displayName = "Two Tile"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  entrypoints {
+    new App.Entrypoint { name = "crawler"; contract = tileContract }
+    new App.Entrypoint { name = "miner"; contract = (tileContract) { pipeline { publish = null } } }
+  }
+}
+
+local crawlerManifest = manifestOf(bundle, "app/generated/crawler/manifest.json")
+
+facts {
+  // ── Derivation ────────────────────────────────────────────────────────────
+  ["A one-tile app derives every name from `name`"] {
+    let (n = minimalManifest["names"])
+      n["app"] == minimal.name
+        && n["app_name"] == minimal.name
+        && n["step_name"] == minimal.name
+        && n["workflow_type"] == minimal.name
+        && n["task_queue_prefix"] == "atlan-\(minimal.name)"
+        && n["connector_config_name"] == "atlan-connectors-\(minimal.name)"
+        && n["persistent_name"] == minimal.name
+    minimalManifest["dag"]["extract"]["app_name"] == minimal.name
+    minimalManifest["dag"]["extract"]["inputs"]["workflow_type"] == minimal.name
+  }
+
+  ["A bundle tile's workflow type is `{app}:{entrypoint}` and its step `{app}-{entrypoint}`"] {
+    crawlerManifest["dag"]["extract"]["inputs"]["workflow_type"] == "bundle:crawler"
+    crawlerManifest["dag"]["extract"]["app_name"] == "bundle-crawler"
+    crawlerManifest["dag"]["extract"]["inputs"]["task_queue"] == "atlan-bundle-{deployment_name}"
+    crawlerManifest["names"]["entrypoint"] == "crawler"
+    bundle.output.files.containsKey("app/generated/crawler/bundle-crawler.json")
+  }
+
+  ["A tile named after the app keeps the bare step name"] {
+    let (m = (twoTileBundle) {
+      entrypoints = new Listing {
+        new App.Entrypoint { name = "two-tile"; contract = tileContract }
+        new App.Entrypoint { name = "miner"; contract = tileContract }
+      }
+    })
+      manifestOf(m, "app/generated/two-tile/manifest.json")["names"]["step_name"] == "two-tile"
+        && manifestOf(m, "app/generated/miner/manifest.json")["names"]["step_name"] == "two-tile-miner"
+  }
+
+  ["atlan.yaml carries the resolved names, per entrypoint on a bundle"] {
+    minimal.output.files["atlan.yaml"].text.contains("\nnames:\n  app: \(minimal.name)\n")
+    bundle.output.files["atlan.yaml"].text.contains("  by_entrypoint:\n    crawler:\n      app_name: bundle\n      step_name: bundle-crawler\n      workflow_type: bundle:crawler\n")
+  }
+
+  // ── Redundant hand-set names: accepted, output unchanged ───────────────────
+  ["A hand-set name equal to its derived value generates the same output"] {
+    render((minimal) {
+      workflowType = minimal.name
+      taskQueuePrefix = "atlan-\(minimal.name)"
+      connectorConfigName = "atlan-connectors-\(minimal.name)"
+    }) == render(minimal)
+    render((twoTileBundle) {
+      entrypoints = new Listing {
+        new App.Entrypoint { name = "crawler"; contract = (tileContract) { name = "two-tile-crawler"; workflowType = "two-tile:crawler" } }
+        new App.Entrypoint { name = "miner"; contract = (tileContract) { pipeline { publish = null } } }
+      }
+    }) == render(twoTileBundle)
+  }
+
+  // ── Divergent hand-set names: refused, naming the legacy entry ─────────────
+  ["A hand-set workflowType that differs is refused, naming the legacy entry"] {
+    err((minimal) { workflowType = "MinimalWorkflow" })
+      .contains("`workflowType = \"MinimalWorkflow\"` differs from the derived \"\(minimal.name)\" (ADR-0026). Remove `workflowType` to take the derived name. If the app runs on \"MinimalWorkflow\" today, declare it once instead, as `legacy { workflowType = \"MinimalWorkflow\" }`")
+    render((minimal) { legacy { workflowType = "MinimalWorkflow" } }) != null
+  }
+
+  ["A hand-set taskQueuePrefix or connectorConfigName that differs is refused"] {
+    err((minimal) { taskQueuePrefix = "atlan-other" })
+      .contains("`legacy { taskQueuePrefix = \"atlan-other\" }`")
+    err((minimal) { connectorConfigName = "atlan-connectors-other" })
+      .contains("`legacy { connectorConfigName = \"atlan-connectors-other\" }`")
+  }
+
+  ["A tile's hand-set name that differs is refused, naming the root's legacy entry"] {
+    err((twoTileBundle) {
+      entrypoints = new Listing {
+        new App.Entrypoint { name = "crawler"; contract = (tileContract) { name = "crawler" } }
+        new App.Entrypoint { name = "miner"; contract = tileContract }
+      }
+    }).contains("`legacy { entrypoints { [\"crawler\"] { stepName = \"crawler\" } } }` on the bundle's root contract")
+  }
+
+  ["A hand-set name that differs from its legacy value is refused"] {
+    err((minimal) { workflowType = "Other"; legacy { workflowType = "MinimalWorkflow" } })
+      .contains("differs from \"MinimalWorkflow\", which `legacy` declares for it")
+  }
+
+  // ── legacy: the one place a non-derived name is declared ──────────────────
+  ["legacy names reach the manifest, atlan.yaml and the DAG"] {
+    let (m = (minimal) {
+      legacy {
+        appName = "minimal-legacy-app"
+        workflowType = "MinimalWorkflow"
+        stepName = "minimal-step"
+        taskQueuePrefix = "atlan-min"
+        connectorConfigName = "atlan-connectors-min"
+        persistentName = "minimal-store"
+      }
+    })
+      let (man = manifestOf(m, "app/generated/manifest.json"))
+        man["names"]["app"] == minimal.name
+          && man["names"]["app_name"] == "minimal-legacy-app"
+          && man["names"]["persistent_name"] == "minimal-store"
+          && man["dag"]["extract"]["app_name"] == "minimal-step"
+          && man["dag"]["extract"]["inputs"]["workflow_type"] == "MinimalWorkflow"
+          && man["dag"]["extract"]["inputs"]["task_queue"] == "atlan-min-{deployment_name}"
+          && man["names"]["connector_config_name"] == "atlan-connectors-min"
+          && m.output.files.containsKey("app/generated/minimal-step.json")
+          && m.output.files["atlan.yaml"].text.contains("\nname: \(minimal.name)\n")
+  }
+
+  ["legacy.marketplaceName sets the marketplace name; `name` stays the contract's"] {
+    let (m = (minimal) { name = "auth"; legacy { marketplaceName = "atlan-auth" } })
+      m.output.files["atlan.yaml"].text.contains("\nname: atlan-auth\n")
+        && manifestOf(m, "app/generated/manifest.json")["names"]["app"] == "atlan-auth"
+        && manifestOf(m, "app/generated/manifest.json")["dag"]["extract"]["inputs"]["workflow_type"] == "atlan-auth"
+  }
+
+  ["A legacy entry equal to its derived value is refused"] {
+    err((minimal) { legacy { workflowType = minimal.name } })
+      .contains("`legacy.workflowType = \"\(minimal.name)\"` equals its derived value, so it declares nothing.")
+    err((minimal) { legacy { taskQueuePrefix = "atlan-\(minimal.name)" } })
+      .contains("`legacy.taskQueuePrefix = \"atlan-\(minimal.name)\"` equals its derived value")
+    err((twoTileBundle) { legacy { entrypoints { ["crawler"] { stepName = "two-tile-crawler" } } } })
+      .contains("`legacy.entrypoints[\"crawler\"].stepName = \"two-tile-crawler\"` equals its derived value")
+  }
+
+  ["legacy is declared only on the root contract"] {
+    err((twoTileBundle) {
+      entrypoints = new Listing {
+        new App.Entrypoint { name = "crawler"; contract = (tileContract) { legacy { stepName = "crawler" } } }
+      }
+    }).contains("`legacy` / `previousNames` is declared on a bundle entrypoint's `contract`. Declare it once, on the bundle's root contract")
+  }
+
+  ["A bundle declares per-entrypoint legacy names under `entrypoints`"] {
+    err((twoTileBundle) { legacy { workflowType = "TwoTileWorkflow" } })
+      .contains("per-entrypoint names. On a bundle, declare them under `legacy { entrypoints {")
+    err((twoTileBundle) { legacy { entrypoints { ["nope"] { stepName = "x" } } } })
+      .contains("`legacy.entrypoints` names List(\"nope\"), which are not entrypoints of this bundle.")
+    err((minimal) { legacy { entrypoints { ["x"] { stepName = "x" } } } })
+      .contains("`legacy.entrypoints` is set on a single-entrypoint app.")
+  }
+
+  ["A per-entrypoint appName gives the tile its own App's workflow type"] {
+    let (m = (twoTileBundle) {
+      legacy { entrypoints { ["crawler"] { appName = "two-tile-extractor" } } }
+    })
+      manifestOf(m, "app/generated/crawler/manifest.json")["dag"]["extract"]["inputs"]["workflow_type"] == "two-tile-extractor"
+        && manifestOf(m, "app/generated/miner/manifest.json")["dag"]["extract"]["inputs"]["workflow_type"] == "two-tile:miner"
+  }
+
+  // ── nodeAppNames: another app's node on this app's DAG ────────────────────
+  ["legacy nodeAppNames sets a DAG node's app_name; an unknown node is refused"] {
+    let (m = (minimal) {
+      extraNodes {
+        ["markers"] = new App.DAGNode {
+          displayName = "Markers"
+          taskQueue = "atlan-\(minimal.name)-{deployment_name}"
+          workflowType = "\(minimal.name):markers"
+          dependsOn { "extract" }
+        }
+      }
+      legacy { nodeAppNames { ["markers"] = "markers-app" } }
+    })
+      manifestOf(m, "app/generated/manifest.json")["dag"]["markers"]["app_name"] == "markers-app"
+    err((minimal) { legacy { nodeAppNames { ["nope"] = "x" } } })
+      .contains("`legacy` nodeAppNames names List(\"nope\"), which are not nodes of this app's DAG")
+  }
+
+  // ── System workflow types (ADR-0026 rule 5) ───────────────────────────────
+  ["An exempt system workflow type is kept for its owner, refused for any other app"] {
+    manifestOf((minimal) { name = "popularity"; workflowType = "PopularityWorkflow" }, "app/generated/manifest.json")["dag"]["extract"]["inputs"]["workflow_type"] == "PopularityWorkflow"
+    err((minimal) { workflowType = "PopularityWorkflow" })
+      .contains("`workflowType = \"PopularityWorkflow\"` differs from the derived")
+  }
+
+  // ── previousNames (FND-6317) ──────────────────────────────────────────────
+  ["previousNames renders previous_names and changes no name the app runs on"] {
+    let (m = (minimal) { previousNames { workflowType = "MinimalWorkflow" } })
+      let (man = manifestOf(m, "app/generated/manifest.json"))
+        man["previous_names"]["workflow_type"] == "MinimalWorkflow"
+          && man["dag"] == minimalManifest["dag"]
+          && m.output.files["atlan.yaml"].text.contains("\nprevious_names:\n  workflow_type: MinimalWorkflow\n")
+    err((minimal) { legacy { workflowType = "A" }; previousNames { workflowType = "A" } })
+      .contains("both `legacy` and `previousNames` are declared")
+  }
+
+  ["legacy.workflowTypeAliases render the manifest's legacy_workflow_types"] {
+    let (m = (minimal) {
+      legacy {
+        workflowTypeAliases { new App.LegacyWorkflowTypeSpec { alias = "MinimalWorkflow"; entrypoint = minimal.name } }
+      }
+    })
+      manifestOf(m, "app/generated/manifest.json")["legacy_workflow_types"]["aliases"].toList().first["alias"] == "MinimalWorkflow"
+    err((minimal) {
+      legacyWorkflowTypes { new App.LegacyWorkflowTypeSpec { alias = "A"; entrypoint = minimal.name } }
+      legacy { workflowTypeAliases { new App.LegacyWorkflowTypeSpec { alias = "B"; entrypoint = minimal.name } } }
+    }).contains("`legacyWorkflowTypes` and `legacy.workflowTypeAliases` are both declared")
+  }
+}

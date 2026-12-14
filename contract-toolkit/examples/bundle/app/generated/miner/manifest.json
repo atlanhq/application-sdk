@@ -4,15 +4,15 @@
     "extract": {
       "activity_name": "execute_workflow",
       "activity_display_name": "Extract Query Miner Metadata",
-      "app_name": "miner",
+      "app_name": "bundle-miner",
       "inputs": {
-        "workflow_type": "miner",
-        "app_name": "miner",
+        "workflow_type": "bundle:miner",
+        "app_name": "bundle-miner",
         "app_id": "",
         "argo_workflow_slug": "",
-        "task_queue": "atlan-miner-{deployment_name}",
+        "task_queue": "atlan-bundle-{deployment_name}",
         "args": {
-          "app_name": "miner",
+          "app_name": "bundle-miner",
           "credential": "{{credential}}",
           "agent_json": "{{agent-json}}",
           "extraction_method": "{{extraction-method}}",
@@ -33,5 +33,15 @@
         "entrypoint": "crawler"
       }
     ]
+  },
+  "names": {
+    "app": "bundle",
+    "app_name": "bundle",
+    "entrypoint": "miner",
+    "step_name": "bundle-miner",
+    "workflow_type": "bundle:miner",
+    "task_queue_prefix": "atlan-bundle",
+    "connector_config_name": "atlan-connectors-bundle",
+    "persistent_name": "bundle"
   }
 }

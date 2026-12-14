@@ -67,9 +67,15 @@ facts {
     }
   }
 
-  ["A sub-contract taskQueuePrefix is replaced by the system bundle's"] {
-    bundleOf(new Listing {
+  // ADR-0026: a sub-contract's queue is the bundle's. One that hand-sets another
+  // is refused, naming the `legacy` entry; one that hand-sets the bundle's still generates.
+  ["A sub-contract taskQueuePrefix that differs from the system bundle's is refused"] {
+    module.catch(() -> bundleOf(new Listing {
       (nightlyEp) { contract = (Rollup) { taskQueuePrefix = "atlan-elsewhere" } }
+    }).output.files.toMap().mapValues((_, f) -> f.text))
+      .contains("`taskQueuePrefix = \"atlan-elsewhere\"` differs from the derived \"atlan-system-triggers\" (ADR-0026). Remove `taskQueuePrefix` to take the derived name. If the app runs on \"atlan-elsewhere\" today, declare it once instead, as `legacy { taskQueuePrefix = \"atlan-elsewhere\" }` on the bundle's root contract")
+    bundleOf(new Listing {
+      (nightlyEp) { contract = (Rollup) { taskQueuePrefix = "atlan-system-triggers" } }
     }).output.files["app/generated/rollup/manifest.json"].text
       .contains("\"task_queue\": \"atlan-system-triggers-{deployment_name}\"")
   }
@@ -95,9 +101,10 @@ facts {
   }
 
   ["A non-system sub-contract with triggers in a system bundle is listed as a non-card"] {
-    let (yaml = bundleOf(new Listing {
+    // `Scheduled` names itself "scheduled", which the root keeps as a legacy step name.
+    let (yaml = (bundleOf(new Listing {
       new App.Entrypoint { name = "scheduled"; type = "utility"; contract = Scheduled }
-    }).output.files["atlan.yaml"].text)
+    })) { legacy { entrypoints { ["scheduled"] { stepName = "scheduled" } } } }.output.files["atlan.yaml"].text)
       yaml.contains("\nentrypoints:\n- name: scheduled\n")
         && yaml.contains("  marketplace_card: false\n")
         && !yaml.contains("marketplace_card: true")

@@ -1,30 +1,17 @@
 /// Crawler entrypoint contract for the bundle example.
 ///
-/// Owns the credential configmap (connectorConfigName overridden to the
-/// bundle-level name so the miner can share the same credType).
+/// Owns the credential configmap. Its names are derived from the bundle
+/// (ADR-0026): step name and form id `bundle-crawler`, workflow type
+/// `bundle:crawler`, queue `atlan-bundle`, and configmap
+/// `atlan-connectors-bundle`, which the miner shares. It sets none of them.
 amends "../../src/App.pkl"
 
 import "../../src/Connectors.pkl"
 
-name = "crawler"
 displayName = "Crawler"
 connector = Connectors.SNOWFLAKE
 icon = "https://assets.atlan.com/assets/snowflake.svg"
 credentialConnectorType = "jdbc"
-
-// Override so the credential config file is named after the bundle app, not
-// this entrypoint. The miner's CredentialInput points to the same credType.
-connectorConfigName = "atlan-connectors-bundle"
-
-// Declared here, not on the bundle root: the root renders no manifest.json, so it
-// refuses `legacyWorkflowTypes` at eval time. The block is app-level, so `miner.pkl`
-// carries an identical copy and conformance K015 holds both against the SDK declaration.
-legacyWorkflowTypes {
-  new LegacyWorkflowTypeSpec {
-    alias = "SnowflakeCrawlerWorkflow"
-    entrypoint = "crawler"
-  }
-}
 
 credentialCommonFields {
   new FieldSpec { name = "host"; displayName = "Host"; width = 6 }

@@ -58,5 +58,14 @@
         "start_to_close_timeout_seconds": 14400
       }
     }
+  },
+  "names": {
+    "app": "publish-controls",
+    "app_name": "publish-controls",
+    "step_name": "publish-controls",
+    "workflow_type": "publish-controls",
+    "task_queue_prefix": "atlan-publish-controls",
+    "connector_config_name": "atlan-connectors-publish-controls",
+    "persistent_name": "publish-controls"
   }
 }

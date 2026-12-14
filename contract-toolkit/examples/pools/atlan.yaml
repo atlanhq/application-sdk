@@ -8,6 +8,14 @@ icon_url: https://assets.atlan.com/assets/fullscreen-open.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: pools-example
+  app_name: pools-example
+  step_name: pools-example
+  workflow_type: pools-example
+  task_queue_prefix: atlan-pools-example
+  connector_config_name: atlan-connectors-pools-example
+  persistent_name: pools-example
 entrypoints:
 - name: pools-example
   display_name: Pools Map Example

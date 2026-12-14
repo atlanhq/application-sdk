@@ -18,7 +18,6 @@ import "../../src/Connectors.pkl"
 name = "full-featured"
 displayName = "Full-Featured Example"
 connector = Connectors.POSTGRES
-workflowType = "FullFeaturedExampleWorkflow"
 icon = "https://assets.atlan.com/assets/fullscreen-open.svg"
 docsUrl = "https://docs.example.com/apps/full-featured"
 shortDescription = "Reference contract that exercises every App.pkl property."
@@ -51,6 +50,14 @@ legacyWorkflowTypes {
   }
 }
 legacyWorkflowTypesRemovalVersion = "4.2.0"
+
+// ADR-0026: this app's names are derived from `name`, except the extract node's
+// workflow type, which it registered before the naming rule. `legacy` is the one
+// place a non-derived name may be declared; a hand-set `workflowType` that differs
+// fails generation. The generated output keeps the declared name.
+legacy {
+  workflowType = "FullFeaturedExampleWorkflow"
+}
 
 pipeline {
   extract {

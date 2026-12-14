@@ -8,3 +8,18 @@ icon_url: https://assets.atlan.com/assets/ph-gear-light.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: system-bundle
+  app_name: system-bundle
+  task_queue_prefix: atlan-system-bundle
+  connector_config_name: atlan-connectors-system-bundle
+  persistent_name: system-bundle
+  by_entrypoint:
+    usage-analysis:
+      app_name: system-bundle
+      step_name: system-bundle
+      workflow_type: system-bundle:usage-analysis
+    digest:
+      app_name: system-bundle
+      step_name: system-bundle
+      workflow_type: system-bundle:digest

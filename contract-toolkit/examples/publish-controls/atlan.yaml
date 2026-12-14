@@ -8,6 +8,14 @@ icon_url: https://assets.atlan.com/assets/trino.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: publish-controls
+  app_name: publish-controls
+  step_name: publish-controls
+  workflow_type: publish-controls
+  task_queue_prefix: atlan-publish-controls
+  connector_config_name: atlan-connectors-publish-controls
+  persistent_name: publish-controls
 entrypoints:
 - name: publish-controls
   display_name: Publish Controls Example

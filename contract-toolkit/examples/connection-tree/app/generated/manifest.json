@@ -24,5 +24,14 @@
         "start_to_close_timeout_seconds": 86400
       }
     }
+  },
+  "names": {
+    "app": "connection-tree",
+    "app_name": "connection-tree",
+    "step_name": "connection-tree",
+    "workflow_type": "connection-tree",
+    "task_queue_prefix": "atlan-connection-tree",
+    "connector_config_name": "atlan-connectors-connection-tree",
+    "persistent_name": "connection-tree"
   }
 }

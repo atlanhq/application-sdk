@@ -6,7 +6,6 @@ name = "digest"
 displayName = "Digest"
 icon = "https://assets.atlan.com/assets/ph-gear-light.svg"
 type = "system"
-workflowType = "DigestWorkflow"
 
 inputs {
   ["input_prefix"] = new StringField {

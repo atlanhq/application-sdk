@@ -64,9 +64,10 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `tree-filters`: include/exclude filter tree pickers with `treeSelection = true`;
   the input class extends `TreeSelectionExtractionInput`.
 - `full`: shows every overridable feature: JDBC URL auth, all pipeline steps,
-  diverse widgets, UIRules, extraNodes.
-- `bundle`: multi-entrypoint app (crawler + miner); shared credential configmap;
-  per-entrypoint artifact subfolders.
+  diverse widgets, UIRules, extraNodes, and a `legacy` workflow type.
+- `bundle`: multi-entrypoint app (crawler + miner); tile contracts set no names and
+  derive them from the bundle (`bundle:crawler`, step `bundle-crawler`); shared credential
+  configmap; root `legacy.workflowTypeAliases`; per-entrypoint artifact subfolders.
 - `credential-configs`: `additionalCredentialConfigs` — more than one credential
   configmap per entrypoint, including a bare (wrapper-less) one; hoisted and deduped.
 - `deploy`: single-pool migration example — KEDA, resources, env, pool-level `overrides`; shows v0.16.x → v0.17.0 migration path.
@@ -119,6 +120,9 @@ over a raw `DAGNode` in `extraNodes`.
 
 ## Editing Rules
 
+- Names derive from the marketplace `name` and tile names (ADR-0026). Never add a
+  property that lets a contract hand-set a name; a non-derived name goes in the root
+  contract's `legacy` block, the only place it may be declared.
 - Prefer typed APIs over raw mappings.
 - New workflow widgets belong in `Widgets.pkl`; re-export via typealias in `App.pkl`.
 - All native rendering behavior belongs in `App.pkl`.

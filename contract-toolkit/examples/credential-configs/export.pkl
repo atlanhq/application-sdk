@@ -8,12 +8,9 @@ amends "../../src/App.pkl"
 import "../../src/Connectors.pkl"
 import "objectstore.pkl" as ObjectStore
 
-name = "export"
 displayName = "Export"
 icon = "https://assets.atlan.com/assets/download.svg"
 connector = Connectors.S3
-// Named after the bundle so every entrypoint can share the credType.
-connectorConfigName = "atlan-connectors-credential-configs"
 
 credentialAuthOptions {
   ["api"] = new AuthOption {

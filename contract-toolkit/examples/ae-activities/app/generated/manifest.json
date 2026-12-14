@@ -160,5 +160,14 @@
         "tag": "success"
       }
     }
+  },
+  "names": {
+    "app": "ae-activities",
+    "app_name": "ae-activities",
+    "step_name": "ae-activities",
+    "workflow_type": "ae-activities",
+    "task_queue_prefix": "atlan-ae-activities",
+    "connector_config_name": "atlan-connectors-ae-activities",
+    "persistent_name": "ae-activities"
   }
 }

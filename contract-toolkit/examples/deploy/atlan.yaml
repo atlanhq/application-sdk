@@ -8,6 +8,14 @@ icon_url: https://assets.atlan.com/assets/fullscreen-open.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: deploy
+  app_name: deploy
+  step_name: deploy
+  workflow_type: deploy
+  task_queue_prefix: atlan-deploy
+  connector_config_name: atlan-connectors-deploy
+  persistent_name: deploy
 entrypoints:
 - name: deploy
   display_name: Deploy Config Example

@@ -20,6 +20,14 @@ tags:
 - reference
 - example
 - postgres
+names:
+  app: full-featured
+  app_name: full-featured
+  step_name: full-featured
+  workflow_type: FullFeaturedExampleWorkflow
+  task_queue_prefix: atlan-full-featured
+  connector_config_name: atlan-connectors-full-featured
+  persistent_name: full-featured
 entrypoints:
 - name: full-featured
   display_name: Full-Featured Example

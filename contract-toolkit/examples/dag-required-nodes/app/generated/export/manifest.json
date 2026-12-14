@@ -16,17 +16,17 @@
     "post_fetch": {
       "activity_name": "execute_workflow",
       "activity_display_name": "Export",
-      "app_name": "dag-required-nodes",
+      "app_name": "dag-required-nodes-export",
       "inputs": {
         "workflow_type": "dag-required-nodes:export",
-        "app_name": "dag-required-nodes",
+        "app_name": "dag-required-nodes-export",
         "task_queue": "atlan-dag-required-nodes-{deployment_name}",
         "args": {
           "asset_path": "$.fetch.outputs.output_path",
           "metadata": {
             "qn-prefix": "{{qn-prefix}}"
           },
-          "app_name": "dag-required-nodes"
+          "app_name": "dag-required-nodes-export"
         }
       },
       "depends_on": {
@@ -40,14 +40,14 @@
     "notify": {
       "activity_name": "execute_workflow",
       "activity_display_name": "Notify",
-      "app_name": "dag-required-nodes",
+      "app_name": "dag-required-nodes-export",
       "inputs": {
         "workflow_type": "dag-required-nodes:notify",
-        "app_name": "dag-required-nodes",
+        "app_name": "dag-required-nodes-export",
         "task_queue": "atlan-dag-required-nodes-{deployment_name}",
         "args": {
           "export_path": "$.post_fetch.outputs.export_path",
-          "app_name": "dag-required-nodes"
+          "app_name": "dag-required-nodes-export"
         }
       },
       "depends_on": {
@@ -58,5 +58,15 @@
         "start_to_close_timeout_seconds": 86400
       }
     }
+  },
+  "names": {
+    "app": "dag-required-nodes",
+    "app_name": "dag-required-nodes",
+    "entrypoint": "export",
+    "step_name": "dag-required-nodes-export",
+    "workflow_type": "dag-required-nodes:export",
+    "task_queue_prefix": "atlan-dag-required-nodes",
+    "connector_config_name": "atlan-connectors-dag-required-nodes",
+    "persistent_name": "dag-required-nodes"
   }
 }

@@ -23,5 +23,14 @@
         "start_to_close_timeout_seconds": 86400
       }
     }
+  },
+  "names": {
+    "app": "behind-the-scenes",
+    "app_name": "behind-the-scenes",
+    "step_name": "behind-the-scenes",
+    "workflow_type": "behind-the-scenes",
+    "task_queue_prefix": "atlan-behind-the-scenes",
+    "connector_config_name": "atlan-connectors-behind-the-scenes",
+    "persistent_name": "behind-the-scenes"
   }
 }

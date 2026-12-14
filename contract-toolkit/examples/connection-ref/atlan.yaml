@@ -8,6 +8,14 @@ icon_url: https://assets.atlan.com/assets/trino.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: connection-ref
+  app_name: connection-ref
+  step_name: connection-ref
+  workflow_type: connection-ref
+  task_queue_prefix: atlan-connection-ref
+  connector_config_name: atlan-connectors-connection-ref
+  persistent_name: connection-ref
 entrypoints:
 - name: connection-ref
   display_name: ConnectionRef Example

@@ -416,8 +416,8 @@ local conditionalEnumApp = (App) {
 // The bundle-scoped generator replaces it; these fixtures pin that replacement.
 
 // Crawler leg: full pipeline (extract + publish), so it publishes inventory.
+// Each leg derives its `name` (its step name) from the bundle (ADR-0026).
 local bundleCrawlerContract = (App) {
-  name = "crawler"
   displayName = "Crawler"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
@@ -426,7 +426,6 @@ local bundleCrawlerContract = (App) {
 
 // Miner leg: no publish node, so it lands no connection and no assets.
 local bundleMinerContract = (App) {
-  name = "miner"
   displayName = "Query Miner"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
@@ -440,7 +439,8 @@ local bundleApp = (App) {
   displayName = "Bundle App"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
-  connectorConfigName = "atlan-connectors-shared"
+  // A shared configmap name that is not derived from `name` (ADR-0026) is a legacy entry.
+  legacy { connectorConfigName = "atlan-connectors-shared" }
   argoPackageNames { "@atlan/crawler"; "@atlan/miner" }
   entrypoints {
     new App.Entrypoint {
@@ -504,7 +504,6 @@ local apiBundleApp = (App) {
 // than the typed `pipeline.lineage` step — a documented DAG shape. The
 // generated base must still expect lineage for it.
 local bundleLineageOverrideContract = (App) {
-  name = "miner"
   displayName = "Lineage Miner"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
@@ -627,14 +626,12 @@ local function customNode(workflow: String) = new App.DAGNode {
 
 // One custom node, no extract or publish step.
 local singleNodeContract = (bundleMinerContract) {
-  name = "compute"
   pipeline { extract = null }
   extraNodes { ["compute"] = customNode("compute") }
 }
 
 // Two custom nodes, no extract or publish step.
 local multiNodeContract = (bundleMinerContract) {
-  name = "report"
   pipeline { extract = null }
   extraNodes {
     ["collect"] = customNode("collect")
