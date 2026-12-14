@@ -64,6 +64,39 @@ local creatorNoInject = (credBase) {
 local creatorInject = (credBase) {
   uiConfig { tasks { ["Configuration"] { inputs { ["connection"] = new App.ConnectionCreator {} } } } }
 }
+local dqForm = new App.CredentialConfig {
+  name = "atlan-connectors-shape-test-dq"
+  wrapper = false
+  identityProperties = false
+  authOptions { ["basic"] = new App.AuthOption { label = "PAT"; fields { new App.FieldSpec { name = "password"; sensitive = true } } } }
+  trailingFields {
+    new App.NamedProperty { name = "connectorType"; property { ["type"] = "string"; ["default"] = "rest" } }
+  }
+}
+local credNested = (credTwo) { credentialNestedConfigs { ["dqCredentialConfig"] = dqForm } }
+local paneApp = formApp(new Mapping {
+  ["version"] = new App.Radio { title = "Version"; possibleValues { [">=2"] = "Two"; ["<2"] = "One" }; default = ">=2" }
+  ["steps-new"] = new App.NestedInput {
+    title = "Steps"; includeInManifest = false; includeInInput = false; formKey = ">=2"; emitNestedValue = false
+    inputs { ["note"] = new App.CustomWidget { widgetName = "Banner"; emitUiWidget = false; includeInManifest = false; includeInInput = false } }
+  }
+  ["cred"] = new App.CredentialInput { credType = "atlan-connectors-x"; emitTestAuthenticationFlag = false }
+})
+local paneRuled = (paneApp) {
+  uiConfig { rules { new App.UIRule { whenInputs { ["version"] = ">=2" }; required { "steps-new" } } } }
+}
+local function wfDoc(m: App) = parse(m.output.files[wf].text)["config"]
+local extraFormFor = (opts: Mapping<String, App.AuthOption>, anyOf: Boolean) -> (credTwo) {
+  additionalCredentialConfigs {
+    new App.CredentialConfig {
+      name = "atlan-connectors-shape-extra"
+      wrapper = false
+      emitAnyOf = anyOf
+      authOptions = opts
+    }
+  }
+}
+local function extraDoc(m: App) = parse(m.output.files["app/generated/atlan-connectors-shape-extra.json"].text)["config"]
 local function credProps(m: App) =
   parse(m.output.files["app/generated/atlan-connectors-shape-test.json"].text)["config"]["properties"]
 
@@ -150,5 +183,58 @@ facts {
   ["ConnectionCreator.injectConnector = false leaves ui.connector out"] {
     props(creatorInject)["connection"]["ui"]["connector"] == "shape-test"
     !props(creatorNoInject)["connection"]["ui"].containsKey("connector")
+  }
+
+  ["credentialNestedConfigs writes each form's config body after config; trailingFields follow the panes"] {
+    credDoc(credNested).keys.toList().takeLast(2) == List("config", "dqCredentialConfig")
+    credDoc(credNested)["dqCredentialConfig"].keys.toList() == List("properties", "anyOf")
+    credDoc(credNested)["dqCredentialConfig"]["properties"].keys.toList() == List("auth-type", "basic", "connectorType")
+    credDoc(credNested)["config"] == credDoc(credTwo)["config"]
+    allFiles(credNested).remove("app/generated/atlan-connectors-shape-test.json")
+      == allFiles(credTwo).remove("app/generated/atlan-connectors-shape-test.json")
+  }
+
+  ["refused: a credentialNestedConfigs key the toolkit writes, and on a contract with no primary credential config"] {
+    module.catch(() -> allFiles((credTwo) { credentialNestedConfigs { ["config"] = dqForm } }))
+      .contains("credentialNestedConfigs key(s) config are top-level keys the toolkit already writes")
+    module.catch(() -> allFiles((base) { credentialNestedConfigs { ["dq"] = dqForm } }))
+      .contains("the primary credential config is not generated")
+  }
+
+  ["formKey renames a display-only pane in properties, its step and the anyOf rules"] {
+    wfDoc(paneRuled)["properties"].keys.toList() == List("version", ">=2", "cred")
+    wfDoc(paneRuled)["steps"][0]["properties"].toList() == List("version", ">=2", "cred")
+    wfDoc(paneRuled)["anyOf"][0]["required"].toList() == List(">=2")
+    !wfDoc(paneRuled)["properties"][">=2"]["ui"].containsKey("nestedValue")
+    !wfDoc(paneRuled)["properties"][">=2"]["properties"]["note"]["ui"].containsKey("widget")
+    !wfDoc(paneRuled)["properties"]["cred"]["ui"].containsKey("isTestAuthenticationDisabled")
+    allFiles(paneRuled)["app/generated/manifest.json"] == allFiles((paneRuled) {
+      uiConfig { tasks { ["Configuration"] { inputs { ["steps-new"] { formKey = null } } } } }
+    })["app/generated/manifest.json"]
+  }
+
+  ["refused: formKey on a value-bearing input, a colliding formKey, and dropping a true test-auth flag"] {
+    module.catch(() -> allFiles((paneApp) { uiConfig { tasks { ["Configuration"] { inputs { ["steps-new"] { includeInManifest = true } } } } } }))
+      .contains("formKey is set on steps-new, which carries a value")
+    module.catch(() -> allFiles((paneApp) { uiConfig { tasks { ["Configuration"] { inputs { ["steps-new"] { formKey = "version" } } } } } }))
+      .contains("formKey renders version more than once")
+    module.catch(() -> allFiles((paneApp) { uiConfig { tasks { ["Configuration"] { inputs { ["cred"] { allowTestAuthentication = false } } } } } }))
+      .contains("emitTestAuthenticationFlag = false would drop")
+  }
+
+  ["AuthOption.renderPane = false and CredentialConfig.emitAnyOf = false"] {
+    let (opts = new Mapping<String, App.AuthOption> { ["key"] = new App.AuthOption { label = "Key"; renderPane = false } })
+      !extraDoc(extraFormFor.apply(opts, true))["properties"].containsKey("key")
+        && extraDoc(extraFormFor.apply(opts, true))["anyOf"].toList().length == 1
+        && !extraDoc(extraFormFor.apply(opts, false)).containsKey("anyOf")
+  }
+
+  ["refused: renderPane = false on an option with fields, and emitAnyOf = false with anyOf-only settings"] {
+    module.catch(() -> allFiles(extraFormFor.apply(new Mapping {
+      ["key"] = new App.AuthOption { label = "Key"; renderPane = false; fields { new App.FieldSpec { name = "password" } } }
+    }, true))).contains("sets renderPane = false on auth option(s) key that have fields")
+    module.catch(() -> allFiles(extraFormFor.apply(new Mapping {
+      ["key"] = new App.AuthOption { label = "Key"; anyOfRequiredFields { "host" } }
+    }, false))).contains("sets emitAnyOf = false but has rules, authTypeAliases or anyOfRequiredFields")
   }
 }

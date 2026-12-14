@@ -994,7 +994,7 @@ output. See [`examples/legacy-form-keys/`](../examples/legacy-form-keys/).
 |---|---|---|---|
 | `FieldSpec.byocDisabledAtRoot: Boolean?` | unset: nothing at the root | `"BYOCdisabled": <value>` at the credential property's root, after `ui` | `ui.BYOCdisabled` (still from `byocDisabled`; set both to emit both), `_input.py`, e2e credential codegen |
 | `UIConfig.emitEmptyAnyOf: Boolean` | `false`: no `anyOf` key when `rules` is empty | `"anyOf": []`, between `properties` and `steps` | everything else; no effect when `rules` is non-empty |
-| `UIElement.emitUiWidget: Boolean` | `true` | no `ui.widget` on a `TextInput` or a `ConditionalInput`'s base `ui` (a condition's `ui.widget` still applies) | manifest, `_input.py`, e2e codegen |
+| `UIElement.emitUiWidget: Boolean` | `true` | no `ui.widget` on a `TextInput`, a `CustomWidget` or a `ConditionalInput`'s base `ui` (a condition's `ui.widget` still applies) | manifest, `_input.py`, e2e codegen |
 | `TextInput.placeholderText: String?` | `""` | `null` leaves `ui.placeholder` out | everything else |
 | `DropDown.emptyDefault: Boolean` | `false` | `"default": ""` on a multi-select; refused on a single-select and with `defaultSelection` | manifest, `_input.py` |
 | `ConnectionCreator.emitMultipleMode: Boolean` | `false` | `ui.mode: "multiple"` on the connection widget | manifest, `_input.py` |
@@ -1003,6 +1003,13 @@ output. See [`examples/legacy-form-keys/`](../examples/legacy-form-keys/).
 | `credentialWrapper: Boolean` | `true` | `false` writes only `{"config": ...}` (plus `credentialTemplates`) for the primary, like `CredentialConfig.wrapper = false`; refused with the envelope options | everything else |
 | `credentialAuthEmitHidden` / `CredentialConfig.authEmitHidden: Boolean` | `true` | `false` leaves `ui.hidden` off a shown auth-type radio; refused when the radio is hidden | everything else |
 | `ConnectionCreator.injectConnector: Boolean` | `true` | `false` leaves the injected `ui.connector` out (set it only when the workflow's source label equals the connector type) | manifest, `_input.py` |
+| `credentialNestedConfigs: Mapping<String, CredentialConfig>` | none | each typed `CredentialConfig`'s `config` body under its own top-level key of the primary credential file, after `config` and `credentialTemplates` (e.g. `dqCredentialConfig`, which the frontend's data-quality setup reads); refused for a key the toolkit writes, on a bundle root, and without a primary credential config | `config`, every other file |
+| `CredentialConfig.trailingFields` | none | top-level properties rendered after the auth panes and the shared `extra` group | everything else |
+| `CredentialConfig.emitAnyOf: Boolean` | `true` | `false` writes no `config.anyOf`; refused with `rules`, `authTypeAliases` or `anyOfRequiredFields` | everything else |
+| `AuthOption.renderPane: Boolean` | `true` | `false` writes no nested pane for the option (its radio entry and `anyOf` branch stay); refused when the option has fields | everything else |
+| `UIElement.formKey: String?` | `null` | the key a display-only element renders under in `config.properties`, its step and every `anyOf` rule (e.g. `">=2.7.0"`, which the input-key rule refuses); refused unless `includeInManifest` and `includeInInput` are `false`, and on a clash | manifest, `_input.py`, e2e codegen |
+| `NestedInput.emitNestedValue: Boolean` | `true` | `false` leaves `ui.nestedValue` out | everything else |
+| `CredentialInput.emitTestAuthenticationFlag: Boolean` | `true` | `false` leaves `ui.isTestAuthenticationDisabled` out; refused with `allowTestAuthentication = false` | everything else |
 | `LineageNode.sessionKey: String?` | `"view-lineage"` | `null` leaves `args.session_key` out of the lineage node | every other arg and node |
 | `credentialTemplates: CredentialTemplates?` | `null`: none | the legacy top-level keys Heracles reads from the tenant ConfigMap on its non-native routes, after `config`, in class order: `TestAuthV2`, `jdbcCredentialTemplate`, `restCredentialTemplate`, `odbcCredentialTemplate`, `grpcCredentialTemplate`, `sodaConnectionTemplate`, `restMetadataTemplate`, `restMetadataOutputTransformerTemplate`, `sageTemplate` (typed `SageCheck` / `SageCurl`), `errorMappingTemplate` (typed `ErrorMappingTemplate` / `ErrorMapping`). Refused on a bundle root and without a primary credential config | `config`, every other file |
 

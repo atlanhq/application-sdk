@@ -105,5 +105,29 @@
         ]
       }
     ]
+  },
+  "dqCredentialConfig": {
+    "properties": {
+      "auth-type": {
+        "type": "string",
+        "enum": [
+          "token"
+        ],
+        "default": "token",
+        "required": true,
+        "enumNames": [
+          "Token"
+        ],
+        "ui": {
+          "widget": "radio",
+          "hidden": true,
+          "label": "Authentication"
+        }
+      },
+      "connectorType": {
+        "type": "string",
+        "default": "rest"
+      }
+    }
   }
 }

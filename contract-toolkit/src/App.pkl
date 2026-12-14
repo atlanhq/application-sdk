@@ -650,6 +650,19 @@ credentialWrapper: Boolean = true
 /// See `CredentialConfig.authEmitHidden`. Default `true`.
 credentialAuthEmitHidden: Boolean = true
 
+/// More credential forms embedded in the primary credential config, each under
+/// its own top-level key, after `config` and any `credentialTemplates`.
+/// Default none.
+///
+/// Each value is a typed `CredentialConfig`; only its `config` body
+/// (`properties` and `anyOf`) is written under the key, and its `name` and
+/// envelope fields are not rendered. Use it for a hand-written credential file
+/// that carries a second form for another flow, e.g. `dqCredentialConfig`,
+/// which the frontend's data-quality setup reads from the published configmap
+/// instead of `config`. Refused for a key the toolkit already writes at the top
+/// level, on a bundle root, and without a primary credential config.
+credentialNestedConfigs: Mapping<String, CredentialConfig> = new Mapping {}
+
 /// Conditional-required rules for the credential form: the one rule list per
 /// credential config. Each rule lands where the frontend can apply it.
 ///
@@ -1448,6 +1461,12 @@ open class AuthOption {
 
   nestedHidden: Boolean = true
 
+  /// Whether the option's nested pane is written under its key. Default
+  /// `true`. `false` writes no pane, as a hand-written form whose single
+  /// hidden option has no fields does; the radio option and its `anyOf` branch
+  /// are unchanged. Refused when the option has fields, which would be lost.
+  renderPane: Boolean = true
+
   /// Help text on the nested pane (`ui.help`). Omitted when null.
   nestedHelp: String?
 
@@ -1529,6 +1548,19 @@ class CredentialConfig {
 
   /// Fields nested under a shared top-level `extra` object.
   sharedExtraFields: Listing<CredentialFieldEntry> = new Listing {}
+
+  /// Top-level properties rendered after the auth-type panes (and the shared
+  /// `extra` group), in order. Default none. Use it for a hand-written form
+  /// whose hidden or computed fields (e.g. an `evaluate` widget) follow the
+  /// panes; the frontend lays credential properties out in key order.
+  trailingFields: Listing<CredentialFieldEntry> = new Listing {}
+
+  /// Whether `config.anyOf` (one branch per auth type) is written. Default
+  /// `true`. `false` reproduces a hand-written form with no `anyOf`. The SDK's
+  /// credential validation reads `config.anyOf`, so a form without it requires
+  /// no pane. Refused with `rules`, `authTypeAliases` or an option's
+  /// `anyOfRequiredFields`, which only `anyOf` carries.
+  emitAnyOf: Boolean = true
 
   /// Render the shared `extra` group just before this `commonFields` entry.
   /// Default `null`: last. Mirrors `credentialSharedExtraBefore`.
@@ -3919,19 +3951,30 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
 /// Render one credential configmap. `urlGroup` is the primary's JDBC Host↔URL
 /// form (`credentialUrlGroup`); additional configs pass null.
 local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDBCUrlGroup?): Mapping<String, Any> =
-  renderCredentialConfigWith(c, urlGroup, false, null)
+  renderCredentialConfigWith(c, urlGroup, false, null, new Mapping {})
 
-/// `omitConnectorType` and `templates` are the primary's
-/// `credentialOmitDefaultConnectorType` / `credentialTemplates`; additional
-/// configs pass `false` and `null`.
+/// `omitConnectorType`, `templates` and `nested` are the primary's
+/// `credentialOmitDefaultConnectorType` / `credentialTemplates` /
+/// `credentialNestedConfigs`; additional configs pass `false`, `null` and none.
 local function renderCredentialConfigWith(
   c: CredentialConfig,
   urlGroup: AdvancedJDBCUrlGroup?,
   omitConnectorType: Boolean,
-  templates: CredentialTemplates?
+  templates: CredentialTemplates?,
+  nested: Mapping<String, CredentialConfig>
 ): Mapping<String, Any> =
   let (_layoutCheck = checkCredentialLayout(c, urlGroup))
   let (_aliasCheck = checkAuthTypeAliases(c))
+  let (_anyOfCheck = if (!c.emitAnyOf && (!c.rules.isEmpty || !c.authTypeAliases.isEmpty
+        || c.authOptions.toMap().values.any((o) -> !o.anyOfRequiredFields.isEmpty)))
+      throw("Credential config `\(c.name)` sets emitAnyOf = false but has rules, authTypeAliases or "
+        + "anyOfRequiredFields, which render only into `config.anyOf`. Remove them, or keep the anyOf.")
+    else null)
+  let (_paneCheck = let (lost = c.authOptions.toMap().filter((_, o) -> !o.renderPane
+        && (!o.fields.isEmpty || !o.extraFields.isEmpty || !o.postExtraFields.isEmpty)).keys.toList())
+      if (lost.isEmpty) null
+      else throw("Credential config `\(c.name)` sets renderPane = false on auth option(s) \(lost.join(", ")) that "
+        + "have fields; the fields would not render. Remove renderPane = false, or the fields."))
   // Same rule as `credentialAuthHidden` (a one-option radio adds nothing),
   // unless the config forces it.
   let (authHidden = c.authHidden ?? (c.authOptions.length == 1))
@@ -4008,14 +4051,17 @@ local function renderCredentialConfigWith(
           }
         }
         for (k, opt in c.authOptions) {
-          [k] = renderAuthOption(opt)
+          when (opt.renderPane) { [k] = renderAuthOption(opt) }
         }
       }
       when (!c.sharedExtraFields.isEmpty && urlGroup == null && c.sharedExtraBefore == null) {
         ["extra"] = renderSharedExtraGroup(c)
       }
+      for (f in c.trailingFields) {
+        [f.name] = renderAnyField(f)
+      }
     }
-    when (urlGroup == null) {
+    when (urlGroup == null && c.emitAnyOf) {
       ["anyOf"] = new Listing {
         for (k, opt in c.authOptions) {
           new Mapping {
@@ -4060,6 +4106,10 @@ local function renderCredentialConfigWith(
     for (k, v in renderCredentialTemplates(templates!!)) {
       [k] = v
     }
+  }
+  // The primary's embedded forms; see `credentialNestedConfigs`.
+  for (k, nc in nested) {
+    [k] = renderCredentialConfigWith(nc, null, false, null, new Mapping {})["config"]
   }
 }
 
@@ -4229,22 +4279,31 @@ local function renderCredentialTemplates(t: CredentialTemplates): Mapping<String
 local function generateCredentialConfig(): Mapping<String, Any> =
   let (_ = jdbcInvariant)
   renderCredentialConfigWith(
-    primaryCredentialConfig, credentialUrlGroup, credentialOmitDefaultConnectorType, credentialTemplates)
+    primaryCredentialConfig, credentialUrlGroup, credentialOmitDefaultConnectorType, credentialTemplates,
+    credentialNestedConfigs)
 
 /// Refuses primary-credential knobs that would be dropped. Forced from `output`.
 local _credentialTopLevelCheck: Any =
+  let (nestedClash = credentialNestedConfigs.keys.toList().filter((k) -> List("icon", "helpdeskLink", "logo",
+      "connector", "defaultConnectorType", "config", "TestAuthV2", "jdbcCredentialTemplate", "restCredentialTemplate",
+      "odbcCredentialTemplate", "grpcCredentialTemplate", "sodaConnectionTemplate", "restMetadataTemplate",
+      "restMetadataOutputTransformerTemplate", "sageTemplate", "errorMappingTemplate").contains(k)))
   let (declared = credentialOmitDefaultConnectorType || credentialTemplates != null || !credentialIdentityProperties
+    || !credentialNestedConfigs.isEmpty
     || !credentialWrapper || !credentialAuthEmitHidden
     || credentialIcon != null || credentialLogo != null || credentialHelpdeskLink != null)
   if (!declared) null
   else if (!entrypoints.isEmpty)
-    throw("credentialOmitDefaultConnectorType / credentialIdentityProperties / credentialWrapper / credentialAuthEmitHidden / credentialTemplates / credentialIcon / credentialLogo / "
+    throw("credentialOmitDefaultConnectorType / credentialIdentityProperties / credentialWrapper / credentialAuthEmitHidden / credentialTemplates / credentialNestedConfigs / credentialIcon / credentialLogo / "
       + "credentialHelpdeskLink is set on a multi-entrypoint bundle root, which renders no credential config of its "
       + "own. Set it on the `contract` of the entrypoint that owns the credential config.")
   else if (!primaryConfigmapWritten)
-    throw("credentialOmitDefaultConnectorType / credentialIdentityProperties / credentialWrapper / credentialAuthEmitHidden / credentialTemplates / credentialIcon / credentialLogo / "
+    throw("credentialOmitDefaultConnectorType / credentialIdentityProperties / credentialWrapper / credentialAuthEmitHidden / credentialTemplates / credentialNestedConfigs / credentialIcon / credentialLogo / "
       + "credentialHelpdeskLink is set but the primary credential config is not generated (it needs uiConfig, "
       + "hasCredentialConfig = true and credentialAuthOptions), so the setting would be dropped.")
+  else if (!nestedClash.isEmpty)
+    throw("credentialNestedConfigs key(s) \(nestedClash.join(", ")) are top-level keys the toolkit already writes "
+      + "in the credential config. Use another key.")
   else if (!credentialWrapper && (credentialIcon != null || credentialLogo != null || credentialHelpdeskLink != null
       || credentialOmitDefaultConnectorType))
     throw("credentialWrapper = false writes no envelope, so credentialIcon / credentialLogo / "
@@ -5033,12 +5092,57 @@ local connectorInjectedUiConfig: Widgets.UIConfig? =
     }
   }
 
+/// The workflow config's `config`: the UIConfig itself unless an element sets
+/// `formKey`; then the same keys in the same order, with that element renamed
+/// in `properties`, its step's `properties` and every `anyOf` rule.
+local formKeyedUiConfig: Any =
+  let (cfg = connectorInjectedUiConfig)
+  if (cfg == null || !cfg.properties.values.any((e) -> e.formKey != null)) cfg
+  else
+    let (ren = (k: String) -> cfg.properties.getOrNull(k)?.formKey ?? k)
+    let (keyed = cfg.properties.toMap().filter((_, e) -> e.formKey != null))
+    let (valueBearing = keyed.filter((_, e) -> e.includeInManifest || e.includeInInput).keys.toList())
+    let (rendered = cfg.properties.keys.toList().map(ren))
+    let (clashes = rendered.filter((k) -> rendered.filter((x) -> x == k).length > 1).distinct)
+    if (!valueBearing.isEmpty)
+      throw("formKey is set on \(valueBearing.join(", ")), which carries a value (includeInManifest or "
+        + "includeInInput is true). formKey is for display-only panes; set both to false, or remove formKey.")
+    else if (!clashes.isEmpty)
+      throw("formKey renders \(clashes.join(", ")) more than once in the workflow config. Use a unique key.")
+    else new Mapping {
+      ["properties"] = new Mapping {
+        for (k, e in cfg.properties) { [ren.apply(k)] = e }
+      }
+      when (cfg.anyOf != null) {
+        ["anyOf"] = new Listing {
+          for (r in cfg.anyOf!!) {
+            new Mapping {
+              ["properties"] = new Mapping {
+                for (k, v in r.properties) { [ren.apply(k)] = v }
+              }
+              ["required"] = r.required.toList().map(ren)
+            }
+          }
+        }
+      }
+      ["steps"] = new Listing {
+        for (st in cfg.steps) {
+          new Mapping {
+            ["title"] = st.title
+            ["description"] = st.description
+            ["id"] = st.id
+            ["properties"] = st.properties.map(ren)
+          }
+        }
+      }
+    }
+
 local workflowConfigOutput: FileOutput = new FileOutput {
   value = new Mapping {
     ["id"] = workflowConfigName
     ["name"] = displayName
     ["logo"] = workflowConfigLogo ?? logo
-    ["config"] = connectorInjectedUiConfig
+    ["config"] = formKeyedUiConfig
   }
   renderer = new JsonRenderer {
     // `UIElement.conditions` / `hideWhen`: the field renders as a conditional

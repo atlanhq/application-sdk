@@ -283,8 +283,19 @@ abstract class UIElement {
   /// Whether to emit the default `ui.grid` field.
   hidden emitUiGrid: Boolean = true
 
-  /// Whether to emit `ui.widget` on a `TextInput` or a `ConditionalInput`'s
-  /// base `ui`. Default `true`. `false` leaves the key out, as some
+  /// The key this element renders under in the workflow config: in
+  /// `config.properties`, its step's `properties` and every `anyOf` rule that
+  /// names it. Default `null`: the input's own key.
+  ///
+  /// Display-only panes only: a hand-written form may key a pane with text the
+  /// input-key rule refuses (e.g. `">=2.7.0"`). Refused unless
+  /// `includeInManifest = false` and `includeInInput = false`, so the key never
+  /// becomes a manifest arg or a Python name, and when it collides with another
+  /// key. The manifest, `_input.py` and the e2e codegen are unchanged.
+  hidden formKey: String?
+
+  /// Whether to emit `ui.widget` on a `TextInput`, a `CustomWidget` or a
+  /// `ConditionalInput`'s base `ui`. Default `true`. `false` leaves the key out, as some
   /// hand-written forms do (the frontend then picks the component from the
   /// property's `type`, and a matching condition's `ui.widget` still applies).
   /// Only the workflow config changes.
@@ -1298,6 +1309,12 @@ class CredentialInput extends UIElement {
 
   hidden allowTestAuthentication: Boolean = true
 
+  /// Whether `ui.isTestAuthenticationDisabled` is written. Default `true`.
+  /// `false` leaves it out, as a hand-written form with test authentication
+  /// allowed does (the frontend reads the key as truthy, so absent and `false`
+  /// behave alike). Refused with `allowTestAuthentication = false`.
+  hidden emitTestAuthenticationFlag: Boolean = true
+
   /// (Optional) Placeholder text rendered as `ui.placeholder`.
   hidden placeholderText: String?
 
@@ -1310,7 +1327,12 @@ class CredentialInput extends UIElement {
   fixed ui {
     widget = "credential"
     credentialType = credType
-    isTestAuthenticationDisabled = !allowTestAuthentication
+    isTestAuthenticationDisabled =
+      if (emitTestAuthenticationFlag) !allowTestAuthentication
+      else if (!allowTestAuthentication)
+        throw("CredentialInput.emitTestAuthenticationFlag = false would drop `isTestAuthenticationDisabled: true` "
+          + "and allow test authentication. Remove it, or keep allowTestAuthentication = true.")
+      else null
     placeholder = placeholderText
     authTypeVsLabel = outer.authTypeVsLabel
     hiddenFields = outer.hiddenFields
@@ -1330,11 +1352,16 @@ open class NestedInput extends UIElement {
 
   hidden headerText: String?
 
+  /// Whether `ui.nestedValue: false` is written. Default `true`. `false` leaves
+  /// it out, as a hand-written pane without it; the frontend treats absent and
+  /// `false` alike. Only the workflow config changes.
+  hidden emitNestedValue: Boolean = true
+
   fixed properties: Map<String, UIElement> = inputs.toMap()
 
   fixed ui {
     widget = "nested"
-    nestedValue = false
+    nestedValue = if (emitNestedValue) false else null
     `hidden` = hide
     placeholder = placeholderText
     header = headerText
@@ -2116,7 +2143,7 @@ class CustomWidget extends UIElement {
   hidden defaultValue: (String|Boolean|Int)?
 
   fixed ui: Mapping<String, Any> = new Mapping {
-    ["widget"] = widgetName
+    when (emitUiWidget) { ["widget"] = widgetName }
     when (props != null) {
       for (k, v in props!!) {
         [k] = v

@@ -12,6 +12,11 @@
 ///   - `ConnectionCreator.emitMultipleMode`: `ui.mode: "multiple"`, and
 ///     `injectConnector = false`: no injected `ui.connector`.
 ///   - `credentialWrapper = false`: the credential config is only `config`.
+///   - `credentialNestedConfigs`: a second form (`dqCredentialConfig`) with a
+///     `trailingFields` entry, `emitAnyOf = false` and a `renderPane = false` option.
+///   - `UIElement.formKey` on a display-only `NestedInput` pane
+///     (`emitNestedValue = false`) holding a widget-less `CustomWidget`, and
+///     `CredentialInput.emitTestAuthenticationFlag = false`.
 ///   - `ConnectionSelector.multiSelectMaxItems`: the `_input.py` list bound a
 ///     multi-select connection field already shipped with (`MaxItems(50)`).
 amends "../../src/App.pkl"
@@ -51,6 +56,20 @@ credentialSharedExtraNestedValue = false
 credentialSharedExtraFields {
   new FieldSpec { name = "region"; displayName = "Region"; required = false; width = 4 }
 }
+credentialNestedConfigs {
+  ["dqCredentialConfig"] = new CredentialConfig {
+    name = "atlan-connectors-legacy-form-keys-dq"
+    wrapper = false
+    identityProperties = false
+    emitAnyOf = false
+    authOptions {
+      ["token"] = new AuthOption { label = "Token"; renderPane = false }
+    }
+    trailingFields {
+      new NamedProperty { name = "connectorType"; property { ["type"] = "string"; ["default"] = "rest" } }
+    }
+  }
+}
 credentialAuthOptions {
   ["basic"] = new AuthOption {
     label = "Basic"
@@ -69,6 +88,7 @@ uiConfig {
         ["credential-guid"] = new CredentialInput {
           title = ""
           credType = "atlan-connectors-legacy-form-keys"
+          emitTestAuthenticationFlag = false
         }
       }
     }
@@ -79,6 +99,21 @@ uiConfig {
           placeholderText = "Connection Name"
           emitMultipleMode = true
           injectConnector = false
+        }
+        ["setup-notes"] = new NestedInput {
+          title = "Setup notes"
+          formKey = ">=2.7.0"
+          emitNestedValue = false
+          includeInManifest = false
+          includeInInput = false
+          inputs {
+            ["note"] = new CustomWidget {
+              widgetName = "Banner"
+              emitUiWidget = false
+              includeInManifest = false
+              includeInInput = false
+            }
+          }
         }
         ["name-regex"] = new TextInput {
           title = "Name regex"

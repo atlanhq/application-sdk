@@ -13,8 +13,7 @@
           "hidden": false,
           "help": "",
           "grid": 8,
-          "credentialType": "atlan-connectors-legacy-form-keys",
-          "isTestAuthenticationDisabled": false
+          "credentialType": "atlan-connectors-legacy-form-keys"
         }
       },
       "connection": {
@@ -28,6 +27,24 @@
           "placeholder": "Connection Name",
           "grid": 8,
           "mode": "multiple"
+        }
+      },
+      ">=2.7.0": {
+        "type": "object",
+        "required": false,
+        "ui": {
+          "widget": "nested",
+          "label": "Setup notes",
+          "hidden": false,
+          "help": "",
+          "grid": 8
+        },
+        "properties": {
+          "note": {
+            "type": "string",
+            "required": false,
+            "ui": {}
+          }
         }
       },
       "name-regex": {
@@ -91,6 +108,7 @@
         "id": "connection",
         "properties": [
           "connection",
+          ">=2.7.0",
           "name-regex",
           "asset-types",
           "lineage-connections"
