@@ -113,6 +113,15 @@ typealias ResourceConfig = DeploymentPkg.ResourceConfig
 typealias VpaConfig = DeploymentPkg.VpaConfig
 typealias DeployConfig = DeploymentPkg.DeployConfig
 typealias Pool = DeploymentPkg.Pool
+typealias ServerVpaConfig = DeploymentPkg.ServerVpaConfig
+typealias ProbeConfig = DeploymentPkg.ProbeConfig
+typealias KedaHttpAddOnConfig = DeploymentPkg.KedaHttpAddOnConfig
+typealias TemporalMetricsConfig = DeploymentPkg.TemporalMetricsConfig
+typealias TemporalWorkerDeploymentConfig = DeploymentPkg.TemporalWorkerDeploymentConfig
+typealias EnvFrom = DeploymentPkg.EnvFrom
+typealias EnvFromSource = DeploymentPkg.EnvFromSource
+typealias AppExternalResources = DeploymentPkg.AppExternalResources
+typealias LakehouseConfig = DeploymentPkg.LakehouseConfig
 
 // ── Input field re-exports (see `inputs`) ────────────────────────────────────
 typealias InputField = InputsPkg.InputField
@@ -295,6 +304,51 @@ marketplaceCard: Boolean = !isSystemApp
 /// Refused on a multi-entrypoint app (set `Entrypoint.packageId` on the
 /// entrypoint instead) and on a system app, which never renders a card.
 packageId: String? = if (isSystemApp || !entrypoints.isEmpty) null else "@atlan/\(name)"
+
+/// How the app is released: when a build may publish to every tenant.
+///
+/// Default: `null` (no `release_model` key). Rendered as the top-level
+/// `release_model` in `atlan.yaml`, which the SDK's build-and-publish workflow
+/// (`parse_atlan_yaml.py`) reads and forwards to Local Marketplace and the
+/// Global Marketplace App row. The two values are Global Marketplace's
+/// `ReleaseModel` enum:
+///
+///   - `"semver"`: only a GitHub Release tagged `vMAJOR.MINOR.PATCH` publishes
+///     to all tenants; a merge to `main` does not. The fleet standard.
+///   - `"cd"`: every merge to `main` publishes to all tenants.
+///
+/// A missing key is read as `cd` downstream, so leaving this unset makes the
+/// app publish on every merge; conformance rule K014 flags that. The deprecated
+/// alias `"versioned"` is not accepted; write `"semver"`.
+///
+/// Replaces `metadata["release_model"]` / `atlanYamlOverrides["release_model"]`.
+/// Either of those still wins on conflict (they are merged after typed fields),
+/// so migrate by moving the value here and deleting the raw key.
+releaseModel: ("cd" | "semver")? = null
+
+/// Build-context path of the app's Dockerfile, for the SDK's build-and-publish
+/// workflow.
+///
+/// Default: `null` (no `dockerfile` key; the workflow uses `./Dockerfile`).
+/// Rendered as the top-level `dockerfile` in `atlan.yaml`. Set it only when the
+/// Dockerfile lives elsewhere; setting `"./Dockerfile"` changes nothing.
+dockerfile: String(!isEmpty)? = null
+
+/// The app's Global Marketplace listing title, when it must differ from
+/// `displayName`.
+///
+/// Default: `null` (the title is `displayName`). Rendered as the top-level
+/// `display_name` in `atlan.yaml`, which `atlan app register` and publish send to
+/// the Global Marketplace App row and which the SDK's e2e setup-route check
+/// matches against the tenant catalog.
+///
+/// It does not change anything else `displayName` drives: the setup form's
+/// heading (`name` in `app/generated/{name}.json`), the entrypoint tiles'
+/// `display_name`, the default DAG step names or the credential form. Use it
+/// for an app whose marketplace listing and setup form carry deliberately
+/// different titles; replaces `atlanYamlOverrides["display_name"]` /
+/// `metadata["display_name"]`, which still win on conflict.
+marketplaceDisplayName: String(!isEmpty)? = null
 
 /// Extra top-level metadata fields for atlan.yaml.
 metadata: Mapping<String, Any> = new Mapping {}
@@ -5204,10 +5258,17 @@ local function renderKedaConfig(k: KedaConfig): Mapping<String, Any> = new Mappi
     ["minReplicaCount"] = k.minReplicaCount
     when (k.maxReplicaCount != null) { ["maxReplicaCount"] = k.maxReplicaCount }
     when (k.cooldownPeriod != null) { ["cooldownPeriod"] = k.cooldownPeriod }
-    ["temporal"] = new Mapping {
-      ["targetQueueSize"] = k.temporal.targetQueueSize
-    }
+    when (!renderKedaTemporal(k.temporal).isEmpty) { ["temporal"] = renderKedaTemporal(k.temporal) }
   }
+}
+
+/// Main-worker `keda.temporal`. Each key only when set: the chart reads the two
+/// booleans with `hasKey`, and a null `targetQueueSize` hands the choice to the
+/// chart.
+local function renderKedaTemporal(t: KedaTemporalConfig): Mapping<String, Any> = new Mapping {
+  when (t.targetQueueSize != null) { ["targetQueueSize"] = t.targetQueueSize }
+  when (t.includeRunningWorkflowCount != null) { ["includeRunningWorkflowCount"] = t.includeRunningWorkflowCount }
+  when (t.gateSlotsOnRunningWorkflow != null) { ["gateSlotsOnRunningWorkflow"] = t.gateSlotsOnRunningWorkflow }
 }
 
 local function renderResourceConfig(r: ResourceConfig): Mapping<String, Any> = new Mapping {
@@ -5220,7 +5281,123 @@ local function renderVpaConfig(v: VpaConfig): Mapping<String, Any> = new Mapping
   when (v.updateMode != null) { ["updateMode"] = v.updateMode }
   when (!v.minAllowed.isEmpty) { ["minAllowed"] = v.minAllowed }
   when (!v.maxAllowed.isEmpty) { ["maxAllowed"] = v.maxAllowed }
+  when (!v.controlledResources.isEmpty) { ["controlledResources"] = v.controlledResources }
+  when (v.controlledValues != null) { ["controlledValues"] = v.controlledValues }
+  when (v.recommenderProfile != null) { ["recommenderProfile"] = v.recommenderProfile }
+  when (v.oomBumpUpRatio != null) { ["oomBumpUpRatio"] = v.oomBumpUpRatio }
+  when (v.oomMinBumpUp != null) { ["oomMinBumpUp"] = v.oomMinBumpUp }
 }
+
+local function renderServerVpa(v: DeploymentPkg.ServerVpaConfig): Mapping<String, Any> = new Mapping {
+  when (v.enabled != null) { ["enabled"] = v.enabled }
+  when (v.updateMode != null) { ["updateMode"] = v.updateMode }
+  when (!v.minAllowed.isEmpty) { ["minAllowed"] = v.minAllowed }
+  when (!v.maxAllowed.isEmpty) { ["maxAllowed"] = v.maxAllowed }
+  when (!v.controlledResources.isEmpty) { ["controlledResources"] = v.controlledResources }
+  when (v.controlledValues != null) { ["controlledValues"] = v.controlledValues }
+  when (v.recommenderProfile != null) { ["recommenderProfile"] = v.recommenderProfile }
+}
+
+local function renderProbe(p: DeploymentPkg.ProbeConfig): Mapping<String, Any> = new Mapping {
+  when (p.enabled != null) { ["enabled"] = p.enabled }
+  when (p.path != null) { ["path"] = p.path }
+  when (p.initialDelaySeconds != null) { ["initialDelaySeconds"] = p.initialDelaySeconds }
+  when (p.periodSeconds != null) { ["periodSeconds"] = p.periodSeconds }
+  when (p.failureThreshold != null) { ["failureThreshold"] = p.failureThreshold }
+}
+
+local function renderEnvFromSource(s: DeploymentPkg.EnvFromSource): Mapping<String, Any> = new Mapping {
+  ["name"] = s.name
+  when (s.optional != null) { ["optional"] = s.optional }
+  ["keys"] = s.keys
+}
+
+local function renderLakehouse(l: Boolean | DeploymentPkg.LakehouseConfig): Any =
+  if (l is Boolean) l
+  else
+    let (c = l as DeploymentPkg.LakehouseConfig)
+    new Mapping<String, Any> {
+      when (c.namespace != null) { ["namespace"] = c.namespace }
+      when (!c.readAccess.isEmpty) { ["readAccess"] = c.readAccess }
+      when (c.defaultCredsReadAccess != null) { ["defaultCredsReadAccess"] = c.defaultCredsReadAccess }
+      when (c.catalogId != null) { ["catalogId"] = c.catalogId }
+      when (c.description != null) { ["description"] = c.description }
+    }
+
+/// The app-wide typed deploy fields (`DeployConfig.env` through
+/// `livenessProbe`). Every one renders only when set, so a contract that sets
+/// none of them renders exactly what it did before they existed.
+local function renderDeployExtras(d: DeployConfig): Mapping<String, Any> = new Mapping {
+  when (!d.env.isEmpty) { ["env"] = d.env }
+  when (d.envFrom != null) {
+    ["envFrom"] = new Mapping {
+      when (!d.envFrom!!.secrets.isEmpty) { ["secrets"] = d.envFrom!!.secrets.toList().map((s) -> renderEnvFromSource(s)) }
+      when (!d.envFrom!!.configmaps.isEmpty) { ["configmaps"] = d.envFrom!!.configmaps.toList().map((s) -> renderEnvFromSource(s)) }
+    }
+  }
+  when (d.appExternalResources != null) {
+    ["appExternalResources"] = new Mapping {
+      when (!d.appExternalResources!!.secrets.isEmpty) { ["secrets"] = d.appExternalResources!!.secrets }
+      when (!d.appExternalResources!!.configmaps.isEmpty) { ["configmaps"] = d.appExternalResources!!.configmaps }
+    }
+  }
+  when (d.lakehouse != null) { ["lakehouse"] = renderLakehouse(d.lakehouse!!) }
+  when (d.containerPort != null) { ["containerPort"] = d.containerPort }
+  when (d.workerResources != null) { ["workerResources"] = renderResourceConfig(d.workerResources!!) }
+  when (d.workerDoNotDisrupt != null) { ["workerDoNotDisrupt"] = d.workerDoNotDisrupt }
+  when (d.terminationGracePeriodSeconds != null) { ["terminationGracePeriodSeconds"] = d.terminationGracePeriodSeconds }
+  when (d.temporalMetrics != null) {
+    ["temporalMetrics"] = new Mapping {
+      ["enabled"] = d.temporalMetrics!!.enabled
+      when (d.temporalMetrics!!.port != null) { ["port"] = d.temporalMetrics!!.port }
+    }
+  }
+  when (d.temporalWorkerDeployment != null) {
+    ["temporalWorkerDeployment"] = new Mapping {
+      ["enabled"] = d.temporalWorkerDeployment!!.enabled
+      when (d.temporalWorkerDeployment!!.workerDeploymentName != null) { ["workerDeploymentName"] = d.temporalWorkerDeployment!!.workerDeploymentName }
+    }
+  }
+  when (d.serverReplicaCount != null) { ["serverReplicaCount"] = d.serverReplicaCount }
+  when (d.serverResources != null) { ["serverResources"] = renderResourceConfig(d.serverResources!!) }
+  when (d.serverVpa != null) { ["serverVpa"] = renderServerVpa(d.serverVpa!!) }
+  when (d.serverCapacityType != null) { ["serverCapacityType"] = d.serverCapacityType }
+  when (d.kedaHttpAddOn != null) {
+    ["kedaHttpAddOn"] = new Mapping {
+      when (d.kedaHttpAddOn!!.enabled != null) { ["enabled"] = d.kedaHttpAddOn!!.enabled }
+      when (d.kedaHttpAddOn!!.routeIngressThroughInterceptor != null) { ["routeIngressThroughInterceptor"] = d.kedaHttpAddOn!!.routeIngressThroughInterceptor }
+    }
+  }
+  when (d.readinessProbe != null) { ["readinessProbe"] = renderProbe(d.readinessProbe!!) }
+  when (d.livenessProbe != null) { ["livenessProbe"] = renderProbe(d.livenessProbe!!) }
+}
+
+/// Refuses deploy settings the chart would ignore, override or reject:
+///
+///   - `maxConcurrentActivities` / `terminationGracePeriodSeconds` on the first
+///     pool, which is the main worker and has no such per-pool key;
+///   - a pool `maxConcurrentActivities` beside a different explicit
+///     `keda.temporal.targetQueueSize`, which would win over it for KEDA;
+///   - the main worker's `includeRunningWorkflowCount = false` with
+///     `gateSlotsOnRunningWorkflow = true`, which the chart fails on;
+///   - the same env name in `DeployConfig.env` and the first pool's `env`.
+local function deployCheck(d: DeployConfig): Any =
+  let (poolNames = d.pools.keys.toList())
+  let (first: Pool? = if (d.pools.isEmpty) null else d.pools[poolNames.first])
+  let (mismatched = poolNames.filter((n) -> d.pools[n].maxConcurrentActivities != null
+    && d.pools[n].keda.temporal.targetQueueSize != null
+    && d.pools[n].keda.temporal.targetQueueSize != d.pools[n].maxConcurrentActivities))
+  if (first != null && first.maxConcurrentActivities != null)
+    throw("App.pkl: pool \"\(poolNames.first)\" sets maxConcurrentActivities, but the first pool is the app's main worker, which the chart sizes from its env (TEMPORAL_MAX_CONCURRENT_ACTIVITIES) rather than a pool key. Set that env var on the pool instead, or move the setting to a dedicated pool.")
+  else if (first != null && first.terminationGracePeriodSeconds != null)
+    throw("App.pkl: pool \"\(poolNames.first)\" sets terminationGracePeriodSeconds, but the first pool is the app's main worker. Set DeployConfig.terminationGracePeriodSeconds instead.")
+  else if (!mismatched.isEmpty)
+    throw("App.pkl: pool(s) \(mismatched) set maxConcurrentActivities and a different keda.temporal.targetQueueSize. The chart scales on targetQueueSize when it is set, so the pool's slot count would not reach KEDA. Set targetQueueSize to the same number, or to null to derive it from maxConcurrentActivities.")
+  else if (first != null && first.keda.temporal.includeRunningWorkflowCount == false && first.keda.temporal.gateSlotsOnRunningWorkflow == true)
+    throw("App.pkl: pool \"\(poolNames.first)\" sets keda.temporal.includeRunningWorkflowCount = false with gateSlotsOnRunningWorkflow = true. On the main worker that discards every busy slot and scales busy pods away, and the chart refuses it. Set gateSlotsOnRunningWorkflow = false or leave it unset.")
+  else if (first != null && d.env.keys.any((k) -> first.env.containsKey(k)))
+    throw("App.pkl: env var(s) \(d.env.keys.filter((k) -> first!!.env.containsKey(k)).toList()) are set in both DeployConfig.env and the first pool's env, which both render deploy.env. Keep each name in one place.")
+  else null
 
 /// Contract-shape `pools:` entry — the mirror of the whole `pools` map that
 /// `atlan.yaml` carries at top level for tooling reading the contract directly.
@@ -5230,7 +5407,9 @@ local function renderPool(p: Pool): Mapping<String, Any> = new Mapping {
   when (p.resources != null) { ["resources"] = renderResourceConfig(p.resources!!) }
   when (p.vpa != null) { ["vpa"] = renderVpaConfig(p.vpa!!) }
   when (!p.env.isEmpty) { ["env"] = p.env }
-  when (!p.envOverrides.isEmpty) { ["envOverrides"] = p.envOverrides }
+  when (!p.envOverrides.isEmpty) { ["env_overrides"] = p.envOverrides }
+  when (p.maxConcurrentActivities != null) { ["maxConcurrentActivities"] = p.maxConcurrentActivities }
+  when (p.terminationGracePeriodSeconds != null) { ["terminationGracePeriodSeconds"] = p.terminationGracePeriodSeconds }
 }
 
 /// Chart-shape `deploy.workerPools[]` entry for one dedicated pool.
@@ -5261,12 +5440,16 @@ local function renderWorkerPool(poolName: String, p: Pool): Mapping<String, Any>
     ["minReplicaCount"] = p.keda.minReplicaCount
     when (p.keda.maxReplicaCount != null) { ["maxReplicaCount"] = p.keda.maxReplicaCount }
     when (p.keda.cooldownPeriod != null) { ["cooldownPeriod"] = p.keda.cooldownPeriod }
-    ["targetQueueSize"] = p.keda.temporal.targetQueueSize
+    when (p.keda.temporal.targetQueueSize != null) { ["targetQueueSize"] = p.keda.temporal.targetQueueSize }
+    when (p.keda.temporal.includeRunningWorkflowCount != null) { ["includeRunningWorkflowCount"] = p.keda.temporal.includeRunningWorkflowCount }
+    when (p.keda.temporal.gateSlotsOnRunningWorkflow != null) { ["gateSlotsOnRunningWorkflow"] = p.keda.temporal.gateSlotsOnRunningWorkflow }
   }
   when (p.resources != null) { ["resources"] = renderResourceConfig(p.resources!!) }
   when (p.vpa != null) { ["vpa"] = renderVpaConfig(p.vpa!!) }
   when (!p.env.isEmpty) { ["env"] = p.env }
-  when (!p.envOverrides.isEmpty) { ["envOverrides"] = p.envOverrides }
+  when (!p.envOverrides.isEmpty) { ["env_overrides"] = p.envOverrides }
+  when (p.maxConcurrentActivities != null) { ["maxConcurrentActivities"] = p.maxConcurrentActivities }
+  when (p.terminationGracePeriodSeconds != null) { ["terminationGracePeriodSeconds"] = p.terminationGracePeriodSeconds }
 }
 
 /// Whether the app resolves credentials through the Dapr secret store: the
@@ -5292,6 +5475,8 @@ local function renderDapr(d: DaprComponents, secretstore: Boolean): Mapping<Stri
 }
 
 local function renderDeployYaml(d: DeployConfig): Mapping<String, Any> =
+  let (_check = deployCheck(d))
+  let (extras = renderDeployExtras(d))
   let (secretstore = d.dapr.secretstore ?? usesCredentials)
   let (hasDapr = d.dapr.objectstore || secretstore || d.dapr.statestore ||
         d.dapr.eventstore || d.dapr.subscription || d.dapr.configurationstore ||
@@ -5302,7 +5487,7 @@ local function renderDeployYaml(d: DeployConfig): Mapping<String, Any> =
     when (hasDapr) { ["dapr"] = renderDapr(d.dapr, secretstore) }
   })
   if (d.pools.isEmpty)
-    deepMergeMapping(globalFields, d.overrides)
+    deepMergeMapping(deepMergeMapping(globalFields, extras), d.overrides)
   else
     let (firstPool: Pool = (new Listing<Pool> { for (_, p in d.pools) { p } }).first)
     let (firstPoolName: String = (new Listing<String> { for (k, _ in d.pools) { k } }).first)
@@ -5323,11 +5508,11 @@ local function renderDeployYaml(d: DeployConfig): Mapping<String, Any> =
       when (firstPool.resources != null) { ["resources"] = renderResourceConfig(firstPool.resources!!) }
       when (firstPool.vpa != null) { ["vpa"] = renderVpaConfig(firstPool.vpa!!) }
       when (!firstPool.env.isEmpty) { ["env"] = firstPool.env }
-      when (!firstPool.envOverrides.isEmpty) { ["envOverrides"] = firstPool.envOverrides }
+      when (!firstPool.envOverrides.isEmpty) { ["env_overrides"] = firstPool.envOverrides }
       when (!extraPools.isEmpty) { ["workerPools"] = extraPools }
     })
     deepMergeMapping(
-      deepMergeMapping(globalFields, poolFields),
+      deepMergeMapping(deepMergeMapping(globalFields, poolFields), extras),
       deepMergeMapping(d.overrides, firstPool.overrides)
     )
 
@@ -5472,7 +5657,7 @@ local _systemRootTriggersCheck: Any =
 local generatedAtlanYamlData: Mapping<String, Any> = new Mapping {
   ["name"] = name
   when (appId != "") { ["app_id"] = appId }
-  ["display_name"] = displayName
+  ["display_name"] = marketplaceDisplayName ?? displayName
   when (shortDescription != "") { ["short_description"] = shortDescription }
   when (longDescription != "") { ["long_description"] = longDescription }
   when (docsUrl != "") { ["docs_url"] = docsUrl }
@@ -5484,6 +5669,8 @@ local generatedAtlanYamlData: Mapping<String, Any> = new Mapping {
   when (!argoPackageNames.isEmpty) { ["argo_package_names"] = argoPackageNames }
   ["build_tag"] = buildTag
   ["self_deployed_runtime"] = selfDeployedRuntime
+  when (releaseModel != null) { ["release_model"] = releaseModel }
+  when (dockerfile != null) { ["dockerfile"] = dockerfile }
   when (tags.toList().length > 0) { ["tags"] = tags }
   when (emitsEntrypointsBlock) {
     ["entrypoints"] = new Listing {

@@ -112,6 +112,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/system-triggers/`](examples/system-triggers/) — `type = "system"` bundle whose entrypoints declare `schedules` and streaming `events`. `atlan.yaml` renders an `entrypoints` block listing those entrypoints (`type: utility`, `marketplace_card: false`), so Local Marketplace reconciles the triggers and no card appears.
 - [`examples/deploy/`](examples/deploy/) — single-pool deployment: KEDA, resources, env, and per-pool `overrides` under `deploy.pools["default"]`.
 - [`examples/pools/`](examples/pools/) — `pools` map (preferred): named hot/cold worker pools with per-pool KEDA `cooldownPeriod` and resources.
+- [`examples/deploy-fields/`](examples/deploy-fields/) — typed release and deploy fields with nothing in `overrides`: `releaseModel`, `dockerfile`, `marketplaceDisplayName`, app-wide env / `envFrom` / `appExternalResources` / `lakehouse`, worker and server settings, probes, VPA extras, KEDA scaling opt-ins, and a dedicated pool sized by `maxConcurrentActivities`.
 - [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget, `pipeline.publish = null`.
 - [`examples/connection-tree/`](examples/connection-tree/) — `ConnectionTreeSelector` widget: connections picked from a tree grouped by connector, with and without its optional settings.
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
@@ -456,6 +457,52 @@ deploy = new DeployConfig {
 For the single-pool case, use the key `"default"`. See `examples/pools/` for a full two-pool example.
 
 > **Migrating from v0.16.x?** The old `deploy { keda/resources/env }` flat fields and `deployOverrides` escape hatch are removed. See `docs/reference.md` § Migration Notes → v0.17.0.
+
+### Typed release and deploy fields (instead of raw maps)
+
+Keys that apps used to hand-write in `metadata`, `atlanYamlOverrides` or
+`deploy.overrides` have typed, validated properties. Each defaults to unset and
+then renders nothing, so a contract that sets none of them generates exactly
+what it did before; raw maps still win on conflict, so migrate by moving the
+value and deleting the raw key.
+
+```pkl
+releaseModel = "semver"                       // was metadata { ["release_model"] = "semver" }
+marketplaceDisplayName = "Example Assets"     // was atlanYamlOverrides { ["display_name"] = … }
+
+deploy = new DeployConfig {
+  env { ["ATLAN_TENANT_ID"] = "default" }     // app-wide env, no pool and no KEDA needed
+  containerPort = 8000
+  workerResources = new ResourceConfig { requests { ["cpu"] = "500m"; ["memory"] = "1Gi" } }
+  workerDoNotDisrupt = false
+  terminationGracePeriodSeconds = 86400
+  envFrom = new EnvFrom { secrets { new EnvFromSource { name = "argo-client-creds"; keys { ["ATLAN_CLIENT_ID"] = "login" } } } }
+  appExternalResources = new AppExternalResources { secrets { ["argo-client-creds"] = true } }
+  lakehouse = true
+  temporalWorkerDeployment = new TemporalWorkerDeploymentConfig { enabled = true }  // required for pools after the first
+  pools {
+    ["default"] = new Pool {}
+    ["heavy"] = new Pool {
+      maxConcurrentActivities = 1                // KEDA target derived from it
+      keda { temporal { targetQueueSize = null } }
+    }
+  }
+}
+```
+
+The full list (server block, probes, `serverVpa`, `kedaHttpAddOn`,
+`temporalMetrics`, `temporalWorkerDeployment`, VPA extras, the KEDA
+`includeRunningWorkflowCount` / `gateSlotsOnRunningWorkflow` opt-ins) is in
+[`docs/reference.md` § Deploy Configuration](docs/reference.md#deploy-configuration)
+and exercised by [`examples/deploy-fields/`](examples/deploy-fields/).
+
+`KedaTemporalConfig.targetQueueSize` still defaults to `5`, although the
+chart's own default is `100`: every app that leaves it unset deploys with 5
+today. Set `targetQueueSize = null` to let the chart decide.
+
+`Pool.envOverrides` now renders as `env_overrides`, the key the Global
+Marketplace config resolver reads; the camelCase key it rendered before was
+ignored.
 
 ## Multi-Entrypoint Bundle
 

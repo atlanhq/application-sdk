@@ -1,0 +1,149 @@
+# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
+# To regenerate: pkl eval -m . contract/app.pkl
+name: deploy-fields
+display_name: Deploy Fields Assets
+type: connector
+execution_mode: native
+icon_url: https://assets.atlan.com/assets/fullscreen-open.svg
+visibility: public
+build_tag: v1
+self_deployed_runtime: true
+release_model: semver
+dockerfile: ./build/Dockerfile
+entrypoints:
+- name: deploy-fields
+  display_name: Deploy Fields Example
+  icon_url: https://assets.atlan.com/assets/fullscreen-open.svg
+  type: connector
+  package_id: '@atlan/deploy-fields'
+  marketplace_card: true
+deploy:
+  execution_mode: native
+  splitDeploymentEnabled: true
+  dapr:
+    objectstore: true
+    secretstore: false
+    statestore: false
+    eventstore: false
+    subscription: false
+    configurationstore: false
+    lock: false
+  keda:
+    enabled: true
+    minReplicaCount: 0
+    temporal:
+      targetQueueSize: 5
+      includeRunningWorkflowCount: false
+      gateSlotsOnRunningWorkflow: false
+  vpa:
+    enabled: true
+    updateMode: Auto
+    maxAllowed:
+      memory: 4Gi
+    controlledResources:
+    - memory
+    controlledValues: RequestsOnly
+  env:
+    WORKER_TYPE: main
+    ATLAN_TENANT_ID: default
+  workerPools:
+  - name: heavy
+    keda:
+      enabled: true
+      minReplicaCount: 0
+      maxReplicaCount: 4
+      includeRunningWorkflowCount: false
+    resources:
+      requests:
+        cpu: 250m
+        memory: 4Gi
+      limits:
+        cpu: '2'
+        memory: 16Gi
+    maxConcurrentActivities: 1
+    terminationGracePeriodSeconds: 172800
+  envFrom:
+    secrets:
+    - name: argo-client-creds
+      keys:
+        ATLAN_CLIENT_ID: login
+        ATLAN_CLIENT_SECRET: password
+    configmaps:
+    - name: lakehouse-config
+      optional: true
+      keys:
+        ICEBERG_CATALOG_URI: ICEBERG_CATALOG_URI
+  appExternalResources:
+    secrets:
+      argo-client-creds: true
+    configmaps:
+      lakehouse-config: true
+  lakehouse: true
+  containerPort: 8000
+  workerResources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: '2'
+      memory: 4Gi
+  workerDoNotDisrupt: false
+  terminationGracePeriodSeconds: 86400
+  temporalMetrics:
+    enabled: true
+  temporalWorkerDeployment:
+    enabled: true
+  serverReplicaCount: 0
+  serverResources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 600m
+      memory: 600Mi
+  serverVpa:
+    updateMode: Initial
+  serverCapacityType: on_demand
+  kedaHttpAddOn:
+    enabled: false
+  readinessProbe:
+    path: /server/ready
+    failureThreshold: 30
+  livenessProbe:
+    initialDelaySeconds: 30
+    periodSeconds: 15
+pools:
+  default:
+    keda:
+      enabled: true
+      minReplicaCount: 0
+      temporal:
+        targetQueueSize: 5
+        includeRunningWorkflowCount: false
+        gateSlotsOnRunningWorkflow: false
+    vpa:
+      enabled: true
+      updateMode: Auto
+      maxAllowed:
+        memory: 4Gi
+      controlledResources:
+      - memory
+      controlledValues: RequestsOnly
+    env:
+      WORKER_TYPE: main
+  heavy:
+    keda:
+      enabled: true
+      minReplicaCount: 0
+      maxReplicaCount: 4
+      temporal:
+        includeRunningWorkflowCount: false
+    resources:
+      requests:
+        cpu: 250m
+        memory: 4Gi
+      limits:
+        cpu: '2'
+        memory: 16Gi
+    maxConcurrentActivities: 1
+    terminationGracePeriodSeconds: 172800

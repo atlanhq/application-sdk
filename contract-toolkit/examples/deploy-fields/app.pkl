@@ -1,0 +1,142 @@
+/// Typed release and deploy fields — every key that apps used to hand-write in
+/// `metadata`, `atlanYamlOverrides` or `deploy.overrides`.
+///
+/// Top level: `releaseModel` (`release_model`), `dockerfile`, and
+/// `marketplaceDisplayName`, a marketplace listing title that differs from the
+/// setup form's `displayName`.
+///
+/// `deploy:`: env with and without KEDA's pool, `envFrom`,
+/// `appExternalResources`, `lakehouse`, `containerPort`, `workerResources`,
+/// `workerDoNotDisrupt`, `terminationGracePeriodSeconds`, `temporalMetrics`,
+/// `temporalWorkerDeployment`, the server block (`serverReplicaCount`,
+/// `serverResources`, `serverVpa`, `serverCapacityType`, `kedaHttpAddOn`,
+/// probes), VPA extras, the main worker's KEDA opt-in to pool-style scaling,
+/// and a dedicated pool sized by `maxConcurrentActivities` with its own grace
+/// period and its KEDA target derived by the chart (`targetQueueSize = null`).
+///
+/// Nothing here is in `overrides`.
+amends "../../src/App.pkl"
+
+name = "deploy-fields"
+displayName = "Deploy Fields Example"
+marketplaceDisplayName = "Deploy Fields Assets"
+icon = "https://assets.atlan.com/assets/fullscreen-open.svg"
+hasCredentialConfig = false
+
+releaseModel = "semver"
+dockerfile = "./build/Dockerfile"
+
+deploy = new DeployConfig {
+  // App-wide env: needs no pool, so it would render no `keda` block on its own.
+  env {
+    ["ATLAN_TENANT_ID"] = "default"
+  }
+  envFrom = new EnvFrom {
+    secrets {
+      new EnvFromSource {
+        name = "argo-client-creds"
+        keys {
+          ["ATLAN_CLIENT_ID"] = "login"
+          ["ATLAN_CLIENT_SECRET"] = "password"
+        }
+      }
+    }
+    configmaps {
+      new EnvFromSource {
+        name = "lakehouse-config"
+        optional = true
+        keys {
+          ["ICEBERG_CATALOG_URI"] = "ICEBERG_CATALOG_URI"
+        }
+      }
+    }
+  }
+  appExternalResources = new AppExternalResources {
+    secrets {
+      ["argo-client-creds"] = true
+    }
+    configmaps {
+      ["lakehouse-config"] = true
+    }
+  }
+  lakehouse = true
+  containerPort = 8000
+  workerResources = new ResourceConfig {
+    requests { ["cpu"] = "500m"; ["memory"] = "1Gi" }
+    limits { ["cpu"] = "2"; ["memory"] = "4Gi" }
+  }
+  workerDoNotDisrupt = false
+  terminationGracePeriodSeconds = 86400
+  temporalMetrics = new TemporalMetricsConfig { enabled = true }
+  temporalWorkerDeployment = new TemporalWorkerDeploymentConfig { enabled = true }
+
+  serverReplicaCount = 0
+  serverResources = new ResourceConfig {
+    requests { ["cpu"] = "100m"; ["memory"] = "256Mi" }
+    limits { ["cpu"] = "600m"; ["memory"] = "600Mi" }
+  }
+  serverVpa = new ServerVpaConfig { updateMode = "Initial" }
+  serverCapacityType = "on_demand"
+  kedaHttpAddOn = new KedaHttpAddOnConfig { enabled = false }
+  readinessProbe = new ProbeConfig { path = "/server/ready"; failureThreshold = 30 }
+  livenessProbe = new ProbeConfig { initialDelaySeconds = 30; periodSeconds = 15 }
+
+  pools {
+    // First pool = the main worker.
+    ["default"] = new Pool {
+      keda {
+        minReplicaCount = 0
+        temporal {
+          // Opt the base worker into pool-style scaling.
+          includeRunningWorkflowCount = false
+          gateSlotsOnRunningWorkflow = false
+        }
+      }
+      vpa = new VpaConfig {
+        enabled = true
+        updateMode = "Auto"
+        controlledResources { "memory" }
+        controlledValues = "RequestsOnly"
+        maxAllowed { ["memory"] = "4Gi" }
+      }
+      env {
+        ["WORKER_TYPE"] = "main"
+      }
+    }
+    // A dedicated pool: one activity per pod, its KEDA target derived from it.
+    ["heavy"] = new Pool {
+      maxConcurrentActivities = 1
+      terminationGracePeriodSeconds = 172800
+      keda {
+        minReplicaCount = 0
+        maxReplicaCount = 4
+        temporal {
+          targetQueueSize = null
+          includeRunningWorkflowCount = false
+        }
+      }
+      resources = new ResourceConfig {
+        requests { ["cpu"] = "250m"; ["memory"] = "4Gi" }
+        limits { ["cpu"] = "2"; ["memory"] = "16Gi" }
+      }
+    }
+  }
+}
+
+pipeline {
+  publish = null
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Configuration"] {
+      inputs {
+        ["target"] = new TextInput {
+          title = "Target"
+          placeholderText = "my-target"
+          helpText = "What to process."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "extract": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Extract Deploy Fields Example Metadata",
+      "app_name": "deploy-fields",
+      "inputs": {
+        "workflow_type": "deploy-fields",
+        "app_name": "deploy-fields",
+        "app_id": "",
+        "argo_workflow_slug": "",
+        "task_queue": "atlan-deploy-fields-{deployment_name}",
+        "args": {
+          "app_name": "deploy-fields",
+          "credential": "{{credential}}",
+          "agent_json": "{{agent-json}}",
+          "extraction_method": "{{extraction-method}}",
+          "target": "{{target}}"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    }
+  }
+}

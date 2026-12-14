@@ -37,8 +37,44 @@ class DaprComponents {
   customComponents: Mapping<String, Any> = new Mapping {}
 }
 
+/// KEDA Temporal-scaler settings for one worker (the main worker on the first
+/// pool, a dedicated `workerPools[]` entry on any later pool).
 class KedaTemporalConfig {
-  targetQueueSize: Int = 5
+  /// Queued tasks per worker pod that KEDA scales toward.
+  ///
+  /// Default: `5`, rendered explicitly. **The `atlan-app` chart's own default is
+  /// `100`** (the application-sdk v3 activity-slot default); the toolkit keeps
+  /// `5` because every app that leaves this unset deploys with `5` today, and
+  /// changing the default would silently change how far KEDA scales those apps
+  /// on their next regenerate. Moving an app to the chart's value is a
+  /// deliberate, per-app change: set the number you want, or set `null`.
+  ///
+  /// `null` renders no key, so the chart picks the value: on a dedicated pool
+  /// that is the pool's `maxConcurrentActivities` when set, then the main
+  /// worker's value, then `5`; on the main worker it is the chart default
+  /// (`100`).
+  targetQueueSize: Int(isPositive)? = 5
+
+  /// Count running workflows as scaling demand. Omit (null, the default) to
+  /// render no key, so the chart's default applies: `true` on the main worker;
+  /// on a dedicated pool `false` unless the app names a shared
+  /// `temporalWorkerDeployment.workerDeploymentName`.
+  ///
+  /// Main worker: rendered as `deploy.keda.temporal.includeRunningWorkflowCount`
+  /// and, with `gateSlotsOnRunningWorkflow`, opts the base worker into
+  /// pool-style scaling (backlog plus busy slots). Dedicated pool: rendered as
+  /// the pool's flat `keda.includeRunningWorkflowCount`.
+  includeRunningWorkflowCount: Boolean? = null
+
+  /// Gate the busy-slot term on a running workflow. Omit (null, the default)
+  /// to render no key: the chart then uses `includeRunningWorkflowCount` on the
+  /// main worker (or `true` when that is unset too) and `false` on a dedicated
+  /// pool.
+  ///
+  /// On the main worker, `includeRunningWorkflowCount = false` with
+  /// `gateSlotsOnRunningWorkflow = true` is refused at eval, as the chart
+  /// refuses it at render: it discards every busy slot and scales busy pods away.
+  gateSlotsOnRunningWorkflow: Boolean? = null
 }
 
 class KedaConfig {
@@ -76,6 +112,152 @@ class VpaConfig {
   updateMode: String?(this == null || List("Off", "Initial", "Recreate", "Auto").contains(this)) = null
   minAllowed: Mapping<String, String> = new Mapping {}
   maxAllowed: Mapping<String, String> = new Mapping {}
+  /// Resources the VPA manages. Empty (the default) renders no key, for the chart's
+  /// `[cpu, memory]`. Set `controlledResources { "memory" }` to leave CPU requests alone.
+  controlledResources: Listing<VpaResource> = new Listing {}
+  /// Whether the VPA scales limits with requests. Omit (null, the default) for
+  /// the chart's `RequestsAndLimits`.
+  controlledValues: VpaControlledValues? = null
+  /// Named VPA recommender, e.g. `"aggressive-scaling"`; must exist in the
+  /// cluster's recommender profiles. Omit for the default recommender.
+  recommenderProfile: String? = null
+  /// Per-app OOM bump ratio, a Kubernetes quantity string such as `"2.5"`.
+  /// Omit for the recommender's fleet-wide default.
+  oomBumpUpRatio: String? = null
+  /// Per-app minimum OOM bump, a quantity string such as `"100Mi"`. Omit for
+  /// the recommender's default.
+  oomMinBumpUp: String? = null
+}
+
+/// A resource a VPA can control.
+typealias VpaResource = "cpu" | "memory"
+
+/// VPA `controlledValues`.
+typealias VpaControlledValues = "RequestsAndLimits" | "RequestsOnly"
+
+/// Node capacity preference for the chart's `capacityType` family.
+typealias CapacityType = "spot" | "on_demand" | "prefer_spot" | "prefer_on_demand"
+
+/// VPA for the split deployment's `-server` pod, rendered as `deploy.serverVpa`.
+///
+/// Every key is optional and rendered only when set; an unset key falls back to
+/// the tenant's `global.atlan_app.serverVpa`, then the chart default. The
+/// server VPA is ON by default (the chart checks `enabled` with `hasKey`), so
+/// set `enabled = false` to turn it off for this app. Unlike the worker VPA,
+/// `minAllowed` / `maxAllowed` merge key by key with the fleet defaults.
+class ServerVpaConfig {
+  enabled: Boolean? = null
+  updateMode: String?(this == null || List("Off", "Initial", "Recreate", "Auto").contains(this)) = null
+  minAllowed: Mapping<String, String> = new Mapping {}
+  maxAllowed: Mapping<String, String> = new Mapping {}
+  controlledResources: Listing<VpaResource> = new Listing {}
+  /// Default on the server VPA is `RequestsOnly`, so limits stay at `serverResources`.
+  controlledValues: VpaControlledValues? = null
+  recommenderProfile: String? = null
+}
+
+/// An HTTP probe on the server (or combined) container, rendered as
+/// `deploy.readinessProbe` / `deploy.livenessProbe`. Every key is optional and
+/// rendered only when set; Helm merges what is set over the chart default
+/// (readiness `/server/ready` every 5s, 30 failures; liveness `/server/health`
+/// after 30s, every 10s, 6 failures). The chart never probes a split worker.
+///
+/// The chart reads only these five keys. `timeoutSeconds` is not one of them.
+class ProbeConfig {
+  enabled: Boolean? = null
+  path: String? = null
+  initialDelaySeconds: Int(this >= 0)? = null
+  periodSeconds: Int(isPositive)? = null
+  failureThreshold: Int(isPositive)? = null
+}
+
+/// KEDA HTTP add-on for the split deployment's server, rendered as
+/// `deploy.kedaHttpAddOn`. Every key is optional and rendered only when set.
+class KedaHttpAddOnConfig {
+  /// Render the server's HTTPScaledObject. Chart default `true` on a split
+  /// deployment: Heracles reaches app servers through the KEDA interceptor, so
+  /// turn it off only for an app reached another way (e.g. through its own
+  /// ingress).
+  enabled: Boolean? = null
+  /// Route this app's ingress through the KEDA interceptor so a scaled-to-zero
+  /// server wakes on the first request. Chart default `false`.
+  routeIngressThroughInterceptor: Boolean? = null
+}
+
+/// The legacy Temporal metrics port, rendered as `deploy.temporalMetrics`.
+///
+/// The chart marks it deprecated: on application-sdk 3.6.0 and later, Temporal
+/// metrics are served on the app's `/metrics` endpoint. It is still read (it
+/// adds a container port, a Service port and a ServiceMonitor endpoint), so
+/// apps that set it keep the same scrape.
+class TemporalMetricsConfig {
+  enabled: Boolean
+  /// Chart default `9464`. Omit to keep it.
+  port: Int(isBetween(1, 65535))? = null
+}
+
+/// Temporal worker-versioning settings, rendered as
+/// `deploy.temporalWorkerDeployment`.
+class TemporalWorkerDeploymentConfig {
+  /// Replace the worker Deployment with a TemporalWorkerDeployment (versioned
+  /// rollouts). Also required for any pool after the first: the chart renders
+  /// `workerPools` only with a split deployment AND this on.
+  enabled: Boolean
+  /// Worker deployment name every TWD of the app registers under. Omit for the
+  /// chart's derived name; setting it also flips dedicated pools to count
+  /// running parent workflows by default.
+  workerDeploymentName: String? = null
+}
+
+/// One Kubernetes Secret or ConfigMap whose keys become env vars, inside
+/// `DeployConfig.envFrom`. Local Marketplace turns each `keys` entry into a
+/// `valueFrom.secretKeyRef` / `configMapKeyRef` env var.
+class EnvFromSource {
+  /// The Secret or ConfigMap name in the app's namespace.
+  name: String(!isEmpty)
+  /// Env var name → key in the Secret / ConfigMap.
+  keys: Mapping<String, String>(!isEmpty)
+  /// Start the pod even when the Secret / ConfigMap or key is missing. Omit
+  /// (null, the default) for Local Marketplace's default, `false`.
+  optional: Boolean? = null
+}
+
+/// Env vars sourced from Secrets and ConfigMaps, rendered as `deploy.envFrom`.
+/// Consumed by Local Marketplace, not the chart: it expands each entry into
+/// `env[].valueFrom` and keeps the raw block away from the chart.
+class EnvFrom {
+  secrets: Listing<EnvFromSource> = new Listing {}
+  configmaps: Listing<EnvFromSource> = new Listing {}
+}
+
+/// Platform-managed Secrets and ConfigMaps synced into the app's namespace,
+/// rendered as `deploy.appExternalResources`. Each key is a resource the
+/// `atlan-app` chart knows how to sync (e.g. `"argo-client-creds"`,
+/// `"lakehouse-secrets"`); `true` syncs it. A name the chart does not know is
+/// synced by nothing.
+class AppExternalResources {
+  secrets: Mapping<String, Boolean> = new Mapping {}
+  configmaps: Mapping<String, Boolean> = new Mapping {}
+}
+
+/// An Iceberg namespace in the tenant lakehouse, rendered as the dict form of
+/// `deploy.lakehouse`. Consumed by Local Marketplace (`provision_lakehouse_namespace`),
+/// not the chart. Every key is optional; prefer `lakehouse = true`, which
+/// derives all of them.
+class LakehouseConfig {
+  /// Namespace to provision. Omit to derive `apps.<app name>`, as `true` does.
+  /// Changing it on a deployed app orphans its data, and Local Marketplace
+  /// refuses the change.
+  namespace: String? = null
+  /// Read-access groups granted on the namespace.
+  readAccess: Listing<String> = new Listing {}
+  /// Grant the tenant's default lakehouse reader role READ on the namespace.
+  /// Local Marketplace default `false`.
+  defaultCredsReadAccess: Boolean? = null
+  /// Polaris catalog. Local Marketplace default `"context_store"`.
+  catalogId: String? = null
+  /// Namespace description. Local Marketplace default: the app name.
+  description: String? = null
 }
 
 /// Per-pool deployment configuration. The pool key must be lowercase kebab-case
@@ -115,7 +297,44 @@ class Pool {
   /// pool's requests are never clamped.
   vpa: VpaConfig? = null
   env: Mapping<String, String> = new Mapping {}
+  /// Per-tenant or per-channel env, keyed by tenant name or by `beta` /
+  /// `staging`: each inner map patches `env` key by key for that tenant or
+  /// channel only.
+  ///
+  /// Rendered as snake_case `env_overrides`, the key the Global Marketplace
+  /// config resolver reads, applies and strips before the config reaches the
+  /// tenant. (Before FND-6343 it rendered camelCase `envOverrides`, which the
+  /// resolver ignored, so the typed field had no effect.) GM marks the block
+  /// legacy; prefer a per-tenant `patch` for anything but env.
+  ///
+  /// Only the FIRST pool's value takes effect: the resolver reads the
+  /// top-level `deploy.env_overrides` and patches the app-wide `env`. On a
+  /// later pool it is rendered into that `workerPools[]` entry, where nothing
+  /// reads it.
   envOverrides: Mapping<String, Mapping<String, String>> = new Mapping {}
+  /// Activity slots per worker pod of a DEDICATED pool (any pool after the
+  /// first), rendered as the `workerPools[]` entry's `maxConcurrentActivities`.
+  /// Omit (null, the default) to render no key.
+  ///
+  /// The chart treats it as the pool's single source of concurrency: it sets
+  /// `ATLAN_MAX_CONCURRENT_ACTIVITIES` and `TEMPORAL_MAX_CONCURRENT_ACTIVITIES`
+  /// on the pool's pods (replacing any env of those names), hands KEDA the
+  /// pool's real slot ceiling, and is the pool's KEDA target when
+  /// `keda.temporal.targetQueueSize` renders no key.
+  ///
+  /// Refused on the first pool (the main worker, which the chart sizes from its
+  /// env instead), and refused when `keda.temporal.targetQueueSize` is set to a
+  /// different number: that key would win over this one for KEDA. Set
+  /// `targetQueueSize` to the same number, or to `null` to derive it from here.
+  maxConcurrentActivities: Int(isPositive)? = null
+  /// Graceful-shutdown budget, in seconds, of a DEDICATED pool's pods (any pool
+  /// after the first), rendered as the `workerPools[]` entry's
+  /// `terminationGracePeriodSeconds`. Omit (null, the default) to inherit the
+  /// main worker's (`DeployConfig.terminationGracePeriodSeconds`, then the
+  /// chart's 43200). The chart also sets the worker's graceful-shutdown env vars
+  /// from it. Refused on the first pool: set
+  /// `DeployConfig.terminationGracePeriodSeconds` for the main worker.
+  terminationGracePeriodSeconds: Int(isPositive)? = null
   /// Per-pool escape hatch for `atlan.yaml` keys not yet modelled as typed fields.
   /// Deep-merged on top of the rendered pool block last.
   overrides: Mapping<String, Any> = new Mapping {}
@@ -152,6 +371,100 @@ class DeployConfig {
   /// Deep-merged on top of the rendered `deploy:` block after pool-level
   /// `overrides` from the first pool are applied.
   overrides: Mapping<String, Any> = new Mapping {}
+
+  // ── App-wide deploy fields ────────────────────────────────────────────────
+  // Every field below defaults to unset and then renders no key, so the chart
+  // (or Local Marketplace) default applies and existing output is unchanged.
+  // Each renders under `deploy:` with the key named in its comment, before
+  // `overrides`, which still win on conflict.
+
+  /// Plain env vars on every pod of the app, rendered into `deploy.env`.
+  ///
+  /// Unlike a pool's `env`, it needs no pool, so it renders no `keda` block:
+  /// use it for an app that sets env but does not scale on KEDA. With pools, it
+  /// is merged with the first pool's `env`; the same name in both is refused.
+  env: Mapping<String, String> = new Mapping {}
+
+  /// Env vars read from Secrets / ConfigMaps, rendered as `deploy.envFrom`.
+  /// Local Marketplace expands it into `env[].valueFrom`.
+  envFrom: EnvFrom? = null
+
+  /// Platform Secrets / ConfigMaps to sync into the app's namespace, rendered as
+  /// `deploy.appExternalResources`.
+  appExternalResources: AppExternalResources? = null
+
+  /// Provision an Iceberg lakehouse namespace for the app, rendered as
+  /// `deploy.lakehouse`. `true` (preferred) lets Local Marketplace derive the
+  /// namespace (`apps.<app name>`) and its read access; a `LakehouseConfig`
+  /// sets them explicitly. Omit (null, the default) for no namespace.
+  lakehouse: (Boolean | LakehouseConfig)? = null
+
+  /// The container port the app server listens on, rendered as
+  /// `deploy.containerPort`. Local Marketplace and the chart both default to
+  /// `8000`, which is also what the SDK binds, so this rarely needs setting.
+  containerPort: Int(isBetween(1, 65535))? = null
+
+  /// Resources of the split worker pods only, rendered as
+  /// `deploy.workerResources`. Takes precedence over the first pool's
+  /// `resources` (`deploy.resources`) on the worker; Local Marketplace's VPA
+  /// observation-window hold also reads it first. Omit (null, the default) to
+  /// size workers from `deploy.resources`.
+  workerResources: ResourceConfig? = null
+
+  /// Let Karpenter repack idle split-mode scale-to-zero workers, rendered as
+  /// `deploy.workerDoNotDisrupt`. Omit (null, the default) for the tenant's
+  /// setting, then `true` (pinned to their node); `false` allows eviction,
+  /// which still drains through the worker's grace period.
+  workerDoNotDisrupt: Boolean? = null
+
+  /// Graceful-shutdown budget, in seconds, of the main worker pods (and of a
+  /// combined app's pod), rendered as `deploy.terminationGracePeriodSeconds`.
+  /// Omit (null, the default) for the chart's 43200 (12 h) on workers and the
+  /// Kubernetes 30 s on a combined pod. The chart also sets the worker's
+  /// graceful-shutdown env vars from it. Dedicated pools inherit it unless they
+  /// set their own `Pool.terminationGracePeriodSeconds`.
+  terminationGracePeriodSeconds: Int(isPositive)? = null
+
+  /// Legacy Temporal metrics port, rendered as `deploy.temporalMetrics`.
+  /// Deprecated by the chart for application-sdk 3.6.0+; see
+  /// `TemporalMetricsConfig`.
+  temporalMetrics: TemporalMetricsConfig? = null
+
+  /// Temporal worker versioning, rendered as `deploy.temporalWorkerDeployment`.
+  /// Omit (null, the default) to inherit the platform's setting.
+  temporalWorkerDeployment: TemporalWorkerDeploymentConfig? = null
+
+  // ── Server (split deployment) ─────────────────────────────────────────────
+
+  /// Replica count of the `-server` pod, rendered as `deploy.serverReplicaCount`.
+  /// Ignored while the KEDA HTTP add-on scales the server. `0` keeps no server
+  /// pod (an app served elsewhere).
+  serverReplicaCount: Int(this >= 0)? = null
+
+  /// Resources of the `-server` pod, rendered as `deploy.serverResources`.
+  /// Omit (null, the default) for the chart's small server profile (requests
+  /// 30m / 512Mi, limits 300m / 768Mi). Note the chart REPLACES its default
+  /// with this block, so set both requests and limits.
+  serverResources: ResourceConfig? = null
+
+  /// VPA of the `-server` pod, rendered as `deploy.serverVpa`.
+  serverVpa: ServerVpaConfig? = null
+
+  /// Node capacity preference of the `-server` pod, rendered as
+  /// `deploy.serverCapacityType`. Omit (null, the default) for the app's
+  /// `capacityType`, then the chart's `prefer_spot`.
+  serverCapacityType: CapacityType? = null
+
+  /// KEDA HTTP add-on for the server, rendered as `deploy.kedaHttpAddOn`.
+  kedaHttpAddOn: KedaHttpAddOnConfig? = null
+
+  /// Readiness probe of the server / combined container, rendered as
+  /// `deploy.readinessProbe`.
+  readinessProbe: ProbeConfig? = null
+
+  /// Liveness probe of the server / combined container, rendered as
+  /// `deploy.livenessProbe`.
+  livenessProbe: ProbeConfig? = null
   /// Named worker-pool map. Pool keys must be lowercase kebab-case.
   /// An empty map (the default) emits no pool config in `atlan.yaml`.
   ///

@@ -1,0 +1,264 @@
+/// Typed release and deploy fields (FND-6343): `releaseModel`, `dockerfile`,
+/// `marketplaceDisplayName`, the app-wide `DeployConfig` fields, VPA extras,
+/// the KEDA scaling opt-ins, `Pool.maxConcurrentActivities` /
+/// `terminationGracePeriodSeconds`, and the nullable `targetQueueSize`.
+///
+/// Each field must render nothing while unset (so existing output is
+/// unchanged), render the exact key the chart or Local Marketplace reads when
+/// set, and be refused where the chart would ignore, override or reject it.
+amends "pkl:test"
+
+import "../src/App.pkl" as App
+
+local baseApp = new App {
+  name = "df-test"
+  displayName = "Deploy Fields Test"
+  icon = "https://assets.atlan.com/assets/dummy.svg"
+  hasCredentialConfig = false
+  pipeline { publish = null }
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Settings"] {
+        inputs {
+          ["target"] = new App.TextInput { title = "Target" }
+        }
+      }
+    }
+  }
+}
+
+local function withDeploy(d: App.DeployConfig) = (baseApp) { deploy = d }
+local function atlanYaml(a) = a.output.files["atlan.yaml"].value
+local function atlanText(a) = a.output.files["atlan.yaml"].text
+local function deployOf(a) = atlanYaml(a)["deploy"]
+local function evalError(m): Any = module.catch(() -> m.output.files.toMap().mapValues((_, f) -> f.text))
+
+local onePool = withDeploy(new App.DeployConfig {
+  pools { ["default"] = new App.Pool {} }
+})
+
+local twoPools = (p: App.Pool) -> withDeploy(new App.DeployConfig {
+  temporalWorkerDeployment = new App.TemporalWorkerDeploymentConfig { enabled = true }
+  pools {
+    ["default"] = new App.Pool {}
+    ["heavy"] = p
+  }
+})
+
+local function heavyEntry(a) = deployOf(a)["workerPools"].toList().first
+
+local everyExtra = withDeploy(new App.DeployConfig {
+  env { ["A"] = "1" }
+  envFrom = new App.EnvFrom {
+    secrets { new App.EnvFromSource { name = "s"; keys { ["X"] = "x" } } }
+  }
+  appExternalResources = new App.AppExternalResources { secrets { ["argo-client-creds"] = true } }
+  lakehouse = new App.LakehouseConfig { namespace = "apps.df"; readAccess { "apps" } }
+  containerPort = 8000
+  workerResources = new App.ResourceConfig { requests { ["cpu"] = "1" } }
+  workerDoNotDisrupt = false
+  terminationGracePeriodSeconds = 3600
+  temporalMetrics = new App.TemporalMetricsConfig { enabled = true }
+  temporalWorkerDeployment = new App.TemporalWorkerDeploymentConfig { enabled = true }
+  serverReplicaCount = 0
+  serverResources = new App.ResourceConfig { limits { ["memory"] = "1Gi" } }
+  serverVpa = new App.ServerVpaConfig { enabled = false }
+  serverCapacityType = "on_demand"
+  kedaHttpAddOn = new App.KedaHttpAddOnConfig { enabled = false }
+  readinessProbe = new App.ProbeConfig { failureThreshold = 30 }
+  livenessProbe = new App.ProbeConfig { path = "/server/health" }
+})
+
+facts {
+  // ── Unset renders nothing ────────────────────────────────────────────────
+
+  ["no release_model, dockerfile or override title while unset"] {
+    !atlanYaml(baseApp).containsKey("release_model")
+      && !atlanYaml(baseApp).containsKey("dockerfile")
+      && atlanYaml(baseApp)["display_name"] == "Deploy Fields Test"
+  }
+
+  ["an empty DeployConfig renders only the three global keys"] {
+    deployOf(withDeploy(new App.DeployConfig {})).keys
+      == Set("execution_mode", "splitDeploymentEnabled", "dapr")
+  }
+
+  ["the default targetQueueSize still renders 5 on the main worker (unchanged output)"] {
+    deployOf(onePool)["keda"]["temporal"]["targetQueueSize"] == 5
+  }
+
+  ["the default targetQueueSize still renders 5 on a dedicated pool (unchanged output)"] {
+    heavyEntry(twoPools.apply(new App.Pool {}))["keda"]["targetQueueSize"] == 5
+  }
+
+  ["no KEDA scaling opt-ins render while unset"] {
+    !deployOf(onePool)["keda"]["temporal"].containsKey("includeRunningWorkflowCount")
+      && !deployOf(onePool)["keda"]["temporal"].containsKey("gateSlotsOnRunningWorkflow")
+      && !heavyEntry(twoPools.apply(new App.Pool {}))["keda"].containsKey("includeRunningWorkflowCount")
+  }
+
+  // ── Top-level fields ─────────────────────────────────────────────────────
+
+  ["releaseModel renders top-level release_model at column 0"] {
+    atlanYaml((baseApp) { releaseModel = "semver" })["release_model"] == "semver"
+      && atlanText((baseApp) { releaseModel = "cd" }).contains("\nrelease_model: cd\n")
+  }
+
+  ["releaseModel refuses the deprecated alias \"versioned\""] {
+    let (err = evalError((baseApp) { releaseModel = "versioned" }))
+    err is String && err.contains("Expected value of type") && err.contains("versioned")
+  }
+
+  ["metadata[\"release_model\"] still wins over releaseModel"] {
+    atlanYaml((baseApp) { releaseModel = "cd"; metadata { ["release_model"] = "semver" } })["release_model"] == "semver"
+  }
+
+  ["dockerfile renders top-level dockerfile"] {
+    atlanYaml((baseApp) { dockerfile = "./build/Dockerfile" })["dockerfile"] == "./build/Dockerfile"
+  }
+
+  ["marketplaceDisplayName changes only the top-level display_name"] {
+    let (a = (baseApp) { marketplaceDisplayName = "Deploy Fields Assets" })
+    atlanYaml(a)["display_name"] == "Deploy Fields Assets"
+      && atlanYaml(a)["entrypoints"].toList().first["display_name"] == "Deploy Fields Test"
+      && a.output.files["app/generated/df-test.json"].text.contains("\"name\": \"Deploy Fields Test\"")
+  }
+
+  // ── App-wide deploy fields ───────────────────────────────────────────────
+
+  ["every app-wide field renders its chart / Local Marketplace key"] {
+    let (d = deployOf(everyExtra))
+    d["env"]["A"] == "1"
+      && d["envFrom"]["secrets"].toList().first["keys"]["X"] == "x"
+      && !d["envFrom"]["secrets"].toList().first.containsKey("optional")
+      && !d["envFrom"].containsKey("configmaps")
+      && d["appExternalResources"]["secrets"]["argo-client-creds"] == true
+      && d["lakehouse"]["namespace"] == "apps.df"
+      && d["containerPort"] == 8000
+      && d["workerResources"]["requests"]["cpu"] == "1"
+      && d["workerDoNotDisrupt"] == false
+      && d["terminationGracePeriodSeconds"] == 3600
+      && d["temporalMetrics"]["enabled"] == true
+      && d["temporalWorkerDeployment"]["enabled"] == true
+      && d["serverReplicaCount"] == 0
+      && d["serverResources"]["limits"]["memory"] == "1Gi"
+      && d["serverVpa"]["enabled"] == false
+      && d["serverCapacityType"] == "on_demand"
+      && d["kedaHttpAddOn"]["enabled"] == false
+      && d["readinessProbe"]["failureThreshold"] == 30
+      && d["livenessProbe"].keys == Set("path")
+  }
+
+  ["deploy-level env needs no pool, so it renders no keda block"] {
+    !deployOf(everyExtra).containsKey("keda") && !atlanYaml(everyExtra).containsKey("pools")
+  }
+
+  ["lakehouse = true renders the shorthand"] {
+    deployOf(withDeploy(new App.DeployConfig { lakehouse = true }))["lakehouse"] == true
+  }
+
+  ["deploy-level env merges with the first pool's env"] {
+    let (a = withDeploy(new App.DeployConfig {
+      env { ["A"] = "1" }
+      pools { ["default"] = new App.Pool { env { ["B"] = "2" } } }
+    }))
+    deployOf(a)["env"]["A"] == "1" && deployOf(a)["env"]["B"] == "2"
+  }
+
+  ["the same env name in DeployConfig.env and the first pool is refused"] {
+    let (err = evalError(withDeploy(new App.DeployConfig {
+      env { ["A"] = "1" }
+      pools { ["default"] = new App.Pool { env { ["A"] = "2" } } }
+    })))
+    err is String && err.contains("are set in both DeployConfig.env and the first pool's env")
+  }
+
+  ["overrides still win over a typed deploy field"] {
+    deployOf(withDeploy(new App.DeployConfig {
+      containerPort = 8000
+      overrides { ["containerPort"] = 9000 }
+    }))["containerPort"] == 9000
+  }
+
+  ["VPA extras render on the worker VPA"] {
+    let (v = deployOf(withDeploy(new App.DeployConfig {
+      pools { ["default"] = new App.Pool {
+        vpa = new App.VpaConfig { enabled = true; controlledResources { "memory" }; controlledValues = "RequestsOnly"; recommenderProfile = "aggressive-scaling" }
+      } }
+    }))["vpa"])
+    v["controlledResources"].toList() == List("memory")
+      && v["controlledValues"] == "RequestsOnly"
+      && v["recommenderProfile"] == "aggressive-scaling"
+  }
+
+  ["Pool.envOverrides renders snake_case env_overrides, the key GM's config resolver reads"] {
+    let (d = deployOf(withDeploy(new App.DeployConfig {
+      pools { ["default"] = new App.Pool { envOverrides { ["beta"] = new Mapping { ["X"] = "1" } } } }
+    })))
+    d["env_overrides"]["beta"]["X"] == "1" && !d.containsKey("envOverrides")
+  }
+
+  // ── KEDA ─────────────────────────────────────────────────────────────────
+
+  ["targetQueueSize = null renders no temporal block on the main worker"] {
+    !deployOf(withDeploy(new App.DeployConfig {
+      pools { ["default"] = new App.Pool { keda { temporal { targetQueueSize = null } } } }
+    }))["keda"].containsKey("temporal")
+  }
+
+  ["main-worker scaling opt-ins render under keda.temporal"] {
+    let (t = deployOf(withDeploy(new App.DeployConfig {
+      pools { ["default"] = new App.Pool { keda { temporal { includeRunningWorkflowCount = false; gateSlotsOnRunningWorkflow = false } } } }
+    }))["keda"]["temporal"])
+    t["includeRunningWorkflowCount"] == false && t["gateSlotsOnRunningWorkflow"] == false
+  }
+
+  ["main worker: includeRunningWorkflowCount false with gate true is refused"] {
+    let (err = evalError(withDeploy(new App.DeployConfig {
+      pools { ["default"] = new App.Pool { keda { temporal { includeRunningWorkflowCount = false; gateSlotsOnRunningWorkflow = true } } } }
+    })))
+    err is String && err.contains("discards every busy slot")
+  }
+
+  ["a dedicated pool may set includeRunningWorkflowCount false with gate true (the chart allows it)"] {
+    let (e = heavyEntry(twoPools.apply(new App.Pool { keda { temporal { includeRunningWorkflowCount = false; gateSlotsOnRunningWorkflow = true } } })))
+    e["keda"]["includeRunningWorkflowCount"] == false && e["keda"]["gateSlotsOnRunningWorkflow"] == true
+  }
+
+  // ── Pool.maxConcurrentActivities / terminationGracePeriodSeconds ─────────
+
+  ["a dedicated pool's maxConcurrentActivities and grace period render on its entry and the mirror"] {
+    let (a = twoPools.apply(new App.Pool {
+      maxConcurrentActivities = 1
+      terminationGracePeriodSeconds = 86400
+      keda { temporal { targetQueueSize = null } }
+    }))
+    heavyEntry(a)["maxConcurrentActivities"] == 1
+      && heavyEntry(a)["terminationGracePeriodSeconds"] == 86400
+      && !heavyEntry(a)["keda"].containsKey("targetQueueSize")
+      && atlanYaml(a)["pools"]["heavy"]["maxConcurrentActivities"] == 1
+  }
+
+  ["maxConcurrentActivities with an equal targetQueueSize generates"] {
+    heavyEntry(twoPools.apply(new App.Pool { maxConcurrentActivities = 8; keda { temporal { targetQueueSize = 8 } } }))["keda"]["targetQueueSize"] == 8
+  }
+
+  ["maxConcurrentActivities beside a different targetQueueSize (incl. the default 5) is refused"] {
+    let (err = evalError(twoPools.apply(new App.Pool { maxConcurrentActivities = 1 })))
+    err is String && err.contains("set maxConcurrentActivities and a different keda.temporal.targetQueueSize")
+  }
+
+  ["maxConcurrentActivities on the first pool is refused"] {
+    let (err = evalError(withDeploy(new App.DeployConfig {
+      pools { ["default"] = new App.Pool { maxConcurrentActivities = 1; keda { temporal { targetQueueSize = 1 } } } }
+    })))
+    err is String && err.contains("the first pool is the app's main worker, which the chart sizes from its env")
+  }
+
+  ["terminationGracePeriodSeconds on the first pool is refused"] {
+    let (err = evalError(withDeploy(new App.DeployConfig {
+      pools { ["default"] = new App.Pool { terminationGracePeriodSeconds = 60 } }
+    })))
+    err is String && err.contains("Set DeployConfig.terminationGracePeriodSeconds instead")
+  }
+}

@@ -131,6 +131,9 @@ The single entry point for all native app contracts.
 | `argoPackageNames` | Listing\<String\> | `[]` | Argo WorkflowTemplate package names — the single knob for Argo package naming. Rendered into `atlan.yaml` as `argo_package_names` (between `visibility` and `build_tag`) when non-empty, consumed by the marketplace; the e2e harness's `argo_package_name` is taken from the first entry (falls back to `@atlan/{name}` when empty). |
 | `buildTag` | String | `"v1"` | Emitted as `build_tag`. |
 | `selfDeployedRuntime` | Boolean | `true` | Emitted as `self_deployed_runtime`. |
+| `releaseModel` | `("cd"\|"semver")?` | null | Emitted as top-level `release_model` (omitted when null). Read by the SDK's build-and-publish workflow and forwarded to Local and Global Marketplace. `"semver"`: only a `vX.Y.Z` GitHub Release publishes to all tenants (the fleet standard). `"cd"`: every merge to `main` does. A missing key is read as `cd` downstream and flagged by conformance K014. The deprecated alias `"versioned"` is refused. Replaces `metadata["release_model"]`; a raw `metadata` / `atlanYamlOverrides` value still wins on conflict, so delete it when migrating. |
+| `dockerfile` | String? | null | Emitted as top-level `dockerfile` (omitted when null). The build-and-publish workflow builds from it, defaulting to `./Dockerfile`; set it only when the Dockerfile lives elsewhere. |
+| `marketplaceDisplayName` | String? | null | The Global Marketplace listing title when it must differ from `displayName`. Emitted as the top-level `display_name` (default: `displayName`), which `atlan app register` / publish send to the GM App row and the SDK's e2e setup-route check matches against the catalog. Changes nothing else: the setup form heading, the entrypoint tiles' `display_name`, step names and credential form still follow `displayName`. Replaces `atlanYamlOverrides["display_name"]`. |
 | `shortDescription` | String | `""` | One-line marketplace card description. Emitted as top-level `short_description` (omitted when empty). |
 | `longDescription` | String | `""` | Long-form marketplace detail-page description (markdown). Emitted as top-level `long_description` (omitted when empty); multi-line strings render as YAML literal blocks. |
 | `tags` | Listing\<String\> | `[]` | Marketplace search tags. Emitted as top-level `tags` (omitted when empty). Build & Publish syncs them to the marketplace after each publish, which serves them as the app's keywords on every card; marketplace search matches on them. Tags are app-level: there is no per-entrypoint override. |
@@ -927,7 +930,7 @@ Two consequences worth knowing:
 - **The first pool is the main worker, not an extra one.** A single-pool contract emits no `workerPools` at all. Order therefore matters: putting a scale-to-zero pool first synthesises a scale-to-zero `deploy:` block.
 - **The pool key is the only source of the pool's task queue.** No `taskQueue` is ever generated. The chart renders `atlan-<app>-<deploymentName>-<key>` and `application_sdk`'s `resolve_pool_queue()` derives the same string from `ATLAN_APPLICATION_NAME` + `ATLAN_DEPLOYMENT_NAME`, so the routing target and the pool worker's poll target cannot drift. `ATLAN_POOL_<POOL>_QUEUE` remains an explicit override for local dev.
 
-`replicaCount`, `env`, `envOverrides`, and `keda.enabled` are generated into `workerPools[]` entries but **not yet honored per-pool by the chart**, which reads only `name`, `taskQueue`, `resources`, `keda`, `vpa`, `capacityType`, `maxConcurrentActivities`, and `terminationGracePeriodSeconds`. They are emitted rather than dropped so the contract stays the declaration of intent and the gap is visible in the generated manifest. Tracked in ARUN-1041.
+`replicaCount`, `env`, `envOverrides` (as `env_overrides`), and `keda.enabled` are generated into `workerPools[]` entries but **not yet honored per-pool by the chart**, which reads only `name`, `taskQueue`, `resources`, `keda`, `vpa`, `capacityType`, `maxConcurrentActivities`, and `terminationGracePeriodSeconds`. They are emitted rather than dropped so the contract stays the declaration of intent and the gap is visible in the generated manifest. Tracked in ARUN-1041.
 
 Generated `deploy` blocks are validated in CI against the platform's infra ceilings (`.github/scripts/config_validator.py`), including per-pool resources, VPA, and KEDA bounds.
 
@@ -945,6 +948,38 @@ Generated `deploy` blocks are validated in CI against the platform's infra ceili
 | `deploy.overrides` | Mapping<String, Any> | `{}` | Global escape hatch. Deep-merged on top of the rendered `deploy:` block after first-pool `overrides`. |
 | `deploy.pools` | Mapping<KebabCase, Pool> | `{}` | Named worker-pool map. Pool keys must be lowercase kebab-case and match `@task(pool="…")` in Python. When non-empty, emits `deploy:` (synthesised from the first pool), one `deploy.workerPools[]` entry per pool after the first, and the top-level `pools:` mirror. See [What `deploy.pools` generates](#what-deploypools-generates). |
 
+**App-wide typed deploy fields.** Each replaces a key apps used to hand-write in
+`deploy.overrides`. Every one defaults to unset and then renders **no key**, so
+the chart (or Local Marketplace) default applies and output is unchanged; each
+renders under `deploy:` with the key shown, and `overrides` still win on
+conflict. They need no pool, so none of them renders a `keda` block.
+See `examples/deploy-fields/`.
+
+| Property | Type | Renders | Read by | Meaning when set |
+|---|---|---|---|---|
+| `env` | Mapping<String, String> | `deploy.env` | LM → chart | Env on every pod. Merged with the first pool's `env`; the same name in both is refused. Use it for an app that sets env without scaling on KEDA. |
+| `envFrom` | `EnvFrom?` | `deploy.envFrom` | LM | `{secrets, configmaps}` lists of `EnvFromSource { name; keys: env var → key; optional: Boolean? }`; LM expands each key into `env[].valueFrom.secretKeyRef` / `configMapKeyRef`. |
+| `appExternalResources` | `AppExternalResources?` | `deploy.appExternalResources` | chart | `{secrets, configmaps}` maps of platform resource name → `true` to sync it into the app namespace (e.g. `argo-client-creds`). |
+| `lakehouse` | `(Boolean\|LakehouseConfig)?` | `deploy.lakehouse` | LM | `true` provisions `apps.<app>` with derived access; `LakehouseConfig { namespace; readAccess; defaultCredsReadAccess; catalogId; description }` sets them. Never change a deployed namespace. |
+| `containerPort` | Int? | `deploy.containerPort` | LM, chart | Server port; both default to `8000`. |
+| `workerResources` | `ResourceConfig?` | `deploy.workerResources` | chart, LM | Split worker pods only; wins over `deploy.resources` there. LM's VPA observation-window hold reads it first. |
+| `workerDoNotDisrupt` | Boolean? | `deploy.workerDoNotDisrupt` | chart | `false` lets Karpenter repack idle scale-to-zero workers (default: tenant setting, then `true`). |
+| `terminationGracePeriodSeconds` | Int? | `deploy.terminationGracePeriodSeconds` | chart | Main-worker (and combined-pod) drain budget; also sets the worker's shutdown env. Default 43200 on workers. |
+| `temporalMetrics` | `TemporalMetricsConfig?` | `deploy.temporalMetrics` | chart | `{enabled; port?}` legacy Temporal metrics port. Deprecated by the chart for SDK ≥ 3.6.0, still read. |
+| `temporalWorkerDeployment` | `TemporalWorkerDeploymentConfig?` | `deploy.temporalWorkerDeployment` | chart | `{enabled; workerDeploymentName?}`. Pools after the first render only with this on. |
+| `serverReplicaCount` | Int? | `deploy.serverReplicaCount` | chart | `-server` replicas when no HTTP scaler manages it. |
+| `serverResources` | `ResourceConfig?` | `deploy.serverResources` | chart | Replaces the chart's server profile whole; set requests and limits. |
+| `serverVpa` | `ServerVpaConfig?` | `deploy.serverVpa` | chart | Per-key over the tenant's server VPA (`enabled`, `updateMode`, `minAllowed`, `maxAllowed`, `controlledResources`, `controlledValues`, `recommenderProfile`). On by default; `enabled = false` turns it off. |
+| `serverCapacityType` | `CapacityType?` | `deploy.serverCapacityType` | chart | `spot`, `on_demand`, `prefer_spot`, `prefer_on_demand`. |
+| `kedaHttpAddOn` | `KedaHttpAddOnConfig?` | `deploy.kedaHttpAddOn` | chart | `{enabled?; routeIngressThroughInterceptor?}`. `enabled = false` drops the server's HTTPScaledObject. |
+| `readinessProbe`, `livenessProbe` | `ProbeConfig?` | `deploy.readinessProbe` / `livenessProbe` | chart | Any of `enabled`, `path`, `initialDelaySeconds`, `periodSeconds`, `failureThreshold`, merged over the chart default. The chart reads no `timeoutSeconds`. |
+
+Not modelled because nothing reads them: `keda.temporal.namespace` (the chart's
+value is never used by a template), probe `timeoutSeconds`. Still reachable
+through `overrides`: canary keys (`canary_enabled`, `canary_mode`, `stages`),
+`serverKeda`, `storage*`, `capacityType` / `workerCapacityType`, `ingress`,
+`routeToCommonAPIServer`, per-tenant `patch` blocks.
+
 **Pool class:**
 
 ```pkl
@@ -954,12 +989,50 @@ class Pool {
   resources: ResourceConfig? = null
   vpa: VpaConfig? = null        // per-pool VPA; the chart gates a pool's VPA on THIS block alone
   env: Mapping<String, String> = new Mapping {}
-  envOverrides: Mapping<String, Mapping<String, String>> = new Mapping {}
+  envOverrides: Mapping<String, Mapping<String, String>> = new Mapping {}  // rendered as env_overrides
+  maxConcurrentActivities: Int? = null        // dedicated pools only
+  terminationGracePeriodSeconds: Int? = null  // dedicated pools only
   overrides: Mapping<String, Any> = new Mapping {}  // deep-merged last (escape hatch)
 }
 ```
 
 There is deliberately no `taskQueue` field — see [What `deploy.pools` generates](#what-deploypools-generates).
+
+- **`envOverrides`** renders as snake_case **`env_overrides`**: per-tenant (or
+  `beta` / `staging`) env patches that the Global Marketplace config resolver
+  applies to the app-wide `env` and strips before deploy. Earlier releases
+  rendered camelCase `envOverrides`, which the resolver ignored. Only the first
+  pool's value takes effect.
+- **`maxConcurrentActivities`** (pools after the first): the pool's activity
+  slots per pod. The chart sets the pool's `ATLAN_/TEMPORAL_MAX_CONCURRENT_ACTIVITIES`
+  env from it, hands KEDA the slot ceiling, and uses it as the KEDA target when
+  `keda.temporal.targetQueueSize` renders no key. Refused on the first pool, and
+  refused beside a *different* `targetQueueSize` (including the default `5`):
+  set `targetQueueSize` to the same number or to `null`.
+- **`terminationGracePeriodSeconds`** (pools after the first): the pool's drain
+  budget; omit to inherit `DeployConfig.terminationGracePeriodSeconds`. Refused
+  on the first pool.
+
+**KedaTemporalConfig:**
+
+| Property | Type | Default | Renders |
+|---|---|---|---|
+| `targetQueueSize` | Int? | `5` | Main worker: `keda.temporal.targetQueueSize`; pool: flat `keda.targetQueueSize`. `null` renders no key. |
+| `includeRunningWorkflowCount` | Boolean? | null | Main worker: `keda.temporal.includeRunningWorkflowCount`; pool: flat `keda.includeRunningWorkflowCount`. |
+| `gateSlotsOnRunningWorkflow` | Boolean? | null | As above. On the main worker, `false` / `true` respectively is refused (the chart fails on it). |
+
+`targetQueueSize` defaults to `5` although the **chart's default is `100`**.
+The 5 is kept on purpose: 44 fleet apps on a typed `Pool` leave it unset and
+deploy with 5 today, several with a small slot limit (2, 5 or 8 activities per
+pod), so flipping the default would change how far KEDA scales each of them on
+the next regenerate. To use the chart's value, set `targetQueueSize = null`
+(the main worker then gets 100; a dedicated pool gets its
+`maxConcurrentActivities`), or set the number you want.
+
+**VpaConfig** also takes `controlledResources` (`Listing<"cpu"|"memory">`, empty
+= chart default), `controlledValues` (`"RequestsAndLimits"|"RequestsOnly"`),
+`recommenderProfile`, `oomBumpUpRatio` and `oomMinBumpUp`, each rendered only
+when set.
 
 **DaprComponents:**
 
