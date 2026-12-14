@@ -2043,22 +2043,27 @@ def _verify_batch(
                 cache_key="lens-verify",
             )
             turns, cost = turns + 1, cost + comp.cost
-            verdict_calls = [
+            # Verdicts can come in the same reply as lookups (for the findings
+            # the model is sure of): keep them, run the lookups, and let a later
+            # verdict for the same id replace an earlier one.
+            verdict_calls += [
                 tc for tc in comp.tool_calls if _tool_name(tc) == "verdicts"
             ]
             asks = [tc for tc in comp.tool_calls if _tool_name(tc) != "verdicts"]
-            if verdict_calls or not asks or last:
+            if not asks or last:
                 break
             messages.append(assistant_turn(comp))
-            for tc in asks:
+            for tc in comp.tool_calls:
                 name = _tool_name(tc)
-                if name in _VERIFY_LOOKUPS and lookups < max_lookups:
+                if name == "verdicts":
+                    reply = "Recorded. Give verdicts for the remaining ids after your lookups."
+                elif name in _VERIFY_LOOKUPS and lookups < max_lookups:
                     lookups += 1
                     args = parse_args(str(_tool_call_fn(tc).get("arguments") or ""))
                     reply = run_tool(ws, name, args)
-                    trace.line(
-                        f"verify lookup {lookups}: {name}({trace.args_summary(name, args)}) ← {len(reply)} chars"
-                    )
+                    # Never the arguments: a search term can be a literal the
+                    # model copied from code, a credential included.
+                    trace.line(f"verify lookup {lookups}: {name} ← {len(reply)} chars")
                 else:
                     reply = "Unavailable: call verdicts."
                 messages.append(
@@ -2088,7 +2093,8 @@ def _verify_batch(
     judged: list[str] = []
     by_id = {f.id: f for f in open_}
     concern_ids = {cid for cid, _ in concerns or []}
-    for it in verdict_items(verdict_calls):
+    latest = {str(it.get("id")): it for it in verdict_items(verdict_calls)}
+    for it in latest.values():
         verdict = it.get("status")
         iid, ok = str(it.get("id")), verdict in ("fixed", "moot")
         f = by_id.get(iid)

@@ -1311,3 +1311,80 @@ def test_round_diff_gives_a_deleted_file_one_line_not_its_body():
     assert "--- old/big.py (deleted by this PR)" in out
     assert "yyyy" not in out
     assert "--- zzz/fix.py\n" in out and "budget" not in out
+
+
+def test_verdicts_given_beside_a_lookup_are_kept_and_the_lookup_runs(tmp_path: Path):
+    """A reply can judge one finding and ask a lookup for another: both count."""
+    ws = _two_file_ws(tmp_path)
+    sure = Finding(_CALLER, 4, "high", "bug", "t1", "b", "def read():")
+    unsure = Finding(_CALLER, 5, "high", "bug", "t2", "b", "return source()")
+    script = Script(
+        response(
+            [
+                tool_call(
+                    "verdicts", {"items": [{"id": sure.id, "status": "open"}]}, 0
+                ),
+                tool_call("read_file", {"file_path": _HELPER}, 1),
+            ]
+        ),
+        response(
+            [
+                tool_call(
+                    "verdicts", {"items": [{"id": unsure.id, "status": "fixed"}]}, 2
+                )
+            ]
+        ),
+    )
+
+    got = review_mod._verify(_client(script), ws, [sure, unsure], "")
+
+    assert len(script.requests) == 2 and got.lookups == 1
+    replies = [m for m in script.requests[1]["messages"] if m["role"] == "tool"]
+    assert [r["tool_call_id"] for r in replies] == [
+        "call_verdicts_0",
+        "call_read_file_1",
+    ]
+    assert "load_contract()" in replies[1]["content"]
+    assert sorted(got.judged) == sorted([sure.id, unsure.id])
+    assert got.fixed == [unsure.id] and sure.status != "fixed"
+
+
+def test_a_later_verdict_for_the_same_id_replaces_the_earlier_one(tmp_path: Path):
+    ws = _two_file_ws(tmp_path)
+    f = Finding(_CALLER, 5, "high", "bug", "t", "b", "return source()")
+    script = Script(
+        response(
+            [
+                tool_call("verdicts", {"items": [{"id": f.id, "status": "open"}]}, 0),
+                tool_call("find_symbol", {"name": "source"}, 1),
+            ]
+        ),
+        response(
+            [tool_call("verdicts", {"items": [{"id": f.id, "status": "fixed"}]}, 2)]
+        ),
+    )
+
+    got = review_mod._verify(_client(script), ws, [f], "")
+
+    assert got.judged == [f.id] and got.fixed == [f.id]
+
+
+def test_verify_lookup_trace_never_logs_the_lookup_arguments(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """A search term can be a literal copied from code, a credential included."""
+    ws = _two_file_ws(tmp_path)
+    f = Finding(_CALLER, 5, "high", "bug", "t", "b", "return source()")
+    literal = "sk-live-0123456789abcdef"
+    script = Script(
+        response([tool_call("search_code", {"search_text": literal})]),
+        response(
+            [tool_call("verdicts", {"items": [{"id": f.id, "status": "open"}]}, 1)]
+        ),
+    )
+
+    review_mod._verify(_client(script), ws, [f], "")
+
+    err = capsys.readouterr().err
+    assert "verify lookup 1: search_code ← " in err
+    assert literal not in err
