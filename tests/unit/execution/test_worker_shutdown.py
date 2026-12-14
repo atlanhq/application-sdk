@@ -279,7 +279,7 @@ class TestDescribeExceptionChain:
             try:
                 raise ValueError("inner")
             except ValueError:
-                raise RuntimeError("outer")
+                raise RuntimeError("outer")  # noqa: B904 — the test needs __context__ with no __cause__
         except RuntimeError as top:
             chain = describe_exception_chain(top)
 

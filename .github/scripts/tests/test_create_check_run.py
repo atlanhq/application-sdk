@@ -75,7 +75,7 @@ def test_create_check_run_raises_on_failure(monkeypatch):
 
     try:
         mod.create_check_run(REPO, SHA, NAME, summary="x")
-        assert False, "expected SystemExit"
+        raise AssertionError("expected SystemExit")
     except SystemExit as e:
         assert "boom" in str(e)
 

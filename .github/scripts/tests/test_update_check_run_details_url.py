@@ -40,7 +40,7 @@ def test_update_details_url_raises_on_failure(monkeypatch):
 
     try:
         mod.update_details_url(REPO, 42, "https://example.com/run/1")
-        assert False, "expected SystemExit"
+        raise AssertionError("expected SystemExit")
     except SystemExit as e:
         assert "not found" in str(e)
 

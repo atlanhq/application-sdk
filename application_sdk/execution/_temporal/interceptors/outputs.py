@@ -229,7 +229,7 @@ def _declared_result_type(fn: object) -> object:
     if fn is None:
         return None
     if not (inspect.isfunction(fn) or inspect.ismethod(fn)):
-        fn = getattr(fn if isinstance(fn, type) else type(fn), "__call__", None)
+        fn = getattr(fn if isinstance(fn, type) else type(fn), "__call__", None)  # noqa: B004 — reads __call__ for its type hints, not a callability test
         if fn is None:
             return None
     try:
