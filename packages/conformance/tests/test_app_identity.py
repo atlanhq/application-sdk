@@ -322,6 +322,29 @@ def test_multi_tile_step_name_is_app_dash_tile(tmp_path: Path) -> None:
     assert "'powerbi-miner'" in finding.message
 
 
+def test_tile_named_after_the_app_does_not_repeat_it(tmp_path: Path) -> None:
+    root = _repo(tmp_path, name="anomalo")
+    _manifest(
+        root,
+        "app/generated/anomalo/manifest.json",
+        {"extract": _node("anomalo:anomalo", "anomalo", "atlan-anomalo-x")},
+    )
+    _manifest(
+        root,
+        "app/generated/check-run-sync/manifest.json",
+        {
+            "extract": _node(
+                "anomalo:check-run-sync", "anomalo-anomalo", "atlan-anomalo-x"
+            )
+        },
+    )
+    (finding,) = _active(root)
+    assert finding.discriminator == (
+        "app/generated/check-run-sync/manifest.json:extract:step-name"
+    )
+    assert "so 'anomalo-check-run-sync'" in finding.message
+
+
 def test_bundle_with_one_tile_is_a_one_tile_app(tmp_path: Path) -> None:
     root = _repo(tmp_path, name="ssrs")
     _manifest(

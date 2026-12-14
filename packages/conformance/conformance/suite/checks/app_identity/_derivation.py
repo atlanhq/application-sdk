@@ -114,8 +114,12 @@ def canonical_workflow_type(app: str, workflow_type: str) -> str:
 
 
 def step_name(app: str, tile: str | None) -> str:
-    """ADR-0026 step name: ``{app}`` for a one-tile app, ``{app}-{tile}`` otherwise."""
-    return app if tile is None else f"{app}-{tile}"
+    """ADR-0026 step name: ``{app}`` for a one-tile app, ``{app}-{tile}`` otherwise.
+
+    A tile named after the app does not repeat it: tile ``anomalo`` of app
+    ``anomalo`` is step ``anomalo``, never ``anomalo-anomalo``.
+    """
+    return app if tile is None or tile == app else f"{app}-{tile}"
 
 
 def task_queue_ok(app: str, task_queue: str) -> bool:

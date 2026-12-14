@@ -239,11 +239,12 @@ def _own_findings(app: str, node: _Node, anchor: ContractAnchor) -> list[Finding
     expected = step_name(app, node.tile)
     wrong = [n for n in node.step_names if n != expected]
     if wrong:
-        shape = (
-            f"'{{app}}-{{tile}}' with tile '{node.tile}'"
-            if node.tile is not None
-            else "'{app}' in a one-tile app"
-        )
+        if node.tile is None:
+            shape = "'{app}' in a one-tile app"
+        elif node.tile == app:
+            shape = f"'{{app}}' for tile '{node.tile}', which is the app's own name"
+        else:
+            shape = f"'{{app}}-{{tile}}' with tile '{node.tile}'"
         findings.append(
             anchor.finding(
                 discriminator=f"{node.manifest}:{node.node_id}:step-name",

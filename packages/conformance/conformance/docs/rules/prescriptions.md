@@ -3946,11 +3946,11 @@ lowercase-hyphenated, no `atlan-` prefix, no `-app` suffix | `atlan.yaml` | | Re
 App name | `{app}` | every leaf App class (`name`, or the kebab-cased class name when
 unset) | | Workflow type | `{app}` or `{app}:{entrypoint}`, or one of the six system
 types | the app's own nodes in `app/generated/**/manifest.json` | | Step name
-(`app_name`) | `{app}` in a one-tile app; `{app}-{tile}` in a multi-tile app | the app's
-own nodes | | Task queue | `atlan-{app}-{deployment}` | the app's own nodes | |
-`ATLAN_APPLICATION_NAME` | unset, or `{app}` | `.env.example`, `Dockerfile`,
-`.github/workflows/tests.yaml` | | Tests workflow `app-name` | `{app}` |
-`.github/workflows/tests.yaml` |
+(`app_name`) | `{app}` in a one-tile app; `{app}-{tile}` in a multi-tile app, or `{app}`
+for a tile named after the app | the app's own nodes | | Task queue |
+`atlan-{app}-{deployment}` | the app's own nodes | | `ATLAN_APPLICATION_NAME` | unset,
+or `{app}` | `.env.example`, `Dockerfile`, `.github/workflows/tests.yaml` | | Tests
+workflow `app-name` | `{app}` | `.github/workflows/tests.yaml` |
 
 A node is another app's when it runs on a system app's queue (`atlan-publish-…`,
 `atlan-query-intelligence-…`, …), runs a toolkit-owned workflow, or is an Automation
