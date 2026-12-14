@@ -1162,3 +1162,152 @@ def test_pr_additions_reads_the_merge_base_and_fails_closed():
         "absent on merge base: fetch_many"
     )
     assert got.added("application_sdk/storage/fetch.py", old_fn) == ""
+
+
+# ---- verify can look up a fix made in another file (FND-6376) ------------------------------------
+
+_CALLER = "app/reader.py"
+_HELPER = "app/anchor.py"
+_CALLER_SRC = "from app.anchor import source\n\n\ndef read():\n    return source()\n"
+_HELPER_SRC = 'def source():\n    return load_contract()  # was: open("atlan.yaml")\n'
+
+
+def _two_file_ws(tmp_path: Path, diff: str = "") -> Workspace:
+    head = {_CALLER: _CALLER_SRC, _HELPER: _HELPER_SRC}
+    files = parse_unified_diff(diff)
+    return Workspace(
+        root=tmp_path,
+        head_text=head,
+        diffs={f.path: f for f in files},
+        index=build_index(tmp_path, overrides=head),
+    )
+
+
+def _client(script: Script) -> Client:
+    return Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
+
+
+def _big_diff(path: str, n: int) -> str:
+    body = "".join(f"+line {i} {'x' * 60}\n" for i in range(n))
+    return (
+        f"diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n"
+        f"@@ -0,0 +1,{n} @@\n{body}"
+    )
+
+
+def test_verify_follows_a_claim_to_a_fix_outside_the_round_diff_budget(
+    tmp_path: Path,
+):
+    """The fix lands in `_HELPER`, which the round diff omits for budget; the
+    finding sits in `_CALLER`, unchanged. Verify looks the helper up, sees the
+    fix and judges the finding fixed."""
+    helper_diff = (
+        f"diff --git a/{_HELPER} b/{_HELPER}\n--- a/{_HELPER}\n+++ b/{_HELPER}\n"
+        "@@ -1,2 +1,102 @@\n def source():\n"
+        '-    return open("atlan.yaml")\n'
+        '+    return load_contract()  # was: open("atlan.yaml")\n'
+        + "".join(f"+# note {i} {'z' * 60}\n" for i in range(100))
+    )
+    # A doc ahead of the helper alphabetically spends most of the budget first.
+    diff = _big_diff("aaa/docs.md", 100) + helper_diff
+    ws = _two_file_ws(tmp_path, diff)
+    f = Finding(_CALLER, 5, "high", "bug", "reads atlan.yaml", "b", "return source()")
+    changes = review_mod.round_diff(parse_unified_diff(diff), [f])
+    assert f"--- {_HELPER} (diff omitted: budget)" in changes
+    script = Script(
+        response([tool_call("read_file", {"file_path": _HELPER})]),
+        response(
+            [tool_call("verdicts", {"items": [{"id": f.id, "status": "fixed"}]}, 1)]
+        ),
+    )
+
+    got = review_mod._verify(_client(script), ws, [f], changes)
+
+    assert got.fixed == [f.id] and got.lookups == 1
+    tool_reply = script.requests[1]["messages"][-1]
+    assert tool_reply["role"] == "tool" and "load_contract()" in tool_reply["content"]
+    assert f.status == "fixed"
+
+
+def test_verify_offers_the_lookups_and_the_same_tools_every_turn(tmp_path: Path):
+    ws = _two_file_ws(tmp_path)
+    f = Finding(_CALLER, 5, "high", "bug", "t", "b", "return source()")
+    script = Script(
+        response([tool_call("find_symbol", {"name": "source"})]),
+        response([tool_call("verdicts", {"items": [{"id": f.id, "status": "open"}]})]),
+    )
+
+    got = review_mod._verify(_client(script), ws, [f], "")
+
+    names = [[t["function"]["name"] for t in r["tools"]] for r in script.requests]
+    assert names[0] == names[1]
+    assert set(names[0]) == {"find_symbol", "search_code", "read_file", "verdicts"}
+    assert all(r.get("tool_choice") == "required" for r in script.requests)
+    assert "DEFINED app/anchor.py" in script.requests[1]["messages"][-1]["content"]
+    assert got.judged == [f.id] and got.fixed == []
+
+
+def test_verify_lookups_are_bounded_and_the_last_turn_asks_for_verdicts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """A model that only ever looks things up gets `max_lookups` lookups, then
+    one last turn told to answer; its finding keeps its status."""
+    ws = _two_file_ws(tmp_path)
+    f = Finding(_CALLER, 5, "high", "bug", "t", "b", "return source()")
+    ask = response(
+        [
+            tool_call("search_code", {"search_text": "atlan.yaml"}, 0),
+            tool_call("search_code", {"search_text": "load_contract"}, 1),
+        ]
+    )
+    script = Script(*[ask] * 10)
+
+    got = review_mod._verify_batch(_client(script), ws, [f], "", max_lookups=3)
+
+    # Turn 1 makes 2 lookups, turn 2 one more and one refused, turn 3 must answer.
+    assert len(script.requests) == 3 and got.lookups == 3
+    assert script.requests[-1]["messages"][-1]["content"].startswith(
+        "Lookups are exhausted"
+    )
+    refused = [
+        m
+        for m in script.requests[-1]["messages"]
+        if m["role"] == "tool" and m["content"].startswith("Unavailable")
+    ]
+    assert len(refused) == 1
+    assert got.fixed == [] and got.judged == [] and f.status != "fixed"
+    assert "verify call: 3 turn(s), 3/3 lookup(s), $" in capsys.readouterr().err
+
+
+def test_verify_answering_at_once_makes_one_call(tmp_path: Path):
+    ws = _two_file_ws(tmp_path)
+    f = Finding(_CALLER, 5, "high", "bug", "t", "b", "return source()")
+    script = Script(
+        response([tool_call("verdicts", {"items": [{"id": f.id, "status": "fixed"}]})])
+    )
+
+    got = review_mod._verify(_client(script), ws, [f], "")
+
+    assert len(script.requests) == 1 and got.fixed == [f.id] and got.lookups == 0
+
+
+def test_round_diff_gives_a_deleted_file_one_line_not_its_body():
+    gone = (
+        "diff --git a/old/big.py b/old/big.py\ndeleted file mode 100644\n"
+        "--- a/old/big.py\n+++ /dev/null\n@@ -1,300 +0,0 @@\n"
+        + "".join(f"-line {i} {'y' * 60}\n" for i in range(300))
+    )
+    kept = _big_diff("zzz/fix.py", 3)
+    f = Finding("old/big.py", 1, "high", "bug", "t", "b", "line 0")
+
+    out = review_mod.round_diff(parse_unified_diff(gone + kept), [f])
+
+    assert "--- old/big.py (deleted by this PR)" in out
+    assert "yyyy" not in out
+    assert "--- zzz/fix.py\n" in out and "budget" not in out
