@@ -369,6 +369,7 @@ RULES: tuple[RuleDefinition, ...] = (
         autofixable=True,
         orthogonal_gate="tests",
         since="0.18.0",
+        superseded_by="P074",
         rationale=(
             "A plain string literal carrying an unsubstituted '{app_name}' token "
             "freezes the literal token into whatever it's assigned to instead of the "
@@ -388,9 +389,11 @@ RULES: tuple[RuleDefinition, ...] = (
             "each hit needs a human glance rather than an automatic fail."
         ),
         short_description=(
-            "Hardcoded '{app_name}' left unsubstituted in a plain string literal"
+            "Superseded by P074: Hardcoded '{app_name}' left unsubstituted in a plain string literal"
         ),
         full_description=(
+            "**Superseded by P074 AppNameNotDerived.** A frozen `{app_name}` literal is a name that is not the derived value. P074 reports it now, blocking; O005 no longer reports findings and the ID is kept so existing links resolve. Suppress P074, not O005.\n"
+            "\n"
             "Flags a string ``ast.Constant`` containing the literal substring\n"
             "``{app_name}`` when the token can actually **reach a value** — including\n"
             'the pieces of an escaped-brace f-string: ``f"atlan-{{app_name}}-prod"``\n'

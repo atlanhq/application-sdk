@@ -821,6 +821,7 @@ RULES: tuple[RuleDefinition, ...] = (
         category="contract-toolkit",
         autofixable=False,
         since="0.12.0",
+        superseded_by="P074",
         orthogonal_gate="pkl-eval",
         rationale=(
             "A committed generated artifact that still contains a single-brace "
@@ -840,10 +841,12 @@ RULES: tuple[RuleDefinition, ...] = (
             "fails on identity plumbing they can neither see nor fix."
         ),
         short_description=(
-            "Generated artifact contains an unresolved single-brace scaffold "
+            "Superseded by P074: Generated artifact contains an unresolved single-brace scaffold "
             "placeholder ({app_name}, {name}, …) — upgrade the toolkit and regenerate"
         ),
         full_description=(
+            "**Superseded by P074 AppNameNotDerived.** A placeholder left unrendered in a generated artifact is a name that is not the derived value. P074 reports it now, blocking; K009 no longer reports findings and the ID is kept so existing links resolve. Suppress P074, not K009.\n"
+            "\n"
             "A committed generated artifact (``atlan.yaml``, ``app.yaml``, or a file "
             "under ``app/generated/``) contains a single-brace scaffold placeholder "
             "token — ``{app_name}``, ``{name}``, ``{app-name}``, "
@@ -1107,6 +1110,7 @@ RULES: tuple[RuleDefinition, ...] = (
         category="contract-toolkit",
         autofixable=False,
         since="0.18.0",
+        superseded_by="P074",
         orthogonal_gate="pkl-eval",
         rationale=(
             "A DAG node's app_name is the identity its logs, metrics and "
@@ -1129,10 +1133,12 @@ RULES: tuple[RuleDefinition, ...] = (
             "exact-match checks against closed sets, so neither guesses."
         ),
         short_description=(
-            "Generated manifest DAG node declares an app_name that disagrees "
+            "Superseded by P074: Generated manifest DAG node declares an app_name that disagrees "
             "with the app its workflow type or task queue says runs it"
         ),
         full_description=(
+            "**Superseded by P074 AppNameNotDerived.** A node filed under a step name other than the app that runs it is now one of the manifest checks inside P074. P074 reports it now, blocking; K013 no longer reports findings and the ID is kept so existing links resolve. Suppress P074, not K013.\n"
+            "\n"
             "A node in a committed generated ``manifest.json`` declares an "
             "``app_name`` that disagrees with the app actually running it. Two "
             "independent signals are checked, each against a closed set:\n"

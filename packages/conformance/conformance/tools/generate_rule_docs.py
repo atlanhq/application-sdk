@@ -167,7 +167,7 @@ _SERIES_META: list[SeriesMeta] = [
             "`suite.checks.httpx_proxy` (P066), "
             "`suite.checks.error_seam` (P043/P045, scans test files too), "
             "`suite.checks.determinism` (P020–P024, P031, P036, P054, P069), "
-            "`suite.checks.app_name_alignment` (P025), "
+            "`suite.checks.app_identity` (P074, folding in P025, K009, K013 and O005), "
             "`suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), "
             "`suite.checks.transform_templates` (P040, scans template YAML), "
             "`suite.checks.text_io_encoding` (P046), "

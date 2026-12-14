@@ -481,6 +481,10 @@ If `pkl` is unavailable, route to residue.
 
 ---
 
+> **Superseded by P074 AppNameNotDerived (FND-6324).** These findings now
+> arrive as P074 and are suppressed with `ignore[P074]`. The fix below is
+> unchanged.
+
 **K009 UnresolvedScaffoldPlaceholder** — a committed generated artifact
 (`atlan.yaml`, `app.yaml`, or a file under `app/generated/`) still contains a
 single-brace scaffold token (`{app_name}`, `{name}`, …).  **This is a BLOCK-tier
@@ -594,6 +598,10 @@ finding**.  `classification = "mechanical"`; **does not require `pkl`** (it is a
    and route to residue.
 
 ---
+
+> **Superseded by P074 AppNameNotDerived (FND-6324).** These findings now
+> arrive as P074, blocking, anchored on `contract/app.pkl`'s `name =` line. The
+> fix below is unchanged.
 
 **K013 ManifestNodeAppNameMisattributed** — a DAG node in a committed generated
 `manifest.json` declares an `app_name` that disagrees with the app running it,

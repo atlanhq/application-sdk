@@ -839,7 +839,7 @@ Read the findings, but check these first — each is something this skill's earl
 | `P001 UnboundedContractFields` | **block** | `allow_unbounded_fields=True` used as the escape hatch while typing contracts (Phase 2b). |
 | `F001 ReservedPreflightActivityName` | **block** | The v2 connector had a `preflight` activity and the codemod carried the name over. The SDK now reserves `{app_name}:preflight` for its injected gate; worker boot fails with `WorkerActivityNameCollisionError`. Rename it, or fold it into `Handler.preflight_check` — which the gate already calls. |
 | `P016 EntryPointContractCodeDrift` | **block** | Multi-workflow consolidation (§2a′) renamed an `@entrypoint` but `app/generated/` still carries the old contract dirs — or vice versa. Re-run `poe generate`. |
-| `P025 AppNameContractCodeDrift` | **block** | The App class was renamed during consolidation, so the SDK-derived name (`cls.name`, else the kebab-cased class name) no longer matches `atlan.yaml` or `.env.example`. |
+| `P074 AppNameNotDerived` (formerly `P025`) | **block** | The App class was renamed during consolidation, so the SDK-derived name (`cls.name`, else the kebab-cased class name) no longer matches the marketplace name in `atlan.yaml`. P074 checks every other name against ADR-0026's derivation table too. |
 | `P022 UnawaitedCoroutine` | **block** | An `execute_activity` call rewritten to a direct method call in Phase 1b, with the `await` dropped. Silent in tests, wrong at runtime. |
 | `D001` / `D005` / `D011` | **block** | The dependency work from Phase 0. |
 | `I001`–`I005` | **block** | The Dockerfile — see the Dockerfile gotcha below. |

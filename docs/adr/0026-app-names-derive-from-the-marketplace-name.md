@@ -196,7 +196,7 @@ platform.
 
 ### 7. Enforcement
 
-- **One blocking conformance rule** (FND-6324) checks every name an app writes
+- **One blocking conformance rule**, P074 `AppNameNotDerived` (FND-6324), checks every name an app writes
   (contract and generated manifests, `atlan.yaml`, `.env.example`, Dockerfile,
   `tests.yaml`, App classes, code and tests) against the table in rule 2. A name
   passes if it is the derived value, one of rule 5's exemptions, or a previous name

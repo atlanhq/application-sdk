@@ -311,7 +311,9 @@ two auto-fixable rules:
   serialize/deserialize helpers.  Classification is `"judgment"` (the
   key-type / `Options` / merge-semantics call requires reading the call site),
   so the edit is routed to residue for human confirmation.
-- **O005 UnresolvedAppNamePlaceholder** (dag-write-path, CONNECT-183) — a plain
+- **O005 UnresolvedAppNamePlaceholder** (superseded by P074 AppNameNotDerived,
+  FND-6324: findings now arrive as P074, blocking and not auto-fixed; the fix
+  below is unchanged) (dag-write-path, CONNECT-183) — a plain
   string literal (or an escaped-brace f-string, `f"atlan-{{app_name}}-prod"`,
   whose braces are *not* interpolated) still carries an unsubstituted
   `{app_name}` token, so the literal token freezes into whatever it is assigned

@@ -26,7 +26,9 @@ What each rule catches — all **deterministic, no pkl toolchain required**:
   base URI other than the canonical SDK-published package.
 * **K009 UnresolvedScaffoldPlaceholder** — a generated artifact still contains a
   single-brace scaffold token (``{app_name}``, ``{name}``, …); ``{{…}}`` E2E
-  runtime tokens are intentional and excluded.
+  runtime tokens are intentional and excluded.  Now reported as P074:
+  ``checks.app_identity`` calls :func:`scan_placeholders` with its own rule ID,
+  and K009 stays in the catalog as a pointer.
 * **K010 E2EScaffoldingMissing** — a single-entrypoint app is missing the
   generated ``app/generated/_e2e_base.py`` the toolkit always emits for it.
 * **K035 ToolkitBelowFloor** — the toolkit dependency resolves (per the lock) to
@@ -908,8 +910,20 @@ def _is_generated_artifact(rel: str) -> bool:
     return rel in ("atlan.yaml", "app.yaml") or rel.startswith("app/generated/")
 
 
-def _scan_placeholders(root: Path, present: set[str]) -> list[Finding]:
-    """K009 — flag unresolved scaffold placeholder tokens in generated artifacts."""
+def scan_placeholders(root: Path, *, rule_id: str) -> list[Finding]:
+    """Flag unresolved scaffold placeholder tokens in generated artifacts.
+
+    Formerly K009. The check now reports under P074 (``app_identity``), which
+    passes its own *rule_id*: an unrendered ``{app_name}`` is a name that is not
+    the derived one. It stays here because it shares this module's artifact
+    discovery and ``#``-directive handling.
+    """
+    present: set[str] = set()
+    for p in discover(root):
+        try:
+            present.add(p.relative_to(root).as_posix())
+        except ValueError:
+            continue
     if "contract/app.pkl" not in present:
         return []
     findings: list[Finding] = []
@@ -931,10 +945,10 @@ def _scan_placeholders(root: Path, present: set[str]) -> list[Finding]:
             # — not an unresolved leftover, so it is never flagged.
             scan_region = line[: yaml_comment_start(line)] if is_yaml else line
             for m in _SCAFFOLD_PLACEHOLDER_RE.finditer(scan_region):
-                suppressed, justification = _line_hash_suppressed(lines, i, "K009")
+                suppressed, justification = _line_hash_suppressed(lines, i, rule_id)
                 findings.append(
                     Finding(
-                        rule_id="K009",
+                        rule_id=rule_id,
                         file=rel,
                         line=i,
                         column=m.start() + 1,
@@ -946,8 +960,8 @@ def _scan_placeholders(root: Path, present: set[str]) -> list[Finding]:
                             f"base and is wrong as shipped. Upgrade app-contract-toolkit "
                             f"to the latest version (and migrate to App.pkl if still on "
                             f"NativeApp.pkl), then regenerate with "
-                            f"'pkl eval -m . contract/app.pkl'. "
-                            f"Suppress with: # conformance: ignore[K009] <reason>"
+                            f"'pkl eval -m . contract/app.pkl'. (Formerly K009.) "
+                            f"Suppress with: # conformance: ignore[{rule_id}] <reason>"
                         ),
                         snippet=None,
                         suppressed=suppressed,
@@ -1021,7 +1035,6 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     findings.extend(_scan_missing_outputs(root, present))
     findings.extend(_scan_banners(root, present))
     findings.extend(_scan_toolkit_dependency(root, present, baseline))
-    findings.extend(_scan_placeholders(root, present))
     findings.extend(_scan_e2e_scaffolding(root, present))
     return findings
 
