@@ -202,7 +202,7 @@ It is payload-safe with no `allow_unbounded_fields` opt-out, and its bounds are 
 
 Keys must be strings, and a value of any other type (a tuple, a set, bytes, a `Decimal`, a date) is refused. A boolean stays a boolean and a numeric string stays a string. Every refusal is a single validation error located at the field, and its message names the rule, never a key or value. The served JSON schema accepts any JSON value, with the per-string, per-object, per-list and integer bounds; its number branch takes any number, so the 64-bit integer range is enforced by the model (`/validate`), not the schema.
 
-`OpaqueJson` applies no SQL deny-list, so it is not a filter type. `SqlApp` and `SqlMetadataExtractor` refuse an input whose `include_filter` / `exclude_filter` is retyped as `OpaqueJson`, with `SqlOpaqueJsonFilterInputUnsupportedError`; type SQL filters as `FilterTree` or `FilterMap`. In contract-toolkit, set `opaqueJson = true` on an `APITree` or apitree `ConditionalInput` to generate this type.
+`OpaqueJson` applies no SQL deny-list, so it is not a filter type. If a subclass of `ExtractionInput` or `ExtractionTaskInput` retypes `include_filter` / `exclude_filter` as `OpaqueJson` anyway, the inherited SQL-injection and regex-syntax checks still run on it (they are skipped only for `FilterTree`), and `SqlApp` and `SqlMetadataExtractor` refuse an input whose `include_filter` / `exclude_filter` is retyped as `OpaqueJson`, with `SqlOpaqueJsonFilterInputUnsupportedError`; type SQL filters as `FilterTree` or `FilterMap`. In contract-toolkit, set `opaqueJson = true` on an `APITree` or apitree `ConditionalInput` to generate this type.
 
 ---
 

@@ -700,6 +700,41 @@ class TestTreeSelectionExtractionInput:
         with pytest.raises(SqlOpaqueJsonFilterInputUnsupportedError):
             await SqlMetadataExtractor.run(None, _Retyped())  # type: ignore[arg-type]
 
+    @pytest.mark.parametrize("model", [ExtractionInput, ExtractionTaskInput])
+    @pytest.mark.parametrize(
+        ("value", "accepted"),
+        [
+            ({"a": 5}, True),
+            (["3", 4], True),
+            ("[object Object]", True),
+            ({"a": [1, 2.5, None, True]}, True),
+            ({"(": 1}, False),
+            ({"a--b": 1}, False),
+            ({"a": {"b": "; DROP"}}, False),
+            ({"(" * 2000 + ")" * 2000: 1}, False),
+            # The inherited walk's own depth limit still caps a retyped tree.
+            ({"k": {"k": {"k": {"k": {"k": {"k": {"k": {"k": 1}}}}}}}}, False),
+        ],
+    )
+    def test_opaque_json_filter_retype_keeps_the_inherited_checks(
+        self, model, value, accepted
+    ):
+        """The inherited deny-list and regex check still run on an OpaqueJson
+        retype (it is not skipped as for FilterTree), and every verdict is a
+        validation error, never an unhandled exception (a 500)."""
+        from application_sdk.templates.contracts import OpaqueJson
+
+        class _Retyped(model):
+            include_filter: OpaqueJson = Field(default_factory=dict)  # pyright: ignore[reportIncompatibleVariableOverride]
+
+        if accepted:
+            _Retyped.model_validate({"include_filter": value})
+            return
+        with pytest.raises(ValidationError) as exc_info:
+            _Retyped.model_validate({"include_filter": value})
+        assert len(exc_info.value.errors()) == 1
+        assert exc_info.value.errors()[0]["loc"] == ("include_filter",)
+
     def test_sql_templates_accept_opaque_json_on_other_fields(self):
         """OpaqueJson on a field the templates do not read is not refused."""
         from application_sdk.templates.contracts import OpaqueJson

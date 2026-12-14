@@ -590,9 +590,11 @@ must be strings. Every refusal is one validation error, located at the field
 and naming no key or value. The JSON schema it publishes accepts any JSON
 value, with the per-string, per-object, per-list and integer bounds.
 
-It applies no SQL deny-list, so it is not a filter type: the SQL extraction
-templates refuse an input whose ``include_filter`` / ``exclude_filter`` is
-retyped as ``OpaqueJson``. For a filter tree use ``FilterTree``; for a tree
+It applies no SQL deny-list, so it is not a filter type. On an
+``ExtractionInput`` / ``ExtractionTaskInput`` subclass that retypes
+``include_filter`` / ``exclude_filter`` as ``OpaqueJson`` the inherited
+deny-list and regex checks still run (they are skipped only for
+``FilterTree``), and the SQL extraction templates refuse such an input. For a filter tree use ``FilterTree``; for a tree
 whose every leaf is an object use ``TreeSelection``.
 """
 
