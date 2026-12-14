@@ -13,7 +13,6 @@ import datetime
 import os
 import subprocess
 from pathlib import Path
-from typing import ClassVar
 
 import pytest
 import renovate_uv_lock_bounded as bounded
@@ -1012,6 +1011,16 @@ class TestMain:
         assert exit_code == 0
 
 
+# A committer identity for the throwaway repos these tests commit in.
+_GIT_ENV = {
+    "GIT_AUTHOR_NAME": "t",
+    "GIT_AUTHOR_EMAIL": "t@t",
+    "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@t",
+    "PATH": os.environ.get("PATH", ""),
+}
+
+
 class TestBaselineRef:
     """`--baseline-ref`, and the sub-project path fix beside it (FND-376).
 
@@ -1022,16 +1031,8 @@ class TestBaselineRef:
     or the window is worth nothing while every check still passes.
     """
 
-    GIT_ENV: ClassVar[dict[str, str]] = {
-        "GIT_AUTHOR_NAME": "t",
-        "GIT_AUTHOR_EMAIL": "t@t",
-        "GIT_COMMITTER_NAME": "t",
-        "GIT_COMMITTER_EMAIL": "t@t",
-        "PATH": os.environ.get("PATH", ""),
-    }
-
     def _git(self, cwd: Path, *args: str) -> None:
-        subprocess.run(["git", *args], cwd=cwd, check=True, env=self.GIT_ENV)
+        subprocess.run(["git", *args], cwd=cwd, check=True, env=_GIT_ENV)
 
     def _package(self, name: str, version: str, uploaded: str) -> str:
         return (
@@ -1295,14 +1296,6 @@ class TestWithholds:
     lane runs.
     """
 
-    GIT_ENV: ClassVar[dict[str, str]] = {
-        "GIT_AUTHOR_NAME": "t",
-        "GIT_AUTHOR_EMAIL": "t@t",
-        "GIT_COMMITTER_NAME": "t",
-        "GIT_COMMITTER_EMAIL": "t@t",
-        "PATH": os.environ.get("PATH", ""),
-    }
-
     def _repo(self, tmp_path: Path, lock_text: str, pyproject: str = "") -> Path:
         (tmp_path / "uv.lock").write_text(lock_text)
         (tmp_path / "pyproject.toml").write_text(
@@ -1313,7 +1306,7 @@ class TestWithholds:
             ["git", "add", "-A"],
             ["git", "commit", "-qm", "baseline"],
         ):
-            subprocess.run(command, cwd=tmp_path, check=True, env=self.GIT_ENV)
+            subprocess.run(command, cwd=tmp_path, check=True, env=_GIT_ENV)
         return tmp_path
 
     def _assert_withheld(self, project: Path, baseline: str) -> None:
@@ -1587,7 +1580,7 @@ class TestWithholds:
             ["git", "commit", "-qm", "drop the lock"],
             cwd=project,
             check=True,
-            env=self.GIT_ENV,
+            env=_GIT_ENV,
         )
         assert bounded.baseline_lock_text(project) is None
 
@@ -1726,7 +1719,7 @@ class TestRefusalExitCode:
             ["git", "commit", "-qm", "base"],
             cwd=tmp_path,
             check=True,
-            env=TestWithholds.GIT_ENV,
+            env=_GIT_ENV,
         )
 
         def fake_run(command, cwd):
