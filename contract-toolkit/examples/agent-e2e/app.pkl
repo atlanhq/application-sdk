@@ -15,6 +15,11 @@
 /// `app/generated/_e2e_substitutions.py` types `extraction_method` as
 /// `Literal["direct", "agent"]` (the union of `baseEnum` + the condition's
 /// `overrideEnum`) and AGENT-mode e2e runs can submit `"agent"`.
+///
+/// The `agent-json` widget's `agentConfigs` come from
+/// `generatedAgentJsonEntriesForAuthOptions` (plain auth options): a
+/// direct-only option (`extractionModes`), a literal field kept as typed
+/// (`agentStorePath = false`) and a presence rule kept (`agentKeepsRules`).
 amends "../../src/App.pkl"
 
 import "../../src/Connectors.pkl"
@@ -37,8 +42,33 @@ credentialAuthOptions {
   ["basic"] = new AuthOption {
     label = "Basic"
     fields {
-      new FieldSpec { name = "username"; displayName = "Username" }
+      new FieldSpec {
+        name = "username"
+        displayName = "Username"
+        validationRules { new Dynamic { required = true; message = "Please enter a username" } }
+        // A presence-only rule holds for a store path too: keep it in agent mode.
+        agentKeepsRules = true
+      }
       new FieldSpec { name = "password"; displayName = "Password"; sensitive = true }
+    }
+    extraFields {
+      new FieldSpec {
+        name = "instance_uri"
+        displayName = "Instance URI"
+        placeholder = "my-instance.example.com/instance-1"
+        required = false
+        // Typed literally, not a secret: agent mode leaves it as in direct mode.
+        agentStorePath = false
+      }
+    }
+  }
+  // Direct-only: left out of the agent-mode auth-type enum and override.
+  ["token"] = new AuthOption {
+    label = "Token"
+    // `=` replaces the default { "direct"; "agent" }; amending would append.
+    extractionModes = new Listing { "direct" }
+    fields {
+      new FieldSpec { name = "password"; displayName = "Token"; sensitive = true }
     }
   }
 }
@@ -75,9 +105,14 @@ uiConfig = new UIConfig {
           title = ""
           credType = "atlan-connectors-agent-e2e"
         }
+        // Agent-mode override generated from credentialAuthOptions (a plain,
+        // non-JDBC form): "Store Credential Path" panes for agent-enabled options.
         ["agent-json"] = new AgentSelector {
           title = ""
           placeholderText = "Agent JSON"
+          agentConfigEntries = module.generatedAgentJsonEntriesForAuthOptions(
+            module.credentialAuthOptions!!, module.connectorConfigName
+          )
         }
       }
     }

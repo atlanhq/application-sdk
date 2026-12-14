@@ -976,6 +976,43 @@ class FieldSpec {
   validationRules: Listing<Dynamic>?
 
   byocDisabled: Boolean?
+
+  /// Whether the agent-mode override from `generatedAgentJsonEntries` /
+  /// `generatedAgentJsonEntriesForAuthOptions` turns this field into a
+  /// "Store Credential Path" input. Default `true`.
+  ///
+  /// In agent mode the self-deployed agent resolves each credential field
+  /// from its own secret store, so the helpers override every `FieldSpec` of
+  /// an agent-enabled auth option with `default: ""`, a "Store Credential
+  /// Path" placeholder, a plain (non-password) widget and, when the field has
+  /// validation, `rules: []`.
+  ///
+  /// Set `false` for a field whose value is NOT a secret and must stay what
+  /// the direct form collects, e.g. a connection URI the user types literally,
+  /// or a hidden field that carries a fixed default. The field is then left
+  /// out of the override, so in agent mode it renders exactly as in direct
+  /// mode (same widget, default, placeholder and rules).
+  ///
+  /// Changes only the `agentConfigs` the helpers return. The credential form
+  /// itself, `_input.py` and the e2e credential bodies are unchanged. Has no
+  /// effect on a field the helpers never override: `credentialCommonFields`,
+  /// `credentialSharedExtraFields` and the JDBC group's host/port/extra rows.
+  /// When every field of a pane (or of its `extra`) is opted out, that pane
+  /// (or `extra`) is left out of the override rather than emitted empty.
+  agentStorePath: Boolean = true
+
+  /// Whether the agent-mode override keeps this field's validation rules.
+  /// Default `false`: a field with `validationRules` or `validationRegex`
+  /// gets `rules: []`, because a rule written for the secret itself (a
+  /// pattern, a length) would reject the store path typed in its place.
+  ///
+  /// Set `true` when the rules only check that a value is present (e.g.
+  /// `required = true` with a message), which a store path satisfies too:
+  /// the override then omits `rules`, so agent mode keeps the direct form's
+  /// rules and still flags an empty path. Only the field's `ui.rules` in the
+  /// returned `agentConfigs` changes. Refused unless `agentStorePath` is
+  /// `true`, since an opted-out field has no override to keep rules in.
+  agentKeepsRules: Boolean = false
 }
 
 /// A credential field whose visibility/label/placeholder is driven by a compound boolean filter.
@@ -1035,6 +1072,19 @@ open class AuthOption {
   nestedExtraLabel: String = ""
 
   nestedExtraHeader: String? = "Advanced"
+
+  /// Extraction modes this auth option is offered in. Default: both.
+  ///
+  /// Read by the agent-config helpers: only options with `"agent"` appear in
+  /// `generatedAgentJsonEntries` / `generatedAgentJsonEntriesForAuthOptions`,
+  /// and the plain-form helper lists exactly those options in its agent-mode
+  /// `auth-type` enum. On a `JDBCUrlAuthOption` it also drives the JDBC form's
+  /// direct/agent branches. A plain `AuthOption`'s credential form does not
+  /// read it.
+  extractionModes: Listing<String(this == "direct" || this == "agent")> = new Listing {
+    "direct"
+    "agent"
+  }
 }
 
 /// One credential configmap a contract emits besides its primary
@@ -1151,11 +1201,6 @@ class UrlPartMapping {
 
 class JDBCUrlAuthOption extends AuthOption {
   urlPartMapping: UrlPartMapping
-
-  extractionModes: Listing<String(this == "direct" || this == "agent")> = new Listing {
-    "direct"
-    "agent"
-  }
 
   nestedLabel: String
 
@@ -3079,39 +3124,59 @@ const local function agentJsonFieldOverride(f: FieldSpec): Mapping<String, Any> 
   ["ui"] = new Mapping {
     when (f.sensitive || f.fieldType == "password") { ["widget"] = "" }
     ["placeholder"] = "Store Credential Path"
-    when (f.validationRules != null || f.validationRegex != null) {
+    when (!f.agentKeepsRules && (f.validationRules != null || f.validationRegex != null)) {
       ["rules"] = new Listing {}
     }
   }
 }
 
-const local function renderAgentAuthOptionOverride(opt: AuthOption): Mapping<String, Any> = new Mapping {
-  when (!opt.fields.isEmpty || !opt.extraFields.isEmpty || !opt.postExtraFields.isEmpty) {
-    ["properties"] = new Mapping {
-      for (f in opt.fields) {
-        when (f is FieldSpec) {
-          [(f as FieldSpec).name] = agentJsonFieldOverride(f as FieldSpec)
+const local function agentOverridable(f: CredentialFieldEntry): Boolean =
+  f is FieldSpec && (f as FieldSpec).agentStorePath
+
+/// An entry the agent override still accounts for: everything except a
+/// `FieldSpec` opted out with `agentStorePath = false`. Keeps an all-opted-out
+/// list from emitting an empty pane, while a list of only non-`FieldSpec`
+/// entries renders as it always has. Refuses `agentKeepsRules` on an
+/// opted-out field, which has no override to keep rules in.
+const local function agentListed(f: CredentialFieldEntry): Boolean =
+  if (f is FieldSpec && !(f as FieldSpec).agentStorePath)
+    if ((f as FieldSpec).agentKeepsRules)
+      throw("FieldSpec `\((f as FieldSpec).name)` sets agentKeepsRules = true with agentStorePath = false. "
+          + "agentKeepsRules only applies to a field the agent override turns into a store path; drop one of them.")
+    else false
+  else true
+
+const local function renderAgentAuthOptionOverride(opt: AuthOption): Mapping<String, Any> =
+  let (fields = opt.fields.toList().filter((f) -> agentListed(f)))
+  let (extraFields = opt.extraFields.toList().filter((f) -> agentListed(f)))
+  let (postExtraFields = opt.postExtraFields.toList().filter((f) -> agentListed(f)))
+  new Mapping {
+    when (!fields.isEmpty || !extraFields.isEmpty || !postExtraFields.isEmpty) {
+      ["properties"] = new Mapping {
+        for (f in fields) {
+          when (agentOverridable(f)) {
+            [(f as FieldSpec).name] = agentJsonFieldOverride(f as FieldSpec)
+          }
         }
-      }
-      when (!opt.extraFields.isEmpty) {
-        ["extra"] = new Mapping {
-          ["properties"] = new Mapping {
-            for (f in opt.extraFields) {
-              when (f is FieldSpec) {
-                [(f as FieldSpec).name] = agentJsonFieldOverride(f as FieldSpec)
+        when (!extraFields.isEmpty) {
+          ["extra"] = new Mapping {
+            ["properties"] = new Mapping {
+              for (f in extraFields) {
+                when (agentOverridable(f)) {
+                  [(f as FieldSpec).name] = agentJsonFieldOverride(f as FieldSpec)
+                }
               }
             }
           }
         }
-      }
-      for (f in opt.postExtraFields) {
-        when (f is FieldSpec) {
-          [(f as FieldSpec).name] = agentJsonFieldOverride(f as FieldSpec)
+        for (f in postExtraFields) {
+          when (agentOverridable(f)) {
+            [(f as FieldSpec).name] = agentJsonFieldOverride(f as FieldSpec)
+          }
         }
       }
     }
   }
-}
 
 /// Public helper — build `agentConfigEntries` for a JDBC-URL credential form.
 ///
@@ -3139,7 +3204,7 @@ const function generatedAgentJsonEntries(
         ["jdbcUrl"] = new Mapping {
           ["properties"] = new Mapping {
             for (authKey, opt in options) {
-              when ((opt as JDBCUrlAuthOption).extractionModes.toList().contains("agent")) {
+              when (opt.extractionModes.toList().contains("agent")) {
                 [authKey] = renderAgentAuthOptionOverride(opt)
               }
             }
@@ -3150,6 +3215,71 @@ const function generatedAgentJsonEntries(
   }
   new Listing { "atlan-connectors-agent" }
 }
+
+/// Public helper — build `agentConfigEntries` for a plain (non-JDBC)
+/// credential form: `credentialAuthOptions` of plain `AuthOption`s and no
+/// `credentialUrlGroup` (REST, BI and other non-JDBC sources).
+///
+/// Wire into `Widgets.AgentSelector.agentConfigEntries`:
+/// ```pkl
+/// ["agent-json"] = new Widgets.AgentSelector {
+///   agentConfigEntries = generatedAgentJsonEntriesForAuthOptions(
+///     credentialAuthOptions!!, connectorConfigName
+///   )
+/// }
+/// ```
+///
+/// Returns `[[connectorConfigName, override], ["atlan-connectors-agent"]]`.
+/// The override, deep-merged by the frontend onto the credential form in
+/// agent mode, holds:
+/// - `auth-type`: `enum` / `enumNames` restricted to the options whose
+///   `extractionModes` contains `"agent"`, in declaration order;
+/// - one `properties.<authKey>` pane per such option, overriding each
+///   `FieldSpec` in its `fields`, `extraFields` (under `extra`) and
+///   `postExtraFields` as a "Store Credential Path" input. A field with
+///   `agentStorePath = false`, and any `ConditionalFieldSpec`, `NamedWidget`
+///   or `NamedProperty`, is left as the direct form renders it.
+///
+/// Differs from `generatedAgentJsonEntries` (JDBC) in two ways, both
+/// following the plain-form shape the fleet hand-writes: panes sit at
+/// `properties.<authKey>` rather than under `jdbcUrl`, and the `auth-type`
+/// enum takes the place of the JDBC helper's hidden `agent-type` property.
+/// `credentialCommonFields` and `credentialSharedExtraFields` are never
+/// overridden: they sit outside the auth panes and hold non-secrets such as
+/// a host.
+///
+/// Refuses a `JDBCUrlAuthOption` (its pane lives under `jdbcUrl`, so the
+/// override would silently miss it; use `generatedAgentJsonEntries`), and
+/// options none of which allow `"agent"`.
+const function generatedAgentJsonEntriesForAuthOptions(
+  options: Mapping<String, AuthOption>,
+  connectorConfigName: String
+): Listing<Any> =
+  let (jdbcKeys = options.toMap().filter((_, o) -> o is JDBCUrlAuthOption).keys.toList())
+  let (agentKeys = options.toMap().filter((_, o) -> o.extractionModes.toList().contains("agent")).keys.toList())
+  if (!jdbcKeys.isEmpty)
+    throw("generatedAgentJsonEntriesForAuthOptions: auth option(s) \(jdbcKeys.join(", ")) are JDBCUrlAuthOption. "
+        + "A JDBC-URL form nests its auth panes under `jdbcUrl`; use generatedAgentJsonEntries(credentialUrlGroup, ...) instead.")
+  else if (agentKeys.isEmpty)
+    throw("generatedAgentJsonEntriesForAuthOptions: no auth option has \"agent\" in extractionModes, "
+        + "so there is nothing to offer in agent mode.")
+  else new Listing {
+    new Listing {
+      connectorConfigName
+      new Mapping {
+        ["properties"] = new Mapping {
+          ["auth-type"] = new Mapping {
+            ["enum"] = new Listing { for (k in agentKeys) { k } }
+            ["enumNames"] = new Listing { for (k in agentKeys) { options[k].label } }
+          }
+          for (k in agentKeys) {
+            [k] = renderAgentAuthOptionOverride(options[k])
+          }
+        }
+      }
+    }
+    new Listing { "atlan-connectors-agent" }
+  }
 
 // ── JDBC invariant ────────────────────────────────────────────────────────────
 

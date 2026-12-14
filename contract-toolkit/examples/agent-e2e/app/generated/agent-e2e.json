@@ -58,7 +58,44 @@
           "hidden": false,
           "help": "",
           "placeholder": "Agent JSON",
-          "grid": 8
+          "grid": 8,
+          "agentConfigs": [
+            [
+              "atlan-connectors-agent-e2e",
+              {
+                "properties": {
+                  "auth-type": {
+                    "enum": [
+                      "basic"
+                    ],
+                    "enumNames": [
+                      "Basic"
+                    ]
+                  },
+                  "basic": {
+                    "properties": {
+                      "username": {
+                        "default": "",
+                        "ui": {
+                          "placeholder": "Store Credential Path"
+                        }
+                      },
+                      "password": {
+                        "default": "",
+                        "ui": {
+                          "widget": "",
+                          "placeholder": "Store Credential Path"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            [
+              "atlan-connectors-agent"
+            ]
+          ]
         }
       },
       "connection": {

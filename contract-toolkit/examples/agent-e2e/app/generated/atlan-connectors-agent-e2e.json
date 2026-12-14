@@ -48,16 +48,18 @@
       "auth-type": {
         "type": "string",
         "enum": [
-          "basic"
+          "basic",
+          "token"
         ],
         "default": "basic",
         "required": true,
         "enumNames": [
-          "Basic"
+          "Basic",
+          "Token"
         ],
         "ui": {
           "widget": "radio",
-          "hidden": true,
+          "hidden": false,
           "label": "Authentication"
         }
       },
@@ -77,7 +79,13 @@
               "widget": "input",
               "label": "Username",
               "hidden": false,
-              "grid": 8
+              "grid": 8,
+              "rules": [
+                {
+                  "required": true,
+                  "message": "Please enter a username"
+                }
+              ]
             }
           },
           "password": {
@@ -86,6 +94,48 @@
             "ui": {
               "widget": "password",
               "label": "Password",
+              "hidden": false,
+              "grid": 8
+            }
+          },
+          "extra": {
+            "type": "object",
+            "ui": {
+              "widget": "nested",
+              "label": "",
+              "header": "Advanced",
+              "hidden": false
+            },
+            "properties": {
+              "instance_uri": {
+                "type": "string",
+                "ui": {
+                  "widget": "input",
+                  "label": "Instance URI",
+                  "hidden": false,
+                  "placeholder": "my-instance.example.com/instance-1",
+                  "grid": 8
+                }
+              }
+            }
+          }
+        }
+      },
+      "token": {
+        "type": "object",
+        "ui": {
+          "widget": "nested",
+          "label": "",
+          "hidden": true,
+          "nestedValue": false
+        },
+        "properties": {
+          "password": {
+            "type": "string",
+            "required": true,
+            "ui": {
+              "widget": "password",
+              "label": "Token",
               "hidden": false,
               "grid": 8
             }
@@ -102,6 +152,16 @@
         },
         "required": [
           "basic"
+        ]
+      },
+      {
+        "properties": {
+          "auth-type": {
+            "const": "token"
+          }
+        },
+        "required": [
+          "token"
         ]
       }
     ]

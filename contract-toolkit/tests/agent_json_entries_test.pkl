@@ -1,0 +1,154 @@
+/// Tests for the agent-config helpers (FND-6343):
+/// `generatedAgentJsonEntriesForAuthOptions` (plain, non-JDBC credential
+/// forms) and the per-field knobs both helpers read, `FieldSpec.agentStorePath`
+/// and `FieldSpec.agentKeepsRules`.
+///
+/// Refusals are asserted with `module.catch` over every rendered output file;
+/// each has a control fact showing the same contract minus the offending value
+/// generates.
+amends "pkl:test"
+
+import "pkl:json"
+import "../src/App.pkl" as App
+import "../src/Connectors.pkl"
+import "../examples/agent-e2e/app.pkl" as agentE2e
+import "../examples/full/app.pkl" as full
+
+local parser = new json.Parser { useMapping = true }
+
+/// The `agent-json` widget's `ui.agentConfigs` from the example's rendered setup form.
+local exampleEntries =
+  let (form = parser.parse(agentE2e.output.files["app/generated/agent-e2e.json"].text) as Mapping)
+    (form["config"]["properties"]["agent-json"]["ui"]["agentConfigs"] as Listing).toList()
+local exampleOverride = (exampleEntries[0] as Listing).toList()[1] as Mapping
+local exampleProps = exampleOverride["properties"] as Mapping
+local exampleBasic = exampleProps["basic"]["properties"] as Mapping
+
+local basicOpts = new Mapping<String, App.AuthOption> {
+  ["basic"] = new App.AuthOption {
+    label = "Basic"
+    fields {
+      new App.FieldSpec { name = "username" }
+      new App.FieldSpec { name = "password"; sensitive = true }
+    }
+  }
+}
+
+/// A plain-form app whose agent-json widget calls the plain helper on `opts`.
+local function appWith(opts: Mapping<String, App.AuthOption>) = (App) {
+  name = "agent-entries"
+  displayName = "Agent Entries"
+  connector = Connectors.API
+  icon = "https://example.com/icon.svg"
+  credentialAuthOptions = opts
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Credential"] {
+        inputs {
+          ["credential-guid"] = new App.CredentialInput { title = ""; credType = "atlan-connectors-agent-entries" }
+          ["agent-json"] = new App.AgentSelector {
+            title = ""
+            agentConfigEntries = App.generatedAgentJsonEntriesForAuthOptions(opts, "atlan-connectors-agent-entries")
+          }
+        }
+      }
+    }
+  }
+}
+
+local function renderAll(m) = m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local jdbcOpts = (full.credentialAuthOptions!!) {
+  ["basic"] {
+    extraFields {
+      new App.FieldSpec { name = "__literal_uri"; agentStorePath = false }
+    }
+  }
+}
+
+local jdbcEntries = App.generatedAgentJsonEntries(full.credentialUrlGroup!!, full.credentialAuthOptions!!, "x").toList()
+local jdbcEntriesOptOut = App.generatedAgentJsonEntries(full.credentialUrlGroup!!, jdbcOpts, "x").toList()
+
+local function plainOverride(opts: Mapping<String, App.AuthOption>) =
+  (App.generatedAgentJsonEntriesForAuthOptions(opts, "x").toList()[0] as Listing).toList()[1] as Mapping
+
+facts {
+  // ── Plain helper shape, via the agent-e2e example ─────────────────────────
+  ["plain helper returns the credential config entry then atlan-connectors-agent"] {
+    exampleEntries.length == 2
+    (exampleEntries[0] as Listing).toList()[0] == "atlan-connectors-agent-e2e"
+    (exampleEntries[1] as Listing).toList() == List("atlan-connectors-agent")
+  }
+  ["auth-type enum lists only agent-enabled options (direct-only `token` is left out)"] {
+    (exampleProps["auth-type"]["enum"] as Listing).toList() == List("basic")
+    (exampleProps["auth-type"]["enumNames"] as Listing).toList() == List("Basic")
+    !exampleProps.containsKey("token")
+  }
+  ["plain panes sit at properties.<authKey>, not under jdbcUrl, with no agent-type"] {
+    exampleProps.keys == Set("auth-type", "basic")
+  }
+  ["a sensitive field becomes a plain-widget store-path input"] {
+    let (pw = exampleBasic["password"] as Mapping)
+      pw["default"] == "" && pw["ui"]["widget"] == "" && pw["ui"]["placeholder"] == "Store Credential Path"
+  }
+  ["agentKeepsRules = true omits rules, so agent mode keeps the direct form's rules"] {
+    let (ui = exampleBasic["username"]["ui"] as Mapping)
+      ui["placeholder"] == "Store Credential Path" && !ui.containsKey("rules")
+  }
+  ["agentStorePath = false leaves the field out; an all-opted-out extra is not emitted"] {
+    exampleBasic.keys == Set("username", "password")
+  }
+
+  // ── Per-field knobs: defaults keep today's output ─────────────────────────
+  ["by default a field with validationRules gets rules: []"] {
+    let (o = plainOverride(new Mapping<String, App.AuthOption> {
+      ["basic"] = new App.AuthOption {
+        label = "Basic"
+        fields { new App.FieldSpec { name = "username"; validationRules { new Dynamic { required = true } } } }
+      }
+    }))
+      (o["properties"]["basic"]["properties"]["username"]["ui"]["rules"] as Listing).isEmpty
+  }
+  ["an extra of only non-FieldSpec entries still renders an (empty) extra, as before"] {
+    let (o = plainOverride(new Mapping<String, App.AuthOption> {
+      ["basic"] = new App.AuthOption {
+        label = "Basic"
+        fields { new App.FieldSpec { name = "username" } }
+        extraFields { new App.NamedProperty { name = "raw"; property { ["type"] = "string" } } }
+      }
+    }))
+      (o["properties"]["basic"]["properties"]["extra"]["properties"] as Mapping).isEmpty
+  }
+  ["agentStorePath = false on a JDBC pane field drops only that field"] {
+    let (before = ((jdbcEntries[0] as Listing).toList()[1] as Mapping)["properties"]["jdbcUrl"]["properties"]["basic"])
+    let (after = ((jdbcEntriesOptOut[0] as Listing).toList()[1] as Mapping)["properties"]["jdbcUrl"]["properties"]["basic"])
+      before == after
+  }
+  ["JDBC helper keeps its hidden agent-type property"] {
+    (((jdbcEntries[0] as Listing).toList()[1] as Mapping)["properties"] as Mapping).containsKey("agent-type")
+  }
+
+  // ── Refusals and their controls ────────────────────────────────────────────
+  ["control: plain options generate through the plain helper"] {
+    renderAll(appWith(basicOpts)).containsKey("app/generated/agent-entries.json")
+  }
+  ["plain helper refuses a JDBCUrlAuthOption"] {
+    module.catch(() -> renderAll(appWith(full.credentialAuthOptions!!)))
+      .contains("are JDBCUrlAuthOption. A JDBC-URL form nests its auth panes under `jdbcUrl`; use generatedAgentJsonEntries")
+  }
+  ["plain helper refuses options none of which allow agent"] {
+    module.catch(() -> renderAll(appWith((basicOpts) {
+      ["basic"] { extractionModes = new Listing { "direct" } }
+    }))).contains("no auth option has \"agent\" in extractionModes")
+  }
+  ["control: agentKeepsRules = true with the default agentStorePath generates"] {
+    renderAll(appWith((basicOpts) {
+      ["basic"] { fields { new App.FieldSpec { name = "token"; agentKeepsRules = true } } }
+    })).containsKey("app/generated/agent-entries.json")
+  }
+  ["agentKeepsRules = true with agentStorePath = false is refused"] {
+    module.catch(() -> renderAll(appWith((basicOpts) {
+      ["basic"] { fields { new App.FieldSpec { name = "token"; agentStorePath = false; agentKeepsRules = true } } }
+    }))).contains("FieldSpec `token` sets agentKeepsRules = true with agentStorePath = false")
+  }
+}

@@ -1499,8 +1499,15 @@ class FieldSpec {
   includeUiGrid: Boolean = true
   uiClass: String?
   uiRequired: Boolean?
+  agentStorePath: Boolean = true         // Agent helpers turn it into a "Store Credential Path" input; false leaves it as in direct mode
+  agentKeepsRules: Boolean = false       // Agent helpers omit `rules: []`, keeping the direct form's rules in agent mode
 }
 ```
+
+`agentStorePath` and `agentKeepsRules` only change the `agentConfigs` returned
+by `generatedAgentJsonEntries` / `generatedAgentJsonEntriesForAuthOptions`; see
+[Agent extraction wiring](#agent-extraction-wiring). The credential form,
+`_input.py` and the e2e credential bodies are unchanged.
 
 Use `isHidden = true` for fields with fixed values that users should never see or edit (e.g., a fixed API host):
 ```pkl
@@ -1592,8 +1599,15 @@ open class AuthOption {
   nestedWidth: Int?                                               // `ui.grid` on the nested pane; omitted when null
   nestedExtraLabel: String = ""                                   // Label on the per-option `extra` nested section
   nestedExtraHeader: String? = "Advanced"                         // Header on `extra`; null omits it
+  extractionModes: Listing<"direct"|"agent"> = { "direct"; "agent" } // Modes the option is offered in (agent helpers; JDBC branches)
 }
 ```
+
+`extractionModes` was declared on `JDBCUrlAuthOption` until FND-6343; it now
+lives on `AuthOption`, so a plain option can be marked direct-only for
+`generatedAgentJsonEntriesForAuthOptions`. A plain option's credential form
+does not read it. Assign it (`extractionModes = new Listing { "direct" }`):
+amending (`extractionModes { "direct" }`) appends to the default.
 
 `CredentialFieldEntry` is `FieldSpec | ConditionalFieldSpec | NamedWidget | NamedProperty`.
 Use `NamedWidget` when a workflow-style `UIElement` needs a key inside
@@ -1849,7 +1863,7 @@ class AdvancedJDBCUrlGroup {
 
 class JDBCUrlAuthOption extends AuthOption {
   urlPartMapping: UrlPartMapping             // Per-auth-type URL mapping
-  extractionModes: Listing<"direct"|"agent"> = { "direct"; "agent" }
+  // extractionModes is inherited from AuthOption ({ "direct"; "agent" })
   nestedLabel: String                        // Required (no default) — distinct from `label`
 }
 
@@ -1919,7 +1933,73 @@ placeholders + empty defaults) directly from `credentialAuthOptions`:
 ```
 
 Only auth options with `"agent"` in `extractionModes` appear in the override
-block.
+block. The JDBC override nests each pane under `jdbcUrl.properties` and adds a
+hidden `agent-type` string property.
+
+**Plain (non-JDBC) credential forms** — `credentialAuthOptions` of plain
+`AuthOption`s and no `credentialUrlGroup` (REST, BI and other non-JDBC
+sources) — use `generatedAgentJsonEntriesForAuthOptions` instead:
+
+```pkl
+["agent-json"] = new AgentSelector {
+  title = ""
+  placeholderText = "Agent JSON"
+  agentConfigEntries = module.generatedAgentJsonEntriesForAuthOptions(
+    module.credentialAuthOptions!!,
+    module.connectorConfigName
+  )
+}
+```
+
+It returns `[[connectorConfigName, override], ["atlan-connectors-agent"]]`.
+The override holds:
+
+- `properties.auth-type`: `enum` / `enumNames` restricted to the options with
+  `"agent"` in `extractionModes`, in declaration order (the frontend replaces
+  arrays rather than merging them, so this is the agent-mode radio);
+- `properties.<authKey>`: one pane per such option (not under `jdbcUrl`), no
+  `agent-type` property. This is the shape the fleet hand-writes for plain
+  forms (metabase, redash, mysql).
+
+It refuses a `JDBCUrlAuthOption` (its pane lives under `jdbcUrl`, so the
+override would silently miss it) and a mapping where no option allows
+`"agent"`.
+
+**What both helpers override.** Every `FieldSpec` in an agent-enabled
+option's `fields`, `extraFields` (under `extra`) and `postExtraFields`
+becomes a store-path input: `default: ""`, placeholder
+`"Store Credential Path"`, `widget: ""` for a sensitive/password field, and
+`rules: []` when it has `validationRules` or `validationRegex`.
+`ConditionalFieldSpec`, `NamedWidget` and `NamedProperty` entries are never
+overridden, nor are `credentialCommonFields`, `credentialSharedExtraFields`
+or the JDBC group's host/port/extra rows: those hold non-secrets such as a
+host and stay ordinary inputs in agent mode.
+
+Two `FieldSpec` knobs adjust a single field; both default to today's output:
+
+| Knob | Default | Set it when | Effect on `agentConfigs` |
+|---|---|---|---|
+| `agentStorePath` | `true` | The value is not a secret and must stay as typed, e.g. a connection URI, or a hidden field carrying a fixed default. | `false` leaves the field out of the override, so agent mode renders it exactly as direct mode. A pane (or its `extra`) whose fields are all opted out is left out rather than emitted empty. |
+| `agentKeepsRules` | `false` | The field's rules only check presence (`required = true` with a message), which a store path satisfies too. | `true` omits `rules: []`, so agent mode keeps the direct form's rules. Refused together with `agentStorePath = false`. |
+
+```pkl
+local uriField = new FieldSpec {
+  name = "__name"; displayName = "Connection URI"
+  agentStorePath = false        // a literal URI, not a secret
+}
+new FieldSpec {
+  name = "username"
+  validationRules { new Dynamic { required = true; message = "Please enter a valid username" } }
+  agentKeepsRules = true        // still required in agent mode
+}
+```
+
+A hidden field whose fixed value sits in `ui.default` is usually a
+`NamedProperty` (`FieldSpec` renders a top-level `default`), which neither
+helper overrides; as a `FieldSpec`, set `agentStorePath = false`.
+
+See [`examples/agent-e2e/`](../examples/agent-e2e/) for a plain form wired
+through the helper, with a direct-only option and both knobs.
 
 ### Invariants
 
@@ -3613,6 +3693,12 @@ unchanged: a sqltree `multiSelect` still emits `multiple`. Both
 ## AgentSelector — PKL Reserved Keywords
 
 `AgentSelector.agentConfigEntries` accepts `Listing<Any>` to support nested objects that need `"default"` or `"hidden"` as JSON keys.
+
+Prefer generating the entries from `credentialAuthOptions` with
+`generatedAgentJsonEntries` (JDBC URL forms) or
+`generatedAgentJsonEntriesForAuthOptions` (plain forms); see
+[Agent extraction wiring](#agent-extraction-wiring). Hand-write them only for
+a shape neither helper produces.
 
 **`hidden` keyword** — use backtick escaping (idiomatic PKL):
 ```pkl
