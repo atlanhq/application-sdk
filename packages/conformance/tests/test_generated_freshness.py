@@ -464,6 +464,49 @@ def test_k004_ungenerated_system_app_fires(tmp_path: Path) -> None:
     assert not any("manifest.json" in m for m in messages)
 
 
+_SYSTEM_APP_NO_INPUTS_PKL = dedent("""\
+    amends "@app-contract-toolkit/App.pkl"
+
+    name = "demo"
+    type = "system"
+""")
+
+
+def test_k004_system_app_without_inputs_needs_no_input_py(tmp_path: Path) -> None:
+    """No uiConfig and no inputs: App.pkl emits no _input.py, so none is required.
+
+    Regression: a handler-only system app carried a K004 for ``_input.py`` that
+    regenerating could never produce.
+    """
+    files = _system_app_files()
+    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL
+    del files["app/generated/_input.py"]
+    assert [f for f in _scan(tmp_path, files) if f.rule_id == "K004"] == []
+
+
+def test_k004_system_app_empty_inputs_block_needs_no_input_py(tmp_path: Path) -> None:
+    files = _system_app_files()
+    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL + (
+        "\ninputs {\n  // none yet\n}\n"
+    )
+    del files["app/generated/_input.py"]
+    assert [f for f in _scan(tmp_path, files) if f.rule_id == "K004"] == []
+
+
+def test_k004_ungenerated_system_app_without_inputs_still_fires(
+    tmp_path: Path,
+) -> None:
+    """The exemption never covers atlan.yaml: an ungenerated contract still fires."""
+    files = {
+        "contract/PklProject": _PKL_PROJECT,
+        "contract/PklProject.deps.json": _DEPS_JSON,
+        "contract/app.pkl": _SYSTEM_APP_NO_INPUTS_PKL,
+    }
+    messages = [f.message for f in _scan(tmp_path, files) if f.rule_id == "K004"]
+    assert len(messages) == 1
+    assert "'atlan.yaml'" in messages[0]
+
+
 def test_k004_system_app_with_ui_config_still_requires_manifest(
     tmp_path: Path,
 ) -> None:

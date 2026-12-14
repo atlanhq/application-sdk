@@ -508,8 +508,10 @@ RULES: tuple[RuleDefinition, ...] = (
             '``type = "system"`` and no ``uiConfig`` emits no '
             "``manifest.json`` — App.pkl writes it only when ``uiConfig`` is set, "
             "and a system app's callers declare its DAG node instead.  The rule "
-            "does not require one there.  ``atlan.yaml`` and ``_input.py`` stay "
-            "required, so a system app that was never generated still fires.  A "
+            "does not require one there.  It emits ``_input.py`` only when the "
+            "contract declares a non-empty ``inputs`` block, so ``_input.py`` is "
+            "required only then.  ``atlan.yaml`` stays required, so a system app "
+            "that was never generated still fires.  A "
             "system app that *does* declare a ``uiConfig`` emits a manifest and is "
             "checked like any other single-entrypoint app.\n"
             "\n"

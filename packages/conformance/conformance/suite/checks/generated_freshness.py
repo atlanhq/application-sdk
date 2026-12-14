@@ -16,8 +16,9 @@ What each rule catches — all **deterministic, no pkl toolchain required**:
   contract was never generated.  The two ``app/generated/`` artifacts are resolved
   against the layout the contract declares: top-level for a single-entrypoint app,
   and under every declared entrypoint for a bundle.  A system app
-  (``type = "system"``) with no ``uiConfig`` emits no ``manifest.json``, so only
-  ``atlan.yaml`` and ``_input.py`` are required of it.
+  (``type = "system"``) with no ``uiConfig`` emits no ``manifest.json``, and emits
+  ``_input.py`` only when it declares a non-empty ``inputs`` block, so only
+  ``atlan.yaml`` (plus ``_input.py`` when it has inputs) is required of it.
 * **K005 GeneratedArtifactBannerStripped** — a generated text artifact is missing
   its ``… DO NOT EDIT …`` provenance banner — a heuristic hand-edit signal.
 * **K007 ToolkitVersionOutdated** — the app's ``app-contract-toolkit`` dependency
@@ -155,6 +156,11 @@ _SYSTEM_TYPE_RE = re.compile(r'(?m)^\s*type\s*=\s*"system"')
 # emits a single-entrypoint ``manifest.json`` only ``when (uiConfig != null)``.
 # Also matched against the skeleton.
 _UI_CONFIG_RE = re.compile(r"(?m)^\s*uiConfig\b(?!\s*=\s*null\b)")
+
+# K004 — a top-level ``inputs`` declaration.  With no ``uiConfig``, App.pkl emits
+# ``_input.py`` only when ``inputs`` is non-empty.  Matched against the skeleton,
+# whose offsets line up with the original text so the body can be read back.
+_INPUTS_RE = re.compile(r"(?m)^\s*inputs\b")
 
 
 def _top_level_skeleton(text: str) -> str:
@@ -768,6 +774,40 @@ def _emits_no_manifest(text: str, entrypoints: tuple[str, ...] | None) -> bool:
     )
 
 
+def _declares_inputs(text: str, skeleton: str) -> bool:
+    """True when the contract's top-level ``inputs`` block has at least one entry.
+
+    The skeleton blanks every ``{ … }`` body but keeps offsets, so the match
+    position is used to read the block back from *text*.  Comments inside the
+    body do not count as entries.
+    """
+    match = _INPUTS_RE.search(skeleton)
+    if match is None:
+        return False
+    open_at = text.find("{", match.end())
+    if open_at < 0:
+        return False
+    close_at = _matching_brace_end(text, open_at)
+    if close_at is None:
+        return True
+    body = re.sub(r"/\*.*?\*/", "", text[open_at + 1 : close_at], flags=re.S)
+    body = re.sub(r"//[^\n]*", "", body)
+    return bool(body.strip())
+
+
+def _emits_no_input(text: str, entrypoints: tuple[str, ...] | None) -> bool:
+    """True for a single-entrypoint system app with no ``uiConfig`` and no inputs.
+
+    App.pkl emits ``app/generated/_input.py`` when ``uiConfig`` is set or when
+    ``inputs`` is non-empty.  A system app with neither (a handler-only service
+    its callers never pass args to) has no input contract to generate, so a
+    missing ``_input.py`` there is not a gap the remedy could ever close.
+    """
+    if not _emits_no_manifest(text, entrypoints):
+        return False
+    return not _declares_inputs(text, _top_level_skeleton(text))
+
+
 def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
     """K004 — flag expected generated outputs that are absent while the contract
     exists."""
@@ -812,8 +852,11 @@ def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
             _missing(expected)
 
     no_manifest = _emits_no_manifest(text, entrypoints)
+    no_input = _emits_no_input(text, entrypoints)
     for filename in _EXPECTED_GENERATED_OUTPUTS:
         if filename == "manifest.json" and no_manifest:
+            continue
+        if filename == "_input.py" and no_input:
             continue
         # Name the path the app is actually expected to carry, so the remedy is
         # actionable for whichever layout the contract declares — and, for a
