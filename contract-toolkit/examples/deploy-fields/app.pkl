@@ -10,7 +10,7 @@
 /// `workerDoNotDisrupt`, `terminationGracePeriodSeconds`, `temporalMetrics`,
 /// `temporalWorkerDeployment`, the server block (`serverReplicaCount`,
 /// `serverResources`, `serverVpa`, `serverCapacityType`, `kedaHttpAddOn`,
-/// probes), VPA extras, the main worker's KEDA opt-in to pool-style scaling,
+/// probes), `ingress` with a UI allowlist and timeouts, VPA extras, the main worker's KEDA opt-in to pool-style scaling,
 /// and a dedicated pool sized by `maxConcurrentActivities` with its own grace
 /// period and its KEDA target derived by the chart (`targetQueueSize = null`).
 ///
@@ -80,6 +80,16 @@ deploy = new DeployConfig {
   kedaHttpAddOn = new KedaHttpAddOnConfig { enabled = false }
   readinessProbe = new ProbeConfig { path = "/server/ready"; failureThreshold = 30 }
   livenessProbe = new ProbeConfig { initialDelaySeconds = 30; periodSeconds = 15 }
+  ingress = new IngressConfig {
+    enabled = true
+    path = "/api/deploy-fields/"
+    plugins { "keycloak-jwt" }
+    ui = new IngressUiConfig {
+      enabled = true
+      allowedPaths { "/"; "/assets/*" }
+    }
+    timeouts = new IngressTimeouts { readMs = 120000 }
+  }
 
   pools {
     // First pool = the main worker.

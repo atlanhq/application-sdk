@@ -198,6 +198,52 @@ facts {
     d["env_overrides"]["beta"]["X"] == "1" && !d.containsKey("envOverrides")
   }
 
+  ["ingress renders LM's shape, each optional key only when set"] {
+    let (i = deployOf(withDeploy(new App.DeployConfig {
+      ingress = new App.IngressConfig {
+        enabled = true
+        plugins { "keycloak-jwt" }
+        ui = new App.IngressUiConfig { enabled = true; allowedPaths { "/"; "re:/x.*" } }
+      }
+    }))["ingress"])
+    i["enabled"] == true && !i.containsKey("path") && !i.containsKey("stripPath")
+      && i["plugins"].toList() == List("keycloak-jwt")
+      && i["ui"]["allowedPaths"].toList() == List("/", "re:/x.*")
+      && !i.containsKey("timeouts")
+  }
+
+  ["an ingress UI allowedPaths entry not starting with / or re:/ is refused"] {
+    let (err = evalError(withDeploy(new App.DeployConfig {
+      ingress = new App.IngressConfig { enabled = true; ui = new App.IngressUiConfig { enabled = true; allowedPaths { "assets" } } }
+    })))
+    err is String && err.contains("Type constraint") && err.contains("startsWith")
+  }
+
+  // ── Pool.keda = null ─────────────────────────────────────────────────────
+
+  ["Pool.keda = null on the first pool renders no keda in deploy or the mirror"] {
+    let (a = withDeploy(new App.DeployConfig {
+      pools { ["default"] = new App.Pool {
+        keda = null
+        replicaCount = 1
+        vpa = new App.VpaConfig { enabled = true }
+      } }
+    }))
+    !deployOf(a).containsKey("keda")
+      && deployOf(a)["replicaCount"] == 1
+      && deployOf(a)["vpa"]["enabled"] == true
+      && !atlanYaml(a)["pools"]["default"].containsKey("keda")
+  }
+
+  ["Pool.keda = null on a dedicated pool renders no keda on its workerPools entry"] {
+    !heavyEntry(twoPools.apply(new App.Pool { keda = null }))
+      .containsKey("keda")
+  }
+
+  ["a Pool that does not mention keda still renders the default keda block (unchanged output)"] {
+    deployOf(onePool)["keda"]["enabled"] == true && deployOf(onePool)["keda"]["minReplicaCount"] == 0
+  }
+
   // ── KEDA ─────────────────────────────────────────────────────────────────
 
   ["targetQueueSize = null renders no temporal block on the main worker"] {

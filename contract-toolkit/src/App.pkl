@@ -122,6 +122,9 @@ typealias EnvFrom = DeploymentPkg.EnvFrom
 typealias EnvFromSource = DeploymentPkg.EnvFromSource
 typealias AppExternalResources = DeploymentPkg.AppExternalResources
 typealias LakehouseConfig = DeploymentPkg.LakehouseConfig
+typealias IngressConfig = DeploymentPkg.IngressConfig
+typealias IngressUiConfig = DeploymentPkg.IngressUiConfig
+typealias IngressTimeouts = DeploymentPkg.IngressTimeouts
 
 // ── Input field re-exports (see `inputs`) ────────────────────────────────────
 typealias InputField = InputsPkg.InputField
@@ -5370,6 +5373,29 @@ local function renderDeployExtras(d: DeployConfig): Mapping<String, Any> = new M
   }
   when (d.readinessProbe != null) { ["readinessProbe"] = renderProbe(d.readinessProbe!!) }
   when (d.livenessProbe != null) { ["livenessProbe"] = renderProbe(d.livenessProbe!!) }
+  when (d.ingress != null) { ["ingress"] = renderIngress(d.ingress!!) }
+}
+
+local function renderIngress(i: DeploymentPkg.IngressConfig): Mapping<String, Any> = new Mapping {
+  ["enabled"] = i.enabled
+  when (i.path != null) { ["path"] = i.path }
+  when (i.stripPath != null) { ["stripPath"] = i.stripPath }
+  when (!i.plugins.isEmpty) { ["plugins"] = i.plugins }
+  when (i.ui != null) {
+    ["ui"] = let (u = i.ui!!) new Mapping {
+      ["enabled"] = u.enabled
+      when (u.path != null) { ["path"] = u.path }
+      when (u.stripPath != null) { ["stripPath"] = u.stripPath }
+      when (!u.allowedPaths.isEmpty) { ["allowedPaths"] = u.allowedPaths }
+    }
+  }
+  when (i.timeouts != null) {
+    ["timeouts"] = let (t = i.timeouts!!) new Mapping {
+      when (t.readMs != null) { ["read"] = t.readMs }
+      when (t.writeMs != null) { ["write"] = t.writeMs }
+      when (t.connectMs != null) { ["connect"] = t.connectMs }
+    }
+  }
 }
 
 /// Refuses deploy settings the chart would ignore, override or reject:
@@ -5385,15 +5411,15 @@ local function deployCheck(d: DeployConfig): Any =
   let (poolNames = d.pools.keys.toList())
   let (first: Pool? = if (d.pools.isEmpty) null else d.pools[poolNames.first])
   let (mismatched = poolNames.filter((n) -> d.pools[n].maxConcurrentActivities != null
-    && d.pools[n].keda.temporal.targetQueueSize != null
-    && d.pools[n].keda.temporal.targetQueueSize != d.pools[n].maxConcurrentActivities))
+    && d.pools[n].keda?.temporal?.targetQueueSize != null
+    && d.pools[n].keda?.temporal?.targetQueueSize != d.pools[n].maxConcurrentActivities))
   if (first != null && first.maxConcurrentActivities != null)
     throw("App.pkl: pool \"\(poolNames.first)\" sets maxConcurrentActivities, but the first pool is the app's main worker, which the chart sizes from its env (TEMPORAL_MAX_CONCURRENT_ACTIVITIES) rather than a pool key. Set that env var on the pool instead, or move the setting to a dedicated pool.")
   else if (first != null && first.terminationGracePeriodSeconds != null)
     throw("App.pkl: pool \"\(poolNames.first)\" sets terminationGracePeriodSeconds, but the first pool is the app's main worker. Set DeployConfig.terminationGracePeriodSeconds instead.")
   else if (!mismatched.isEmpty)
     throw("App.pkl: pool(s) \(mismatched) set maxConcurrentActivities and a different keda.temporal.targetQueueSize. The chart scales on targetQueueSize when it is set, so the pool's slot count would not reach KEDA. Set targetQueueSize to the same number, or to null to derive it from maxConcurrentActivities.")
-  else if (first != null && first.keda.temporal.includeRunningWorkflowCount == false && first.keda.temporal.gateSlotsOnRunningWorkflow == true)
+  else if (first != null && first.keda?.temporal?.includeRunningWorkflowCount == false && first.keda?.temporal?.gateSlotsOnRunningWorkflow == true)
     throw("App.pkl: pool \"\(poolNames.first)\" sets keda.temporal.includeRunningWorkflowCount = false with gateSlotsOnRunningWorkflow = true. On the main worker that discards every busy slot and scales busy pods away, and the chart refuses it. Set gateSlotsOnRunningWorkflow = false or leave it unset.")
   else if (first != null && d.env.keys.any((k) -> first.env.containsKey(k)))
     throw("App.pkl: env var(s) \(d.env.keys.filter((k) -> first!!.env.containsKey(k)).toList()) are set in both DeployConfig.env and the first pool's env, which both render deploy.env. Keep each name in one place.")
@@ -5403,7 +5429,7 @@ local function deployCheck(d: DeployConfig): Any =
 /// `atlan.yaml` carries at top level for tooling reading the contract directly.
 local function renderPool(p: Pool): Mapping<String, Any> = new Mapping {
   when (p.replicaCount != null) { ["replicaCount"] = p.replicaCount }
-  ["keda"] = renderKedaConfig(p.keda)
+  when (p.keda != null) { ["keda"] = renderKedaConfig(p.keda!!) }
   when (p.resources != null) { ["resources"] = renderResourceConfig(p.resources!!) }
   when (p.vpa != null) { ["vpa"] = renderVpaConfig(p.vpa!!) }
   when (!p.env.isEmpty) { ["env"] = p.env }
@@ -5435,14 +5461,16 @@ local function renderPool(p: Pool): Mapping<String, Any> = new Mapping {
 local function renderWorkerPool(poolName: String, p: Pool): Mapping<String, Any> = new Mapping {
   ["name"] = poolName
   when (p.replicaCount != null) { ["replicaCount"] = p.replicaCount }
-  ["keda"] = new Mapping {
-    ["enabled"] = p.keda.enabled
-    ["minReplicaCount"] = p.keda.minReplicaCount
-    when (p.keda.maxReplicaCount != null) { ["maxReplicaCount"] = p.keda.maxReplicaCount }
-    when (p.keda.cooldownPeriod != null) { ["cooldownPeriod"] = p.keda.cooldownPeriod }
-    when (p.keda.temporal.targetQueueSize != null) { ["targetQueueSize"] = p.keda.temporal.targetQueueSize }
-    when (p.keda.temporal.includeRunningWorkflowCount != null) { ["includeRunningWorkflowCount"] = p.keda.temporal.includeRunningWorkflowCount }
-    when (p.keda.temporal.gateSlotsOnRunningWorkflow != null) { ["gateSlotsOnRunningWorkflow"] = p.keda.temporal.gateSlotsOnRunningWorkflow }
+  when (p.keda != null) {
+    ["keda"] = let (k = p.keda!!) new Mapping {
+      ["enabled"] = k.enabled
+      ["minReplicaCount"] = k.minReplicaCount
+      when (k.maxReplicaCount != null) { ["maxReplicaCount"] = k.maxReplicaCount }
+      when (k.cooldownPeriod != null) { ["cooldownPeriod"] = k.cooldownPeriod }
+      when (k.temporal.targetQueueSize != null) { ["targetQueueSize"] = k.temporal.targetQueueSize }
+      when (k.temporal.includeRunningWorkflowCount != null) { ["includeRunningWorkflowCount"] = k.temporal.includeRunningWorkflowCount }
+      when (k.temporal.gateSlotsOnRunningWorkflow != null) { ["gateSlotsOnRunningWorkflow"] = k.temporal.gateSlotsOnRunningWorkflow }
+    }
   }
   when (p.resources != null) { ["resources"] = renderResourceConfig(p.resources!!) }
   when (p.vpa != null) { ["vpa"] = renderVpaConfig(p.vpa!!) }
@@ -5504,7 +5532,7 @@ local function renderDeployYaml(d: DeployConfig): Mapping<String, Any> =
     })
     let (poolFields: Mapping<String, Any> = new Mapping {
       when (firstPool.replicaCount != null) { ["replicaCount"] = firstPool.replicaCount }
-      ["keda"] = renderKedaConfig(firstPool.keda)
+      when (firstPool.keda != null) { ["keda"] = renderKedaConfig(firstPool.keda!!) }
       when (firstPool.resources != null) { ["resources"] = renderResourceConfig(firstPool.resources!!) }
       when (firstPool.vpa != null) { ["vpa"] = renderVpaConfig(firstPool.vpa!!) }
       when (!firstPool.env.isEmpty) { ["env"] = firstPool.env }

@@ -973,11 +973,12 @@ See `examples/deploy-fields/`.
 | `serverCapacityType` | `CapacityType?` | `deploy.serverCapacityType` | chart | `spot`, `on_demand`, `prefer_spot`, `prefer_on_demand`. |
 | `kedaHttpAddOn` | `KedaHttpAddOnConfig?` | `deploy.kedaHttpAddOn` | chart | `{enabled?; routeIngressThroughInterceptor?}`. `enabled = false` drops the server's HTTPScaledObject. |
 | `readinessProbe`, `livenessProbe` | `ProbeConfig?` | `deploy.readinessProbe` / `livenessProbe` | chart | Any of `enabled`, `path`, `initialDelaySeconds`, `periodSeconds`, `failureThreshold`, merged over the chart default. The chart reads no `timeoutSeconds`. |
+| `ingress` | `IngressConfig?` | `deploy.ingress` | LM → chart | `{enabled; path?; stripPath?; plugins; ui?: IngressUiConfig{enabled; path?; stripPath?; allowedPaths}; timeouts?: IngressTimeouts{readMs?; writeMs?; connectMs?}}`. LM adds the Kong annotations and defaults (`/api/<app>/`, `/<app>/`, strip on). A UI `allowedPaths` entry must start with `/` or `re:/` (LM drops the whole list otherwise, so it is refused). Timeouts render as `read` / `write` / `connect` in ms. |
 
 Not modelled because nothing reads them: `keda.temporal.namespace` (the chart's
 value is never used by a template), probe `timeoutSeconds`. Still reachable
 through `overrides`: canary keys (`canary_enabled`, `canary_mode`, `stages`),
-`serverKeda`, `storage*`, `capacityType` / `workerCapacityType`, `ingress`,
+`serverKeda`, `storage*`, `capacityType` / `workerCapacityType`,
 `routeToCommonAPIServer`, per-tenant `patch` blocks.
 
 **Pool class:**
@@ -985,7 +986,7 @@ through `overrides`: canary keys (`canary_enabled`, `canary_mode`, `stages`),
 ```pkl
 class Pool {
   replicaCount: Int? = null     // static replica count (ignored when keda.enabled = true)
-  keda: KedaConfig = new KedaConfig {}
+  keda: KedaConfig? = new KedaConfig {}  // null renders no keda block
   resources: ResourceConfig? = null
   vpa: VpaConfig? = null        // per-pool VPA; the chart gates a pool's VPA on THIS block alone
   env: Mapping<String, String> = new Mapping {}
@@ -998,6 +999,13 @@ class Pool {
 
 There is deliberately no `taskQueue` field — see [What `deploy.pools` generates](#what-deploypools-generates).
 
+- **`keda`** still defaults to `new KedaConfig {}` and renders as before. Set
+  `keda = null` to render **no** `keda` block: on the first pool that leaves the
+  chart's `keda.enabled: false`, exactly like an app that never declared KEDA, so
+  an app without KEDA can still use a pool for `resources`, `vpa`, `env` or
+  `replicaCount`. On a later pool it leaves the `workerPools[]` entry without
+  `keda`, so the chart applies the app-level settings. `keda { enabled = false }`
+  differs: it still renders `keda: {enabled: false}`.
 - **`envOverrides`** renders as snake_case **`env_overrides`**: per-tenant (or
   `beta` / `staging`) env patches that the Global Marketplace config resolver
   applies to the app-wide `env` and strips before deploy. Earlier releases
@@ -1022,10 +1030,10 @@ There is deliberately no `taskQueue` field — see [What `deploy.pools` generate
 | `gateSlotsOnRunningWorkflow` | Boolean? | null | As above. On the main worker, `false` / `true` respectively is refused (the chart fails on it). |
 
 `targetQueueSize` defaults to `5` although the **chart's default is `100`**.
-The 5 is kept on purpose: 44 fleet apps on a typed `Pool` leave it unset and
-deploy with 5 today, several with a small slot limit (2, 5 or 8 activities per
-pod), so flipping the default would change how far KEDA scales each of them on
-the next regenerate. To use the chart's value, set `targetQueueSize = null`
+The 5 is kept on purpose: every app on a typed `Pool` that leaves it unset
+deploys with 5 today, some with a small slot limit (a few activities per pod),
+so flipping the default would change how far KEDA scales each of them on the
+next regenerate. To use the chart's value, set `targetQueueSize = null`
 (the main worker then gets 100; a dedicated pool gets its
 `maxConcurrentActivities`), or set the number you want.
 

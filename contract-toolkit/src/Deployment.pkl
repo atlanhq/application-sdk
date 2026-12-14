@@ -240,6 +240,47 @@ class AppExternalResources {
   configmaps: Mapping<String, Boolean> = new Mapping {}
 }
 
+/// Kong ingress for the app's API, rendered as `deploy.ingress`. Consumed by
+/// Local Marketplace (`transform_ingress_to_helm_format`), which turns it into
+/// the chart's ingress values with Kong annotations; nothing renders unless
+/// `enabled = true`.
+class IngressConfig {
+  enabled: Boolean
+  /// Ingress path. Omit (null) for Local Marketplace's `/api/<app>/`.
+  path: String? = null
+  /// Strip the path before proxying. Omit (null) for Local Marketplace's `true`.
+  stripPath: Boolean? = null
+  /// Kong plugins on the route, e.g. `"keycloak-jwt"`. Empty (the default)
+  /// renders no key.
+  plugins: Listing<String> = new Listing {}
+  /// A separate, usually unauthenticated, ingress for the app's UI.
+  ui: IngressUiConfig? = null
+  /// Kong upstream timeouts, applied as Service annotations.
+  timeouts: IngressTimeouts? = null
+}
+
+/// The UI ingress inside `IngressConfig.ui`.
+class IngressUiConfig {
+  enabled: Boolean
+  /// Omit (null) for Local Marketplace's `/<app>/`.
+  path: String? = null
+  /// Omit (null) for Local Marketplace's `true`.
+  stripPath: Boolean? = null
+  /// Default-deny allowlist (paths relative to `path`): only these reach the
+  /// app, every other path answers 404. Each entry starts with `/` or `re:/`;
+  /// Local Marketplace ignores the WHOLE list if any entry does not, so that is
+  /// refused here. Empty (the default) renders no key and allows every path.
+  allowedPaths: Listing<String(startsWith("/") || startsWith("re:/"))> = new Listing {}
+}
+
+/// Kong upstream timeouts in milliseconds, rendered as `read` / `write` /
+/// `connect`; each one only when set.
+class IngressTimeouts {
+  readMs: Int(isPositive)? = null
+  writeMs: Int(isPositive)? = null
+  connectMs: Int(isPositive)? = null
+}
+
 /// An Iceberg namespace in the tenant lakehouse, rendered as the dict form of
 /// `deploy.lakehouse`. Consumed by Local Marketplace (`provision_lakehouse_namespace`),
 /// not the chart. Every key is optional; prefer `lakehouse = true`, which
@@ -290,7 +331,18 @@ class LakehouseConfig {
 class Pool {
   /// Override replica count. Ignored when `keda.enabled = true`.
   replicaCount: Int? = null
-  keda: KedaConfig = new KedaConfig {}
+  /// KEDA scaling for this pool. Default: `new KedaConfig {}` (enabled,
+  /// min 0, `targetQueueSize` 5), rendered as before, so existing contracts
+  /// are unchanged.
+  ///
+  /// Set `keda = null` to render NO `keda` block. On the first pool (the main
+  /// worker) that leaves the chart's own `keda.enabled: false`, the same as an
+  /// app that never declared KEDA: use it for an app that sets resources, VPA
+  /// or `replicaCount` through a pool but does not scale on KEDA. On a later
+  /// pool it renders no `keda` on the `workerPools[]` entry, so the chart
+  /// applies the app-level KEDA settings to that pool. This differs from
+  /// `keda { enabled = false }`, which still renders `keda: {enabled: false}`.
+  keda: KedaConfig? = new KedaConfig {}
   resources: ResourceConfig? = null
   /// Per-pool VPA. Independent of any app-level VPA setting — the chart gates a
   /// pool's VPA on this block alone, so omitting it (the default) means this
@@ -465,6 +517,11 @@ class DeployConfig {
   /// Liveness probe of the server / combined container, rendered as
   /// `deploy.livenessProbe`.
   livenessProbe: ProbeConfig? = null
+
+  /// Kong ingress for the app's API (and optionally its UI), rendered as
+  /// `deploy.ingress`. Omit (null, the default) for no ingress: Heracles
+  /// reaches app servers without one.
+  ingress: IngressConfig? = null
   /// Named worker-pool map. Pool keys must be lowercase kebab-case.
   /// An empty map (the default) emits no pool config in `atlan.yaml`.
   ///

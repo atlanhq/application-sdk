@@ -490,15 +490,18 @@ deploy = new DeployConfig {
 }
 ```
 
-The full list (server block, probes, `serverVpa`, `kedaHttpAddOn`,
+A pool for an app that does not scale on KEDA sets `keda = null`: it renders no
+`keda` block (the default `new KedaConfig {}` still renders as before).
+
+The full list (server block, probes, `ingress`, `serverVpa`, `kedaHttpAddOn`,
 `temporalMetrics`, `temporalWorkerDeployment`, VPA extras, the KEDA
 `includeRunningWorkflowCount` / `gateSlotsOnRunningWorkflow` opt-ins) is in
 [`docs/reference.md` § Deploy Configuration](docs/reference.md#deploy-configuration)
 and exercised by [`examples/deploy-fields/`](examples/deploy-fields/).
 
 `KedaTemporalConfig.targetQueueSize` still defaults to `5`, although the
-chart's own default is `100`: every app that leaves it unset deploys with 5
-today. Set `targetQueueSize = null` to let the chart decide.
+chart's own default is `100`: every app on a typed `Pool` that leaves it unset
+deploys with 5 today. Set `targetQueueSize = null` to let the chart decide.
 
 `Pool.envOverrides` now renders as `env_overrides`, the key the Global
 Marketplace config resolver reads; the camelCase key it rendered before was

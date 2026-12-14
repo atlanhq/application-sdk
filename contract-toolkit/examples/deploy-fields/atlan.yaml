@@ -112,6 +112,18 @@ deploy:
   livenessProbe:
     initialDelaySeconds: 30
     periodSeconds: 15
+  ingress:
+    enabled: true
+    path: /api/deploy-fields/
+    plugins:
+    - keycloak-jwt
+    ui:
+      enabled: true
+      allowedPaths:
+      - /
+      - /assets/*
+    timeouts:
+      read: 120000
 pools:
   default:
     keda:
