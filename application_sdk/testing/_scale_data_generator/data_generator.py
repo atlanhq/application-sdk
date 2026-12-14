@@ -23,7 +23,7 @@ class DataGenerator:
         self.output_handler = None
 
     def _generate_value(
-        self, field_type: str, field_config: dict[str, Any] = None
+        self, field_type: str, field_config: dict[str, Any] | None = None
     ) -> Any:
         """Generate a fake value based on the field type and configuration.
 

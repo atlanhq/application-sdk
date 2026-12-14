@@ -68,8 +68,8 @@ def _git(root: Path, *args: str, env: dict[str, str] | None = None) -> str:
     if shutil.which("git") is None:
         raise BaseUnavailable("git is not installed")
     try:
-        done = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            ["git", "-C", str(root), *args],  # noqa: S607
+        done = subprocess.run(  # fixed argv, no shell
+            ["git", "-C", str(root), *args],
             capture_output=True,
             text=True,
             timeout=_GIT_TIMEOUT_SECONDS,

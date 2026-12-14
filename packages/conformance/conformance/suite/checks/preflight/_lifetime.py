@@ -143,10 +143,14 @@ def scan(reg: Registry) -> list[Finding]:
                 )
             is_executor = (
                 qualified == "asyncio.to_thread"
-                or isinstance(node.func, ast.Attribute)
-                and node.func.attr in {"run_in_executor", "run_in_thread"}
-                or isinstance(node.func, ast.Name)
-                and _sdk(src, node.func, "run_in_thread")
+                or (
+                    isinstance(node.func, ast.Attribute)
+                    and node.func.attr in {"run_in_executor", "run_in_thread"}
+                )
+                or (
+                    isinstance(node.func, ast.Name)
+                    and _sdk(src, node.func, "run_in_thread")
+                )
             )
             if (
                 is_executor

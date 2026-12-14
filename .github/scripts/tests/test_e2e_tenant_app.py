@@ -1494,7 +1494,7 @@ def test_missing_atlan_yaml_names_the_directory(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(app.TenantAppError, match="no atlan.yaml"):
+    with pytest.raises(app.TenantAppError, match=r"no atlan\.yaml"):
         app.resolve_app_id("")
 
 

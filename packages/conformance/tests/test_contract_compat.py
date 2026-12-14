@@ -370,7 +370,7 @@ def test_ast_and_runtime_canonical_forms_agree(annotation: str) -> None:
         name: getattr(typing, name) for name in typing.__all__
     }
     namespace.update(typing=typing, typing_extensions=typing_extensions)
-    runtime = canonical_type_str(eval(annotation, namespace))  # noqa: S307
+    runtime = canonical_type_str(eval(annotation, namespace))
     static = _canonical_type(ast.parse(annotation, mode="eval").body)
     assert static == runtime
 

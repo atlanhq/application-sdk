@@ -599,7 +599,7 @@ keda:
             assert set(d.keys()) == {"field", "actual", "expected", "rule", "fix"}
 
     def test_inherits_value_error(self):
-        with pytest.raises(ValueError, match="atlan.yaml validation failed"):
+        with pytest.raises(ValueError, match=r"atlan\.yaml validation failed"):
             validate_config("vpa:\n  maxAllowed:\n    cpu: 8\n")
 
 

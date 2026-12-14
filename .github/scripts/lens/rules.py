@@ -41,10 +41,8 @@ def _glob_to_re(glob: str) -> re.Pattern[str]:
 
 
 def glob_match(path: str, glob: str) -> bool:
-    return (
-        bool(_glob_to_re(glob).match(path))
-        or fnmatch.fnmatch(path, glob)
-        and "/" not in glob
+    return bool(_glob_to_re(glob).match(path)) or (
+        fnmatch.fnmatch(path, glob) and "/" not in glob
     )
 
 
