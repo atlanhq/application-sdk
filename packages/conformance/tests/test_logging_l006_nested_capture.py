@@ -104,3 +104,20 @@ def transform_entities():
     run_transform()
 """
     assert "L006" in _ids(src)
+
+
+def test_l006_fires_for_chained_alias_mapping_captured_by_nested_function() -> None:
+    src = """
+from loguru import logger
+
+def transform_entities(extra_targets):
+    targets = alias = {"first": "path_a"}
+    alias.update(extra_targets)
+
+    def run_transform():
+        for target, folder in targets.items():
+            logger.info("transformed %s", target)
+
+    run_transform()
+"""
+    assert "L006" in _ids(src)

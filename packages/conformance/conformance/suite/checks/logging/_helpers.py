@@ -727,11 +727,14 @@ def _captured_mapping_items_loop_cap(
     ):
         return None
 
+    # Single-target bindings only: ``targets = alias = {...}`` leaves an alias
+    # the reference walk below cannot see, which could grow the mapping.
     binding = next(
         (
-            (target, value, statement)
-            for target, value, statement in _direct_assignment_values(enclosing)
-            if isinstance(target, ast.Name) and target.id == name
+            (assignment[0], assignment[1], statement)
+            for statement in enclosing.body
+            if (assignment := _simple_name_assignment(statement)) is not None
+            and assignment[0].id == name
         ),
         None,
     )
