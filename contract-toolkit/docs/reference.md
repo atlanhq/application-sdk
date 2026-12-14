@@ -186,9 +186,13 @@ root; a bundle's entrypoints are included), for conformance (FND-6423) to report
 fix:
 
 ```yaml
+schema_version: 1
 adr: ADR-0026
 deprecations:
 - entrypoint: crawler        # bundle only
+  legacy_paths:              # the entries that keep it: a stable finding identity
+  - entrypoints.crawler.stepName
+  - entrypoints.crawler.workflowType
   message: '`name = "crawler"` differs from the derived "teradata-crawler" (ADR-0026). …'
 legacy_declared: false       # true: merge `legacy` into the contract's existing block
 legacy: |
@@ -204,9 +208,13 @@ legacy: |
 
 `legacy` keeps every deprecated name, so pasting it into `contract/app.pkl` leaves the
 generated output the same and stops the warnings; the file is then no longer
-generated. Where every manifest-bearing contract hand-sets a workflow type
-`{X}:{entrypoint}` for one `X`, the block declares `registeredAppName = "X"` instead
-of each type. The file is YAML because the SDK serves every `app/generated/**/*.json`
+generated. A hand-set value equal to its new `legacy` entry is accepted, so the
+hand-set lines can be deleted afterwards rather than in the same edit. Where every
+manifest-bearing contract hand-sets a workflow type `{X}:{entrypoint}` for one `X`, the
+block declares `registeredAppName = "X"` instead of each type; keep those hand-set
+types, which are then derived (an explicit `@entrypoint`). The deprecated top-level
+`argoPackageNames`, `argoTemplateName` and `legacyWorkflowTypes` are reported and moved
+the same way. The file is YAML because the SDK serves every `app/generated/**/*.json`
 as a configmap.
 
 **`legacy`.** An outlier declares each non-derived name once, in the root

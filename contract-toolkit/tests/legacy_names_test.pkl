@@ -359,10 +359,15 @@ facts {
 
   // ── Argo names: legacy by definition, byte-identical ───────────────────────
   ["legacy Argo names render exactly as the deprecated top-level ones did"] {
+    // The deprecated form also writes names-deprecations.yaml (rule 6a).
     render((minimal) { legacy { argoPackageNames { "@atlan/a"; "@atlan/b" }; argoTemplateName = "atlan-a" } })
-      == render((minimal) { argoPackageNames { "@atlan/a"; "@atlan/b" }; argoTemplateName = "atlan-a" })
+      == render((minimal) { argoPackageNames { "@atlan/a"; "@atlan/b" }; argoTemplateName = "atlan-a" }).remove(deprecationsPath)
     err((minimal) { argoPackageNames { "@atlan/a" }; legacy { argoPackageNames { "@atlan/b" } } })
-      .contains("`argoPackageNames` and `legacy.argoPackageNames` are both declared")
+      .contains("`argoPackageNames` differs from `legacy.argoPackageNames`")
+    // The same list in both places is accepted: pasting the generated block
+    // before deleting the top-level list changes nothing.
+    render((minimal) { argoPackageNames { "@atlan/a" }; legacy { argoPackageNames { "@atlan/a" } } })
+      == render((minimal) { argoPackageNames { "@atlan/a" } }).remove(deprecationsPath)
     err((minimal) { legacy { argoTemplateName = "atlan-\(minimal.name)" } })
       .contains("`legacy.argoTemplateName = \"atlan-\(minimal.name)\"` equals its derived value")
   }
@@ -385,7 +390,7 @@ facts {
     err((minimal) {
       legacyWorkflowTypes { new App.LegacyWorkflowTypeSpec { alias = "A"; entrypoint = minimal.name } }
       legacy { workflowTypeAliases { new App.LegacyWorkflowTypeSpec { alias = "B"; entrypoint = minimal.name } } }
-    }).contains("`legacyWorkflowTypes` and `legacy.workflowTypeAliases` are both declared")
+    }).contains("`legacyWorkflowTypes` differs from `legacy.workflowTypeAliases`")
   }
   // ── Review regressions ────────────────────────────────────────────────────
   ["A node with no taskQueue is told to set its derived appName"] {
@@ -537,7 +542,7 @@ facts {
   ["A hand-set {X}:{entrypoint} type also names the registeredAppName entry that derives it"] {
     let (b = streamingBundle((it) -> (it) { workflowType = "old-app:crawler"; streamingWorkflowType = "old-app:crawler-stream" }, (it) -> it))
       warnings(b).length == 2
-        && warnings(b).every((w) -> w.contains("declare that once instead of each type: `legacy { registeredAppName = \"old-app\" }` on the bundle's root contract."))
+        && warnings(b).every((w) -> w.contains("declare that once instead: `legacy { registeredAppName = \"old-app\" }` on the bundle's root contract. A workflow type"))
     // Declared, both types are derived: no warning, and the same types.
     let (b = streamingBundle((it) -> (it) { workflowType = "old-app:crawler"; streamingWorkflowType = "old-app:crawler-stream" }, (it) -> (it) { legacy { registeredAppName = "old-app" } }))
       warnings(b).isEmpty
@@ -654,4 +659,124 @@ facts {
   ["legacy_declared says to merge into the contract's existing block"] {
     deprecationsOf((minimal) { workflowType = "MinimalWorkflow"; legacy { persistentName = "old" } })["legacy_declared"] == true
   }
+
+  // ── Second review ─────────────────────────────────────────────────────────
+  ["The deprecated Argo and alias declarations warn, and the generated block fixes them"] {
+    warnings(oldArgo).length == 3
+    deprecationsOf(oldArgo)["legacy"] == """
+      legacy {
+        argoPackageNames {
+          "@atlan/old"
+        }
+        argoTemplateName = "atlan-old"
+        workflowTypeAliases {
+          new LegacyWorkflowTypeSpec { alias = "Old"; entrypoint = "minimal" }
+        }
+      }
+
+      """
+    deprecationsOf(oldArgo)["deprecations"].toList().map((d) -> d["legacy_paths"].toList())
+      == List(List("argoPackageNames"), List("argoTemplateName"), List("workflowTypeAliases"))
+    warnings(declaredArgo).isEmpty
+    render(declaredArgo) == render(oldArgo).remove(deprecationsPath)
+  }
+
+  ["A bundle tile's legacyWorkflowTypes move to the root's legacy.workflowTypeAliases"] {
+    warnings(tileAliases).length == 2
+    deprecationsOf(tileAliases)["legacy"].contains("  workflowTypeAliases {\n    new LegacyWorkflowTypeSpec { alias = \"Old\"; entrypoint = \"crawler\" }\n  }\n")
+    render((tileAliases) { legacy { workflowTypeAliases = oldAlias } }) == render(tileAliases).remove(deprecationsPath)
+  }
+
+  ["A tile that hand-sets its name may have a non-kebab entrypoint name; one that does not is refused"] {
+    manifestOf(nonKebabTile, "app/generated/query_miner/manifest.json")["names"]["step_name"] == "miner"
+    warnings(nonKebabTile).length == 1
+    err((nonKebabTile) {
+      entrypoints = new Listing {
+        new App.Entrypoint { name = "query_miner"; contract = tileContract }
+        new App.Entrypoint { name = "crawler"; contract = tileContract }
+      }
+    }).contains("is a tile, so its step name is derived as \"two-tile-query_miner\", which is not lowercase kebab-case")
+  }
+
+  ["Under a system bundle root every entrypoint runs on the bundle's queue, as on 1.1.0"] {
+    manifestOf(systemRoot, "app/generated/crawler/manifest.json")["dag"]["extract"]["inputs"]["task_queue"] == "atlan-two-tile-{deployment_name}"
+    // Under a non-system root, a tile that hand-sets its name keeps its own queue.
+    manifestOf(handSetBundle, "app/generated/crawler/manifest.json")["dag"]["extract"]["inputs"]["task_queue"] == "atlan-crawler-{deployment_name}"
+  }
+
+  ["atlan.yaml's previous_names carries an entrypoint's own queue, configmap and streaming type"] {
+    switchedYaml["previous_names"]["by_entrypoint"]["crawler"]["task_queue_prefix"] == "atlan-old-crawler"
+    switchedYaml["previous_names"]["by_entrypoint"]["crawler"]["connector_config_name"] == "atlan-connectors-old-crawler"
+    switchedYaml["previous_names"]["by_entrypoint"]["crawler"]["streaming_workflow_type"] == "OldStream"
+    switchedYaml["previous_names"]["by_entrypoint"].getOrNull("miner") == null
+  }
+
+  ["A streaming switch-over is told to set the derived streaming workflow type"] {
+    err((streamingBundle(new Mixin {}, new Mixin {})) {
+      legacy { switchOver = true; entrypoints { ["crawler"] { streamingWorkflowType = "OldStream" } } }
+    }).contains("Set `streamingWorkflowType = \"two-tile:<entrypoint>\"`")
+  }
+
+  ["A single-entrypoint streaming app's atlan.yaml names carry the streaming workflow type"] {
+    (new yaml.Parser { useMapping = true }.parse((streamingApp) { streamingWorkflowType = "minimal:cdc-stream" }.output.files["atlan.yaml"].text) as Mapping)["names"]["streaming_workflow_type"] == "minimal:cdc-stream"
+  }
+
+  ["legacy.marketplaceName keeps every marketplace-facing name the app has today"] {
+    render(renamedApp).keys == render(sameNameApp).keys
+    render(renamedApp).filter((k, _) -> k != "atlan.yaml" && k != "app/generated/manifest.json")
+      == render(sameNameApp).filter((k, _) -> k != "atlan.yaml" && k != "app/generated/manifest.json")
+    render(renamedApp)["atlan.yaml"].contains("package_id: '@atlan/full-featured'")
+  }
 }
+
+local oldArgo = (minimal) {
+  argoPackageNames { "@atlan/old" }
+  argoTemplateName = "atlan-old"
+  legacyWorkflowTypes { new App.LegacyWorkflowTypeSpec { alias = "Old"; entrypoint = minimal.name } }
+}
+
+local declaredArgo = (oldArgo) {
+  legacy {
+    argoPackageNames { "@atlan/old" }
+    argoTemplateName = "atlan-old"
+    workflowTypeAliases { new App.LegacyWorkflowTypeSpec { alias = "Old"; entrypoint = minimal.name } }
+  }
+}
+
+local oldAlias = new Listing<App.LegacyWorkflowTypeSpec> { new App.LegacyWorkflowTypeSpec { alias = "Old"; entrypoint = "crawler" } }
+
+local tileAliases = (twoTileBundle) {
+  entrypoints = new Listing {
+    new App.Entrypoint { name = "crawler"; contract = (tileContract) { legacyWorkflowTypes = oldAlias } }
+    new App.Entrypoint { name = "miner"; contract = (tileContract) { legacyWorkflowTypes = oldAlias } }
+  }
+}
+
+local nonKebabTile = (twoTileBundle) {
+  entrypoints = new Listing {
+    new App.Entrypoint { name = "query_miner"; contract = (tileContract) { name = "miner" } }
+    new App.Entrypoint { name = "crawler"; contract = tileContract }
+  }
+}
+
+local systemRoot = (twoTileBundle) {
+  type = "system"
+  entrypoints = new Listing {
+    new App.Entrypoint { name = "crawler"; contract = (tileContract) { name = "crawler" } }
+    new App.Entrypoint { name = "miner"; contract = tileContract }
+  }
+}
+
+local switchedYaml: Mapping = new yaml.Parser { useMapping = true }.parse((streamingBundle(new Mixin { streamingWorkflowType = "two-tile:cdc-stream" }, new Mixin {})) {
+  legacy {
+    switchOver = true
+    entrypoints { ["crawler"] {
+      taskQueuePrefix = "atlan-old-crawler"
+      connectorConfigName = "atlan-connectors-old-crawler"
+      streamingWorkflowType = "OldStream"
+    } }
+  }
+}.output.files["atlan.yaml"].text) as Mapping
+
+local sameNameApp = (minimal) { name = "full-featured" }
+local renamedApp = (minimal) { name = "ff"; legacy { marketplaceName = "full-featured" } }

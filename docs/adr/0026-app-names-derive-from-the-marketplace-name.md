@@ -273,7 +273,9 @@ platform.
    toolkit generates `previous_names` into the manifest and `atlan.yaml` from the
    `legacy` block: the app's previous app name, workflow types and step names, for
    the platform's migration jobs to read (FND-6317). No contract declares previous
-   names by hand. The activity-type prefix is not in the block yet (FND-6438). A
+   names by hand. Activity types are `{registered}:{task}`, so `registered_app_name`
+   carries their prefix; an App that overrides its activity names is not covered
+   (FND-6438). A
    contract that still carries `switchOver` in the following release is to fail
    conformance (FND-6423); the toolkit cannot tell one release from the next.
 4. **Owned starters are migrated when the new build is promoted.** Whatever we own

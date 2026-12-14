@@ -85,12 +85,16 @@ facts {
     // The header still names the sub-contract, not the bundle.
     files["contract/generated/digest/input.pkl"].text.contains("from the `digest` contract's `inputs`")
     // An entrypoint's legacy workflow type, declared on the bundle root, passes through
-    // verbatim. A tile's caller node names its step (here the legacy "digest").
+    // verbatim. The caller node still names the bundle's app, not the tile's step.
     (withEntrypoint(DigestWithUi)) {
       legacy { entrypoints { ["digest-ui"] { workflowType = "DigestWorkflow" } } }
     }
       .output.files["contract/generated/digest-ui/input.pkl"].text
-      .contains("  workflowType = \"DigestWorkflow\"\n  appName = \"digest\"\n  taskQueue = \"atlan-bundle-{deployment_name}\"\n")
+      .contains("  workflowType = \"DigestWorkflow\"\n  appName = \"bundle\"\n  taskQueue = \"atlan-bundle-{deployment_name}\"\n")
+    // So does a sub-contract's deprecated hand-set workflow type, as on 1.1.0.
+    withEntrypoint((DigestWithUi) { workflowType = "KeifuWorkflow" })
+      .output.files["contract/generated/digest-ui/input.pkl"].text
+      .contains("  workflowType = \"KeifuWorkflow\"\n  appName = \"bundle\"\n  taskQueue = \"atlan-bundle-{deployment_name}\"\n")
   }
 
   ["A single-entrypoint system app's caller node keeps its own app and queue"] {

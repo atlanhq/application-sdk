@@ -40,7 +40,8 @@ notifications = true
 // ADR-0026: this app's names are derived from `name`, except the extract node's
 // workflow type, which it registered before the naming rule. `legacy` is the one
 // place a non-derived name may be declared; a hand-set `workflowType` that differs
-// fails generation. The generated output keeps the declared name.
+// is deprecated (generation warns) and refused in a later major. The generated
+// output keeps the declared name.
 legacy {
   workflowType = "FullFeaturedExampleWorkflow"
   // Inbound-only aliases for the pre-migration workflow types callers still dispatch.

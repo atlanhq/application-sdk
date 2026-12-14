@@ -277,7 +277,7 @@ The module also holds the e2e and artifact names `App.pkl` copies from the SDK. 
 
 ### Changed in 1.2.0
 
-Names derive from the marketplace name (ADR-0026). Every contract generates the same output as on 1.1.0, plus a `names` block. A contract that hand-sets a name differing from its derived value, most often a bundle tile contract with `name = "crawler"`, still generates it, and `pkl eval` prints a deprecation warning (`pkl: TRACE: warning = "App.pkl: deprecated (ADR-0026): …"`) naming the root contract's `legacy` entry that keeps it. Delete the name, or move it into `legacy`; a later major version refuses it. `legacyWorkflowTypes` and the top-level `argoPackageNames` / `argoTemplateName` are deprecated in favour of `legacy`. See [Names and `legacy`](#names-and-legacy) and the migration note in `docs/reference.md`.
+Names derive from the marketplace name (ADR-0026). Every contract generates the same output as on 1.1.0, plus a `names` block (one exception for DAG nodes, below). A contract that hand-sets a name differing from its derived value, most often a bundle tile contract with `name = "crawler"`, still generates it, and `pkl eval` prints a deprecation warning (`pkl: TRACE: warning = "App.pkl: deprecated (ADR-0026): …"`) naming the root contract's `legacy` entry that keeps it. Delete the name, or move it into `legacy`; a later major version refuses it. `legacyWorkflowTypes` and the top-level `argoPackageNames` / `argoTemplateName` are deprecated in favour of `legacy`, with the same warning. One intended output change: a DAG node that sets `taskQueue` but no `appName` now gets the `app_name` its queue derives (the app's step name, or a system app's) instead of `"automation-engine"`, and a node whose `appName` is a system app's step name (`power-query-parser`) runs on that app's queue (`atlan-powerquery-parser-…`) instead of one no worker serves. See [Names and `legacy`](#names-and-legacy) and the migration note in `docs/reference.md`.
 
 ### Removed in 1.0.0
 
@@ -494,11 +494,16 @@ A hand-set `workflowType`, `streamingWorkflowType`, `taskQueuePrefix`,
 (or, for a streaming type, is of the derived form) still evaluates, and
 changes nothing. One that differs is deprecated: it still applies, and `pkl eval`
 prints a warning that names the `legacy` entry that would keep it. A later major
-version refuses it. One that differs from a `legacy` entry is refused now.
+version refuses it. One that differs from a `legacy` entry is refused now; one
+equal to its `legacy` entry is accepted and redundant (delete it once the block is in).
+The deprecated top-level `argoPackageNames`, `argoTemplateName` (when not
+`atlan-{app}`) and `legacyWorkflowTypes` / `legacyWorkflowTypesRemovalVersion` warn
+the same way: they move, unchanged, into `legacy`. (A bundle entrypoint's own Argo
+names have no `legacy` entry yet, FND-6438, so they don't warn.)
 
 While any name is deprecated, generation also writes
 `app/generated/names-deprecations.yaml`: each warning (`deprecations`, with its
-`entrypoint` on a bundle) and `legacy`, the one block that keeps them all, ready to
+`entrypoint` on a bundle and its `legacy_paths`) and `legacy`, the one block that keeps them all, ready to
 paste into `contract/app.pkl` (merge it into the existing block when
 `legacy_declared` is true). Conformance reads it (FND-6423). With the block in place
 the output is the same, the warnings stop, and the file is no longer generated.
@@ -531,6 +536,8 @@ legacy {
 ```
 
 - An entry equal to its derived value is refused: `legacy` lists only real differences.
+  (Not yet checked for `nodeAppNames` entries on a node with no derived name, or for an
+  `argoPackageNames` of `["@atlan/{app}"]`.)
 - `legacy` is refused on a bundle entrypoint's `contract`. The root
   contract is the one place an outlier is declared, so it is the one place a P074
   suppression can live (FND-6423).

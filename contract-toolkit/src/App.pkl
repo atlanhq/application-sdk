@@ -307,7 +307,7 @@ marketplaceCard: Boolean = !isSystemApp
 ///
 /// Refused on a multi-entrypoint app (set `Entrypoint.packageId` on the
 /// entrypoint instead) and on a system app, which never renders a card.
-packageId: String? = if (isSystemApp || !entrypoints.isEmpty) null else "@atlan/\(name)"
+packageId: String? = if (isSystemApp || !entrypoints.isEmpty) null else "@atlan/\(selfApp)"
 
 /// Extra top-level metadata fields for atlan.yaml.
 metadata: Mapping<String, Any> = new Mapping {}
@@ -410,6 +410,8 @@ hidden _streamingEntrypointCheck: Any =
       if (streamingWorkflowType != null && streamingWorkflowType!! != "")
         throw("This entrypoint sets streamingWorkflowType but no event trigger has streaming.enabled = true, so the extract node renders the batch workflow type and the streaming type is dropped. Set streaming { enabled = true } on the trigger(s) that should stream, or remove streamingWorkflowType.")
       else null
+    else if ((streamingWorkflowType == null || streamingWorkflowType!! == "") && baseNames.pinned?.streamingWorkflowType != null)
+      throw("App.pkl: this is the switch-over release (`legacy.switchOver = true`), which renames the streaming workflow type \"\(baseNames.pinned!!.streamingWorkflowType)\" too, but nothing derives one: it is another `@entrypoint` of the App. Set `streamingWorkflowType = \"\(baseNames.registeredAppName):<entrypoint>\"`, naming the App's streaming `@entrypoint` (ADR-0026 rule 2).")
     else if (streamingWorkflowType == null || streamingWorkflowType!! == "")
       throw("This entrypoint has event trigger(s) with streaming.enabled = true but no streamingWorkflowType. AE would start the streaming run, which would then dispatch the batch workflow type with no events in its arguments — silently applying nothing. Set streamingWorkflowType to the app's streaming workflow type (e.g. \"my-app:my-entrypoint-stream\").")
     else if (pipeline.extract == null)
@@ -439,7 +441,7 @@ taskQueuePrefix: String = defaultTaskQueuePrefix
 /// `name` keeps the queue that name gave it before ADR-0026 (deprecated; see
 /// `handSetTileName`).
 local defaultTaskQueuePrefix: String =
-  if (handSetTileName && !isSystemApp) "atlan-\(name)" else baseNames.taskQueuePrefix
+  if (handSetTileName && !bundleNames!!.inSystemBundle) "atlan-\(name)" else baseNames.taskQueuePrefix
 
 // ── E2E TEST HARNESS ──────────────────────────────────────────────────────────
 
@@ -458,18 +460,18 @@ local argoPackages: Listing<String> =
 /// (Derived) Single Argo package name for the e2e harness: the first Argo
 /// package name, or `"@atlan/<name>"` when there is none.
 local resolvedArgoPackageName: String =
-  if (!argoPackages.isEmpty) argoPackages.first else "@atlan/\(name)"
+  if (!argoPackages.isEmpty) argoPackages.first else "@atlan/\(selfApp)"
 
 /// Deprecated: declare a non-default template name as `legacy.argoTemplateName`.
 /// The Argo WorkflowTemplate resource name the e2e harness reads. Default:
 /// `legacy.argoTemplateName`, else `"atlan-<name>"`.
 @Deprecated { message = "Declare a non-default Argo template name as `legacy { argoTemplateName = \"...\" }` on the root contract (ADR-0026)." }
-argoTemplateName: String = legacy?.argoTemplateName ?? "atlan-\(name)"
+argoTemplateName: String = legacy?.argoTemplateName ?? "atlan-\(selfApp)"
 
 /// In-cluster HTTP URL for the app's Dapr service; used by the e2e harness to
 /// forward AE workflow calls to the running app.
 /// Default: `"http://<app>.<app>-app.svc.cluster.local"`.
-appServiceUrl: String = "http://\(name).\(name)-app.svc.cluster.local"
+appServiceUrl: String = "http://\(selfApp).\(selfApp)-app.svc.cluster.local"
 
 // ── CREDENTIAL CONFIG ─────────────────────────────────────────────────────────
 
@@ -698,15 +700,17 @@ inputContractPath: String = "contract/generated/input.pkl"
 /// place (as the toolkit's own example does) sets this.
 inputContractToolkitImport: String = "../App.pkl"
 
-/// The `appName` the caller node defaults to: the step name. On a system
-/// bundle's sub-contract that is the bundle's (one App class, one worker and one
+/// The `appName` the caller node defaults to: the step name. On a bundle's
+/// sub-contract it is the bundle's `{app}` (one App class, one worker and one
 /// task queue serve every entrypoint), which the bundle hands it through
-/// `bundleNames`. `workflowType` still comes from the sub-contract.
-hidden inputContractAppName: String = names.stepName
+/// `bundleNames`, whatever the sub-contract's own `name` or step name.
+/// `workflowType` still comes from the sub-contract.
+hidden inputContractAppName: String = if (bundleNames != null) bundleNames!!.app else names.stepName
 
 /// The `taskQueue` the caller node defaults to: `<taskQueuePrefix>-{deployment_name}`,
 /// the bundle's on a bundle sub-contract. See `inputContractAppName`.
-hidden inputContractTaskQueue: String = "\(names.taskQueuePrefix)-{deployment_name}"
+hidden inputContractTaskQueue: String =
+  "\(if (bundleNames != null) bundleNames!!.taskQueuePrefix else names.taskQueuePrefix)-{deployment_name}"
 
 /// Refuses `inputs` declarations that would be dropped or would clash.
 local _inputsCheck: Any =
@@ -1025,10 +1029,10 @@ local activeLegacy: LegacyNames? = if (legacy?.switchOver == true) null else leg
 /// rendered as `previous_names`.
 local previousLegacy: LegacyNames? = if (legacy?.switchOver == true) legacy else null
 
-/// (Set by a bundle root) The bundle's resolved names for this entrypoint. Not
-/// for authors: a bundle root amends each entrypoint's `contract` with it, so
-/// the sub-contract derives its names from the bundle instead of from its own
-/// `name`.
+/// (Internal; set by a bundle root) The bundle's resolved names for this
+/// entrypoint: a bundle root amends each entrypoint's `contract` with it, so the
+/// sub-contract derives its names from the bundle instead of from its own
+/// `name`. Not a stable API; never set it in a contract.
 hidden bundleNames: ResolvedNames?
 
 /// (Derived) This contract's names before its own hand-set values: the
@@ -1042,7 +1046,12 @@ local baseNames: ResolvedNames = bundleNames ?? selfNames
 /// where those are unset), with a warning naming the `legacy` entry to use.
 local handSetTileName: Boolean =
   bundleNames != null && bundleNames!!.isTile
-    && name != bundleNames!!.stepName && name != bundleNames!!.pinned?.stepName
+    && name != bundleNames!!.derivedStepName && name != bundleNames!!.pinned?.stepName
+    // A non-kebab derived step name throws when read: a tile that hand-sets its
+    // `name` never reads it, and runs on that name, as on 1.1.0.
+    && (!bundleNames!!.derivedStepName.matches(kebabStepName) || name != bundleNames!!.stepName)
+
+local kebabStepName: Regex = Regex("[a-z][a-z0-9]*(-[a-z0-9]+)*")
 
 /// (Derived) A hand-set `workflowType` that differs from the resolved one (not
 /// the value a switch-over release replaces), or null.
@@ -1055,7 +1064,7 @@ local handSetWorkflowType: String? =
 /// contract, or null. On a bundle tile it applies to that tile only, as it
 /// always has; a system bundle's sub-contract always runs on the bundle's.
 local handSetTaskQueuePrefix: String? =
-  if ((bundleNames != null && isSystemApp) || taskQueuePrefix == baseNames.taskQueuePrefix
+  if (bundleNames?.inSystemBundle == true || taskQueuePrefix == baseNames.taskQueuePrefix
       || taskQueuePrefix == baseNames.pinned?.taskQueuePrefix) null
   else taskQueuePrefix
 
@@ -1232,9 +1241,10 @@ local function entrypointNamesFor(ep: Entrypoint, lb: LegacyNames?): ResolvedNam
     registeredAppName = _registered
     entrypoint = ep.name
     isTile = _tile
+    inSystemBundle = isSystemApp
     derivedStepName = _derivedStep
     stepName = l?.stepName ??
-      (if (_derivedStep.matches(Regex("[a-z][a-z0-9]*(-[a-z0-9]+)*"))) _derivedStep
+      (if (_derivedStep.matches(kebabStepName)) _derivedStep
        else throw("App.pkl: entrypoint \"\(ep.name)\" is a tile, so its step name is derived as \"\(_derivedStep)\", which is not lowercase kebab-case. Name the entrypoint in kebab-case, as its `@entrypoint` is; or, if the app runs on another step name today, declare it as `legacy { entrypoints { [\"\(ep.name)\"] { stepName = \"...\" } } }`."))
     derivedWorkflowType = _derivedWorkflowType
     workflowType = l?.workflowType ?? _derivedWorkflowType
@@ -1369,17 +1379,17 @@ local _namesCheck: Any =
   if (bundleNames != null && legacy != null)
     throw("App.pkl: `legacy` is declared on a bundle entrypoint's `contract`. Declare it once, on the bundle's root contract, with this entrypoint's entries under `entrypoints { [\"\(n.entrypoint)\"] { … } }`.")
   else if (legacy != null && checkLegacyEntries(legacy!!, "legacy") != null) null
-  else if (legacy != null && !legacy!!.argoPackageNames.isEmpty && !argoPackageNames.isEmpty)
-    throw("App.pkl: `argoPackageNames` and `legacy.argoPackageNames` are both declared. Move the list into `legacy.argoPackageNames` and remove `argoPackageNames`.")
+  else if (legacy != null && !legacy!!.argoPackageNames.isEmpty && !argoPackageNames.isEmpty && argoPackageNames.toList() != legacy!!.argoPackageNames.toList())
+    throw("App.pkl: `argoPackageNames` differs from `legacy.argoPackageNames`. Declare the list once, in `legacy`, and remove `argoPackageNames`.")
   else if (legacy?.argoTemplateName != null && argoTemplateName != legacy!!.argoTemplateName)
     throw("App.pkl: `argoTemplateName = \"\(argoTemplateName)\"` differs from `legacy.argoTemplateName = \"\(legacy!!.argoTemplateName)\"`. Declare it once, in `legacy`.")
-  else if (legacy?.argoTemplateName != null && legacy!!.argoTemplateName == "atlan-\(name)")
+  else if (legacy?.argoTemplateName != null && legacy!!.argoTemplateName == "atlan-\(selfApp)")
     throw(redundantLegacyError("legacy.argoTemplateName", legacy!!.argoTemplateName!!))
   else if (legacy?.switchOver == true && renderLegacyNames(legacy!!).isEmpty)
     throw("App.pkl: `legacy.switchOver = true` but the block declares no name to switch over from, so there are no previous names. Delete `switchOver` (and the block, if it is now empty).")
-  else if (!legacyWorkflowTypes.isEmpty && !n.workflowTypeAliases.isEmpty)
-    throw("App.pkl: `legacyWorkflowTypes` and `legacy.workflowTypeAliases` are both declared. Move the aliases into `legacy.workflowTypeAliases` and remove `legacyWorkflowTypes`.")
-  else if (legacyWorkflowTypesRemovalVersion != "" && !n.workflowTypeAliases.isEmpty)
+  else if (!legacyWorkflowTypes.isEmpty && !n.workflowTypeAliases.isEmpty && aliasKeys(legacyWorkflowTypes) != aliasKeys(n.workflowTypeAliases))
+    throw("App.pkl: `legacyWorkflowTypes` differs from `legacy.workflowTypeAliases`. Declare the aliases once, in `legacy.workflowTypeAliases`, and remove `legacyWorkflowTypes`.")
+  else if (legacyWorkflowTypesRemovalVersion != "" && !n.workflowTypeAliases.isEmpty && legacyWorkflowTypesRemovalVersion != n.workflowTypeAliasesRemovalVersion)
     throw("App.pkl: `legacyWorkflowTypesRemovalVersion` is set with `legacy.workflowTypeAliases`. Declare it as `legacy.workflowTypeAliasesRemovalVersion`.")
   else if (handSetWorkflowType != null && baseNames.workflowType != baseNames.derivedWorkflowType)
     throw(handSetNameError("workflowType", workflowType!!, baseNames.workflowType, baseNames.derivedWorkflowType, "", onRoot))
@@ -1387,7 +1397,7 @@ local _namesCheck: Any =
     throw(handSetNameError("taskQueuePrefix", taskQueuePrefix, baseNames.taskQueuePrefix, baseNames.derivedTaskQueuePrefix, "", onRoot))
   else if (handSetConnectorConfigName != null && !handSetTileName && baseNames.connectorConfigName != baseNames.derivedConnectorConfigName)
     throw(handSetNameError("connectorConfigName", connectorConfigName, baseNames.connectorConfigName, baseNames.derivedConnectorConfigName, "", onRoot))
-  else if (handSetTileName && baseNames.stepName != baseNames.derivedStepName)
+  else if (handSetTileName && baseNames.derivedStepName.matches(kebabStepName) && baseNames.stepName != baseNames.derivedStepName)
     throw(handSetNameError("name", name, baseNames.stepName, baseNames.derivedStepName, "", onRoot))
   else if (handSetStreamingWorkflowType != null && baseNames.streamingWorkflowType != null)
     throw(handSetNameError("streamingWorkflowType", streamingWorkflowType!!, baseNames.streamingWorkflowType!!, "", "", onRoot))
@@ -1405,6 +1415,15 @@ local function legacyPath(entrypoint: String?, field: String): List<String> =
 local function legacyEntry(entryPath: List<String>, entryValue: String): LegacyEntry =
   new LegacyEntry { path = entryPath; value = entryValue }
 
+local function legacyListEntry(entryPath: List<String>, entryElements: List<String>): LegacyEntry =
+  new LegacyEntry { path = entryPath; value = ""; elements = entryElements }
+
+local function aliasSource(a: LegacyWorkflowTypeSpec): String =
+  "new LegacyWorkflowTypeSpec { alias = \(pklQuote(a.alias)); entrypoint = \(pklQuote(a.entrypoint)) }"
+
+local function aliasKeys(l: Listing<LegacyWorkflowTypeSpec>): List<String> =
+  l.toList().map((a) -> "\(a.alias)\u{0}\(a.entrypoint)")
+
 /// For a hand-set `{X}:{entrypoint}` workflow type whose `X` is not the
 /// registered App name: `X`, the `registeredAppName` entry that would make
 /// every such type derived. Otherwise null.
@@ -1419,7 +1438,7 @@ local function registeredAppCandidate(value: String): String? =
 local function registeredAppHint(value: String, onRoot: Boolean): String =
   let (reg = registeredAppCandidate(value))
   if (reg == null) ""
-  else " If the App class registers as \"\(reg)\" (every workflow type of the app starts with \"\(reg):\"), declare that once instead of each type: `legacy { registeredAppName = \"\(reg)\" }`" + (if (onRoot) " on the bundle's root contract" else "") + "."
+  else " If the App class registers as \"\(reg)\" (every workflow type of the app starts with \"\(reg):\"), declare that once instead: `legacy { registeredAppName = \"\(reg)\" }`" + (if (onRoot) " on the bundle's root contract" else "") + ". A workflow type `\(reg):<entrypoint>` is then derived, an explicit `@entrypoint`: keep it, since removing it would rename the type."
 
 /// The deprecations for this contract's hand-set names that differ from their
 /// derived values (ADR-0026). Each still applies; `legacy` is where it belongs,
@@ -1461,7 +1480,7 @@ local nameDeprecations: List<NameDeprecation> =
       message = handSetNameMessage("taskQueuePrefix", taskQueuePrefix, baseNames.derivedTaskQueuePrefix, baseNames.derivedTaskQueuePrefix, legacySnippet(ep, "taskQueuePrefix", taskQueuePrefix), onRoot)
       entries = List(legacyEntry(legacyPath(ep, "taskQueuePrefix"), taskQueuePrefix))
     }) else List())
-  + (if (bundleNames != null && isSystemApp && taskQueuePrefix != baseNames.taskQueuePrefix) List(new NameDeprecation {
+  + (if (bundleNames?.inSystemBundle == true && taskQueuePrefix != baseNames.taskQueuePrefix) List(new NameDeprecation {
       entrypoint = ep
       message = "`taskQueuePrefix = \"\(taskQueuePrefix)\"` on a bundle entrypoint's `contract` is ignored: every entrypoint runs on the bundle's queue, \"\(baseNames.taskQueuePrefix)\". Remove it."
       entries = List()
@@ -1476,6 +1495,26 @@ local nameDeprecations: List<NameDeprecation> =
       message = "`streamingWorkflowType = \"\(handSetStreamingWorkflowType)\"` is not of the derived form \"\(baseNames.registeredAppName):<entrypoint>\" (ADR-0026): the streaming type is another `@entrypoint` of the registered App. Use that form, or, if the app runs on \"\(handSetStreamingWorkflowType)\" today, declare it once instead, as `\(legacySnippet(ep, "streamingWorkflowType", handSetStreamingWorkflowType!!))`" + (if (onRoot) " on the bundle's root contract" else "") + " (and remove `streamingWorkflowType`), which keeps it until the app's switch-over release (ADR-0026 rule 6)." + registeredAppHint(handSetStreamingWorkflowType!!, onRoot)
       entries = List(legacyEntry(legacyPath(ep, "streamingWorkflowType"), handSetStreamingWorkflowType!!))
       registeredAppName = registeredAppCandidate(handSetStreamingWorkflowType!!)
+    }) else List())
+  // The pre-`legacy` declarations of names that are legacy by definition. Argo
+  // names only on the root (a bundle entrypoint's are e2e harness inputs with
+  // no `legacy` entry yet, FND-6438); aliases anywhere, since the root's
+  // `legacy.workflowTypeAliases` reaches every entrypoint's manifest.
+  + (if (bundleNames == null && !argoPackageNames.isEmpty && (legacy == null || legacy!!.argoPackageNames.isEmpty)) List(new NameDeprecation {
+      entrypoint = ep
+      message = "`argoPackageNames` is legacy by definition (ADR-0026 rule 6a): declare it once, as `legacy { argoPackageNames { … } }`, and remove `argoPackageNames`. The output is unchanged."
+      entries = List(legacyListEntry(List("argoPackageNames"), argoPackageNames.toList().map((v) -> pklQuote(v))))
+    }) else List())
+  + (if (bundleNames == null && legacy?.argoTemplateName == null && argoTemplateName != "atlan-\(selfApp)") List(new NameDeprecation {
+      entrypoint = ep
+      message = "`argoTemplateName = \"\(argoTemplateName)\"` is legacy by definition (ADR-0026 rule 6a): declare it once, as `legacy { argoTemplateName = \"\(argoTemplateName)\" }`, and remove `argoTemplateName`. The output is unchanged."
+      entries = List(legacyEntry(List("argoTemplateName"), argoTemplateName))
+    }) else List())
+  + (if (!legacyWorkflowTypes.isEmpty && names.workflowTypeAliases.isEmpty) List(new NameDeprecation {
+      entrypoint = ep
+      message = "`legacyWorkflowTypes` is deprecated (ADR-0026 rule 6a): declare the aliases once, as `legacy { workflowTypeAliases { … } }`" + (if (onRoot) " on the bundle's root contract, which renders them into every entrypoint's manifest," else "") + " and remove `legacyWorkflowTypes`. The output is unchanged."
+      entries = List(legacyListEntry(List("workflowTypeAliases"), legacyWorkflowTypes.toList().map((a) -> aliasSource(a))))
+        + (if (legacyWorkflowTypesRemovalVersion == "") List() else List(legacyEntry(List("workflowTypeAliasesRemovalVersion"), legacyWorkflowTypesRemovalVersion)))
     }) else List())
   // DAG nodes whose `app_name` is a hand-set `appName` that differs from the
   // name their queue derives. Read from the rendered DAG: an unset `appName`
@@ -1561,7 +1600,9 @@ local function renderLegacyMembers(entries: List<LegacyEntry>, indent: String, k
     let (es = groups[k])
     let (member = if (keyed) "[\(pklQuote(k))]" else k)
     let (leaf = es.findOrNull((e) -> e.path.length == 1))
-    if (leaf != null) "\(indent)\(member) = \(pklQuote(leaf.value))\n"
+    if (leaf != null && leaf.elements != null)
+      "\(indent)\(member) {\n" + leaf.elements!!.map((el) -> "\(indent)  \(el)\n").join("") + "\(indent)}\n"
+    else if (leaf != null) "\(indent)\(member) = \(pklQuote(leaf.value))\n"
     else
       "\(indent)\(member) {\n"
         + renderLegacyMembers(es.map((e) -> (e) { path = e.path.drop(1) }), indent + "  ", !keyed && (k == "entrypoints" || k == "nodeAppNames"))
@@ -1577,11 +1618,15 @@ local function renderLegacyMembers(entries: List<LegacyEntry>, indent: String, k
 /// the SDK serves every `app/generated/**/*.json` as a configmap.
 local namesDeprecationsOutput: FileOutput = new FileOutput {
   value = new Mapping {
+    ["schema_version"] = 1
     ["adr"] = "ADR-0026"
     ["deprecations"] = new Listing {
       for (d in appNameDeprecations) {
         new Mapping {
           when (d.entrypoint != null) { ["entrypoint"] = d.entrypoint }
+          // The `legacy` entries that keep this name, as dotted member paths: a
+          // stable identity for the finding (the message's wording may change).
+          ["legacy_paths"] = new Listing { for (e in d.entries) { e.path.join(".") } }
           ["message"] = d.message
         }
       }
@@ -1629,6 +1674,15 @@ local function renderLegacyNames(l: LegacyNames): Mapping<String, Any> = new Map
   }
 }
 
+/// An entrypoint's `previous_names` in `atlan.yaml`: every renamed entrypoint
+/// name, and its queue and configmap only where they differ from the app's
+/// previous ones. Empty when the switch-over renames nothing of it.
+local function previousEntrypointNames(ep: Entrypoint): Map<String, Any> =
+  if (ep.contract == null) Map()
+  else entrypointNames(ep).previousNames!!.toMap().filter((k, v) ->
+    List("registered_app_name", "step_name", "workflow_type", "streaming_workflow_type", "node_app_names").contains(k)
+    || (List("task_queue_prefix", "connector_config_name").contains(k) && v != selfNames.previousNames!!.getOrNull(k)))
+
 /// The `names` block rendered into `atlan.yaml`: the app-level resolved names,
 /// and each entrypoint's on a bundle.
 local atlanYamlNames: Mapping<String, Any> = new Mapping {
@@ -1637,6 +1691,7 @@ local atlanYamlNames: Mapping<String, Any> = new Mapping {
   when (entrypoints.isEmpty) {
     ["step_name"] = names.stepName
     ["workflow_type"] = names.workflowType
+    when (names.streamingWorkflowType != null) { ["streaming_workflow_type"] = names.streamingWorkflowType }
   }
   ["task_queue_prefix"] = names.taskQueuePrefix
   ["connector_config_name"] = names.connectorConfigName
@@ -4421,6 +4476,8 @@ class LegacyNames extends LegacyEntrypointNames {
 class LegacyEntry {
   path: List<String>
   value: String
+  /// For a `Listing` entry: each element, as Pkl source; `value` is unused.
+  elements: List<String>? = null
 }
 
 /// (Internal) A deprecated hand-set name (ADR-0026): the warning, and the
@@ -4441,6 +4498,8 @@ class ResolvedNames {
   registeredAppName: String
   entrypoint: String? = null
   isTile: Boolean
+  /// Whether the bundle root is a system app (one queue serves every entrypoint).
+  inSystemBundle: Boolean = false
   derivedStepName: String
   stepName: String
   derivedWorkflowType: String
@@ -5899,7 +5958,7 @@ local function generateE2ESubstitutionsPy(): FileOutput? =
   if (fieldLines.isEmpty) null
   else new FileOutput {
     local parentClass = e2eSubsParent()
-    local cname = pascalCase(name)
+    local cname = pascalCase(selfApp)
     // String defaults emptied: a default that mentions `Literal[` needs no import.
     local codeText = PyFormatPkg.blankStrings(fieldLines)
     local usesLiteral = codeText.contains("Literal[")
@@ -5962,7 +6021,7 @@ local function generateE2ECredentialPy(): FileOutput? =
   if (!(hasCredentialConfig && credentialAuthOptions != null && !credentialAuthOptions!!.isEmpty))
     null
   else new FileOutput {
-    local cname = pascalCase(name)
+    local cname = pascalCase(selfApp)
 
     // Default auth type: honour credentialAuthDefault when set, fall back to first key.
     local firstAuthKey: String =
@@ -6300,7 +6359,7 @@ local function renderDeployYaml(d: DeployConfig): Mapping<String, Any> =
 local effectiveEntrypoints: Listing<Entrypoint> =
   if (!entrypoints.isEmpty) entrypoints
   else
-    let (_name = name)
+    let (_name = selfApp)
     let (_displayName = displayName)
     let (_iconUrl = iconUrl)
     let (_type = type)
@@ -6458,10 +6517,8 @@ local generatedAtlanYamlData: Mapping<String, Any> = new Mapping {
       when (!entrypoints.isEmpty) {
         ["by_entrypoint"] = new Mapping {
           for (ep in namedEntrypoints) {
-            when (ep.contract != null) {
-              [ep.name] = let (p = entrypointNames(ep).previousNames!!) new Mapping {
-                for (k, v in p) { when (List("registered_app_name", "step_name", "workflow_type", "node_app_names").contains(k)) { [k] = v } }
-              }
+            when (!previousEntrypointNames(ep).isEmpty) {
+              [ep.name] = previousEntrypointNames(ep).toMapping()
             }
           }
         }

@@ -13,6 +13,7 @@ names:
   registered_app_name: streaming
   step_name: streaming
   workflow_type: streaming
+  streaming_workflow_type: streaming:cdc-stream
   task_queue_prefix: atlan-streaming
   connector_config_name: atlan-connectors-streaming
   persistent_name: streaming
