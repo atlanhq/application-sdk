@@ -185,9 +185,11 @@ the tenant's ingress, the same way the UI does.
 
 - Declare `ingress_path`, the app's ingress prefix on the tenant (for example
   `"/launchpad-app/api"`). `self.api` is an `httpx.Client` on
-  `<ATLAN_BASE_URL><ingress_path>` that sends the e2e API key as a bearer token.
-  The key is bound to the tenant's origin: a request on `self.api` to any other
-  scheme, host or port raises `OffTenantRequestError` before it is sent.
+  `<ATLAN_BASE_URL><ingress_path>` that sends the e2e API key as a bearer token
+  by default, or a scoped OAuth token when the suite sets `oauth_scopes` (see
+  below). Either credential is bound to the tenant's origin: a request on
+  `self.api` to any other scheme, host or port raises `OffTenantRequestError`
+  before it is sent.
   `self.anonymous` is a client on the tenant base URL with no credentials, for
   pages and for checking that a route refuses anonymous calls.
 - Optionally declare `readiness_path`, a route below `ingress_path` that answers
@@ -204,8 +206,9 @@ the tenant's ingress, the same way the UI does.
   `SDR_CLIENT_SECRET` (the tenant OAuth client CI already resolves for each leg)
   against the tenant's `default` realm, instead of the e2e API key. The token
   is minted in `setup_method` and renewed before it expires, under the same
-  tenant-origin binding. Setup fails with `MissingHarnessEnvError` when the pair
-  is unset and with `OAuthTokenError` when Keycloak refuses the exchange.
+  tenant-origin binding. It works from `async def` tests too: the token is
+  fetched on a thread of its own. Setup fails with `MissingHarnessEnvError`
+  when the pair is unset and with `OAuthTokenError` when Keycloak refuses the exchange.
   Keycloak drops a scope the client is not allowed rather than refusing, so a
   client without the scope still gets a token and the route answers 403: grant
   the scope to the tenant's CI client.

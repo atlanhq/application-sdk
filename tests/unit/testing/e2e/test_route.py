@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from collections.abc import Callable, Iterator
 from typing import Any, ClassVar
 
@@ -361,6 +363,51 @@ class TestOAuthScopes:
         assert seen == []
         assert "scoped OAuth token" in str(raised.value)
         assert "scoped-token" not in str(raised.value)
+
+    @pytest.mark.usefixtures("oauth_env")
+    def test_an_async_test_can_call_the_scoped_api(self) -> None:
+        # An ``async def`` test calls the sync client with its loop running on
+        # this thread, where the sync bridge refuses to run.
+        seen: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(200)
+
+        suite = _scoped_suite(handler, _FakeTokens(), [], oauth_scopes=(SCOPE,))()
+        suite.setup_method(None)
+
+        async def an_async_test() -> int:
+            return suite.api.get("/v1/state").status_code
+
+        try:
+            assert asyncio.run(an_async_test()) == 200
+        finally:
+            suite.teardown_method(None)
+
+        assert seen[0].headers["Authorization"] == "Bearer scoped-token-2"
+
+    @pytest.mark.usefixtures("oauth_env")
+    @pytest.mark.parametrize("refused", [False, True])
+    def test_the_token_worker_thread_does_not_outlive_the_test(
+        self, refused: bool
+    ) -> None:
+        tokens = _FakeTokens(fail=OAuthTokenError("refused") if refused else None)
+        suite = _scoped_suite(
+            lambda _: httpx.Response(200), tokens, [], oauth_scopes=(SCOPE,)
+        )()
+
+        if refused:
+            with pytest.raises(OAuthTokenError):
+                suite.setup_method(None)
+        else:
+            suite.setup_method(None)
+            suite.api.get("/v1/state")
+            suite.teardown_method(None)
+
+        assert not [
+            t for t in threading.enumerate() if t.name.startswith("route-e2e-oauth")
+        ]
 
 
 @pytest.mark.usefixtures("tenant_env")
