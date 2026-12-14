@@ -1980,7 +1980,7 @@ Two `FieldSpec` knobs adjust a single field; both default to today's output:
 | Knob | Default | Set it when | Effect on `agentConfigs` |
 |---|---|---|---|
 | `agentStorePath` | `true` | The value is not a secret and must stay as typed, e.g. a connection URI, or a hidden field carrying a fixed default. | `false` leaves the field out of the override, so agent mode renders it exactly as direct mode. A pane (or its `extra`) whose fields are all opted out is left out rather than emitted empty. |
-| `agentKeepsRules` | `false` | The field's rules only check presence (`required = true` with a message), which a store path satisfies too. | `true` omits `rules: []`, so agent mode keeps the direct form's rules. Refused together with `agentStorePath = false`. |
+| `agentKeepsRules` | `false` | The field's rules only check presence (`required = true` with a message), which a store path satisfies too. | `true` omits `rules: []`, so agent mode keeps the direct form's rules. Combined with `agentStorePath = false` it is refused when a helper renders the field. |
 
 ```pkl
 local uriField = new FieldSpec {

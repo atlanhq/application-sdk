@@ -1010,8 +1010,9 @@ class FieldSpec {
   /// `required = true` with a message), which a store path satisfies too:
   /// the override then omits `rules`, so agent mode keeps the direct form's
   /// rules and still flags an empty path. Only the field's `ui.rules` in the
-  /// returned `agentConfigs` changes. Refused unless `agentStorePath` is
-  /// `true`, since an opted-out field has no override to keep rules in.
+  /// returned `agentConfigs` changes. Combined with `agentStorePath = false`
+  /// it is refused when a helper renders the field, since an opted-out field
+  /// has no override to keep rules in.
   agentKeepsRules: Boolean = false
 }
 
