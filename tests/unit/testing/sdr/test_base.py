@@ -358,7 +358,7 @@ def test_manifest_without_extract_args_raises(
         agent_spec_template = {"agent-name": "a"}
         scenarios = []
 
-    with pytest.raises(ValueError, match="dag.extract.inputs.args"):
+    with pytest.raises(ValueError, match=r"dag\.extract\.inputs\.args"):
         _NoArgsManifestSuite()._build_scenario_args(workflow_scenario)
 
 

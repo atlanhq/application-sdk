@@ -97,7 +97,7 @@ def test_app_yaml_falls_back_to_repo_root(tmp_path: Path) -> None:
 def test_no_app_yaml_anywhere_raises(tmp_path: Path) -> None:
     _mkdir(tmp_path, ".github/sdr-e2e")  # dir present, no app.yaml anywhere
 
-    with pytest.raises(ValueError, match="No app.yaml found"):
+    with pytest.raises(ValueError, match=r"No app\.yaml found"):
         resolve_paths("", root=tmp_path)
 
 

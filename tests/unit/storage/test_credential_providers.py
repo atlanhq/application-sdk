@@ -544,7 +544,7 @@ class TestMakeAzureCertificateProvider:
     ) -> None:
         # cryptography raises TypeError ("Password was not given but private
         # key is encrypted"); older versions raised ValueError.
-        with pytest.raises((TypeError, ValueError), match="[Pp]assword"):
+        with pytest.raises((TypeError, ValueError), match=r"[Pp]assword"):
             make_azure_certificate_provider(
                 tenant_id="tid",
                 client_id="cid",
