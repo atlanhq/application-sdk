@@ -6,7 +6,7 @@
   workflow and activity type the class registers. This replaces P025, which
   compared the class with ``atlan.yaml`` only for a one-class repo. A bundle is
   checked too: every tile's App registers the same name. A system app that
-  registers one of the six exempt workflow types (ADR-0026 rule 5) passes.
+  registers one of the seven exempt workflow types (ADR-0026 rule 5) passes.
 * **No log call passes ``app_name``.** The framework stamps ``app`` and the step
   name on every record (ADR-0026 rule 3). A caller that passes ``app_name=``,
   puts it in ``extra=`` or binds it overrides the step name the run page reads.
@@ -57,7 +57,7 @@ def check_app_classes(
             continue
         if SYSTEM_WORKFLOW_OWNERS.get(info.resolved_name or "") == app:
             # A system app registers its declared workflow type (publish's
-            # ``PublishWorkflow``): ADR-0026 rule 5 keeps those six as they are,
+            # ``PublishWorkflow``): ADR-0026 rule 5 keeps those seven as they are,
             # for the app that owns each one and no other.
             continue
         findings.append(

@@ -9,6 +9,11 @@ widens it to every name an app has. Tracked as FND-6316, the first milestone of 
 Amended under FND-6324: rule 4 says a tile named after its app does not repeat
 the name, and the fleet counts are re-measured with the rule as built (P074).
 
+Amended under FND-6379, which settles three cases the P074 fleet run found:
+popularity's `PopularityWorkflow` becomes rule 5's seventh exemption, lineage's
+card step `standard-lineage` is renamed to `lineage` (rule 4), and bridge's
+partner extracts (`altr`, `bigid`) are apps of their own (rule 5).
+
 ## Context
 
 Nothing written says what an app is called. Most apps picked the same names anyway,
@@ -47,7 +52,8 @@ default branch. Most apps already follow one convention:
 The step-name count was re-measured on 2026-12-14 by running the rule as built
 (P074) over the same repos. The first scan counted 84 / 89 because it accepted any
 `{app}-*` step name, including a one-tile app's `hive-crawler` and a multi-tile
-app's `bigquery-clean`. The same run found **59 of 98 repos follow every row**.
+app's `bigquery-clean`. The same run found **59 of 98 repos follow every row**;
+with popularity exempt under rule 5 (FND-6379), **60 of 98** do.
 
 So this ADR **writes down what the fleet already does** and fixes the outliers. It
 does not ask the apps that already behave to change anything.
@@ -147,6 +153,12 @@ What changes from ADR-0025:
   (`metabase:extract-metadata`, `metabase:extract-lineage`) that both run under the
   step `metabase`. The step name identifies the tile on the run page, not the
   workflow.
+- **Only a marketplace card is a tile.** lineage has two entrypoints, but only
+  `standard-lineage` is a card. `lineage` is a system sub-contract with no UI,
+  which other apps' `LineageNode`s start. So lineage is a one-tile app, and its
+  card's step is `lineage`, not `standard-lineage` (FND-6379). The entrypoint
+  stays `standard-lineage`, and the workflow type stays `LineageWorkflow`
+  (rule 5). See "Lineage's card step" below for what the rename touches.
 
 ### 5. System apps keep their declared workflow types
 
@@ -160,16 +172,82 @@ These workflow types stay as they are:
 | `KeifuWorkflow` | 8 |
 | `NotificationWorkflow` | 1 |
 | `PowerQueryParserApp` | 2 |
+| `PopularityWorkflow` | 1, popularity's own; no other app's manifest starts it (the Argo popularity template does; see below) |
 
 Each is declared once, on the system app and on its toolkit node class, and the
 apps' names already follow the convention (`publish`, `query-intelligence`,
-`lineage`). Only the workflow type is fixed.
+`popularity`, `lineage`). Only the workflow type is fixed. A system app that
+registers its exempt type as its App `name` (publish, lineage and popularity do)
+passes too, and only that app: no other app may register or declare the type.
 
 **Why:** a workflow type is what a saved DAG uses to start a run. Renaming
 `PublishWorkflow` would mean migrating the saved DAGs of 80 apps on every tenant, in
 step with the publish release, for no gain: the name is already declared in one
-place and never diverges. These six are the only fixed exemptions from rule 2. A new
-system app follows the convention.
+place and never diverges. These seven are the only fixed exemptions from rule 2. A
+new system app follows the convention.
+
+#### Popularity is exempt (FND-6379)
+
+popularity registers `PopularityWorkflow` the same way publish registers
+`PublishWorkflow`: an explicit App `name`, kept because its starters hard-code the
+type. Renaming it to `popularity` would touch:
+
+- **The Argo popularity template** in marketplace-packages
+  (`packages/atlan/crossover-apps/templates/atlan-crossover-popularity-app.yaml`).
+  It starts `PopularityWorkflow` on `atlan-popularity-production` and is called
+  from the `source-insights` helper template, so every tenant whose v2 miners run
+  source insights starts it. The template would have to ship in step with the
+  popularity release.
+- **The toolkit's `PopularityNode`**, whose `workflowType` defaults to
+  `PopularityWorkflow`. It is one line, but every app that adopts the node inherits
+  it.
+- **popularity itself:** its App name, its activity types (`PopularityWorkflow:*`),
+  its run prefix and the queries that find its runs by type.
+
+No committed manifest in the 98 scanned repos starts `PopularityWorkflow` except
+popularity's own. The connectors that used it are moving their popularity into
+query-intelligence, and five (Snowflake, Databricks, BigQuery, Redshift, Athena)
+already have. Renaming an app that is losing its callers costs a coordinated Argo
+release and buys nothing, so popularity keeps the type, the same way and for the
+same reason as publish.
+
+#### Lineage's card step (FND-6379)
+
+lineage is a one-tile app (rule 4), so its card's DAG node moves from step
+`standard-lineage` to `lineage`, in one switch-over release under rule 6. It is
+not exempted, because no rule exempts a step name, and adding the first such
+exemption to save one rename would give every reader of step names one more
+special case. The rename touches:
+
+- **Saved DAGs of the Standard Lineage card**, on each tenant that installed it.
+  Their `extract` node's step is rewritten at promotion (FND-6327).
+- **connector-pulse**, which selects that node by `app_name = 'standard-lineage'`
+  because its node id, `extract`, is too generic to select on
+  (`src/db/system_apps_store.py`, `src/db/system_app_runtime_store.py`,
+  `src/db/runtime_baseline_store.py`). Each selector must accept `lineage` as well
+  before the release, since rows written before it keep `standard-lineage`.
+- **Triage skills** in agent-sdk that name the step in prose.
+
+It does not touch the workflow type (`LineageWorkflow`, exempt above), the
+entrypoint name `standard-lineage` (atlan.yaml, pyatlan's typed app), the
+`run_role="standard-lineage"` argument, the `standard-lineage-marker` object-store
+key, or the card's package id. None of those is a step name, and the run itself is
+unaffected: in-flight runs keep the step their saved DAG recorded.
+
+#### Bridge's partner extracts are apps of their own (FND-6379)
+
+bridge ingests extracts that partners produce (ALTR, BigID). Each partner
+integration is an app of its own, not a tile of bridge: it has its own marketplace
+name (`altr`, `bigid`), app id, Argo package, workflow type and task queue. Its
+DAG runs a `bridge:bridge` node on bridge's queue with step `bridge`, the way an
+app's DAG runs a publish node. So bridge is a system app that runs nodes in other
+apps' DAGs, and P074 treats a node on an `atlan-bridge-…` queue as bridge's.
+
+This is what bridge's reference contracts (`docs/v1/providers/`) already do, so it
+renames nothing. Making the partners tiles of bridge (step `bridge-altr`) would
+rename each partner's marketplace name, app id, package, workflow type, queue and
+saved DAGs. It would also put partner code inside bridge, which by design never
+talks to a partner system.
 
 ### 6. Switching an app over
 
