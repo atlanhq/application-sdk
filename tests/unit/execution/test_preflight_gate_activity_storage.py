@@ -349,23 +349,6 @@ class TestPreflightGateStorageChecks:
         block = _build_block_error(result, "myapp", 1)
         assert block.details[0].code == "DEPENDENCY_UNAVAILABLE_STORAGE_RELOCATION"
 
-    async def test_partial_verdict_is_downgraded(self) -> None:
-        """Reviewer repro: PARTIAL proceeds today, so it must downgrade too."""
-        import time as _time
-
-        from application_sdk.execution._temporal.preflight_gate import (
-            _StorageCheck,
-        )
-        from application_sdk.handler.contracts import PreflightOutput
-
-        result = PreflightOutput(status=PreflightStatus.PARTIAL, checks=[])
-        with self._storage_patches([self._reloc_result()]):
-            failed = await _StorageCheck(probe=True).append(
-                result, RunBudget(seconds=150.0, started=_time.monotonic())
-            )
-        assert failed is True
-        assert result.status is PreflightStatus.NOT_READY
-
     async def test_handler_budget_reserves_storage_floor(self) -> None:
         """Opting in must reserve the storage floor out of the advertised budget.
 
@@ -415,10 +398,10 @@ class TestPreflightGateStorageChecks:
         assert skipped[0].passed is False
         assert "not verified" in skipped[0].message
 
-    async def test_error_pin_overwrites_handler_partial_error(self) -> None:
+    async def test_error_pin_overwrites_handler_aggregate_error(self) -> None:
         """The pin must be unconditional: the storage failure IS the reason the
         verdict became NOT_READY, even when the handler set an aggregate error
-        on its PARTIAL verdict."""
+        on its READY verdict."""
         import time as _time
 
         from application_sdk.errors.leaves import PreconditionError
@@ -429,9 +412,9 @@ class TestPreflightGateStorageChecks:
         from application_sdk.handler.contracts import PreflightOutput
 
         result = PreflightOutput(
-            status=PreflightStatus.PARTIAL,
+            status=PreflightStatus.READY,
             checks=[],
-            error=PreconditionError(message="partial advisory").to_failure_details(),
+            error=PreconditionError(message="advisory").to_failure_details(),
         )
         with self._storage_patches([self._reloc_result()]):
             await _StorageCheck(probe=True).append(

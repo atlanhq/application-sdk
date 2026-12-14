@@ -633,7 +633,7 @@ class TestPreflightEndpoint:
                 from application_sdk.handler.contracts import PreflightCheck
 
                 return PreflightOutput(
-                    status=PreflightStatus.PARTIAL,
+                    status=PreflightStatus.READY,
                     checks=[
                         PreflightCheck(
                             name="apiVersion",
@@ -697,7 +697,7 @@ class TestPreflightEndpoint:
     # ------------------------------------------------------------------
     #
     # The previous behaviour ``success = (status == READY)`` made every
-    # PARTIAL/NOT_READY response surface as a blank "Check failed" panel
+    # mixed or NOT_READY response surface as a blank "Check failed" panel
     # because SageV2.vue:249 short-circuits on ``!response.success`` and
     # never iterates the per-check data. These tests pin the new contract:
     # envelope success is true as long as preflight produced any checks.
@@ -759,8 +759,8 @@ class TestPreflightEndpoint:
             "Could not connect to Tableau"
         )
 
-    def test_preflight_envelope_success_true_on_partial_status(self) -> None:
-        """Status PARTIAL → envelope success TRUE.
+    def test_preflight_envelope_success_true_on_failed_advisory_check(self) -> None:
+        """READY with a failed advisory check → envelope success TRUE.
 
         Mixed pass/fail must surface to the UI; a single failing check
         cannot collapse the entire response.
@@ -771,7 +771,7 @@ class TestPreflightEndpoint:
                 from application_sdk.handler.contracts import PreflightCheck
 
                 return PreflightOutput(
-                    status=PreflightStatus.PARTIAL,
+                    status=PreflightStatus.READY,
                     checks=[
                         PreflightCheck(name="apiVersion", passed=True, message="ok"),
                         PreflightCheck(

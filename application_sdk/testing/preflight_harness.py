@@ -120,8 +120,8 @@ class PreflightFault(StrEnum):
     """One fault a scenario injects. ``NONE`` is the healthy run."""
 
     NONE = "none"
-    """The app's handler with the working credentials. The verdict is READY or
-    PARTIAL and the gate proceeds."""
+    """The app's handler with the working credentials. The verdict is READY and
+    the gate proceeds."""
 
     AUTH_FAILURE = "auth_failure"
     """The app's handler with every secret-named credential replaced. The
@@ -716,7 +716,7 @@ class _Expect:
 
 _EXPECTATIONS: dict[PreflightFault, _Expect] = {
     PreflightFault.NONE: _Expect(
-        statuses=frozenset({"ready", "partial"}), gate_outcome="proceeded"
+        statuses=frozenset({"ready"}), gate_outcome="proceeded"
     ),
     PreflightFault.AUTH_FAILURE: _Expect(
         statuses=frozenset({"not_ready"}), category="AUTH", gate_outcome="blocked"

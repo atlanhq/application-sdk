@@ -318,9 +318,9 @@ def _preflight_response(
     ``checkResult.success ? successMessage : failureMessage`` with no fallback,
     both message fields (DBBI-665, WARE-1250). Envelope ``success`` means
     "preflight executed", not "every check passed": the widget short-circuits
-    on ``!response.success`` and would otherwise render every PARTIAL or
-    NOT_READY verdict as a blank failure. The canonical verdict lives under
-    ``preflight``.
+    on ``!response.success`` and would otherwise render every NOT_READY
+    verdict, and every READY one carrying a failed advisory check, as a blank
+    failure. The canonical verdict lives under ``preflight``.
     """
     data: dict[str, Any] = {}
     for check in result.checks:

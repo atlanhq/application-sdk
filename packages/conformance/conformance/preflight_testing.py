@@ -66,13 +66,11 @@ def assert_preflight_result(
         assert not set(mandatory_order[failed_index + 1 :]) & set(checks), (
             "Mandatory probes did not short-circuit"
         )
-    allowed = {"not_ready"} if required_failed else {"ready", "partial"}
+    allowed = {"not_ready"} if required_failed else {"ready"}
     assert result.status.value == expected_status, (
         "Verdict differs from the scenario's expected status"
     )
     assert expected_status in allowed, "Verdict contradicts scenario roles"
-    if result.status.value == "partial":
-        assert failed, "PARTIAL verdict with no failed check"
     if result.error is not None:
         assert any(check.error == result.error for check in required_failed), (
             "Aggregate error does not match a blocker"

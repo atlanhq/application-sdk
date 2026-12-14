@@ -352,7 +352,7 @@ guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance
 
 **Tier:** `warn` · **Scope:** `app` · **Category:** `preflight-gate` · **Autofixable:** — · **Since:** 0.27.0
 
-> Keep READY, PARTIAL and NOT_READY consistent with check outcomes.
+> Keep READY and NOT_READY consistent with check outcomes.
 
 **Rationale:** Advisory failures must not become mandatory blocks and a successful status must not hide
 failed checks.
@@ -366,7 +366,7 @@ failed checks.
   spelled together, so they cannot contradict each other.
 - **Migrate with:** the `adopt-preflight-gate` skill (`skills-dir`)
 
-Keep READY, PARTIAL and NOT_READY consistent with check outcomes.
+Keep READY and NOT_READY consistent with check outcomes.
 
 [Investigation, remediation and verification
 guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/docs/preflight-guide.md#f009).

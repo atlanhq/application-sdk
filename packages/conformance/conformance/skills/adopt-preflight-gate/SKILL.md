@@ -73,8 +73,8 @@ in the `atlanhq/application-sdk` repo, not shipped with this package); this
 skill picks up after.
 
 Reference implementation for everything below: **atlan-mysql-app** (PR #340) —
-short-circuiting auth check with typed error, advisory tables check, PARTIAL
-status. Read its `app/handler.py` before proposing changes.
+short-circuiting auth check with typed error, advisory tables check that
+fails without flipping a READY status. Read its `app/handler.py` before proposing changes.
 
 ## What changed (context you state to the developer up front)
 
@@ -87,11 +87,12 @@ status. Read its `app/handler.py` before proposing changes.
   opted into hard mode (`Posture(gate_mode=PreflightGateMode.HARD)`, typed `PreflightFailed`,
   red activity). A hard gate defers a `NOT_READY` whose primary failure is
   `SOURCE_UNAVAILABLE` or `RATE_LIMITED` to its next attempt with no row, and
-  reports and blocks on it only at the final attempt; `READY` and `PARTIAL` proceed. `PARTIAL` is display-only — use
-  it for "advisory check failed, run anyway".
+  reports and blocks on it only at the final attempt; `READY` proceeds. "Advisory check failed, run anyway" is
+  `READY` with the failed check kept as a typed row; there is no degraded
+  status (`PARTIAL` is removed from the SDK).
 - There is no per-check `blocking` flag. Importance is expressed by **control
   flow**: required checks short-circuit (return `NOT_READY` early), advisory
-  checks run and only influence `PARTIAL`.
+  checks run, record their failure as a row, and leave the status `READY`.
 - **Return the verdict; don't raise it.** The returned status is what both
   surfaces render, so a block belongs there. But raising is *not* a no-op, and
   the gate classifies by **who raised**, never by the error's type: anything
@@ -267,7 +268,7 @@ What the skill checks during adoption:
 
 Rules the skill enforces during adoption:
 
-- Never soften the handler to dodge the gate. Returning `PARTIAL` for a
+- Never soften the handler to dodge the gate. Returning `READY` for a
   failure that should block hides the truth from every surface; posture
   belongs on the App class, verdicts belong in the handler.
 - **Never return `NOT_READY` for a transient.** A 429 or a dependency outage is
@@ -309,7 +310,7 @@ and `LogAttributes` is a `Map`, so `LogAttributes['outcome']` works directly whi
 | attribute | meaning |
 | --- | --- |
 | `outcome` | `proceeded` / `would_block` / `blocked` / `no_verdict` / `skipped`, and `warmup_exhausted` when the source was still warming at the app's warmup ceiling |
-| `reason` | the verdict status on a clean proceed; the first failed check's error code on a proceed past a failed check (a `PARTIAL` from a 429 reads `RATE_LIMITED_API`, not `partial`); the primary code on a block; the underlying fault on a `no_verdict` |
+| `reason` | the verdict status on a clean proceed; the first failed check's error code on a proceed past a failed check (a `READY` past a 429 reads `RATE_LIMITED_API`, not `ready`); the primary code on a block; the underlying fault on a `no_verdict` |
 | `gate_mode` | resolved posture, on every row including the workflow-emitted ones |
 | `gate_classification` | `verdict` / `source_unverifiable` / `frame_lost` / `gate_broken` / `deprecated_fail_open` (a raised transient in the pre-3.35 fail-open set, proceeds until 3.40.0) / `not_run` (skipped) |
 | `gate_attempt` | the attempt that ran, on every row; `0` only when none did (skipped, or no worker ever started it) |
@@ -608,7 +609,7 @@ For each check, ask (AskUserQuestion where available, plain questions
 otherwise), using these litmus tests:
 
 - **"If this check fails, can extraction produce anything useful?"**
-  No → required (short-circuit `NOT_READY`). Yes → advisory (`PARTIAL`).
+  No → required (short-circuit `NOT_READY`). Yes → advisory (failed row on `READY`).
 - **"Does every later check depend on this one?"** Yes → it must run first and
   short-circuit (no point checking permissions when auth failed).
 - **"Who fixes a failure of this check?"** Customer (credentials, network,
@@ -637,7 +638,7 @@ proposed:
      └─[optional feature] ──fail──> mark failed, continue   (advisory)
 
 status: NOT_READY only via a short-circuit above;
-        PARTIAL if any advisory check failed; READY otherwise.
+        READY otherwise, with any failed advisory check kept as a row.
 ```
 
 ### 2d. Suggest missing checks
@@ -955,7 +956,7 @@ Update or write unit tests so every verdict path is pinned. Minimum matrix:
 2. Each required check failing → `NOT_READY`, short-circuit proven (later
    checks absent from the list), `error` present with the agreed
    category/audience and `suggested_action`.
-3. Advisory-only failure → `PARTIAL`, run-proceeding semantics documented in
+3. Advisory-only failure → `READY`, run-proceeding semantics documented in
    the test name, failed advisory check present with `passed=False`.
 4. No `blocking=`/`category=`/`suggested_action=` kwargs anywhere (grep-clean
    — those fields no longer exist on `PreflightCheck`).
@@ -994,7 +995,7 @@ embedded Dapr locally) — not a real verdict, re-run. `source_unverifiable` on 
   recorded are replaced by one synthetic row.
 - Returning a transient (429, no answer, overrun) on a check the run needs →
   as an untyped `NOT_READY` it is attributed to `PRECONDITION`, so a hard
-  gate fails *closed* on a blip; as a failed row on `READY` or `PARTIAL` it
+  gate fails *closed* on a blip; as a failed row on `READY` it
   starts the run against a source nobody verified. Raise a retryable
   SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf (`SourceUnavailableError` /
   `RateLimitedError` / `AppTimeoutError`) instead. Only an *advisory* check keeps a transient as a failed row on

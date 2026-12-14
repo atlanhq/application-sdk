@@ -2241,6 +2241,16 @@
       "symbol": "needs_lock"
     },
     {
+      "kind": "function",
+      "marker_via": "decorator",
+      "message": "warn_if_partial is deprecated and does nothing; delete the call instead \u2014 PreflightStatus.PARTIAL is removed, so no verdict needs the warning. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.handler._preflight_outcome",
+      "owner": null,
+      "removal_version": "4.0.0",
+      "symbol": "warn_if_partial"
+    },
+    {
       "kind": "constant",
       "marker_via": "module-getattr",
       "message": "HANDLER_ERROR is deprecated; use the code ClassVar of a typed application_sdk.errors.AppError subclass \u2014 AAF-* codes are a second error vocabulary beside code. Will be removed in v4.0.0.",
@@ -2269,16 +2279,6 @@
       "owner": null,
       "removal_version": "4.0.0",
       "symbol": "AgentCredentialSpec"
-    },
-    {
-      "kind": "enum_member",
-      "marker_via": "enum-member",
-      "message": "PreflightStatus.PARTIAL is deprecated; use PreflightStatus.READY when extraction can proceed or PreflightStatus.NOT_READY when it cannot instead \u2014 will be removed in v3.40.0, the first minor release after the reference apps stop returning it.",
-      "migration_target": true,
-      "module": "application_sdk.handler.contracts",
-      "owner": null,
-      "removal_version": "3.40.0",
-      "symbol": "PreflightStatus.PARTIAL"
     },
     {
       "kind": "class",

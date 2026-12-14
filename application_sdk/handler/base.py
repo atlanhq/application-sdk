@@ -173,7 +173,7 @@ class Handler(ABC):
 
         One method, two surfaces: the HTTP ``/check`` endpoint (Sage UI) and the
         injected pre-extraction gate. To abort a run, return
-        ``status=PreflightStatus.NOT_READY``; ``READY``/``PARTIAL`` proceed.
+        ``status=PreflightStatus.NOT_READY``; ``READY`` proceeds.
         Express a readiness verdict through the returned status — that is the
         contract, and it is what both surfaces render.
 

@@ -345,7 +345,7 @@ def _proceeded_failure(result: PreflightOutput, app_name: str) -> FailureDetails
     """The failure a proceeded row is attributed to, or ``None`` when none failed.
 
     A run that proceeds past a failed advisory check is the one the dashboards
-    need to rank, and a reason of ``PARTIAL`` hides which check failed. So the
+    need to rank, and a reason of ``ready`` hides which check failed. So the
     *first* failed check is the attribution — its typed error, or the same
     fallback an untyped block gets — and the row's ``reason``, ``failure.check``
     and ``failure.message`` all come off this one object. Unlike

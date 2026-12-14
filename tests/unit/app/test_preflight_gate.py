@@ -199,15 +199,6 @@ class TestRunPreflightGate:
         # The activity emits the proceeded outcome event now — the workflow emits none.
         assert _outcomes(safe_log) == []
 
-    async def test_proceeds_on_partial(self, safe_log) -> None:
-        exec_mock, exec_patch = _exec(
-            PreflightOutput(status=PreflightStatus.PARTIAL, checks=[])
-        )
-        with _patched(True), exec_patch:
-            result = await _run_preflight_gate(_ResolvableInput(), "myapp", "crawl")
-        assert result is None
-        assert _outcomes(safe_log) == []
-
     async def test_reraises_on_preflight_failed(self, safe_log) -> None:
         _, exec_patch = _exec(side_effect=_preflight_failed_error())
         with _patched(True), exec_patch:

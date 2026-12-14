@@ -540,8 +540,8 @@ class SdrStorageCheck(StoragePlatformCheck):
     unverified row (:data:`SDR_STORAGE_UNVERIFIED_CHECK_NAME`), which never
     changes the verdict. A failed store
     downgrades the verdict by the one storage rule
-    (:func:`~application_sdk.preflight.platform.downgrade_on_storage_failure`,
-    ``READY`` and ``PARTIAL`` both), pinning the banner and its message to the
+    (:func:`~application_sdk.preflight.platform.downgrade_on_storage_failure`),
+    pinning the banner and its message to the
     store that failed rather than the first failed row (a non-fatal
     secret-store row may come first). Never raises.
     """

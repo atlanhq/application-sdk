@@ -32,7 +32,7 @@ Postcondition (suggest-only — the loop proposes but does not apply):
 **Why suggest-only, not auto-applied (not an oversight):** every F-rule names
 `orthogonal_gate = "tests"`, but the app's unit tests grade the handler against
 mocked probes, not against the source.  A fix that types a failure, changes a
-verdict from PARTIAL to READY or NOT_READY, or adds a suggested action can pass
+verdict from READY to NOT_READY, or adds a suggested action can pass
 `recheck-narrowest` and the test gate while telling the customer the wrong thing
 about their source.  The only evidence that a preflight verdict is truthful is a
 real-handler scenario (F016) or a human who knows the source.  Per design §6.1,

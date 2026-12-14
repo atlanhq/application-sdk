@@ -29,7 +29,7 @@ check) parses each Python block in every tracked Markdown file and fails on a
 use of a symbol in `packages/conformance/conformance/data/deprecated_symbols.json`.
 It uses conformance's own B001 matcher, so it matches what B001 matches in an
 app: an import resolves through re-exports (`from application_sdk.templates
-import SqlMetadataExtractor`), an enum member (`PreflightStatus.PARTIAL`)
+import SqlMetadataExtractor`), an enum member (`DataframeType.daft`)
 through its enum, and a deprecated method by name. Deprecated properties are
 not matched, in docs or in apps. SDK imports carry from one block to the next
 on a page, so a block that only subclasses a deprecated base is still checked

@@ -43,8 +43,8 @@ MANIFEST = check.matchable(
             ),
             _record("HandlerError", "application_sdk.handler.base"),
             _record(
-                "PreflightStatus.PARTIAL",
-                "application_sdk.handler.contracts",
+                "DataframeType.daft",
+                "application_sdk.common.types",
                 "enum_member",
             ),
             # A method matches only on a receiver proven to be its owner,
@@ -122,10 +122,10 @@ def test_current_symbol_from_the_same_package_passes() -> None:
 def test_enum_member_is_flagged_through_its_enum() -> None:
     page = """\
 ```python
-from application_sdk.handler.contracts import PreflightOutput, PreflightStatus
+from application_sdk.common.types import DataframeType
 
-out = PreflightOutput(status=PreflightStatus.PARTIAL)
-ready = PreflightOutput(status=PreflightStatus.READY)
+old = DataframeType.daft
+new = DataframeType.pandas
 ```
 """
     # The import is current; only the deprecated member's use is flagged.
@@ -254,9 +254,9 @@ from application_sdk.handler import HandlerError
             "legacy_credential_ref",
         ),
         (
-            "from application_sdk.handler.contracts import PreflightStatus\n"
-            "x = PreflightStatus.PARTIAL",
-            "PreflightStatus.PARTIAL",
+            "from application_sdk.common.types import DataframeType\n"
+            "x = DataframeType.daft",
+            "DataframeType.daft",
         ),
     ],
 )

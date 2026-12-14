@@ -79,7 +79,7 @@ def test_allowlisted_sdk_notice_only_warns() -> None:
     with warnings.catch_warnings(record=True) as caught:
         warnings.filterwarnings("always", category=DeprecationWarning, append=True)
         warnings.warn_explicit(
-            "PreflightStatus.PARTIAL is deprecated; use READY",
+            "NonRetryableError is deprecated; use PermanentError",
             DeprecationWarning,
             "somewhere.py",
             1,

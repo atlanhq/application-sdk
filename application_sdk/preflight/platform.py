@@ -41,14 +41,14 @@ logger = get_logger(__name__)
 def downgrade_on_storage_failure(
     result: PreflightOutput, error: FailureDetails, *, message: str | None = None
 ) -> bool:
-    """The one rule for a failed store: ``READY`` and ``PARTIAL`` become ``NOT_READY``.
+    """The one rule for a failed store: a verdict that proceeds becomes ``NOT_READY``.
 
-    Both verdicts let a run proceed, and a run that cannot upload its artifacts
-    is doomed whichever of the two the handler returned, so both downgrade.
+    A run that cannot upload its artifacts is doomed whatever proceeding
+    verdict the handler returned, so every one of them downgrades.
     The aggregate ``result.error`` is pinned to *error*, the first failed
     store's: the downgrade is why the verdict is ``NOT_READY``, and
     ``PreflightOutput.error`` is defined as exactly that reason, so a failed
-    advisory handler row on a ``PARTIAL`` verdict must not take the banner.
+    advisory handler row on a ``READY`` verdict must not take the banner.
     *message*, when given, replaces the verdict's message the same way (SDR's
     UI banner reads it).
 

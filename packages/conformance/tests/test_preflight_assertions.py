@@ -66,38 +66,24 @@ def test_lifetime_violation(elapsed, stopped):
         assert_probe_lifetime(elapsed=elapsed, budget=1, background_stopped=stopped)
 
 
-def test_partial_result_with_only_advisory_failures_is_accepted():
+def test_ready_result_with_only_advisory_failures_is_accepted():
     output = result()
-    output.status = PreflightStatus.PARTIAL
+    output.status = PreflightStatus.READY
     assert_preflight_result(
         output,
         required_checks=set(),
         observed_checks={"connection"},
-        expected_status="partial",
+        expected_status="ready",
     )
 
 
-def test_partial_result_hiding_a_mandatory_failure_is_rejected():
+def test_ready_result_hiding_a_mandatory_failure_is_rejected():
     output = result()
-    output.status = PreflightStatus.PARTIAL
+    output.status = PreflightStatus.READY
     with pytest.raises(AssertionError, match="contradicts scenario roles"):
         assert_preflight_result(
             output,
             required_checks={"connection"},
             observed_checks={"connection"},
-            expected_status="partial",
-        )
-
-
-def test_partial_result_without_a_failed_check_is_rejected():
-    output = PreflightOutput(
-        status=PreflightStatus.PARTIAL,
-        checks=[PreflightCheck(name="connection", passed=True)],
-    )
-    with pytest.raises(AssertionError, match="no failed check"):
-        assert_preflight_result(
-            output,
-            required_checks=set(),
-            observed_checks={"connection"},
-            expected_status="partial",
+            expected_status="ready",
         )

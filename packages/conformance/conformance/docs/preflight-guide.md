@@ -12,7 +12,7 @@ F001, F003, F006 and F007 block (SARIF `error`); the other preflight rules warn.
 
 ## Shared preflight contract
 
-Use SDK `PreflightInput`, `PreflightOutput`, `PreflightCheck` and typed failure details. Failed checks need stable codes, meaningful messages and audience-appropriate suggested actions. Resolve requirements per entrypoint: a failed mandatory check blocks; a supported advisory failure may retain a typed failed row while returning `READY`. `PARTIAL` is deprecated. Declare which probes are mandatory in behavioral scenarios rather than guessing from names or exception classes.
+Use SDK `PreflightInput`, `PreflightOutput`, `PreflightCheck` and typed failure details. Failed checks need stable codes, meaningful messages and audience-appropriate suggested actions. Resolve requirements per entrypoint: a failed mandatory check blocks; a supported advisory failure may retain a typed failed row while returning `READY`. `PARTIAL` is removed from the SDK. Declare which probes are mandatory in behavioral scenarios rather than guessing from names or exception classes.
 
 Retryability alone does not justify returning `READY` after a failed probe. Demonstrate that extraction tolerates or recovers from the condition. Test recovery separately from persistent exhaustion. A Monte Carlo connection failure after retries, for example, needs different evidence from a transient that extraction successfully recovers from. Preserve external cancellation and distinguish failure to start a gate from failure after it starts.
 
@@ -62,7 +62,7 @@ Retryability alone does not justify returning `READY` after a failed probe. Demo
 
 **Contract:** expected source failures should produce intentional typed verdicts rather than accidentally escape the handler.
 
-**Investigate:** trace matching exception handlers and distinguish expected failures, programming defects and external cancellation. Check the installed SDK's mode semantics: PR3685 describes the target origin-based behavior, not a release floor. **Fix:** convert expected failures to checks with the correct mandatory/advisory classification. Replace deprecated `PARTIAL` with an explicit readiness decision. **Verify:** test recoverable and persistent failures in supported modes and confirm subsequent extraction behavior.
+**Investigate:** trace matching exception handlers and distinguish expected failures, programming defects and external cancellation. Check the installed SDK's mode semantics: PR3685 describes the target origin-based behavior, not a release floor. **Fix:** convert expected failures to checks with the correct mandatory/advisory classification. Replace any leftover `PARTIAL` with an explicit readiness decision. **Verify:** test recoverable and persistent failures in supported modes and confirm subsequent extraction behavior.
 
 ## F009
 
@@ -162,19 +162,17 @@ F016 matrix is what clears it when the rows genuinely cannot be fixed literals.
 Re-typing a caught SDK error onto a failed row — `except AppError as exc: ... error=exc.to_failure_details()` — resolves rather than reporting: the clause proves the value is an `AppError`, so the details are typed. Their message and suggested action belong to whichever raise site built the error, and F007 grades them there, not on the row. A clause naming no typed error — `except Exception`, a bare `except:`, a driver class — stays unresolved and says so; narrow it to the `AppError` subclasses the probe raises, or construct a typed error on that path.
 
 
-## PARTIAL verdicts — reported by B001, not by an F rule
+## PARTIAL verdicts — removed from the SDK
 
-`PreflightStatus.PARTIAL` is deprecated in the SDK, removed in the first minor release after the reference apps stop returning it, anchored at v3.40.0. The gate treats it exactly like READY, so a PARTIAL verdict can conceal a blocking source failure behind a degraded label, and the gate emits a `DeprecationWarning` when a handler returns it.
+`PreflightStatus.PARTIAL` is removed from the SDK (FND-6027). It proceeded exactly like READY, so it could conceal a blocking source failure behind a degraded label. A handler that still returns it fails its type check, and raises `AttributeError` on its first call against an SDK without the member. A raw-string `"partial"` fails `PreflightOutput` validation.
 
-There is no preflight rule for it. Reading a deprecated SDK enum member is what **B001** `DeprecatedSdkSymbolUsage` reports, fleet-wide, from the deprecated-symbol manifest — carrying the SDK's own migration guidance on the finding. An F-series rule would put a second WARN on the same line, so the preflight series deliberately has none.
+There is no preflight rule for it: the type checker and the first call already report it.
 
 **Investigate:** determine whether each failed probe prevents extraction or whether extraction supports proceeding. Inspect the same source operation and recovery path used by extraction.
 
 **Fix:** return NOT_READY for blocking failures and READY when extraction can proceed. Keep failed check evidence typed and actionable; never relabel a failed probe as passed to satisfy the rule.
 
-**Verify:** exercise both outcomes with real-handler scenarios. F016 accepts a PARTIAL result only when every failed check is advisory and the scenario expects PARTIAL; a failed mandatory probe must give NOT_READY.
-
-Known gap: B001 matches the enum member (`PreflightStatus.PARTIAL`), so a raw-string spelling — `PreflightOutput(status="partial")` — is not reported. `status` is typed `PreflightStatus`, so that spelling is already off-contract; it is an accepted gap rather than a rule of its own.
+**Verify:** exercise both outcomes with real-handler scenarios. F016 accepts a READY result with failed checks only when every failed check is advisory; a failed mandatory probe must give NOT_READY.
 
 ## F020
 
