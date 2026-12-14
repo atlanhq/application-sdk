@@ -287,6 +287,39 @@ typed spec type-checks and needs no post-processing. See
 for the full semantics, including why `attrs` is a value map rather than a list
 of names.
 
+### Typed Args Instead of Raw `args` / `extraArgs`
+
+Publish, lineage, QI and keifu args that contracts used to pass raw now have
+typed properties, checked against the receiving app's input model:
+
+- `PublishNode` / `PublishStep`: `currentStatePrefix`, `currentStateEnabled`
+  (nullable — `null` omits the key so publish's deployment default applies),
+  `stagingDataPrefix`, `arsLookupConnectionQns`, `cacheNamespace`,
+  `typedefResolutionMode`, `activityTimeoutOverridesMins`. All but
+  `cacheNamespace` are on `LineagePublishNode` too.
+- `LineageNode` / `LineageStep`: `combine`, `enableCrossConnection`,
+  `enableFallbackMatch`, `includeIndirectColumnRelations` — each a Boolean or an
+  upstream output / `{{param}}` reference.
+- `QueryIntelligenceNode` / `ParseQueriesStep`: the `popularity*` args and a
+  typed `QueryPopularitySource`.
+- `KeifuNode`: replaces a hand-written `DAGNode` with
+  `workflowType = "KeifuWorkflow"`.
+
+```pkl
+pipeline {
+  publish {
+    stagingDataPrefix = "$.extract.outputs.staging_data_prefix"
+    activityTimeoutOverridesMins = new Mapping { ["partition"] = 180; ["publish"] = 720 }
+  }
+}
+```
+
+Each defaults to `null` and renders nothing, so migrate one key at a time: set
+the typed property and delete the raw entry in the same change. Setting both is
+refused at generation time. See
+[Typed node args](https://github.com/atlanhq/application-sdk/blob/main/contract-toolkit/docs/reference.md#typed-node-args-publish-lineage-qi-popularity-keifu)
+for every type, default and manifest key.
+
 
 ## Widgets
 
@@ -342,7 +375,8 @@ committed next to it. Start with:
 - [`tree-filters`](https://github.com/atlanhq/application-sdk/tree/main/contract-toolkit/examples/tree-filters) — include/exclude filter tree pickers
 - [`full`](https://github.com/atlanhq/application-sdk/tree/main/contract-toolkit/examples/full) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UI rules, `extraNodes`
 - [`fanin`](https://github.com/atlanhq/application-sdk/tree/main/contract-toolkit/examples/fanin) — multi-parent fan-in via `dependsOn`
-- [`publish-controls`](https://github.com/atlanhq/application-sdk/tree/main/contract-toolkit/examples/publish-controls) — publish toggles, `errorHandling`, `zeroOutConfig`
+- [`publish-controls`](https://github.com/atlanhq/application-sdk/tree/main/contract-toolkit/examples/publish-controls) — publish toggles, `errorHandling`, `zeroOutConfig`, typed publish args
+- [`keifu-lineage`](https://github.com/atlanhq/application-sdk/tree/main/contract-toolkit/examples/keifu-lineage) — ETL lineage through the typed `KeifuNode`
 
 The [README](https://github.com/atlanhq/application-sdk/blob/main/contract-toolkit/README.md#curated-examples)
 describes the rest.

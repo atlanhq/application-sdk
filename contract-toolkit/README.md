@@ -114,7 +114,9 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/pools/`](examples/pools/) — `pools` map (preferred): named hot/cold worker pools with per-pool KEDA `cooldownPeriod` and resources.
 - [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget, `pipeline.publish = null`.
 - [`examples/connection-tree/`](examples/connection-tree/) — `ConnectionTreeSelector` widget: connections picked from a tree grouped by connector, with and without its optional settings.
-- [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
+- [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`, and the typed publish args (`currentStatePrefix`, `stagingDataPrefix`, `arsLookupConnectionQns`, `typedefResolutionMode`, `activityTimeoutOverridesMins`).
+- [`examples/lineage-miner/`](examples/lineage-miner/) — query-history miner: in-QI popularity args with a `QueryPopularitySource`, `LineageStep` flags (`combine`, `enableCrossConnection`, `enableFallbackMatch`, `includeIndirectColumnRelations`) as Booleans or `DagRef`s, and `LineagePublishStep.currentStateEnabled`.
+- [`examples/keifu-lineage/`](examples/keifu-lineage/) — ETL lineage through the typed `KeifuNode` (the QI app's `KeifuWorkflow`) feeding a `LineagePublishNode`.
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
 - [`examples/agent-e2e/`](examples/agent-e2e/) — agent/SDR e2e codegen: `_e2e_credential.py` emits both `<Name>CredentialBody` (direct) and `<Name>AgentCredentialBody` (lightweight), plus an `extraction-method` ConditionalInput whose `overrideEnum` widens the substitutions `Literal` to `["direct", "agent"]`.
@@ -374,6 +376,35 @@ Attribute and type names are charset-checked (`[A-Za-z_][A-Za-z0-9_]*`), and the
 **Why this is a typed class rather than a raw mapping.** Inside a single publish args block, `null` is used with two opposite meanings. The connection-cache / current-state flags are nulled out by some enricher contracts to make the keys **absent** — publish defaults an absent `current_state_enabled` to `true`, and their mere presence morphs `Process` entities into rejected `PartialObject`s — which relies on the manifest's stock `JsonRenderer` stripping nulls. `zero_out_config.attrs`, by contrast, needs its nulls **preserved**: they are the zero values being written. Flipping `omitNullProperties` on the manifest output would emit the flags as `null` and break publish, so the toolkit serializes the spec through a `RenderDirective` with its own null-preserving renderer, scoped to that one value. Both behaviours then hold in the same args block. Setting `zeroOutConfig` changes nothing else — the prefixes, the connection args and the state flags are untouched.
 
 Because a raw `ZeroOutSpec` dropped straight into an `args` mapping would render with Pkl property names and with its zero values stripped — a manifest that generates cleanly and then misbehaves in publish — generation fails with a pointer to `zeroOutConfig` instead. Apps that previously hand-wrote this JSON as a raw Pkl string plus a post-generate merge script should delete both and set the typed property. See [`examples/publish-controls/`](examples/publish-controls/).
+
+### Typed publish, lineage, QI and keifu args
+
+Args fleet contracts used to pass as raw `args` / `extraArgs` entries now have typed properties. Every one defaults to `null` and renders nothing, so a contract that sets none of them generates exactly what it did before. Names and types come from the receiving app's input model (publish: `PublishAppConfig`; QI and keifu: the QI app's `contract/query-intelligence.pkl` and `contract/keifu.pkl`; lineage: the lineage app's generated `_input.py`).
+
+| Property | Type | Default | Manifest key | Node(s) |
+|---|---|---|---|---|
+| `currentStatePrefix` | `String?` | `null` (keeps `$.<upstream>.outputs.current_state_prefix`) | `current_state_prefix` | `PublishNode`, `PublishStep` (already on `LineagePublishNode`, `QueryIntelligenceNode`) |
+| `currentStateEnabled` | `Boolean?` | `false` (`PublishNode`), `true` (`PublishStep`), `null` (`LineagePublishNode`) | `current_state_enabled` | `PublishNode`, `PublishStep`, `LineagePublishNode` |
+| `stagingDataPrefix` | `String?` | `null` | `staging_data_prefix` | `PublishNode`, `PublishStep`, `LineagePublishNode` |
+| `arsLookupConnectionQns` | `(Listing<String>\|DagRef)?` | `null` | `ars_lookup_connection_qns` | `PublishNode`, `PublishStep`, `LineagePublishNode` |
+| `cacheNamespace` | `CacheNamespace?` (`""` or `[a-z0-9-]+`) | `null` | `cache_namespace` | `PublishNode`, `PublishStep` (`LineagePublishNode` keeps its `"lineage"` default) |
+| `typedefResolutionMode` | `"pyatlan_only"\|"hybrid"\|"atlas_only"` | `null` | `typedef_resolution_mode` | `PublishNode`, `PublishStep`, `LineagePublishNode` |
+| `activityTimeoutOverridesMins` | `Mapping<"setup"\|"partition"\|"diff_compare"\|"sync_publish_state"\|"publish", Int(this > 0)>?` | `null` | `activity_timeout_overrides_mins` | `PublishNode`, `PublishStep`, `LineagePublishNode` |
+| `combine`, `enableCrossConnection` | `(Boolean\|DagRef)?` | `null` | `combine`, `enable_cross_connection` | `LineageNode`, `LineageStep` |
+| `enableFallbackMatch`, `includeIndirectColumnRelations` | widened `Boolean?` → `(Boolean\|DagRef)?` | `null` | `enable_fallback_match`, `include_indirect_column_relations` | `LineageNode`, `LineageStep` |
+| `popularityOutputPrefix`, `popularityConnectionName` | `String?` | `null` | `popularity_output_prefix`, `popularity_connection_name` | `QueryIntelligenceNode`, `ParseQueriesStep` |
+| `popularityWindowDays` | `(Int(this >= 1)\|DagRef)?` | `null` | `popularity_window_days` | same |
+| `popularityEnabled` | `(Boolean\|DagRef)?` | `null` | `popularity_enabled` | same |
+| `popularityIncludeFilter`, `popularityExcludeFilter` | `(Mapping<String, Listing<String>>\|DagRef)?` | `null` | `popularity_include_filter`, `popularity_exclude_filter` | same |
+| `popularitySource` | `QueryPopularitySource?` | `null` | `popularity_source` | same |
+
+**`currentStateEnabled = null` omits the key; it does not mean `false`.** Publish then applies its deployment default (`ATLAN_CURRENT_STATE_ENABLED`, `true` unless the deployment overrides it). A lineage publish has always omitted the key, so its new property defaults to `null`.
+
+**Precedence with raw args.** Leaving a typed property unset keeps the raw key working — that is the migration path, one key at a time. Setting a typed property *and* the same key raw is refused at eval time: through `extraArgs` (`LineageNode`, `LineagePublishNode`) always, through a raw `args { ... }` override only when the two values differ. The pre-existing flags (`currentStateEnabled` on `PublishNode`, the connection-cache flags) keep their old behaviour, where a raw `args` override wins.
+
+**Assign, don't amend, a nullable typed value.** `activityTimeoutOverridesMins = new Mapping { ... }` and `popularitySource = new QueryPopularitySource { ... }`; amending `activityTimeoutOverridesMins { ... }` on a `null` default builds an untyped object and fails.
+
+**`KeifuNode`** models the QI app's `KeifuWorkflow` (ETL lineage records → `Process` / `ColumnProcess`). `inputPrefix` and `outputPrefix` are required; every other arg (`connectionName`, `connectionQualifiedNames`, `matchConnectionAttributeKeys`, `indirectLineage`, `useCache`, `reconciliationStrategy`, `partitionExcludeFields`, `qnStrategy`, `ttlDays`, `maxProcessInputs`, `enableCll`, `createPartialAssets`, `bundlePrefix`, `connectorMetrics`) defaults to `null` and is omitted. Args render snake_case; keifu also accepts the kebab-case spelling older hand-written nodes used. `extraArgs` passes unmodeled keys through but may not set a modeled one in either spelling. It defaults to `appName = "query-intelligence"`, task queue `atlan-query-intelligence-{deployment_name}`, a 1-day timeout and `dependsOn { upstream }` (`"extract"`); to run it after the asset publish, assign `dependsOn = new Listing { "publish" }`. See [`examples/keifu-lineage/`](examples/keifu-lineage/) and [Typed node args](docs/reference.md#typed-node-args-publish-lineage-qi-popularity-keifu).
 
 The toolkit can append a run-level notification node when an app opts in:
 

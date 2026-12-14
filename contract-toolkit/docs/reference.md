@@ -845,6 +845,13 @@ class PublishStep {
   connectionEntity: String? = "{{connection}}"  // args["connection_entity"]; null omits it AND sets connection_creation_enabled=false
   transformedNonDataPrefix: String? = null      // args["transformed_nondata_prefix"]; null omits it
   zeroOutConfig: ZeroOutSpec? = null            // args["zero_out_config"]; null omits it (zero-out off in publish)
+  currentStateEnabled: Boolean? = true          // args["current_state_enabled"]; null omits it (publish env default)
+  currentStatePrefix: String? = null            // args["current_state_prefix"]; null keeps $.extract.outputs.current_state_prefix
+  stagingDataPrefix: String? = null             // args["staging_data_prefix"]; null omits it
+  arsLookupConnectionQns: (Listing<String>|DagRef)? = null  // args["ars_lookup_connection_qns"]; null omits it
+  cacheNamespace: CacheNamespace? = null        // args["cache_namespace"]; null omits it
+  typedefResolutionMode: TypedefResolutionMode? = null      // args["typedef_resolution_mode"]; null omits it
+  activityTimeoutOverridesMins: PublishActivityTimeouts? = null  // args["activity_timeout_overrides_mins"]; null omits it
   lineagePublish: LineagePublishStep?    // opt-in lineage publish (default-off)
   errorHandling: ErrorHandlingConfig? = new ErrorHandlingConfig {
     startToCloseTimeoutSeconds = 259200  // 72h default — AE's 2h is too tight for large tenants
@@ -2623,6 +2630,8 @@ of using `publishNodeErrorHandling`.
 
 ### PublishNode
 
+> Typed args `currentStatePrefix`, a nullable `currentStateEnabled`, `stagingDataPrefix`, `arsLookupConnectionQns`, `cacheNamespace`, `typedefResolutionMode` and `activityTimeoutOverridesMins`: see [Typed node args](#typed-node-args-publish-lineage-qi-popularity-keifu).
+
 Pre-built publish node. Usually specify only `upstream`, plus `executorEnabled`
 when dry-run or extract-only control is needed:
 
@@ -2879,6 +2888,8 @@ completion. To replace the default target or payload, define
 `extraNodes["notifications"]`.
 
 ### QueryIntelligenceNode
+
+> In-QI popularity args (`popularity*`, `QueryPopularitySource`): see [Typed node args](#typed-node-args-publish-lineage-qi-popularity-keifu).
 
 Pre-built Query Intelligence workflow node. Defaults:
 - `upstream = "extract"`
@@ -3204,6 +3215,8 @@ intentionally want no ignored query types.
 
 ### LineageNode
 
+> `combine`, `enableCrossConnection`, `enableFallbackMatch` and `includeIndirectColumnRelations` take a Boolean or a `DagRef`: see [Typed node args](#typed-node-args-publish-lineage-qi-popularity-keifu).
+
 Pre-built Lineage app workflow node. Defaults:
 - `upstream = "extract"`
 - `displayName = "Build Lineage Entities"`
@@ -3354,6 +3367,11 @@ class LineagePublishNode extends DAGNode {
   connectionCacheViaAppEnabled: Boolean = true
   currentStateViaAppEnabled: Boolean = true
   cacheNamespace: String = "lineage"
+  currentStateEnabled: Boolean? = null                       // args["current_state_enabled"]; null omits it
+  stagingDataPrefix: String? = null                          // args["staging_data_prefix"]
+  arsLookupConnectionQns: (Listing<String>|DagRef)? = null   // args["ars_lookup_connection_qns"]
+  typedefResolutionMode: TypedefResolutionMode? = null       // args["typedef_resolution_mode"]
+  activityTimeoutOverridesMins: PublishActivityTimeouts? = null  // args["activity_timeout_overrides_mins"]
   extraArgs: Mapping<String, Any> = new Mapping {}
 }
 ```
@@ -3361,7 +3379,129 @@ class LineagePublishNode extends DAGNode {
 Use `upstream`, `assetPublishNode`, and `extractNode` only when your DAG uses
 non-standard node ids. Use `waitForAssetPublish = false` when the Lineage app
 node already depends on asset publish. Use `dependsOn = new Listing { ... }`
-when replacing the default fan-in entirely.
+when replacing the default fan-in entirely. The typed args below the
+`cacheNamespace` line are covered in [Typed node args](#typed-node-args-publish-lineage-qi-popularity-keifu).
+
+### Typed node args (publish, lineage, QI popularity, keifu)
+
+Fleet contracts passed a set of args raw — as `args { ["key"] = ... }`
+overrides on a `PublishNode`, as `extraArgs` on `LineageNode` /
+`LineagePublishNode`, or as a hand-written `DAGNode` for keifu. Each now has a
+typed property, checked against the receiving app's input model at eval time.
+
+**Defaults and output.** Every new property defaults to `null`, which renders
+nothing (or, for `PublishNode.currentStatePrefix`, keeps the existing default
+output reference). A contract that sets none of them generates byte-identical
+output. Setting one adds exactly its manifest key to that node's `args`;
+nothing else in the manifest, the configmaps or `_input.py` changes.
+
+| Property | Type | Manifest key | Nodes | Source of the name and type |
+|---|---|---|---|---|
+| `currentStatePrefix` | `String?` (null keeps `$.<upstream>.outputs.current_state_prefix`) | `current_state_prefix` | `PublishNode`, `PublishStep` | publish `PublishAppConfig.current_state_prefix` |
+| `currentStateEnabled` | `Boolean?` | `current_state_enabled` | `PublishNode` (default `false`), `PublishStep` (default `true`), `LineagePublishNode` (default `null`) | `PublishAppConfig.current_state_enabled` |
+| `stagingDataPrefix` | `String?` | `staging_data_prefix` | `PublishNode`, `PublishStep`, `LineagePublishNode` | `PublishAppConfig.staging_data_prefix` |
+| `arsLookupConnectionQns` | `(Listing<String>\|DagRef)?` | `ars_lookup_connection_qns` | same | `PublishAppConfig.ars_lookup_connection_qns: List[str]` |
+| `cacheNamespace` | `CacheNamespace?` = `String(isEmpty \|\| matches(Regex("[a-z0-9-]+")))` | `cache_namespace` | `PublishNode`, `PublishStep` | `PublishAppConfig.cache_namespace` and its validator |
+| `typedefResolutionMode` | `TypedefResolutionMode?` = `"pyatlan_only"\|"hybrid"\|"atlas_only"` | `typedef_resolution_mode` | `PublishNode`, `PublishStep`, `LineagePublishNode` | publish `TypedefResolutionMode` enum |
+| `activityTimeoutOverridesMins` | `PublishActivityTimeouts?` = `Mapping<"setup"\|"partition"\|"diff_compare"\|"sync_publish_state"\|"publish", Int(this > 0)>` | `activity_timeout_overrides_mins` | same | publish `ActivityTimeoutOverrides` (`extra="forbid"`, positive ints) |
+| `combine`, `enableCrossConnection`, `enableFallbackMatch`, `includeIndirectColumnRelations` | `BooleanArg?` = `(Boolean\|DagRef)?` | `combine`, `enable_cross_connection`, `enable_fallback_match`, `include_indirect_column_relations` | `LineageNode`, `LineageStep` | lineage app `LineageAppInputContract` |
+| `popularityOutputPrefix`, `popularityConnectionName` | `String?` | `popularity_output_prefix`, `popularity_connection_name` | `QueryIntelligenceNode`, `ParseQueriesStep` | QI `QueryIntelligenceAppInputContract` |
+| `popularityWindowDays` | `(Int(this >= 1)\|DagRef)?` | `popularity_window_days` | same | same |
+| `popularityEnabled` | `BooleanArg?` | `popularity_enabled` | same | same |
+| `popularityIncludeFilter`, `popularityExcludeFilter` | `(Mapping<String, Listing<String>>\|DagRef)?` | `popularity_include_filter`, `popularity_exclude_filter` | same | same |
+| `popularitySource` | `QueryPopularitySource?` | `popularity_source` | same | QI `PopularitySourceContract` |
+
+`enableFallbackMatch` and `includeIndirectColumnRelations` were `Boolean?`;
+widening them to `BooleanArg?` accepts every value they accepted before plus an
+upstream output or `{{param}}` placeholder. `DagRef` is the existing toolkit
+alias for `"$.<node>.outputs.<key>"` or an exact `"{{param}}"`; a string that is
+neither is refused.
+
+**`currentStateEnabled = null` is not `false`.** It omits the key, so the
+publish app's deployment default applies (`ATLAN_CURRENT_STATE_ENABLED`, `true`
+unless the deployment overrides it). Lineage publish has always omitted the key,
+which is why `LineagePublishNode.currentStateEnabled` defaults to `null`; set
+`true` there to pin it (what contracts did through `extraArgs`).
+
+**`QueryPopularitySource`.** `userName`, `startTime` and `elapsedMs` are
+required. `cost` (at most 8 columns), `costUnit`, `warehouseName`, `roleName`,
+`queryType`, `tags`, `tagsFormat` (`"labels"|"query_tag"`), `nativeInputsFlag`,
+`nativeInputsPayload` and `ignoredQueryTypes` (at most 100) are optional; only the
+set ones render, under QI's snake_case names, because QI's model forbids unknown
+keys and an absent key keeps QI's default.
+
+**Assign a nullable typed value; don't amend it.** Write
+`activityTimeoutOverridesMins = new Mapping { ["publish"] = 720 }` and
+`popularitySource = new QueryPopularitySource { ... }`. Amending
+`activityTimeoutOverridesMins { ... }` on a `null` default builds an untyped
+`Dynamic` and fails the type check.
+
+**Precedence with raw args.** An unset typed property leaves any raw key
+exactly as before, so a contract can migrate one key at a time. Setting a typed
+property and passing the same key raw is refused at eval time:
+
+- via `extraArgs` (`LineageNode`, `LineagePublishNode`): always —
+  `"LineageNode.combine and LineageNode.extraArgs[\"combine\"] are both set. ..."`;
+- via a raw `args { ... }` override (`PublishNode`, `QueryIntelligenceNode`):
+  when the raw value differs from the typed one. An identical raw value is
+  accepted.
+
+The refusal covers only the properties in the table above. `PublishNode`'s
+pre-existing flags (`currentStateEnabled`, the connection-cache flags,
+`executorEnabled`) keep their old precedence, where a raw `args` override wins,
+because many contracts set them raw today.
+
+#### KeifuNode
+
+Pre-built node for the query-intelligence app's `KeifuWorkflow`, which turns a
+connector's ETL lineage records into `Process` / `ColumnProcess` entities for a
+lineage publish. It replaces a hand-written `DAGNode` with
+`workflowType = "KeifuWorkflow"`. Arg names and types follow the QI app's
+`contract/keifu.pkl`.
+
+```pkl
+open class KeifuNode extends DAGNode {
+  hidden upstream: String = "extract"
+  connectionQualifiedName: String = "$.<upstream>.outputs.connection_qualified_name"
+  inputPrefix: String                     // required — input_prefix
+  outputPrefix: String                    // required — output_prefix
+  connectionName: String?                 // connection_name
+  connectionQualifiedNames: (Listing<String>|DagRef)?      // connection_qualified_names
+  matchConnectionAttributeKeys: (Listing<String>|DagRef)?  // match_connection_attribute_keys
+  indirectLineage: BooleanArg?            // indirect_lineage
+  useCache: BooleanArg?                   // use_cache
+  reconciliationStrategy: ("MERGE_WITHIN_RUN"|"LATEST"|"MERGE_ALL")?  // reconciliation_strategy
+  partitionExcludeFields: Listing<KeifuTargetField>(length <= 11)?   // partition_exclude_fields
+  qnStrategy: (KeifuQnStrategy|DagRef)?   // qn_strategy: perTarget|perEdge|sameAsTarget|template:<path>
+  ttlDays: (Int(this >= -1)|DagRef)?      // ttl_days
+  maxProcessInputs: (Int(this >= 0)|DagRef)?  // max_process_inputs
+  enableCll: BooleanArg?                  // enable_cll
+  createPartialAssets: BooleanArg?        // create_partial_assets
+  bundlePrefix: String?                   // bundle_prefix
+  connectorMetrics: String?               // connector_metrics
+  extraArgs: Mapping<String, Any> = new Mapping {}   // unmodeled keys only
+  displayName = "Build Lineage (Keifu)"
+  workflowType = "KeifuWorkflow"
+  appName = "query-intelligence"
+  taskQueue = "atlan-query-intelligence-{deployment_name}"
+  dependsOn { upstream }
+}
+```
+
+Unset optional args are omitted, so keifu's own defaults apply. Args render
+snake_case; keifu folds `-` to `_` on launch, so a hand-written node's
+kebab-case keys (`"use-cache"`) are the same launch. `extraArgs` passes keys
+keifu's model does not declare (e.g. a legacy `"parsing-mode"`) through
+verbatim, and refuses a modeled key in either spelling:
+`"KeifuNode.extraArgs cannot set modeled arg(s): use-cache. ..."`.
+
+The 1-day `errorHandling` default and `dependsOn { upstream }` come from
+`DAGNode`. To run keifu after the asset publish (so its cache holds this run's
+assets), assign `dependsOn = new Listing { "publish" }` — amending
+`dependsOn { "publish" }` keeps the default `extract` parent too. Point a
+`LineagePublishNode` at it with `upstream = "<keifu node id>"` and
+`transformedDataPrefix` set to keifu's `outputPrefix`. See
+[`examples/keifu-lineage/`](../examples/keifu-lineage/).
 
 ### AE Activity Nodes (`FetchEntitiesNode`, `MergeNode`, `ActivityNode`)
 

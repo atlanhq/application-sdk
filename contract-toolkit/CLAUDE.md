@@ -78,7 +78,12 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
   fallback, `e2eOverrides.requiredDagNodes`, and `()` plus a comment when nothing is declared.
 - `connection-ref`: `ConnectionRefInput` widget, `pipeline.publish = null`.
 - `connection-tree`: `ConnectionTreeSelector` widget, with and without its optional settings.
-- `publish-controls`: publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
+- `publish-controls`: publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`,
+  typed publish args (`currentStatePrefix`, `stagingDataPrefix`, `arsLookupConnectionQns`,
+  `typedefResolutionMode`, `activityTimeoutOverridesMins`).
+- `lineage-miner`: in-QI popularity args (`QueryPopularitySource`), `LineageStep` flags as
+  Boolean or `DagRef`, `LineagePublishStep.currentStateEnabled`.
+- `keifu-lineage`: typed `KeifuNode` (QI's `KeifuWorkflow`) feeding a `LineagePublishNode`.
 - `fanin`: multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - `ae-activities`: `FetchEntitiesNode`, `MergeNode` and generic `ActivityNode` in
   `extraNodes`; AE activity nodes mixed with a `DAGNode`, no `extract` step.
@@ -114,7 +119,8 @@ Manifest value types:
 - Static values: passed through.
 
 Default DAG is `extract -> publish`. Prefer typed nodes (`PublishNode`,
-`QueryIntelligenceNode`, `PopularityNode`, `LineageNode`, `LineagePublishNode`)
+`QueryIntelligenceNode`, `PopularityNode`, `LineageNode`, `LineagePublishNode`,
+`KeifuNode`)
 over a raw `DAGNode` in `extraNodes`.
 
 ## Editing Rules
