@@ -23,7 +23,7 @@ from conformance.suite.checks.app_name_alignment._code_app_name import CodeAppNa
 from conformance.suite.checks.logging._constants import LOG_METHODS, LOGGER_NAMES
 from conformance.suite.schema.findings import Finding
 
-from ._derivation import SYSTEM_WORKFLOW_TYPES
+from ._derivation import SYSTEM_WORKFLOW_OWNERS
 from ._rule import ADR, RULE_ID, SUPPRESSION_POLICY
 
 _STAMPED_KEY = "app_name"
@@ -55,9 +55,10 @@ def check_app_classes(
     for info in code.resolved:
         if info.resolved_name == app:
             continue
-        if info.resolved_name in SYSTEM_WORKFLOW_TYPES:
+        if SYSTEM_WORKFLOW_OWNERS.get(info.resolved_name or "") == app:
             # A system app registers its declared workflow type (publish's
-            # ``PublishWorkflow``): ADR-0026 rule 5 keeps those six as they are.
+            # ``PublishWorkflow``): ADR-0026 rule 5 keeps those six as they are,
+            # for the app that owns each one and no other.
             continue
         findings.append(
             make_finding(

@@ -1,6 +1,7 @@
 """P074 AppNameNotDerived: every app name an app writes is derived from its marketplace name.
 
-ADR-0026 makes ``app``, the marketplace name (``atlan.yaml`` ``name``), the one
+ADR-0026 makes ``app``, the marketplace name (``contract/app.pkl``'s ``name``,
+or ``atlan.yaml``'s when there is no contract), the one
 name an app declares. Every other name is derived from it. This check compares
 every name the repo commits with the derivation table (:mod:`._derivation`):
 
@@ -23,7 +24,6 @@ A cross-artifact check, so the module defines only ``scan_all``.
 from __future__ import annotations
 
 import ast
-import re
 import sys
 from pathlib import Path
 
@@ -54,30 +54,21 @@ SERIES = "P"
 
 __all__ = ["RULE_ID", "SERIES", "discover", "main", "scan_all"]
 
-_ATLAN_YAML_NAME_RE = re.compile(r"^name\s*:\s*(?P<value>[^#\n]*)", re.MULTILINE)
-
 
 def discover(root: Path) -> list[Path]:
-    """Python sources under *root*, tests included (log calls are checked there too)."""
-    return discover_with_tests(root)
+    """Python sources under *root*, tests included (log calls are checked there
+    too), plus the contract and generated artifacts the placeholder scan reads.
+
+    The artifacts go through the runner's ``--exclude`` filter with the rest, so
+    excluding ``contract/`` turns the placeholder scan off as it did under K009.
+    """
+    seen = set(discover_with_tests(root))
+    return sorted(seen | set(generated_freshness.discover(root)))
 
 
-def _marketplace_name(root: Path) -> str | None:
-    """``atlan.yaml``'s top-level ``name``, or ``None`` when there is none."""
-    path = root / "atlan.yaml"
-    if not path.is_file():
-        return None
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
-    m = _ATLAN_YAML_NAME_RE.search(text)
-    if m is None:
-        return None
-    value = m.group("value").strip()
-    if len(value) >= 2 and value[0] in "\"'" and value[0] == value[-1]:
-        value = value[1:-1]
-    return value or None
+def _suggestion(declared: str) -> str:
+    canonical = canonical_app_name(declared)
+    return f": here '{canonical}'" if canonical else ""
 
 
 def _marketplace_finding(
@@ -89,11 +80,27 @@ def _marketplace_finding(
             f"The marketplace name '{declared}' is not a valid app name: {problem}. "
             f"It is the one name every other app name is derived from, so it must "
             f"be plain lowercase-hyphenated, with no 'atlan-' prefix and no '-app' "
-            f"suffix: here '{canonical_app_name(declared)}'. Set name in "
+            f"suffix{_suggestion(declared)}. Set name in "
             f"'{anchor.file}' and regenerate; an existing app renames in one pinned "
             f"switch-over release (ADR-0026 rule 6). See {ADR}. "
             f"{SUPPRESSION_POLICY} Suppress with '{anchor.directive}' above line "
             f"{anchor.line} of '{anchor.file}'."
+        ),
+    )
+
+
+def _yaml_name_finding(anchor: ContractAnchor) -> Finding:
+    assert anchor.yaml_name is not None
+    line, value = anchor.yaml_name
+    return anchor.finding(
+        discriminator="atlan-yaml-name",
+        message=(
+            f"atlan.yaml line {line} has name '{value}', but the contract's "
+            f"marketplace name is '{anchor.name}'. atlan.yaml is generated from "
+            f"the contract, so this one is stale or hand-edited: regenerate it "
+            f"(`poe generate`) so the two agree. See {ADR}. {SUPPRESSION_POLICY} "
+            f"Suppress with '{anchor.directive}' above line {anchor.line} of "
+            f"'{anchor.file}'."
         ),
     )
 
@@ -108,14 +115,20 @@ def _code_files(root: Path, paths: list[Path]) -> set[Path]:
     return {p for p in paths if p.resolve() in code}
 
 
-def scan_all(paths: list[Path], root: Path) -> list[Finding]:
-    """Run P074 over the repo at *root*; *paths* are its Python sources."""
+def _scan_sources(
+    paths: list[Path],
+    root: Path,
+    raw: list[_RawClassDef],
+    directives_by_file: dict[str, dict[int, _IgnoreDirective]],
+) -> list[Finding]:
+    """Log calls and frozen ``{app_name}`` literals in the Python sources, while
+    collecting the App classes into *raw* and each file's directives."""
     findings: list[Finding] = []
+    sources = {p.resolve() for p in discover_with_tests(root)}
     code_paths = _code_files(root, paths)
-    raw: list[_RawClassDef] = []
-    directives_by_file: dict[str, dict[int, _IgnoreDirective]] = {}
-
     for path in paths:
+        if path.resolve() not in sources:
+            continue  # a contract or generated artifact: the placeholder scan's
         try:
             text = path.read_text(encoding="utf-8")
             tree = ast.parse(text, filename=str(path))
@@ -132,27 +145,47 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
             findings.extend(check_o005(tree, rel, directives, rule_id=RULE_ID))
             if isinstance(tree, ast.Module):
                 scan_file(tree, rel, raw)
+    return findings
 
-    findings.extend(generated_freshness.scan_placeholders(root, rule_id=RULE_ID))
 
-    declared = _marketplace_name(root)
-    if declared is None:
-        return findings  # not an app with a contract: nothing to derive from
-    anchor = resolve_anchor(root)
+def _scan_derived(
+    root: Path,
+    anchor: ContractAnchor,
+    raw: list[_RawClassDef],
+    directives_by_file: dict[str, dict[int, _IgnoreDirective]],
+) -> list[Finding]:
+    """Every name derived from the marketplace name, compared with the table."""
+    findings: list[Finding] = []
     # A malformed marketplace name is one finding on the name itself. The other
     # names are compared with it as declared, so they follow it when it is
     # renamed instead of each failing on the same root cause.
-    app = declared
-    problem = marketplace_name_problem(declared)
-    if problem is not None and anchor is not None:
-        findings.append(_marketplace_finding(declared, problem, anchor))
-
+    app = anchor.name
+    problem = marketplace_name_problem(app)
+    if problem is not None:
+        findings.append(_marketplace_finding(app, problem, anchor))
+    if not app:
+        return findings  # declared empty: nothing to derive the rest from
+    if anchor.yaml_name is not None and anchor.yaml_name[1] != app:
+        findings.append(_yaml_name_finding(anchor))
     findings.extend(
         check_app_classes(resolve_leaf_classes(raw), app, directives_by_file)
     )
     findings.extend(check_config(root, app))
-    if anchor is not None:
-        findings.extend(check_manifests(root, app, anchor))
+    findings.extend(check_manifests(root, app, anchor))
+    return findings
+
+
+def scan_all(paths: list[Path], root: Path) -> list[Finding]:
+    """Run P074 over the repo at *root*; *paths* are what :func:`discover`
+    returned, after the runner's ``--exclude``."""
+    raw: list[_RawClassDef] = []
+    directives_by_file: dict[str, dict[int, _IgnoreDirective]] = {}
+    findings = _scan_sources(paths, root, raw, directives_by_file)
+    findings.extend(generated_freshness.scan_placeholders(root, paths, rule_id=RULE_ID))
+    anchor = resolve_anchor(root)
+    if anchor is None:
+        return findings  # not an app with a contract: nothing to derive from
+    findings.extend(_scan_derived(root, anchor, raw, directives_by_file))
     return findings
 
 

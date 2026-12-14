@@ -438,7 +438,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "``app_name`` is\n"
             "actually available in scope — sometimes an f-string is right, sometimes\n"
             "the value needs threading in from a caller first. Suppress with\n"
-            "``# conformance: ignore[O005] <reason>`` for a template resolved by a\n"
+            "``# conformance: ignore[P074] <reason>`` (P074 reports this now;\n"
+            "``ignore[O005]`` suppresses nothing) for a template resolved by a\n"
             "caller in a different file than the one being scanned.\n"
         ),
         remediation_reference=RemediationReference(

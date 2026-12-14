@@ -1,6 +1,6 @@
 """The ADR-0026 derivation table, as the P074 check needs it.
 
-``app`` is the marketplace name (``atlan.yaml`` ``name``). Every other name an
+``app`` is the marketplace name (``contract/app.pkl``'s ``name``, else ``atlan.yaml``'s). Every other name an
 app writes is derived from it, and this module holds the formulas P074 compares
 against. FND-6319 moves the derivation into one SDK module. Until that module
 exists, the rule carries the table itself (ADR-0026 rule 7), so the formulas here
@@ -36,6 +36,19 @@ SYSTEM_WORKFLOW_TYPES: frozenset[str] = frozenset(
 #: queues (``atlan-<app>-…``) belongs to that app, not to the app whose manifest
 #: holds it, so its names are that app's to choose. ``powerquery-parser`` is the
 #: Power Query parser's queue spelling; its step name is ``power-query-parser``.
+# The system app that owns each exempt workflow type. The exemption covers the
+# type where its owner declares it: publish's App may register
+# ``PublishWorkflow``, but no other app may.
+SYSTEM_WORKFLOW_OWNERS: dict[str, str] = {
+    "PublishWorkflow": "publish",
+    "QueryIntelligenceWorkflow": "query-intelligence",
+    "KeifuWorkflow": "query-intelligence",
+    "LineageWorkflow": "lineage",
+    "NotificationWorkflow": "notification-app",
+    "PowerQueryParserApp": "powerquery-parser",
+}
+assert set(SYSTEM_WORKFLOW_OWNERS) == SYSTEM_WORKFLOW_TYPES
+
 SYSTEM_APP_QUEUES: frozenset[str] = frozenset(
     {
         "publish",
@@ -61,6 +74,8 @@ _ENTRYPOINT_SEGMENT_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 def marketplace_name_problem(app: str) -> str | None:
     """Why *app* is not a valid marketplace name, or ``None`` when it is."""
+    if not app:
+        return "it is empty"
     if not APP_NAME_RE.match(app):
         return "it is not plain lowercase-hyphenated ([a-z0-9]+(-[a-z0-9]+)*)"
     if app.startswith("atlan-"):
@@ -128,7 +143,10 @@ def task_queue_ok(app: str, task_queue: str) -> bool:
     The deployment segment is not interpreted: manifests carry the
     ``{deployment_name}`` token, and a deployed queue carries the real name.
     """
-    return task_queue == app or task_queue.startswith(f"atlan-{app}-")
+    prefix = f"atlan-{app}-"
+    return task_queue == app or (
+        task_queue.startswith(prefix) and len(task_queue) > len(prefix)
+    )
 
 
 def canonical_task_queue(app: str) -> str:

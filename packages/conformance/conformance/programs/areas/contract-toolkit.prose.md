@@ -512,7 +512,8 @@ real fix is upstream, not a text substitution.  **requires `pkl`**.
 4. A placeholder in a `.json` output has no comment syntax to carry an inline
    suppression, so it cannot be suppressed in place — it must be regenerated (or
    the root-cause rule suppressed).  For a text artifact, suppress with
-   `# conformance: ignore[K009] <reason>` on the placeholder line and route to
+   `# conformance: ignore[P074] <reason>` on the placeholder line (P074 reports
+   it now; `ignore[K009]` suppresses nothing) and route to
    residue.
 
 If `pkl` is unavailable, route to residue with a regenerate-locally note.

@@ -340,7 +340,8 @@ two auto-fixable rules:
   - **Legitimate cross-file resolution:** if the template is deliberately
     resolved by a caller in a *different* file than the one scanned (the
     rule's known blind spot), propose an inline
-    `# conformance: ignore[O005] <reason naming the resolving caller>` instead
+    `# conformance: ignore[P074] <reason naming the resolving caller>` (P074
+    reports it now; `ignore[O005]` suppresses nothing) instead
     of an edit, and route it to residue for human audit — an escaped-brace
     f-string (`f"{{app_name}}"`) is almost never legitimate, since nothing
     downstream can interpolate it either.

@@ -151,9 +151,10 @@ RULES: tuple[RuleDefinition, ...] = (
             "3. Update ``ATLAN_APPLICATION_NAME`` in ``.env.example`` to match"
             " the code name.\n"
             "\n"
-            "Suppress with ``# conformance: ignore[P025] <reason>`` on the App"
-            " class definition line (or the comment-only line directly above it)"
-            " when a deliberate mismatch is justified.\n"
+            "P074 now reports this, so ``ignore[P025]`` suppresses nothing. An"
+            " existing outlier suppresses with ``# conformance: ignore[P074]"
+            " <M5 issue> <reason>`` on the App class definition line (or the"
+            " comment-only line directly above it).\n"
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.DECISION,
@@ -206,8 +207,10 @@ RULES: tuple[RuleDefinition, ...] = (
             "An app name is not the value derived from the marketplace name (ADR-0026)"
         ),
         full_description=(
-            "`app` is the marketplace name: the contract's `name` and `atlan.yaml`'s "
-            "`name`. Every other app name is derived from it "
+            "`app` is the marketplace name: the top-level `name` in "
+            "`contract/app.pkl`, or `atlan.yaml`'s `name` when there is no contract "
+            "(or it sets no literal name). `atlan.yaml` is generated from the "
+            "contract, so a stale one never decides the comparison. Every other app name is derived from it "
             "([ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/"
             "0026-app-names-derive-from-the-marketplace-name.md)). This rule checks "
             "every name the repo commits against that table:\n"
@@ -215,7 +218,9 @@ RULES: tuple[RuleDefinition, ...] = (
             "| Name | Must be | Read from |\n"
             "| --- | --- | --- |\n"
             "| Marketplace name | plain lowercase-hyphenated, no `atlan-` prefix, "
-            "no `-app` suffix | `atlan.yaml` |\n"
+            "no `-app` suffix | `contract/app.pkl`, else `atlan.yaml` |\n"
+            "| `atlan.yaml` `name` | the contract's name, when there is a contract "
+            "| `atlan.yaml` (it is generated from the contract) |\n"
             "| Registered App name | `{app}` | every leaf App class (`name`, or the "
             "kebab-cased class name when unset) |\n"
             "| Workflow type | `{app}` or `{app}:{entrypoint}`, or one of the six "

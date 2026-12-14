@@ -301,8 +301,9 @@ canonical target once available.
 
 Not a mechanical rewrite: the correct fix depends on where `app_name` is actually
 available in scope — sometimes an f-string is right, sometimes the value needs threading
-in from a caller first. Suppress with `# conformance: ignore[O005] <reason>` for a
-template resolved by a caller in a different file than the one being scanned.
+in from a caller first. Suppress with `# conformance: ignore[P074] <reason>` (P074
+reports this now; `ignore[O005]` suppresses nothing) for a template resolved by a caller
+in a different file than the one being scanned.
 
 ---
 

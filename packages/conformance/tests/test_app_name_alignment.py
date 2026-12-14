@@ -2,15 +2,16 @@
 
 Formerly P025 AppNameContractCodeDrift, which P074 replaced (FND-6324). Covers
 the App-family leaf-class resolver (which name the SDK registers a class under)
-and its comparison with the marketplace name (``atlan.yaml`` ``name``), which
-ADR-0026 makes authoritative. ``ATLAN_APPLICATION_NAME`` is compared with the
+and its comparison with the marketplace name, which ADR-0026 makes
+authoritative. These fixtures declare it in ``atlan.yaml`` only; the
+contract-first source is tested in ``test_app_identity.py``. ``ATLAN_APPLICATION_NAME`` is compared with the
 marketplace name too. The rest of P074 is in ``test_app_identity.py``.
 
 Behaviour that changed when P025 folded into P074:
 
 * the marketplace name is authoritative, not the class (ADR-0026 rule 1);
 * a bundle is checked too: every leaf class must register the marketplace name;
-* without an ``atlan.yaml`` there is nothing to derive from, so the comparison
+* without a contract or an ``atlan.yaml`` there is nothing to derive from, so the comparison
   does not run (the old ``manifest.json`` fallback read a step name, which is
   not the app name in a bundle).
 

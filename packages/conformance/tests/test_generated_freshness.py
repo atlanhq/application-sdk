@@ -115,7 +115,9 @@ def _scan(tmp_path: Path, files: dict[str, str]) -> list:
 def _placeholders(tmp_path: Path, files: dict[str, str]) -> list:
     """The formerly-K009 placeholder findings, which P074 now reports."""
     _scan(tmp_path, files)
-    return generated_freshness.scan_placeholders(tmp_path, rule_id="P074")
+    return generated_freshness.scan_placeholders(
+        tmp_path, generated_freshness.discover(tmp_path), rule_id="P074"
+    )
 
 
 def _ids(findings: list) -> list[str]:
@@ -945,7 +947,12 @@ def test_k009_non_utf8_artifact_does_not_crash(tmp_path: Path) -> None:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
     (tmp_path / "app/generated/logo.bin").write_bytes(b"\xff\xfe\x00{app_name}")
-    assert generated_freshness.scan_placeholders(tmp_path, rule_id="P074") == []
+    assert (
+        generated_freshness.scan_placeholders(
+            tmp_path, generated_freshness.discover(tmp_path), rule_id="P074"
+        )
+        == []
+    )
 
 
 def test_k009_suppressed_after_earlier_hash(tmp_path: Path) -> None:

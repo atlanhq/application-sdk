@@ -128,8 +128,10 @@ def check_config(root: Path, app: str) -> list[Finding]:
             continue
         suppressions = parse_toml_suppressions(text)
         for line, column, setting, value in _values(rel, text):
-            if not value or _is_reference(value) or value == app:
+            if _is_reference(value) or value == app:
                 continue
+            if not value and setting != "app-name":
+                continue  # an empty env value leaves the variable unset
             why = (
                 "it is read at runtime into the task queue and the object-store "
                 "prefixes, so any other value moves the worker off the app's names. "

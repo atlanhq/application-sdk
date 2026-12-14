@@ -910,16 +910,23 @@ def _is_generated_artifact(rel: str) -> bool:
     return rel in ("atlan.yaml", "app.yaml") or rel.startswith("app/generated/")
 
 
-def scan_placeholders(root: Path, *, rule_id: str) -> list[Finding]:
+def scan_placeholders(root: Path, paths: list[Path], *, rule_id: str) -> list[Finding]:
     """Flag unresolved scaffold placeholder tokens in generated artifacts.
 
     Formerly K009. The check now reports under P074 (``app_identity``), which
     passes its own *rule_id*: an unrendered ``{app_name}`` is a name that is not
     the derived one. It stays here because it shares this module's artifact
     discovery and ``#``-directive handling.
+
+    *paths* are the files the runner kept after ``--exclude``; only those among
+    :func:`discover`'s artifacts are read, and the scan runs only when
+    ``contract/app.pkl`` is one of them.
     """
+    artifacts = {p.resolve() for p in discover(root)}
     present: set[str] = set()
-    for p in discover(root):
+    for p in paths:
+        if p.resolve() not in artifacts:
+            continue
         try:
             present.add(p.relative_to(root).as_posix())
         except ValueError:

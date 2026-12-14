@@ -124,6 +124,12 @@ def _str(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _step(value: Any) -> str | None:
+    """A step-name position's value. An empty string is a (wrong) name, kept so
+    it is reported; only a missing or non-string position is absent."""
+    return value if isinstance(value, str) else None
+
+
 def _nodes(rel: str, tile: str | None, data: Any) -> Iterator[_Node]:
     dag = data.get("dag") if isinstance(data, dict) else None
     if not isinstance(dag, dict):
@@ -139,9 +145,9 @@ def _nodes(rel: str, tile: str | None, data: Any) -> Iterator[_Node]:
             dict.fromkeys(
                 n
                 for n in (
-                    _str(node.get("app_name")),
-                    _str(inputs.get("app_name")),
-                    _str(args.get("app_name")),
+                    _step(node.get("app_name")),
+                    _step(inputs.get("app_name")),
+                    _step(args.get("app_name")),
                 )
                 if n is not None
             )

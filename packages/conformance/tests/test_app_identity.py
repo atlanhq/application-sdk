@@ -151,7 +151,7 @@ def test_workflow_type_formula(workflow_type: str, ok: bool) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_repo_without_atlan_yaml_is_a_noop(tmp_path: Path) -> None:
+def test_repo_without_a_contract_or_atlan_yaml_is_a_noop(tmp_path: Path) -> None:
     (tmp_path / ".env.example").write_text("ATLAN_APPLICATION_NAME=other\n")
     assert _scan(tmp_path) == []
 
@@ -223,6 +223,87 @@ def test_marketplace_name_falls_back_to_atlan_yaml_without_a_contract(
     (tmp_path / "atlan.yaml").write_text("# banner\nname: csa-uber-app\n")
     findings = _active(tmp_path)
     assert [(f.file, f.line) for f in findings] == [("atlan.yaml", 2)]
+
+
+def test_contract_name_wins_over_a_stale_atlan_yaml(tmp_path: Path) -> None:
+    """atlan.yaml is generated from the contract: when they disagree, the
+    contract's name is the one every other name is compared with."""
+    root = _repo(
+        tmp_path,
+        name="metabase",
+        files={
+            "app/connector.py": (
+                "from application_sdk.app import App\n"
+                "class MetabaseApp(App):\n"
+                '    name = "metabase"\n'
+            )
+        },
+    )
+    (root / "atlan.yaml").write_text("name: powerbi\n")
+    _manifest(
+        root,
+        "app/generated/manifest.json",
+        {"extract": _node("metabase", "metabase", "atlan-metabase-x")},
+    )
+    # Everything follows the contract; only the stale atlan.yaml is reported.
+    (finding,) = _active(root)
+    assert finding.discriminator == "atlan-yaml-name"
+    assert finding.file == "contract/app.pkl"
+    assert "'powerbi'" in finding.message
+    assert "'metabase'" in finding.message
+    (root / "atlan.yaml").write_text("name: metabase\n")
+    (root / "contract/app.pkl").write_text(_PKL.format(name="new-metabase"))
+    findings = [f for f in _active(root) if f.discriminator != "atlan-yaml-name"]
+    assert findings
+    assert all("new-metabase" in f.message for f in findings)
+
+
+def test_contract_only_repo_is_checked(tmp_path: Path) -> None:
+    """No atlan.yaml: the contract still declares the name, so the derived
+    checks run, the formerly-K013 one included."""
+    root = _repo(tmp_path, name="myapp")
+    (root / "atlan.yaml").unlink()
+    _manifest(
+        root,
+        "app/generated/manifest.json",
+        {"qi": _node("QueryIntelligenceWorkflow", "automation-engine", "q")},
+    )
+    (finding,) = _active(root)
+    assert "'query-intelligence' runs it" in finding.message
+
+
+def test_contract_without_a_literal_name_falls_back_to_atlan_yaml(
+    tmp_path: Path,
+) -> None:
+    """A bundle's ``name = Bundle.name`` is not a literal: the name comes from
+    atlan.yaml, but findings stay on the contract's name line, where a
+    suppression survives regeneration."""
+    root = _repo(
+        tmp_path,
+        name="csa-uber-app",
+        pkl='amends "@app-contract-toolkit/App.pkl"\n\nname = base.name\n',
+    )
+    (finding,) = _active(root)
+    assert (finding.file, finding.line) == ("contract/app.pkl", 3)
+    assert finding.discriminator == "marketplace-name"
+    assert "'csa-uber-app'" in finding.message
+
+
+@pytest.mark.parametrize("line", ['name: ""\n', "name:\n", "name: ''  # todo\n"])
+def test_empty_marketplace_name_in_atlan_yaml_is_flagged(
+    tmp_path: Path, line: str
+) -> None:
+    (tmp_path / "atlan.yaml").write_text(line)
+    (finding,) = _active(tmp_path)
+    assert finding.discriminator == "marketplace-name"
+    assert "it is empty" in finding.message
+
+
+def test_empty_marketplace_name_in_the_contract_is_flagged(tmp_path: Path) -> None:
+    root = _repo(tmp_path, name="mysql", pkl=_PKL.format(name=""))
+    (finding,) = _active(root)
+    assert finding.file == "contract/app.pkl"
+    assert "it is empty" in finding.message
 
 
 def test_contract_suppression_naming_the_m5_issue_is_honoured(tmp_path: Path) -> None:
@@ -355,13 +436,37 @@ def test_bundle_with_one_tile_is_a_one_tile_app(tmp_path: Path) -> None:
     assert _scan(root) == []
 
 
-def test_step_name_is_checked_at_every_position(tmp_path: Path) -> None:
+@pytest.mark.parametrize("position", ["root", "inputs", "args"])
+def test_step_name_is_checked_at_each_position_alone(
+    tmp_path: Path, position: str
+) -> None:
     root = _repo(tmp_path, name="mysql")
     node = _node("mysql", "mysql", "atlan-mysql-x")
-    node["inputs"]["args"]["app_name"] = "my-sql-app"
+    target = {"root": node, "inputs": node["inputs"], "args": node["inputs"]["args"]}
+    target[position]["app_name"] = "my-sql-app"
     _manifest(root, "app/generated/manifest.json", {"extract": node})
     (finding,) = _active(root)
     assert "'my-sql-app'" in finding.message
+
+
+def test_empty_step_name_is_a_wrong_name_not_a_missing_one(tmp_path: Path) -> None:
+    root = _repo(tmp_path, name="mysql")
+    node = _node("mysql", "mysql", "atlan-mysql-x")
+    node["inputs"]["app_name"] = ""
+    _manifest(root, "app/generated/manifest.json", {"extract": node})
+    (finding,) = _active(root)
+    assert "step name (app_name) ''" in finding.message
+
+
+def test_task_queue_with_an_empty_deployment_is_flagged(tmp_path: Path) -> None:
+    root = _repo(tmp_path, name="mysql")
+    _manifest(
+        root,
+        "app/generated/manifest.json",
+        {"extract": _node("mysql", "mysql", "atlan-mysql-")},
+    )
+    (finding,) = _active(root)
+    assert finding.discriminator.endswith(":task-queue")
 
 
 def test_own_task_queue_must_be_derived(tmp_path: Path) -> None:
@@ -589,6 +694,18 @@ def test_unset_references_and_other_files_are_clean(
     assert _scan(root) == []
 
 
+@pytest.mark.parametrize("value", ['""', "''"])
+def test_empty_tests_app_name_is_flagged(tmp_path: Path, value: str) -> None:
+    """An empty env value means unset; an empty app-name input is a wrong one."""
+    root = _repo(
+        tmp_path,
+        name="dbt",
+        files={".github/workflows/tests.yaml": f"      app-name: {value}\n"},
+    )
+    (finding,) = _active(root)
+    assert finding.discriminator == ".github/workflows/tests.yaml:app-name"
+
+
 def test_env_suppression_is_honoured(tmp_path: Path) -> None:
     root = _repo(
         tmp_path,
@@ -670,7 +787,14 @@ def test_log_call_suppression_is_honoured(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("app", "registered", "flagged"),
-    [("publish", "PublishWorkflow", False), ("popularity", "PopularityWorkflow", True)],
+    [
+        ("publish", "PublishWorkflow", False),
+        ("query-intelligence", "KeifuWorkflow", False),
+        ("popularity", "PopularityWorkflow", True),
+        # The exemption belongs to the type's owner, not to anyone who uses it.
+        ("mysql", "PublishWorkflow", True),
+        ("lineage", "PublishWorkflow", True),
+    ],
 )
 def test_system_app_may_register_its_exempt_workflow_type(
     tmp_path: Path, app: str, registered: str, flagged: bool
@@ -683,6 +807,19 @@ def test_system_app_may_register_its_exempt_workflow_type(
 # ---------------------------------------------------------------------------
 # Runner wiring
 # ---------------------------------------------------------------------------
+
+
+def test_excluding_contract_turns_the_placeholder_scan_off(tmp_path: Path) -> None:
+    """The runner drops excluded paths before the check sees them; without
+    ``contract/app.pkl`` among them the placeholder scan does not run, as under
+    K009."""
+    root = _repo(
+        tmp_path, name="mysql", files={"app/generated/x.yaml": "q: {app_name}\n"}
+    )
+    found = app_identity.scan_all(app_identity.discover(root), root)
+    assert [f.file for f in found] == ["app/generated/x.yaml"]
+    kept = runner._drop_excluded(app_identity.discover(root), root, ("contract",))
+    assert app_identity.scan_all(kept, root) == []
 
 
 def test_runner_dispatches_p074_from_the_p_series() -> None:

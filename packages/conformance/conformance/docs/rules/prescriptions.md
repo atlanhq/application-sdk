@@ -1432,8 +1432,9 @@ The code-derived name is the source of truth (mirrors
 
 3. Update `ATLAN_APPLICATION_NAME` in `.env.example` to match the code name.
 
-Suppress with `# conformance: ignore[P025] <reason>` on the App class definition line
-(or the comment-only line directly above it) when a deliberate mismatch is justified.
+P074 now reports this, so `ignore[P025]` suppresses nothing. An existing outlier
+suppresses with `# conformance: ignore[P074] <M5 issue> <reason>` on the App class
+definition line (or the comment-only line directly above it).
 
 ---
 
@@ -3936,21 +3937,25 @@ publishes nothing while the run reports success.
   lists, each naming its switch-over issue (FND-6331 for Power BI, FND-6332 for the
   rest), and each removed in the release that switches the app over.
 
-`app` is the marketplace name: the contract's `name` and `atlan.yaml`'s `name`. Every
-other app name is derived from it
+`app` is the marketplace name: the top-level `name` in `contract/app.pkl`, or
+`atlan.yaml`'s `name` when there is no contract (or it sets no literal name).
+`atlan.yaml` is generated from the contract, so a stale one never decides the
+comparison. Every other app name is derived from it
 ([ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/0026-app-names-derive-from-the-marketplace-name.md)).
 This rule checks every name the repo commits against that table:
 
 | Name | Must be | Read from | | --- | --- | --- | | Marketplace name | plain
-lowercase-hyphenated, no `atlan-` prefix, no `-app` suffix | `atlan.yaml` | | Registered
-App name | `{app}` | every leaf App class (`name`, or the kebab-cased class name when
-unset) | | Workflow type | `{app}` or `{app}:{entrypoint}`, or one of the six system
-types | the app's own nodes in `app/generated/**/manifest.json` | | Step name
-(`app_name`) | `{app}` in a one-tile app; `{app}-{tile}` in a multi-tile app, or `{app}`
-for a tile named after the app | the app's own nodes | | Task queue |
-`atlan-{app}-{deployment}` | the app's own nodes | | `ATLAN_APPLICATION_NAME` | unset,
-or `{app}` | `.env.example`, `Dockerfile`, `.github/workflows/tests.yaml` | | Tests
-workflow `app-name` | `{app}` | `.github/workflows/tests.yaml` |
+lowercase-hyphenated, no `atlan-` prefix, no `-app` suffix | `contract/app.pkl`, else
+`atlan.yaml` | | `atlan.yaml` `name` | the contract's name, when there is a contract |
+`atlan.yaml` (it is generated from the contract) | | Registered App name | `{app}` |
+every leaf App class (`name`, or the kebab-cased class name when unset) | | Workflow
+type | `{app}` or `{app}:{entrypoint}`, or one of the six system types | the app's own
+nodes in `app/generated/**/manifest.json` | | Step name (`app_name`) | `{app}` in a
+one-tile app; `{app}-{tile}` in a multi-tile app, or `{app}` for a tile named after the
+app | the app's own nodes | | Task queue | `atlan-{app}-{deployment}` | the app's own
+nodes | | `ATLAN_APPLICATION_NAME` | unset, or `{app}` | `.env.example`, `Dockerfile`,
+`.github/workflows/tests.yaml` | | Tests workflow `app-name` | `{app}` |
+`.github/workflows/tests.yaml` |
 
 A node is another app's when it runs on a system app's queue (`atlan-publish-…`,
 `atlan-query-intelligence-…`, …), runs a toolkit-owned workflow, or is an Automation
