@@ -523,6 +523,32 @@ def test_k004_system_app_inputs_by_reference_still_requires_input_py(
     assert "_input.py" in messages[0]
 
 
+def test_k004_inputs_example_in_a_string_does_not_hide_real_inputs(
+    tmp_path: Path,
+) -> None:
+    """An ``inputs {}`` example inside a top-level string is not the declaration.
+
+    Regression (lens F-0b6b46): the skeleton keeps top-level string contents, so
+    the search matched the example's empty braces first and skipped
+    ``_input.py`` for a contract whose real ``inputs`` block has entries.
+    """
+    files = _system_app_files()
+    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL + dedent('''\
+        description = """
+        Usage:
+        inputs {}
+        """
+
+        inputs {
+          ["target"] = new InputsPkg.StringField {}
+        }
+    ''')
+    del files["app/generated/_input.py"]
+    messages = [f.message for f in _scan(tmp_path, files) if f.rule_id == "K004"]
+    assert len(messages) == 1
+    assert "_input.py" in messages[0]
+
+
 def test_k004_ungenerated_system_app_without_inputs_still_fires(
     tmp_path: Path,
 ) -> None:

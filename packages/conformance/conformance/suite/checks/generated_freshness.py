@@ -170,15 +170,18 @@ _INPUTS_LITERAL_OPENER_RE = re.compile(
 )
 
 
-def _top_level_skeleton(text: str) -> str:
+def _top_level_skeleton(text: str, *, keep_strings: bool = True) -> str:
     r"""*text* with comments and every ``{ … }`` body blanked out.
 
     Pkl allows a top-level property at any indentation, so column position
     cannot tell ``type = "system"`` at module level from one nested in an
     object.  Brace depth can.  Blanked characters become spaces (newlines are
     kept), so ``(?m)^\s*`` patterns run against the result only see module-level
-    declarations.  String literals at depth 0 are kept verbatim (their value
-    matters); braces inside any string or comment are ignored.
+    declarations.  String literals at depth 0 are kept verbatim by default
+    (their value matters, as in ``type = "system"``); pass
+    ``keep_strings=False`` to blank them too when matching a declaration's
+    *name*, so example text inside a string can't pass for one.  Braces inside
+    any string or comment are ignored.
     """
     out: list[str] = []
     depth = 0
@@ -206,7 +209,9 @@ def _top_level_skeleton(text: str) -> str:
             end = min(n, j + len(delim))
             chunk = text[i:end]
             out.append(
-                chunk if depth == 0 else "".join(c if c == "\n" else " " for c in chunk)
+                chunk
+                if depth == 0 and keep_strings
+                else "".join(c if c == "\n" else " " for c in chunk)
             )
             i = end
             continue
@@ -784,8 +789,10 @@ def _emits_no_manifest(text: str, entrypoints: tuple[str, ...] | None) -> bool:
 def _declares_inputs(text: str, skeleton: str) -> bool:
     """True when the contract's top-level ``inputs`` block has at least one entry.
 
-    The skeleton blanks every ``{ … }`` body but keeps offsets, so the match
-    position is used to read the block back from *text*.  Comments inside the
+    *skeleton* must be built with ``keep_strings=False``, so an ``inputs``
+    example inside a string literal is not taken for the declaration.  It
+    blanks every ``{ … }`` body but keeps offsets, so the match position is used
+    to read the block back from *text*.  Comments inside the
     body do not count as entries.  ``inputs`` bound to anything but a literal
     block (``inputs = sharedInputs``) can't be read statically, so it counts as
     declaring inputs: the rule then keeps requiring ``_input.py`` instead of
@@ -817,7 +824,7 @@ def _emits_no_input(text: str, entrypoints: tuple[str, ...] | None) -> bool:
     """
     if not _emits_no_manifest(text, entrypoints):
         return False
-    return not _declares_inputs(text, _top_level_skeleton(text))
+    return not _declares_inputs(text, _top_level_skeleton(text, keep_strings=False))
 
 
 def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
