@@ -286,7 +286,7 @@ def test_active_deprecated_sunset_across_prs_passes() -> None:
         {"fields": [{"contract": "X", "field": "f", "type": "str", "status": s}]}
         for s in ("active", "deprecated", "sunset")
     ]
-    for base, head in zip(rows, rows[1:]):
+    for base, head in zip(rows, rows[1:], strict=False):
         passed, errors = check(base, head)
         assert passed, errors
 

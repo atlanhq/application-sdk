@@ -149,7 +149,7 @@ def _lazy_map(module: str) -> dict[str, str]:
             target, value = node.targets[0].id, node.value
         if target not in ("_LAZY", "_LAZY_EXPORTS") or not isinstance(value, ast.Dict):
             continue
-        for key, val in zip(value.keys, value.values):
+        for key, val in zip(value.keys, value.values, strict=True):
             if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
                 continue
             if isinstance(val, ast.Tuple) and val.elts:

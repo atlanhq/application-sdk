@@ -243,7 +243,7 @@ def test_a_state_too_big_at_body_keep_zero_still_fits_and_keeps_every_open_findi
     back = decode_state(body)
     assert [f.id for f in back.findings] == [f.id for f in st.findings]
     assert back.ledger == st.ledger and back.round == 4
-    for kept, orig in zip(back.findings, st.findings):
+    for kept, orig in zip(back.findings, st.findings, strict=True):
         # Whole leading lines only: free resolution still matches the code.
         assert kept.evidence and orig.evidence.startswith(kept.evidence)
         assert orig.evidence.splitlines()[: len(kept.evidence.splitlines())] == (

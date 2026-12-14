@@ -389,7 +389,7 @@ def _pyarrow_bindings_by_scope(
                     values: list[ast.expr | None] = list(value.elts)
                 else:
                     values = [None] * len(target.elts)
-                for element, element_value in zip(target.elts, values):
+                for element, element_value in zip(target.elts, values, strict=True):
                     record(node, element, element_value)
             return
         scope = scopes.scope_of(node)

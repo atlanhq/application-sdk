@@ -442,7 +442,7 @@ def test_every_turn_extends_the_previous_turn_so_the_prefix_stays_cached(repo: P
         agent_mod.AgentLimits(),
     )
     reqs = script.requests
-    for prev, nxt in zip(reqs, reqs[1:]):
+    for prev, nxt in zip(reqs, reqs[1:], strict=False):
         assert nxt["messages"][: len(prev["messages"])] == prev["messages"]
         assert nxt["tools"] == prev["tools"]
     assert {r["prompt_cache_key"] for r in reqs} == {"lens-review"}

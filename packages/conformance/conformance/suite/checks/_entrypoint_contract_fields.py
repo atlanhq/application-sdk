@@ -392,7 +392,7 @@ def _field_status(ann_node: ast.AnnAssign) -> str:
         ):
             deprecated_true = True
         if kw.arg == "json_schema_extra" and isinstance(kw.value, ast.Dict):
-            for k, v in zip(kw.value.keys, kw.value.values):
+            for k, v in zip(kw.value.keys, kw.value.values, strict=True):
                 if (
                     isinstance(k, ast.Constant)
                     and k.value == "x-lifecycle"

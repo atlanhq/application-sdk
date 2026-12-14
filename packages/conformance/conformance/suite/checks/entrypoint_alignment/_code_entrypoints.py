@@ -156,7 +156,7 @@ def _extract_legacy_aliases(
     if not isinstance(value, ast.Dict):
         return {}, True
     aliases: dict[str, str] = {}
-    for key, val in zip(value.keys, value.values):
+    for key, val in zip(value.keys, value.values, strict=True):
         if (
             isinstance(key, ast.Constant)
             and isinstance(key.value, str)

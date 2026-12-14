@@ -101,7 +101,11 @@ class FakeGH:
         return [argv for argv in self.calls if predicate(argv)]
 
     def approver_calls(self) -> list[list[str]]:
-        return [argv for argv, token in zip(self.calls, self.tokens) if token == PAT]
+        return [
+            argv
+            for argv, token in zip(self.calls, self.tokens, strict=True)
+            if token == PAT
+        ]
 
 
 def is_pr_list(argv) -> bool:

@@ -288,7 +288,7 @@ def test_warn_justifying_phrases_do_not_over_match() -> None:
         "tier is warn (new-rule tier policy)",
         "tier is warn (per the new-rule tier policy)",
     )
-    for phrase, prose in zip(_WARN_JUSTIFYING_PHRASES, canonical):
+    for phrase, prose in zip(_WARN_JUSTIFYING_PHRASES, canonical, strict=True):
         assert phrase.search(prose), f"{phrase.pattern!r} stopped matching {prose!r}"
 
 
