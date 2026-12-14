@@ -45,6 +45,7 @@ from application_sdk.common._generated_tree import (
     MANIFEST_STEM,
     choose_form_configmap,
     eligible_form_configmaps,
+    generated_input_withdrawn,
     names_entrypoint,
 )
 from application_sdk.common.build_identity import (
@@ -204,10 +205,14 @@ def tree_input_contract(
 ) -> type[BaseModel]:
     """The generated ``AppInputContract`` for *entrypoint*, resolved from disk.
 
-    Looks where the contract toolkit writes it: ``generated/<ep>/_input.py``
-    (or the bundle relocation ``<package>/<ep>/_input.py``) for a nested entry
-    point, ``generated/_input.py`` for the app-level one. Raises
-    ``HTTPException(404)`` when there is none.
+    For a nested entry point, looks first at the bundle relocation
+    ``<package>/<ep_snake>/_input.py`` an app maintains itself, then at the
+    toolkit's importable ``generated/<ep_snake>/_input.py`` (FND-6070), so an
+    app that relocates keeps serving its own copy. The generated package is
+    skipped when the app deleted the kebab-case original
+    (:func:`~application_sdk.common._generated_tree.generated_input_withdrawn`).
+    For the app-level one,
+    ``generated/_input.py``. Raises ``HTTPException(404)`` when there is none.
     """
     default = tree_default_entrypoint(generated_dir)
     selected = default if entrypoint is None else entrypoint
@@ -219,10 +224,9 @@ def tree_input_contract(
     nested = selected and (generated_dir / selected / "manifest.json").is_file()
     if nested:
         segment = entrypoint_module_segment(selected)
-        candidates = (
-            f"{app_package}.generated.{segment}._input",
-            f"{app_package}.{segment}._input",
-        )
+        candidates = (f"{app_package}.{segment}._input",)
+        if not generated_input_withdrawn(generated_dir, selected):
+            candidates += (f"{app_package}.generated.{segment}._input",)
     else:
         candidates = (f"{app_package}.generated._input",)
     for module_path in candidates:

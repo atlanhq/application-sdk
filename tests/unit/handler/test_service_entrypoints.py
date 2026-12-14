@@ -209,6 +209,47 @@ class TestInputContractEndpoint:
         )
         assert _published_input_contract(ep) is _RoutingInput
 
+    @pytest.mark.parametrize("kebab_original_kept", [True, False])
+    def test_deleted_kebab_original_keeps_the_runtime_input_type(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        kebab_original_kept: bool,
+    ) -> None:
+        """FND-6070: an app whose post-generate hook deletes a hyphenated entry
+        point's kebab-case ``_input.py`` opted out of the generated contract.
+        The toolkit's snake_case copy must not opt it back in; with the
+        original kept, the snake_case copy is served."""
+        import sys
+        import types
+
+        from pydantic import BaseModel
+
+        from application_sdk.app.entrypoint import EntryPointMetadata
+        from application_sdk.handler import service as svc_module
+
+        class GeneratedContract(BaseModel):
+            generated: str = "y"
+
+        kebab = tmp_path / "tags-sync"
+        kebab.mkdir()
+        (kebab / "manifest.json").write_text("{}")
+        if kebab_original_kept:
+            (kebab / "_input.py").write_text("")
+        module = types.ModuleType("app.generated.tags_sync._input")
+        module.AppInputContract = GeneratedContract  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "app.generated.tags_sync._input", module)
+        monkeypatch.setattr(svc_module, "CONTRACT_GENERATED_DIR", tmp_path)
+
+        ep = EntryPointMetadata(
+            name="tags-sync",
+            input_type=_RoutingInput,
+            output_type=_RoutingOutput,
+            method_name="tags_sync",
+        )
+        expected = GeneratedContract if kebab_original_kept else _RoutingInput
+        assert svc_module._published_input_contract(ep) is expected
+
     @pytest.mark.parametrize(
         ("body", "error"),
         [
@@ -1242,6 +1283,53 @@ class TestBundleMarketplaceEntrypoints:
         )
         assert resp.status_code == 200
         assert resp.json() == AppInputContract.model_json_schema()
+
+    @pytest.mark.parametrize("relocated", [True, False])
+    def test_input_contract_prefers_relocated_copy_over_generated_package(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relocated: bool
+    ) -> None:
+        """FND-6070: the toolkit now also emits an importable
+        ``app/generated/<ep_snake>/_input.py``. An app that keeps its own
+        relocated ``app/<ep_snake>/_input.py`` keeps serving that copy; the
+        generated package is served only when there is no relocated copy."""
+        import sys
+        import types
+
+        from pydantic import BaseModel
+
+        from application_sdk.handler import service as svc_module
+
+        (tmp_path / "bulk-export").mkdir()
+        (tmp_path / "bulk-export" / "manifest.json").write_text("{}")
+        # The toolkit's kebab-case original, which the snake_case copy mirrors.
+        (tmp_path / "bulk-export" / "_input.py").write_text("")
+
+        class RelocatedContract(BaseModel):
+            hand_maintained: str = "x"
+
+        class GeneratedContract(BaseModel):
+            generated: str = "y"
+
+        generated_module = types.ModuleType("app.generated.bulk_export._input")
+        generated_module.AppInputContract = GeneratedContract  # type: ignore[attr-defined]
+        monkeypatch.setitem(
+            sys.modules, "app.generated.bulk_export._input", generated_module
+        )
+        if relocated:
+            relocated_module = types.ModuleType("app.bulk_export._input")
+            relocated_module.AppInputContract = RelocatedContract  # type: ignore[attr-defined]
+            monkeypatch.setitem(sys.modules, "app.bulk_export._input", relocated_module)
+        else:
+            # Control: no relocated copy, so the generated package is served.
+            monkeypatch.setitem(sys.modules, "app.bulk_export._input", None)
+
+        monkeypatch.setattr(svc_module, "CONTRACT_GENERATED_DIR", tmp_path)
+        resp = self._client(self._bundle_app()).get(
+            "/workflows/v1/input-contract?entrypoint=bulk-export"
+        )
+        assert resp.status_code == 200
+        expected = RelocatedContract if relocated else GeneratedContract
+        assert resp.json() == expected.model_json_schema()
 
     def test_input_contract_404_when_no_generated_dir(self, tmp_path: Path) -> None:
         """A name with neither a registry entry nor a generated dir keeps the

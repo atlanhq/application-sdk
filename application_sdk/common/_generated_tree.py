@@ -164,6 +164,33 @@ def entrypoint_dirs(generated: Path, entrypoint: str) -> tuple[Path, ...]:
     return (kebab,) if snake == kebab else (kebab, snake)
 
 
+def generated_input_withdrawn(generated: Path, entrypoint: str) -> bool:
+    """Whether the app deleted a hyphenated entry point's generated ``_input.py``.
+
+    The contract toolkit writes a hyphenated bundle entry point's ``_input.py``
+    twice (FND-6070): in the kebab-case directory, which is not importable, and
+    byte-identical in the importable ``<entrypoint_snake>/`` package. The
+    kebab-case file is the original. An app whose ``contract/post-generate.sh``
+    deletes it has opted out of serving the generated input contract (it serves
+    its runtime input types instead); the snake_case copy, which such a hook
+    predates, must not opt it back in. The input-contract resolvers skip
+    ``app.generated.<entrypoint_snake>._input`` when this is true.
+
+    True only when the kebab-case directory holds a manifest but no
+    ``_input.py``; False for a name with no hyphen.
+
+    Args:
+        generated: The generated directory, usually ``app/generated``.
+        entrypoint: The entry point's kebab-case wire name.
+    """
+    if "-" not in entrypoint:
+        return False
+    kebab = generated / entrypoint
+    return (kebab / f"{MANIFEST_STEM}.json").is_file() and not (
+        kebab / "_input.py"
+    ).is_file()
+
+
 def eligible_form_configmaps(directory: Path) -> list[Path]:
     """Every ``*.json`` in *directory* that could be a setup form, sorted.
 

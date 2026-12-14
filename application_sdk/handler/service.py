@@ -63,6 +63,7 @@ from application_sdk.common._generated_tree import (  # noqa: F401 — MANIFEST_
     choose_form_configmap,
     eligible_form_configmaps,
     form_entrypoints,
+    generated_input_withdrawn,
     names_entrypoint,
 )
 from application_sdk.common.build_identity import (  # noqa: F401 — re-exported (served here before metadata_routes)
@@ -808,16 +809,25 @@ def _published_input_contract(ep: EntryPointMetadata) -> type[PydanticBaseModel]
     it is the schema Heracles needs to validate caller inputs and discover
     credential fields by their ``CredentialRef``/``AgentCredentialSpec`` ``$ref``.
 
+    For a hyphenated entry point the importable copy is
+    ``app/generated/<entrypoint_snake>/_input.py`` (FND-6070); it is skipped
+    when the app deleted the kebab-case original, which is how an app opts out
+    of serving the generated contract
+    (:func:`~application_sdk.common._generated_tree.generated_input_withdrawn`).
+
     Prefer that generated contract by convention; fall back to the entry point's
     runtime ``input_type`` when no generated contract module exists (so apps that
     don't use the contract-toolkit keep working unchanged). A generated module
     that exists but fails to import raises rather than falling back.
     """
     ep_module = ep.name.replace("-", "_")
-    for module_path in (
-        f"app.generated.{ep_module}._input",
-        "app.generated._input",
-    ):
+    candidates: tuple[str, ...] = ()
+    # An app that deleted the kebab-case original opted out; the toolkit's
+    # snake_case copy must not opt it back in (FND-6070).
+    if not generated_input_withdrawn(Path(CONTRACT_GENERATED_DIR), ep.name):
+        candidates += (f"app.generated.{ep_module}._input",)
+    candidates += ("app.generated._input",)
+    for module_path in candidates:
         # Absent module → next candidate. A generated module that exists but
         # fails to import raises: serving the thin contract instead would hide
         # its CredentialRef fields from Heracles.
@@ -856,11 +866,14 @@ def _marketplace_entrypoint_contract(
     fine. This gives the input-contract route the same filesystem authority.
 
     The contract toolkit emits each bundle entry point's ``AppInputContract``
-    as ``_input.py``; because the kebab-named generated dir is not a Python
-    package, the bundle regen convention relocates it to
-    ``app/<entrypoint_snake>/_input.py``. Check the in-place generated path
-    first (parity with ``_published_input_contract``), then the relocation
-    path.
+    as ``_input.py`` in the kebab-named dir, which is not importable, and (from
+    FND-6070) again in an importable ``app/generated/<entrypoint_snake>/``
+    package. Apps that predate that package relocate their own copy to
+    ``app/<entrypoint_snake>/_input.py``, often hand-maintained. Check that
+    relocation first, so such an app keeps serving the contract it serves
+    today when the toolkit starts emitting the snake_case package, then the
+    generated package, unless the app deleted the kebab-case original
+    (:func:`~application_sdk.common._generated_tree.generated_input_withdrawn`).
 
     Returns ``None`` when the entry point has no generated contract dir or no
     ``AppInputContract`` module — callers fall back to their existing
@@ -885,10 +898,12 @@ def _marketplace_entrypoint_contract(
     if not os.path.isfile(ep_manifest):
         return None
     ep_module = entrypoint_module_segment(entrypoint_name)
-    for module_path in (
-        f"app.generated.{ep_module}._input",
-        f"app.{ep_module}._input",
-    ):
+    # The app's own relocated copy wins over the toolkit's generated package
+    # (FND-6070): see the docstring.
+    candidates = (f"app.{ep_module}._input",)
+    if not generated_input_withdrawn(Path(generated_root), entrypoint_name):
+        candidates += (f"app.generated.{ep_module}._input",)
+    for module_path in candidates:
         # Absent module → next candidate. A generated module that exists but
         # fails to import raises: serving the thin contract instead would hide
         # its CredentialRef fields from Heracles.

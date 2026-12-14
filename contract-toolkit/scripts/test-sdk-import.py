@@ -309,7 +309,7 @@ def check_string_map_matrix() -> list[str]:
 def _has_snake_package(path: Path) -> bool:
     """Whether a kebab-case ``_input.py`` has an importable snake_case twin.
 
-    With ``emitSnakeCaseInputPackages`` (FND-6070), a bundle drops the
+    A bundle (FND-6070) drops the
     ``__init__.py`` of a hyphenated entrypoint's dir, which no ``import``
     statement can name, and emits ``app/generated/<snake>/`` as the package.
     """

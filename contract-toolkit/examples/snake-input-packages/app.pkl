@@ -3,8 +3,9 @@
 ///
 /// Entrypoint names are kebab-case on the wire, and a bundle writes each
 /// entrypoint's files to `app/generated/<entrypoint>/`. A hyphen cannot appear
-/// in an `import` statement, so `emitSnakeCaseInputPackages = true` also writes
-/// the hyphenated entrypoint's `_input.py` to an importable snake_case package.
+/// in an `import` statement, so the bundle always also writes a hyphenated
+/// entrypoint's `_input.py` to an importable snake_case package. There is no
+/// setting.
 ///
 /// Generated layout:
 ///   atlan.yaml
@@ -25,8 +26,6 @@ name = "snake-input-packages"
 displayName = "Snake-case Input Packages Example"
 icon = "https://atlan.com/favicon.ico"
 hasCredentialConfig = false
-
-emitSnakeCaseInputPackages = true
 
 entrypoints {
   new Entrypoint {
