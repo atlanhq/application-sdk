@@ -572,7 +572,9 @@ class TestOtlpShutdownFlush:
                 )
                 return LogRecordExportResult.FAILURE
 
-            def shutdown(self):
+            # opentelemetry-sdk 1.46's LogRecordExporter.shutdown takes
+            # timeout_millis; the batch processor forwards it when accepted.
+            def shutdown(self, timeout_millis: float = 30_000) -> None:
                 pass
 
             def force_flush(self, timeout_millis=30000):
