@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+import importlib
 import os
-import shutil
 import threading
 from collections.abc import Iterator
 from typing import Any
@@ -307,11 +307,20 @@ class TestCleanupFiles:
             target = tmp_path / "workflow-artifacts"
             target.mkdir()
             (target / "some-file.txt").write_text("data")
-            expected_func: Any = shutil.rmtree
+            stdlib_name, fs_name = "shutil", "rmtree"
         else:
             target = tmp_path / "output.parquet"
             target.write_text("data")
-            expected_func = os.remove
+            stdlib_name, fs_name = "os", "remove"
+        # The existence and type checks run in the same thread as the delete,
+        # so every candidate path is one run_in_thread call of one helper.
+        expected_func: Any = app_tasks._remove_path_if_exists
+        real_fs_call = getattr(importlib.import_module(stdlib_name), fs_name)
+        fs_threads: list[int] = []
+
+        def recording_fs_call(*a: Any, **kw: Any) -> Any:
+            fs_threads.append(threading.get_ident())
+            return real_fs_call(*a, **kw)
 
         real_run_in_thread = app_tasks.run_in_thread
         calls: list[tuple[Any, int]] = []
@@ -337,16 +346,23 @@ class TestCleanupFiles:
             "application_sdk.app.base.TaskStateAccessor.get",
             side_effect=_tracked_refs_only(tracked_refs),
         ):
-            with mock.patch.object(app_tasks, "run_in_thread", recording_run_in_thread):
+            with (
+                mock.patch.object(app_tasks, "run_in_thread", recording_run_in_thread),
+                private_stdlib(app_tasks, stdlib_name) as local_stdlib,
+            ):
+                setattr(local_stdlib, fs_name, recording_fs_call)
                 result = await app.cleanup_files(CleanupInput(extra_paths=extra_paths))
 
         assert not target.exists()
         assert result.path_results[str(target)] is True
-        # Exactly one offload, using the branch-appropriate callable …
-        assert [func for func, _ in calls] == [expected_func]
-        # … and it did not execute on the event loop's thread.
+        # Every offload is the helper, so no check ran on the event loop …
+        assert calls
+        assert {func for func, _ in calls} == {expected_func}
+        # … and neither it nor the one delete it made ran on the loop's thread.
         loop_thread = threading.get_ident()
         assert all(ident != loop_thread for _, ident in calls)
+        assert len(fs_threads) == 1
+        assert fs_threads[0] != loop_thread
 
 
 _RUN = ("wf-1", "run-1")

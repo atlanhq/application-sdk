@@ -51,7 +51,7 @@ from pydantic import BaseModel as PydanticBaseModel
 
 from application_sdk import _deprecation
 from application_sdk._env import dev_local_vault_enabled as _dev_local_vault_enabled
-from application_sdk._runtime.offload import (  # noqa: F401 — re-exported (served here before object_routes)
+from application_sdk._runtime.offload import (  # also re-exported (served here before object_routes)
     run_in_thread,
 )
 from application_sdk.app.entrypoint import (
@@ -930,6 +930,19 @@ def _config_objectstore_key(config_id: str, config_type: str = "workflows") -> s
     return config_key(APPLICATION_NAME, config_id, config_type)
 
 
+def _read_json_file(path: str) -> dict[str, Any]:
+    """Read and parse the JSON file at *path*; runs in a thread."""
+    return orjson.loads(Path(path).read_bytes())
+
+
+def _read_frontend_html(frontend_assets_path: str) -> str | None:
+    """The UI's ``index.html``, or ``None`` when the image ships none."""
+    index_html = Path(frontend_assets_path, "index.html")
+    if not index_html.is_file():
+        return None
+    return index_html.read_text(encoding="utf-8")
+
+
 async def _config_load_from_objectstore(
     storage: ObjectStore | None, config_id: str, config_type: str = "workflows"
 ) -> dict[str, Any] | None:
@@ -948,7 +961,7 @@ async def _config_load_from_objectstore(
 
     try:
         await download_file(key, local_path=safe_tmp, store=storage)
-        return orjson.loads(Path(safe_tmp).read_bytes())
+        return await run_in_thread(_read_json_file, safe_tmp)
     except (StorageNotFoundError, FileNotFoundError):
         # A missing key is the ordinary 404. Any other failure propagates: the
         # route answers 503, since the store could not answer.
@@ -1680,12 +1693,14 @@ def create_app_handler_service(
     # UI routes
     # ------------------------------------------------------------------
 
+    # Read once, here at startup, not on every request: ``GET /`` would
+    # otherwise open and read the file on the event loop each time.
+    frontend_html = _read_frontend_html(frontend_assets_path)
+
     @app.get("/")
     async def frontend_home() -> HTMLResponse:
-        frontend_html_path = os.path.join(frontend_assets_path, "index.html")
-        if os.path.exists(frontend_html_path):
-            with open(frontend_html_path, encoding="utf-8") as f:
-                return HTMLResponse(content=f.read())
+        if frontend_html is not None:
+            return HTMLResponse(content=frontend_html)
         return HTMLResponse(
             content="<html><body><h1>UI not available</h1></body></html>",
             status_code=404,

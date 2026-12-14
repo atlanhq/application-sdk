@@ -774,6 +774,18 @@ async def _remove_run_scratch_dir(run: tuple[str, str], app_name: object) -> Non
         )
 
 
+def _remove_tracked_path(path: str) -> None:
+    """Delete a tracked local file or directory, if present; runs in a thread.
+
+    The checks run in the same thread as the delete, so the event loop makes
+    one hop per path and touches the disk not at all.
+    """
+    if os.path.isdir(path):
+        shutil.rmtree(path)
+    elif os.path.lexists(path):
+        os.remove(path)
+
+
 async def _release_slot(
     run: tuple[str, str],
     slot: dict[str, Any],
@@ -800,10 +812,7 @@ async def _release_slot(
                 continue
             for path in (local_path, local_path + ".sha256"):
                 try:
-                    if os.path.isdir(path):
-                        await run_in_thread(shutil.rmtree, path)
-                    elif os.path.lexists(path):
-                        await run_in_thread(os.remove, path)
+                    await run_in_thread(_remove_tracked_path, path)
                 except OSError:
                     _task_logger.warning(
                         "Failed to delete a tracked local path of a closed run",

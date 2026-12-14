@@ -407,6 +407,12 @@ def prepare_current_state_directory(current_state_dir: Path) -> None:
     _reset_directory(current_state_dir)
 
 
+def _rmtree_if_exists(directory: Path) -> None:
+    """Remove *directory* if it exists; runs in a thread."""
+    if directory.exists():
+        shutil.rmtree(directory)
+
+
 def _interruptible(
     func: Callable[..., _T], conn: "DuckDBPyConnection"
 ) -> Callable[..., _T]:
@@ -608,8 +614,7 @@ async def create_current_state_snapshot(
                 incremental_diff_s3_prefix = f"{s3_prefix}/{incremental_diff_subpath}"
 
                 # Clear the diff directory: a same-run retry reuses it.
-                if diff_dir.exists():
-                    await _run_drained(run_in_thread(shutil.rmtree, diff_dir))
+                await _run_drained(run_in_thread(_rmtree_if_exists, diff_dir))
 
                 diff_result = await _run_drained(
                     run_in_thread(

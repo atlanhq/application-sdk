@@ -57,6 +57,26 @@ class TestFrontendHomeEndpoint:
         assert response.status_code == 200
         assert "HELLO" in response.text
 
+    def test_frontend_home_reads_index_html_once_at_startup(
+        self, tmp_path: Path
+    ) -> None:
+        """``GET /`` serves the copy read at startup, never the disk per request."""
+        assets = tmp_path / "static"
+        assets.mkdir()
+        index_html = assets / "index.html"
+        index_html.write_text("<html><body>CACHED</body></html>")
+        app = create_app_handler_service(
+            _TestHandler(),
+            app_name="ui-test-cached",
+            frontend_assets_path=str(assets),
+        )
+        # A request that read the file would now see the change.
+        index_html.write_text("<html><body>CHANGED</body></html>")
+        client = TestClient(app)
+        response = client.get("/")
+        assert response.status_code == 200
+        assert "CACHED" in response.text
+
 
 class TestMetricsEndpoint:
     """Tests for GET /metrics Temporal-core proxy behavior."""

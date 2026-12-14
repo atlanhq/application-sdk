@@ -976,24 +976,26 @@ async def upload_refs(
     return UploadRefsOutput(prefix=prefix, refs=delivered, file_count=file_count)
 
 
-async def _remove_path(path: str) -> None:
-    """Delete ``path`` (file or directory) off the event loop.
+def _remove_path_if_exists(path: str) -> None:
+    """Delete ``path`` (file or directory) if it exists; runs in a thread.
 
-    Offloaded because ``rmtree``/``remove`` over a large tracked
-    directory is syscall-bound and can run long enough to starve the
-    auto-heartbeat if it ran directly on the event loop.
+    The existence and directory checks run in the same thread as the delete,
+    so the caller makes one thread hop and touches the disk only there.
+    ``rmtree``/``remove`` over a large tracked directory is syscall-bound and
+    could starve the auto-heartbeat if it ran on the event loop.
     """
+    if not os.path.exists(path):
+        return
     if os.path.isdir(path):
-        await run_in_thread(shutil.rmtree, path)
+        shutil.rmtree(path)
     else:
-        await run_in_thread(os.remove, path)
+        os.remove(path)
 
 
 async def _remove_local(path: str, path_results: dict[str, bool], what: str) -> None:
     """Remove *path* if it exists and record the outcome; never raises."""
     try:
-        if os.path.exists(path):
-            await _remove_path(path)
+        await run_in_thread(_remove_path_if_exists, path)
         path_results[path] = True
     except Exception:
         logger.warning("Failed to delete %s during cleanup", what, exc_info=True)
