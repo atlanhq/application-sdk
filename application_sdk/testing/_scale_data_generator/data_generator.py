@@ -1,6 +1,7 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from types import MappingProxyType
+from typing import Any, ClassVar
 
 import faker
 
@@ -11,11 +12,15 @@ from .output_handler.parquet_handler import ParquetFormatHandler
 
 
 class DataGenerator:
-    FORMAT_HANDLERS = {
-        OutputFormat.JSON.value: JsonFormatHandler,
-        OutputFormat.CSV.value: CsvFormatHandler,
-        OutputFormat.PARQUET.value: ParquetFormatHandler,
-    }
+    FORMAT_HANDLERS: ClassVar[
+        Mapping[str, type[JsonFormatHandler | CsvFormatHandler | ParquetFormatHandler]]
+    ] = MappingProxyType(
+        {
+            OutputFormat.JSON.value: JsonFormatHandler,
+            OutputFormat.CSV.value: CsvFormatHandler,
+            OutputFormat.PARQUET.value: ParquetFormatHandler,
+        }
+    )
 
     def __init__(self, config_loader: ConfigLoader):
         self.config_loader = config_loader

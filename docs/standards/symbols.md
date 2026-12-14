@@ -134,7 +134,7 @@ A decorator cannot reach a member: it is an assignment in a class body.
 
 ```python
 class DataframeType(str, Enum):
-    __deprecated_members__ = {
+    __deprecated_members__: ClassVar[dict[str, str]] = {
         "daft": "DataframeType.daft is deprecated; use DataframeType.pandas — "
                 "will be removed in v4.0.0.",
     }
@@ -143,7 +143,8 @@ class DataframeType(str, Enum):
     daft = "daft"
 ```
 
-The dunder name keeps `EnumMeta` from reading the mapping as a member. See
+The dunder name keeps `EnumMeta` from reading the mapping as a member, and the
+`ClassVar` annotation marks it as class metadata for ruff's RUF012. See
 `application_sdk/common/types.py`.
 
 ### A module-level constant → `_DEPRECATED_CONSTANTS` + `deprecated_module_getattr`

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from typing import Any
+from typing import Any, ClassVar
 from unittest import mock
 
 import pr_test_command as ptc
@@ -186,7 +186,11 @@ class TestE2eTable:
 
 
 class TestE2eVerdictState:
-    LEGS = [("a", "aws", "success"), ("a", "gcp", "failure"), ("b", "aws", "skipped")]
+    LEGS: ClassVar[list[tuple[str, str, str]]] = [
+        ("a", "aws", "success"),
+        ("a", "gcp", "failure"),
+        ("b", "aws", "skipped"),
+    ]
 
     def test_success(self) -> None:
         state = tcc.e2e_verdict_state(

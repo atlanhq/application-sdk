@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import warnings
+from typing import ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -256,7 +257,7 @@ class TestIncrementalExtractionInput:
 class TestContractTypes:
     """Tests that all new contract types conform to the Input/Output hierarchy."""
 
-    _input_types = [
+    _input_types: ClassVar[list[type[Input]]] = [
         FetchIncrementalMarkerInput,
         ReadCurrentStateInput,
         PrepareColumnQueriesInput,
@@ -269,7 +270,7 @@ class TestContractTypes:
         FetchColumnsIncrementalInput,
     ]
 
-    _output_types = [
+    _output_types: ClassVar[list[type[Output]]] = [
         FetchIncrementalMarkerOutput,
         ReadCurrentStateOutput,
         PrepareColumnQueriesOutput,

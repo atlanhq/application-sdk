@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.server
 import threading
 from collections.abc import Iterator
+from typing import ClassVar
 
 import pytest
 import sync_marketplace_tags
@@ -73,7 +74,7 @@ def test_main_exits_zero_and_skips_summary_on_failure(
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
-    seen: list[tuple[str, str | None]] = []
+    seen: ClassVar[list[tuple[str, str | None]]] = []
 
     def log_message(self, *args: object) -> None:  # keep pytest output quiet
         pass

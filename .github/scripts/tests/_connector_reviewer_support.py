@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from connector_reviewer import agent as agent_mod
@@ -649,10 +649,10 @@ def _sized_file(path: str, lines: int) -> str:
 class _CliGitHub:
     """Records what the CLI tells the author; the review itself is stubbed out."""
 
-    reactions: list[str] = []
-    comments: list[str] = []  # every comment ever posted, in order
-    live: dict[int, str] = {}  # comments still on the PR, by id
-    statuses: list[tuple[str, str, str]] = []
+    reactions: ClassVar[list[str]] = []
+    comments: ClassVar[list[str]] = []  # every comment ever posted, in order
+    live: ClassVar[dict[int, str]] = {}  # comments still on the PR, by id
+    statuses: ClassVar[list[tuple[str, str, str]]] = []
 
     def __init__(self, repo: Path):
         pass

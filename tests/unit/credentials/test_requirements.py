@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -101,7 +101,7 @@ class TestCredentialForm:
 class TestImplications:
     """``anyOf`` rules read as "when these consts match, these are required"."""
 
-    _SCHEMA: dict[str, Any] = {
+    _SCHEMA: ClassVar[dict[str, Any]] = {
         "properties": {
             "host": {"type": "string", "required": False},
             "extra": {

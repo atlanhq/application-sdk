@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import MagicMock, patch
 
 import orjson
@@ -68,14 +68,16 @@ def auth_scenario() -> Scenario:
 
 
 class _Suite(BaseSDRIntegrationTest):
-    agent_spec_template: dict[str, Any] = {
+    agent_spec_template: ClassVar[dict[str, Any]] = {
         "agent-name": "test-agent",
         "secret-path": "test-credentials",
         "auth-type": "basic",
         "basic.username": "username",
         "basic.password": "password",
     }
-    scenarios = []  # required so __init_subclass__ does not error
+    scenarios: ClassVar[
+        list[Scenario]
+    ] = []  # required so __init_subclass__ does not error
 
 
 def test_subclassing_emits_deprecation_warning() -> None:
@@ -87,7 +89,7 @@ def test_subclassing_emits_deprecation_warning() -> None:
     with pytest.warns(DeprecationWarning, match="BaseSDRIntegrationTest is deprecated"):
 
         class _DeprecatedSuite(BaseSDRIntegrationTest):
-            scenarios = []
+            scenarios: ClassVar[list[Scenario]] = []
 
 
 def test_workflow_scenario_gets_agent_routing_args(workflow_scenario: Scenario) -> None:
@@ -103,7 +105,7 @@ def test_workflow_scenario_gets_agent_routing_args(workflow_scenario: Scenario) 
 def test_workflow_scenario_with_workflow_type_set(workflow_scenario: Scenario) -> None:
     class _MultiEntrySuite(_Suite):
         workflow_type = "ecc"
-        scenarios = []
+        scenarios: ClassVar[list[Scenario]] = []
 
     suite = _MultiEntrySuite()
     args = suite._build_scenario_args(workflow_scenario)
@@ -119,8 +121,8 @@ def test_auth_scenario_unchanged(auth_scenario: Scenario) -> None:
 
 def test_empty_agent_spec_disables_routing(workflow_scenario: Scenario) -> None:
     class _NoAgentSuite(BaseSDRIntegrationTest):
-        agent_spec_template = {}
-        scenarios = []
+        agent_spec_template: ClassVar[dict[str, Any]] = {}
+        scenarios: ClassVar[list[Scenario]] = []
 
     suite = _NoAgentSuite()
     args = suite._build_scenario_args(workflow_scenario)
@@ -135,16 +137,16 @@ def test_manifest_driven_args_built_from_extract_node(
 
     class _ManifestSuite(BaseSDRIntegrationTest):
         manifest_path = _write_manifest(tmp_path, dict(_ARGS_WITH_AGENT_JSON))
-        agent_spec_template = {
+        agent_spec_template: ClassVar[dict[str, Any]] = {
             "agent-name": "mssql-ci-agent",
             "secret-path": "mssql-credentials",
             "auth-type": "basic",
         }
-        default_connection = {
+        default_connection: ClassVar[dict[str, Any]] = {
             "typeName": "Connection",
             "attributes": {"qualifiedName": "default/mssql/1700000000"},
         }
-        scenarios = []
+        scenarios: ClassVar[list[Scenario]] = []
 
     args = _ManifestSuite()._build_scenario_args(workflow_scenario)
     # Manifest declared the slot → agent_json is substituted in.
@@ -166,9 +168,12 @@ def test_manifest_workflow_type_is_class_controlled_not_from_manifest(
 
     class _EntrypointSuite(BaseSDRIntegrationTest):
         manifest_path = _write_manifest(tmp_path, dict(_ARGS_WITH_AGENT_JSON))
-        agent_spec_template = {"agent-name": "a", "secret-path": "p"}
+        agent_spec_template: ClassVar[dict[str, Any]] = {
+            "agent-name": "a",
+            "secret-path": "p",
+        }
         workflow_type = "ecc"  # an SDK entrypoint name, not the AE slug
-        scenarios = []
+        scenarios: ClassVar[list[Scenario]] = []
 
     args = _EntrypointSuite()._build_scenario_args(workflow_scenario)
     assert args["workflow_type"] == "ecc"
@@ -181,8 +186,11 @@ def test_manifest_filters_come_from_per_scenario_metadata(tmp_path) -> None:
 
     class _FilterSuite(BaseSDRIntegrationTest):
         manifest_path = _write_manifest(tmp_path, dict(_ARGS_WITH_AGENT_JSON))
-        agent_spec_template = {"agent-name": "a", "secret-path": "p"}
-        scenarios = []
+        agent_spec_template: ClassVar[dict[str, Any]] = {
+            "agent-name": "a",
+            "secret-path": "p",
+        }
+        scenarios: ClassVar[list[Scenario]] = []
 
     with_meta = Scenario(
         name="wf",
@@ -223,8 +231,11 @@ def test_manifest_warns_on_unmatched_metadata_key_and_uncovered_placeholder(
 
     class _Suite(BaseSDRIntegrationTest):
         manifest_path = _write_manifest(tmp_path, extract_args)
-        agent_spec_template = {"agent-name": "a", "secret-path": "p"}
-        scenarios = []
+        agent_spec_template: ClassVar[dict[str, Any]] = {
+            "agent-name": "a",
+            "secret-path": "p",
+        }
+        scenarios: ClassVar[list[Scenario]] = []
 
     sc = Scenario(
         name="wf",
@@ -257,12 +268,15 @@ def test_manifest_metadata_collision_with_universal_slot_warns(tmp_path) -> None
             tmp_path,
             {"connection": "{{connection}}", "agent_json": "{{agent-json}}"},
         )
-        agent_spec_template = {"agent-name": "a", "secret-path": "p"}
-        default_connection = {
+        agent_spec_template: ClassVar[dict[str, Any]] = {
+            "agent-name": "a",
+            "secret-path": "p",
+        }
+        default_connection: ClassVar[dict[str, Any]] = {
             "typeName": "Connection",
             "attributes": {"qualifiedName": "default/x/1"},
         }
-        scenarios = []
+        scenarios: ClassVar[list[Scenario]] = []
 
     sc = Scenario(
         name="wf",
@@ -292,8 +306,8 @@ def test_manifest_without_agent_spec_warns_and_falls_back_to_direct(tmp_path) ->
                 "agent_json": "{{agent-json}}",
             },
         )
-        agent_spec_template = {}  # empty → degrades to direct
-        scenarios = []
+        agent_spec_template: ClassVar[dict[str, Any]] = {}  # empty → degrades to direct
+        scenarios: ClassVar[list[Scenario]] = []
 
     sc = Scenario(
         name="wf",
@@ -318,8 +332,11 @@ def test_manifest_missing_agent_json_slot_is_not_injected(
 
     class _BadManifestSuite(BaseSDRIntegrationTest):
         manifest_path = _write_manifest(tmp_path, dict(_ARGS_MISSING_AGENT_JSON))
-        agent_spec_template = {"agent-name": "a", "secret-path": "p"}
-        scenarios = []
+        agent_spec_template: ClassVar[dict[str, Any]] = {
+            "agent-name": "a",
+            "secret-path": "p",
+        }
+        scenarios: ClassVar[list[Scenario]] = []
 
     args = _BadManifestSuite()._build_scenario_args(workflow_scenario)
     assert "agent_json" not in args, (
@@ -332,8 +349,8 @@ def test_manifest_missing_agent_json_slot_is_not_injected(
 def test_manifest_missing_file_raises(workflow_scenario: Scenario) -> None:
     class _MissingManifestSuite(BaseSDRIntegrationTest):
         manifest_path = "/nonexistent/manifest.json"
-        agent_spec_template = {"agent-name": "a"}
-        scenarios = []
+        agent_spec_template: ClassVar[dict[str, Any]] = {"agent-name": "a"}
+        scenarios: ClassVar[list[Scenario]] = []
 
     with pytest.raises(FileNotFoundError, match="SDR manifest not found"):
         _MissingManifestSuite()._build_scenario_args(workflow_scenario)
@@ -355,8 +372,8 @@ def test_manifest_without_extract_args_raises(
 
     class _NoArgsManifestSuite(BaseSDRIntegrationTest):
         manifest_path = str(path)
-        agent_spec_template = {"agent-name": "a"}
-        scenarios = []
+        agent_spec_template: ClassVar[dict[str, Any]] = {"agent-name": "a"}
+        scenarios: ClassVar[list[Scenario]] = []
 
     with pytest.raises(ValueError, match=r"dag\.extract\.inputs\.args"):
         _NoArgsManifestSuite()._build_scenario_args(workflow_scenario)
@@ -459,13 +476,16 @@ def _asset(qn: str) -> dict[str, Any]:
 
 
 class _WfSuite(BaseSDRIntegrationTest):
-    agent_spec_template = {"agent-name": "a", "secret-path": "p"}
+    agent_spec_template: ClassVar[dict[str, Any]] = {
+        "agent-name": "a",
+        "secret-path": "p",
+    }
     extracted_output_base_path = "data/out"
-    default_connection = {
+    default_connection: ClassVar[dict[str, Any]] = {
         "typeName": "Connection",
         "attributes": {"qualifiedName": "default/mssql/1700"},
     }
-    scenarios = []
+    scenarios: ClassVar[list[Scenario]] = []
 
 
 def test_assets_landed_passes_when_records_under_connection(
@@ -554,7 +574,11 @@ def _typed(qn: str, type_name: str) -> dict[str, Any]:
 
 class _CountSuite(_WfSuite):
     # SDR-QA item 7: per-type floors on top of the non-zero + location guards.
-    expected_min_asset_counts = {"Database": 1, "Schema": 1, "Table": 2}
+    expected_min_asset_counts: ClassVar[dict[str, int]] = {
+        "Database": 1,
+        "Schema": 1,
+        "Table": 2,
+    }
 
 
 def test_assets_landed_passes_when_per_type_floors_met(
@@ -594,7 +618,7 @@ def test_assets_landed_fails_when_expected_type_entirely_missing(
     workflow_scenario: Scenario,
 ) -> None:
     class _ColSuite(_WfSuite):
-        expected_min_asset_counts = {"Table": 1, "Column": 5}
+        expected_min_asset_counts: ClassVar[dict[str, int]] = {"Table": 1, "Column": 5}
 
     suite = _ColSuite()
     with patch(
@@ -650,8 +674,8 @@ def test_assets_landed_skips_location_when_conn_qn_unresolved(
     workflow_scenario: Scenario,
 ) -> None:
     class _NoConn(_WfSuite):
-        default_connection = {}
-        scenarios = []
+        default_connection: ClassVar[dict[str, Any]] = {}
+        scenarios: ClassVar[list[Scenario]] = []
 
     with patch(_LOAD, return_value=[_asset("anything/at/all")]):
         _NoConn()._assert_assets_landed(
@@ -663,9 +687,12 @@ def test_assets_landed_warns_and_skips_when_no_base_path(
     workflow_scenario: Scenario,
 ) -> None:
     class _NoBase(BaseSDRIntegrationTest):
-        agent_spec_template = {"agent-name": "a", "secret-path": "p"}
+        agent_spec_template: ClassVar[dict[str, Any]] = {
+            "agent-name": "a",
+            "secret-path": "p",
+        }
         extracted_output_base_path = ""
-        scenarios = []
+        scenarios: ClassVar[list[Scenario]] = []
 
     with patch(_LOAD) as m:
         _NoBase()._assert_assets_landed(workflow_scenario, _RESP)
@@ -686,16 +713,20 @@ def test_assets_landed_fails_cleanly_on_missing_ids(
 
 def test_sdr_connection_qn_nested_flat_and_unresolved() -> None:
     class _N(BaseSDRIntegrationTest):
-        default_connection = {"attributes": {"qualifiedName": "default/x/1"}}
-        scenarios = []
+        default_connection: ClassVar[dict[str, Any]] = {
+            "attributes": {"qualifiedName": "default/x/1"}
+        }
+        scenarios: ClassVar[list[Scenario]] = []
 
     class _F(BaseSDRIntegrationTest):
-        default_connection = {"connection_qualified_name": "default/y/2"}
-        scenarios = []
+        default_connection: ClassVar[dict[str, Any]] = {
+            "connection_qualified_name": "default/y/2"
+        }
+        scenarios: ClassVar[list[Scenario]] = []
 
     class _U(BaseSDRIntegrationTest):
-        default_connection = {}
-        scenarios = []
+        default_connection: ClassVar[dict[str, Any]] = {}
+        scenarios: ClassVar[list[Scenario]] = []
 
     assert _N()._sdr_connection_qn() == "default/x/1"
     assert _F()._sdr_connection_qn() == "default/y/2"
@@ -713,8 +744,8 @@ def _wf_scen() -> Scenario:
 
 def test_floor_skips_non_agent_suite() -> None:
     class _Direct(BaseSDRIntegrationTest):
-        agent_spec_template = {}
-        scenarios = []
+        agent_spec_template: ClassVar[dict[str, Any]] = {}
+        scenarios: ClassVar[list[Scenario]] = []
 
     with pytest.raises(pytest.skip.Exception):
         _Direct().test_sdr_suite_runs_an_extraction()
@@ -722,16 +753,22 @@ def test_floor_skips_non_agent_suite() -> None:
 
 def test_floor_passes_when_workflow_scenario_present() -> None:
     class _Ok(BaseSDRIntegrationTest):
-        agent_spec_template = {"agent-name": "a", "secret-path": "p"}
-        scenarios = [_wf_scen()]
+        agent_spec_template: ClassVar[dict[str, Any]] = {
+            "agent-name": "a",
+            "secret-path": "p",
+        }
+        scenarios: ClassVar[list[Scenario]] = [_wf_scen()]
 
     _Ok().test_sdr_suite_runs_an_extraction()  # returns (no skip, no raise)
 
 
 def test_floor_advisory_skip_when_auth_only_and_not_enforced() -> None:
     class _AuthOnly(BaseSDRIntegrationTest):
-        agent_spec_template = {"agent-name": "a", "secret-path": "p"}
-        scenarios = [
+        agent_spec_template: ClassVar[dict[str, Any]] = {
+            "agent-name": "a",
+            "secret-path": "p",
+        }
+        scenarios: ClassVar[list[Scenario]] = [
             Scenario(name="auth", api="auth", assert_that={"success": lambda v: True})
         ]
 
@@ -741,9 +778,12 @@ def test_floor_advisory_skip_when_auth_only_and_not_enforced() -> None:
 
 def test_floor_hard_fails_when_auth_only_and_enforced() -> None:
     class _Enforced(BaseSDRIntegrationTest):
-        agent_spec_template = {"agent-name": "a", "secret-path": "p"}
+        agent_spec_template: ClassVar[dict[str, Any]] = {
+            "agent-name": "a",
+            "secret-path": "p",
+        }
         enforce_workflow_floor = True
-        scenarios = [
+        scenarios: ClassVar[list[Scenario]] = [
             Scenario(name="auth", api="auth", assert_that={"success": lambda v: True})
         ]
 
@@ -759,7 +799,7 @@ def test_floor_hard_fails_when_auth_only_and_enforced() -> None:
 class _UpstreamSuite(_WfSuite):
     require_upstream_assets_landed = True
     upstream_output_base_path = "data-upstream/artifacts/apps/x/workflows"
-    scenarios = []
+    scenarios: ClassVar[list[Scenario]] = []
 
 
 def test_upstream_assets_landed_passes_when_upstream_populated(
@@ -796,7 +836,7 @@ def test_upstream_assets_landed_warns_when_no_upstream_path(
     class _NoUpstreamPath(_WfSuite):
         require_upstream_assets_landed = True
         upstream_output_base_path = None
-        scenarios = []
+        scenarios: ClassVar[list[Scenario]] = []
 
     with patch(_LOAD) as m:
         _NoUpstreamPath()._assert_upstream_assets_landed(workflow_scenario, _RESP)
@@ -842,7 +882,7 @@ def test_upstream_base_path_read_from_env(
     class _EnvUpstream(_WfSuite):
         require_upstream_assets_landed = True
         upstream_output_base_path = None  # not set on the class — env supplies it
-        scenarios = []
+        scenarios: ClassVar[list[Scenario]] = []
 
     with patch(_LOAD, return_value=[_asset("default/mssql/1700/db/t")]) as m:
         _EnvUpstream()._assert_upstream_assets_landed(workflow_scenario, _RESP)

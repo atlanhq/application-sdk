@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import ClassVar
 from unittest.mock import patch
 
 import pytest
@@ -723,7 +724,7 @@ class TestLifecycleRoutesRefuseOtherAppsWorkflows:
     a workflow on any task queue but this app's, never terminate it or read
     its result, and give the same answer as a workflow that does not exist."""
 
-    _ROUTES = [
+    _ROUTES: ClassVar[list[tuple[str, str]]] = [
         ("post", "/workflows/v1/stop/wf-other/run-1"),
         ("get", "/workflows/v1/result/wf-other"),
         ("get", "/workflows/v1/result/wf-other?wait=true"),
