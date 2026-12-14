@@ -616,6 +616,28 @@ credentialSharedExtraFields: Listing<CredentialFieldEntry> = new Listing {}
 /// `credentialCommonFields` entry.
 credentialSharedExtraBefore: String?
 
+/// The shared `extra` group's `ui.label`. Default `""`.
+///
+/// Set it, with `credentialSharedExtraHeader` and
+/// `credentialSharedExtraNestedValue`, to keep a hand-written form's group
+/// heading. Only the group's `ui` changes. `CredentialConfig` mirrors the three
+/// as `sharedExtraLabel` / `sharedExtraHeader` / `sharedExtraNestedValue`.
+credentialSharedExtraLabel: String = ""
+
+/// The shared `extra` group's `ui.header`. Default `"Advanced"`; `null` leaves
+/// the key out.
+credentialSharedExtraHeader: String? = "Advanced"
+
+/// The shared `extra` group's `ui.nestedValue`, after `ui.hidden`. Default
+/// `null`: no key.
+credentialSharedExtraNestedValue: Boolean?
+
+/// Whether the primary credential config carries the hidden `name`,
+/// `connector` and `connectorType` properties. Default `true`. `false`
+/// reproduces a hand-written form without them (`CredentialConfig` already has
+/// `identityProperties`). Only the credential config changes.
+credentialIdentityProperties: Boolean = true
+
 /// Conditional-required rules for the credential form: the one rule list per
 /// credential config. Each rule lands where the frontend can apply it.
 ///
@@ -1499,6 +1521,11 @@ class CredentialConfig {
   /// Render the shared `extra` group just before this `commonFields` entry.
   /// Default `null`: last. Mirrors `credentialSharedExtraBefore`.
   sharedExtraBefore: String?
+
+  /// See `credentialSharedExtraLabel` / `Header` / `NestedValue`.
+  sharedExtraLabel: String = ""
+  sharedExtraHeader: String? = "Advanced"
+  sharedExtraNestedValue: Boolean?
 
   /// Conditional-required rules: those requiring only shared extra fields
   /// render into `extra.anyOf`, the rest are appended to `config.anyOf` after
@@ -3853,6 +3880,10 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   commonFields = credentialCommonFields
   sharedExtraFields = credentialSharedExtraFields
   sharedExtraBefore = credentialSharedExtraBefore
+  sharedExtraLabel = credentialSharedExtraLabel
+  sharedExtraHeader = credentialSharedExtraHeader
+  sharedExtraNestedValue = credentialSharedExtraNestedValue
+  identityProperties = credentialIdentityProperties
   rules = credentialRules
   authTitle = credentialAuthTitle
   authDefault = credentialAuthDefault
@@ -4017,9 +4048,10 @@ local function renderSharedExtraGroup(c: CredentialConfig): Mapping<String, Any>
     ["type"] = "object"
     ["ui"] = new Mapping {
       ["widget"] = "nested"
-      ["label"] = ""
-      ["header"] = "Advanced"
+      ["label"] = c.sharedExtraLabel
+      when (c.sharedExtraHeader != null) { ["header"] = c.sharedExtraHeader }
       ["hidden"] = false
+      when (c.sharedExtraNestedValue != null) { ["nestedValue"] = c.sharedExtraNestedValue }
     }
     ["properties"] = new Mapping {
       for (f in c.sharedExtraFields) {
@@ -4177,17 +4209,22 @@ local function generateCredentialConfig(): Mapping<String, Any> =
 
 /// Refuses primary-credential knobs that would be dropped. Forced from `output`.
 local _credentialTopLevelCheck: Any =
-  let (declared = credentialOmitDefaultConnectorType || credentialTemplates != null
+  let (declared = credentialOmitDefaultConnectorType || credentialTemplates != null || !credentialIdentityProperties
     || credentialIcon != null || credentialLogo != null || credentialHelpdeskLink != null)
   if (!declared) null
   else if (!entrypoints.isEmpty)
-    throw("credentialOmitDefaultConnectorType / credentialTemplates / credentialIcon / credentialLogo / "
+    throw("credentialOmitDefaultConnectorType / credentialIdentityProperties / credentialTemplates / credentialIcon / credentialLogo / "
       + "credentialHelpdeskLink is set on a multi-entrypoint bundle root, which renders no credential config of its "
       + "own. Set it on the `contract` of the entrypoint that owns the credential config.")
   else if (!primaryConfigmapWritten)
-    throw("credentialOmitDefaultConnectorType / credentialTemplates / credentialIcon / credentialLogo / "
+    throw("credentialOmitDefaultConnectorType / credentialIdentityProperties / credentialTemplates / credentialIcon / credentialLogo / "
       + "credentialHelpdeskLink is set but the primary credential config is not generated (it needs uiConfig, "
       + "hasCredentialConfig = true and credentialAuthOptions), so the setting would be dropped.")
+  else if (!credentialIdentityProperties && primaryConfigmapWritten
+      && (credentialConnectorTypeDefault != null || credentialConnectorDefault != null))
+    throw("credentialIdentityProperties = false drops the hidden name / connector / connectorType properties, but "
+      + "credentialConnectorTypeDefault or credentialConnectorDefault is set and would be dropped. Remove it, or "
+      + "keep the identity properties.")
   else if (credentialOmitDefaultConnectorType && credentialConnectorType != "rest")
     throw("credentialOmitDefaultConnectorType = true leaves defaultConnectorType out, but credentialConnectorType = "
       + "\"\(credentialConnectorType)\" is set and would be dropped. Remove credentialConnectorType, or keep the key.")

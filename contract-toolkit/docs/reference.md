@@ -998,6 +998,8 @@ output. See [`examples/legacy-form-keys/`](../examples/legacy-form-keys/).
 | `TextInput.placeholderText: String?` | `""` | `null` leaves `ui.placeholder` out | everything else |
 | `DropDown.emptyDefault: Boolean` | `false` | `"default": ""` on a multi-select; refused on a single-select and with `defaultSelection` | manifest, `_input.py` |
 | `ConnectionCreator.emitMultipleMode: Boolean` | `false` | `ui.mode: "multiple"` on the connection widget | manifest, `_input.py` |
+| `credentialSharedExtraLabel` / `Header` / `NestedValue` (and `CredentialConfig.sharedExtra*`) | `""` / `"Advanced"` / `null` | the shared `extra` group's `ui.label`, `ui.header` (`null` drops it) and `ui.nestedValue` (after `hidden`) | everything outside the group's `ui` |
+| `credentialIdentityProperties: Boolean` | `true` | `false` drops the primary's hidden `name` / `connector` / `connectorType` properties; refused with `credentialConnectorTypeDefault` or `credentialConnectorDefault` | everything else |
 | `LineageNode.sessionKey: String?` | `"view-lineage"` | `null` leaves `args.session_key` out of the lineage node | every other arg and node |
 | `credentialTemplates: CredentialTemplates?` | `null`: none | the legacy top-level keys Heracles reads from the tenant ConfigMap on its non-native routes, after `config`, in class order: `TestAuthV2`, `jdbcCredentialTemplate`, `restCredentialTemplate`, `odbcCredentialTemplate`, `grpcCredentialTemplate`, `sodaConnectionTemplate`, `restMetadataTemplate`, `restMetadataOutputTransformerTemplate`, `sageTemplate` (typed `SageCheck` / `SageCurl`), `errorMappingTemplate` (typed `ErrorMappingTemplate` / `ErrorMapping`). Refused on a bundle root and without a primary credential config | `config`, every other file |
 

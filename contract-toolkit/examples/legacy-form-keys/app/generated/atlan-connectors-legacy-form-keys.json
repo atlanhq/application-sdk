@@ -6,34 +6,6 @@
   "defaultConnectorType": "rest",
   "config": {
     "properties": {
-      "name": {
-        "type": "string",
-        "required": false,
-        "ui": {
-          "label": "Name",
-          "hidden": true,
-          "placeholder": "Host Name"
-        }
-      },
-      "connector": {
-        "type": "string",
-        "required": false,
-        "ui": {
-          "label": "Connector",
-          "hidden": true,
-          "placeholder": "Connector"
-        }
-      },
-      "connectorType": {
-        "type": "string",
-        "required": false,
-        "ui": {
-          "key": "_host",
-          "label": "connectorType",
-          "placeholder": "connectorType",
-          "hidden": true
-        }
-      },
       "host": {
         "type": "string",
         "required": true,
@@ -99,6 +71,26 @@
             "ui": {
               "widget": "password",
               "label": "Password",
+              "hidden": false,
+              "grid": 4
+            }
+          }
+        }
+      },
+      "extra": {
+        "type": "object",
+        "ui": {
+          "widget": "nested",
+          "label": "Network",
+          "hidden": false,
+          "nestedValue": false
+        },
+        "properties": {
+          "region": {
+            "type": "string",
+            "ui": {
+              "widget": "input",
+              "label": "Region",
               "hidden": false,
               "grid": 4
             }

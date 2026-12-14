@@ -165,7 +165,7 @@ UI form schema fetched by the frontend during "Setup Workflow". Contains `proper
 keeps resolving. `workflowConfigLogo` sets the file's top-level `logo` (default:
 the app's). See
 [`docs/reference.md`](docs/reference.md#other-apppkl-properties).
-Legacy configmap parity, all off by default: `UIElement.emitUiWidget`, `TextInput.placeholderText = null`, `DropDown.emptyDefault`, `LineageNode.sessionKey = null`, `ConnectionCreator.emitMultipleMode`, `credentialTemplates` (legacy credential templates after `config`), `UIConfig.emitEmptyAnyOf` renders `anyOf: []` when there are no rules, and `FieldSpec.byocDisabledAtRoot` renders a credential field's `BYOCdisabled` at the property root, after `ui`. See [docs/reference.md](docs/reference.md#legacy-workflow-and-credential-form-keys) and [`examples/legacy-form-keys/`](examples/legacy-form-keys/).
+Legacy configmap parity, all off by default: `UIElement.emitUiWidget`, `TextInput.placeholderText = null`, `DropDown.emptyDefault`, `LineageNode.sessionKey = null`, `ConnectionCreator.emitMultipleMode`, `credentialSharedExtraLabel` / `Header` / `NestedValue`, `credentialIdentityProperties`, `credentialTemplates` (legacy credential templates after `config`), `UIConfig.emitEmptyAnyOf` renders `anyOf: []` when there are no rules, and `FieldSpec.byocDisabledAtRoot` renders a credential field's `BYOCdisabled` at the property root, after `ui`. See [docs/reference.md](docs/reference.md#legacy-workflow-and-credential-form-keys) and [`examples/legacy-form-keys/`](examples/legacy-form-keys/).
 
 ### Credential Config (`app/generated/atlan-connectors-{name}.json`)
 

@@ -7,6 +7,9 @@
 ///   - `UIConfig.emitEmptyAnyOf`: `anyOf: []` when there are no `rules`.
 ///   - `emitUiWidget = false` / `placeholderText = null` on a TextInput, and
 ///     `DropDown.emptyDefault` on a multi-select.
+///   - `credentialIdentityProperties = false` and the shared `extra` group's
+///     heading (`credentialSharedExtraLabel` / `Header` / `NestedValue`).
+///   - `ConnectionCreator.emitMultipleMode`: `ui.mode: "multiple"`.
 ///   - `ConnectionSelector.multiSelectMaxItems`: the `_input.py` list bound a
 ///     multi-select connection field already shipped with (`MaxItems(50)`).
 amends "../../src/App.pkl"
@@ -38,6 +41,13 @@ credentialCommonFields {
     byocDisabledAtRoot = true
   }
 }
+credentialIdentityProperties = false
+credentialSharedExtraLabel = "Network"
+credentialSharedExtraHeader = null
+credentialSharedExtraNestedValue = false
+credentialSharedExtraFields {
+  new FieldSpec { name = "region"; displayName = "Region"; required = false; width = 4 }
+}
 credentialAuthOptions {
   ["basic"] = new AuthOption {
     label = "Basic"
@@ -64,6 +74,7 @@ uiConfig {
       inputs {
         ["connection"] = new ConnectionCreator {
           placeholderText = "Connection Name"
+          emitMultipleMode = true
         }
         ["name-regex"] = new TextInput {
           title = "Name regex"

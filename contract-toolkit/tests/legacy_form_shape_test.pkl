@@ -7,6 +7,7 @@ amends "pkl:test"
 
 import "pkl:json"
 import "../src/App.pkl" as App
+import "../src/Connectors.pkl"
 
 local function parse(text: String) = new json.Parser { useMapping = true }.parse(text)
 local function allFiles(m: App) = m.output.files.toMap().mapValues((_, f) -> f.text)
@@ -37,6 +38,22 @@ local function props(m: App) = parse(m.output.files[wf].text)["config"]["propert
 
 local creatorBase = formApp(new Mapping { ["connection"] = new App.ConnectionCreator { placeholderText = "Connection Name" } })
 local creatorMulti = formApp(new Mapping { ["connection"] = new App.ConnectionCreator { placeholderText = "Connection Name"; emitMultipleMode = true } })
+
+local credBase = (base) {
+  hasCredentialConfig = true
+  connector = new Connectors.Type { value = "shape-test"; category = "database" }
+  credentialSharedExtraFields { new App.FieldSpec { name = "region"; required = false } }
+  credentialAuthOptions { ["basic"] = new App.AuthOption { label = "Basic"; fields { new App.FieldSpec { name = "username" } } } }
+  uiConfig { tasks { ["Configuration"] { inputs { ["credential-guid"] = new App.CredentialInput { credType = "atlan-connectors-shape-test" } } } } }
+}
+local credShaped = (credBase) {
+  credentialIdentityProperties = false
+  credentialSharedExtraLabel = "Service Principal"
+  credentialSharedExtraHeader = null
+  credentialSharedExtraNestedValue = false
+}
+local function credProps(m: App) =
+  parse(m.output.files["app/generated/atlan-connectors-shape-test.json"].text)["config"]["properties"]
 
 local function lineageApp(key: String?) = (base) {
   extraNodes {
@@ -87,5 +104,19 @@ facts {
     props(creatorMulti)["connection"]["ui"]["mode"] == "multiple"
     props(creatorMulti)["connection"]["ui"].toMap().remove("mode") == props(creatorBase)["connection"]["ui"].toMap()
     !props(creatorBase)["connection"]["ui"].containsKey("mode")
+  }
+
+  ["credentialIdentityProperties = false and the shared extra group heading"] {
+    credProps(credBase).keys.toList().take(3) == List("name", "connector", "connectorType")
+    credProps(credShaped).keys.toList() == List("auth-type", "basic", "extra")
+    credProps(credBase)["extra"]["ui"].toMap() == Map("widget", "nested", "label", "", "header", "Advanced", "hidden", false)
+    credProps(credShaped)["extra"]["ui"].keys.toList() == List("widget", "label", "hidden", "nestedValue")
+    credProps(credShaped)["extra"]["ui"]["label"] == "Service Principal"
+  }
+
+  ["refused: credentialIdentityProperties = false with an identity default it would drop, with a control"] {
+    module.catch(() -> allFiles((credShaped) { credentialConnectorTypeDefault = "dual" }))
+      .contains("credentialIdentityProperties = false drops the hidden name / connector / connectorType")
+    allFiles(credShaped).containsKey("app/generated/atlan-connectors-shape-test.json")
   }
 }

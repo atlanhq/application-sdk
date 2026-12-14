@@ -27,6 +27,7 @@
           "help": "",
           "placeholder": "Connection Name",
           "grid": 8,
+          "mode": "multiple",
           "connector": "postgres"
         }
       },
