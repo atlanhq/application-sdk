@@ -147,12 +147,26 @@ facts {
     refusal(formApp(new Listing { "manifest" })).contains("collide with a file this contract already emits")
   }
 
-  // The workflow config's top-level `logo` is always the app's `logo`.
+  // Unless `workflowConfigLogo` is set, the workflow config's `logo` is the app's.
   ["the workflow config carries the app logo"] {
     parser.parse(bundleApp.output.files["app/generated/miner/miner.json"].text)["logo"]
       == "https://assets.atlan.com/assets/snowflake.svg"
     parser.parse(bundleApp.output.files["app/generated/crawler/crawler.json"].text)["logo"]
       == "https://assets.atlan.com/assets/snowflake.svg"
+  }
+
+  // ── workflowConfigLogo ──────────────────────────────────────────────────
+  ["workflowConfigLogo replaces only the workflow config's logo"] {
+    let (base = formApp(new Listing {}))
+    let (set = (base) { workflowConfigLogo = "https://example.com/form-logo.svg" })
+      parser.parse(set.output.files["app/generated/alias-test.json"].text)["logo"] == "https://example.com/form-logo.svg"
+        && outputText(set).remove("app/generated/alias-test.json") == outputText(base).remove("app/generated/alias-test.json")
+        && parser.parse(base.output.files["app/generated/alias-test.json"].text)["logo"] == base.logo
+  }
+
+  ["workflowConfigLogo is refused on a bundle root, with a control"] {
+    refusal((bundleApp) { workflowConfigLogo = "x" }).contains("workflowConfigLogo is set on a multi-entrypoint bundle root")
+    outputText(bundleApp).containsKey("app/generated/crawler/crawler.json")
   }
 
   // ── FieldSpec.addonBefore and an explicit empty default ─────────────────

@@ -1,0 +1,17 @@
+# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
+# To regenerate: pkl eval -m . contract/app.pkl
+name: boolean-rules
+display_name: Boolean Rules Example
+type: connector
+execution_mode: native
+icon_url: https://assets.atlan.com/assets/ph-gear-light.svg
+visibility: public
+build_tag: v1
+self_deployed_runtime: true
+entrypoints:
+- name: boolean-rules
+  display_name: Boolean Rules Example
+  icon_url: https://assets.atlan.com/assets/ph-gear-light.svg
+  type: connector
+  package_id: '@atlan/boolean-rules'
+  marketplace_card: true

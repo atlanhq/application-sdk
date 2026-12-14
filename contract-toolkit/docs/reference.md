@@ -812,7 +812,7 @@ Only `_e2e_credential.py` carries both classes; the credential configmap (`atlan
 
 > **ConditionalInput value space:** when an `extraction-method` (or any radio `ConditionalInput`) exposes extra options via a condition's `overrideEnum`, the generated `_e2e_substitutions.py` types that field as the **union** of `baseEnum` and every `overrideEnum` (e.g. `Literal["direct", "agent"]`), so an agent-mode e2e run can submit `"agent"`.
 
-> **DateInput and FileUploader:** `_e2e_substitutions.py` types a `DateInput` as `int` (default `0`) and a `FileUploader` as `dict[str, Any] | None` (default `None`), matching the `int` and `FileReference | None` fields `_input.py` declares for them. The harness substitutes the dumped default into the DAG arg, so a `str` default of `""` would fail the app's own input validation on a default e2e submission.
+> **DateInput and FileUploader:** `_e2e_substitutions.py` types a `DateInput` as `int` (default `0`, or its `default` when set) and a `FileUploader` as `dict[str, Any] | None` (default `None`), matching the `int` and `FileReference | None` fields `_input.py` declares for them. The harness substitutes the dumped default into the DAG arg, so a `str` default of `""` would fail the app's own input validation on a default e2e submission.
 
 > **multiSelect DropDown — `defaultSelection`, never a stringified `default`:** a `DropDown` with `multiSelect = true` submits a *list* of keys, so `_e2e_substitutions.py` types it `list[str]` (never `Literal[...]`, which describes a single choice).
 >
@@ -944,6 +944,8 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialAuthWidth` | Int? | null | Grid width for auth-type radio. |
 | `credentialAuthHiddenEnumListForCreating` | Listing<String>? | null | Auth-type enum values hidden during credential creation. |
 | `credentialNamePlaceholder` | String | `"Host Name"` | Placeholder for hidden credential `name` field. |
+| `credentialConnectorDefault` | String? | null | Default for the hidden credential `connector` field. |
+| `credentialConnectorTypeDefault` | String? | null | `default` for the hidden credential `connectorType` field, rendered after its `ui`. See [Hidden connectorType default](#hidden-connectortype-default). |
 | `credentialUrlGroup` | AdvancedJDBCUrlGroup? | null | Opt-in JDBC Host↔URL credential form. Requires all `credentialAuthOptions` to be `JDBCUrlAuthOption`. |
 | `credentialIcon` / `credentialLogo` / `credentialHelpdeskLink` | String? | null | Envelope of the primary credential config; default the app's `icon` / `logo` / `helpdeskLink`. See [Reproducing a legacy credential config](#reproducing-a-legacy-credential-config). |
 | `credentialOmitDefaultConnectorType` | Boolean | `false` | Leave `defaultConnectorType` out of the primary credential config. |
@@ -951,12 +953,62 @@ class LineagePublishStep {               // wraps LineagePublishNode
 
 The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.length == 1` — when the connector declares a single auth option, the radio is hidden and the default value is still emitted. No manual flag is required. An additional `CredentialConfig` can override this per config with `authHidden` (see [CredentialConfig](#credentialconfig--additional-credential-configmaps)).
 
+#### Hidden connectorType default
+
+Every credential form carries a hidden `connectorType` property, and the frontend
+submits it with every credential save. The top-level `defaultConnectorType`
+(`credentialConnectorType`) is only a fallback Heracles applies when a credential
+body has *no* `connectorType` key, so with an empty hidden field it never runs.
+Set `credentialConnectorTypeDefault` (or `connectorTypeDefault` on an additional
+`CredentialConfig`) when every saved credential must carry a type, e.g. `"dual"`
+for a JDBC connector whose credentials go through Heracles' JDBC merge:
+
+```pkl
+credentialConnectorType = "dual"
+credentialConnectorTypeDefault = "dual"
+```
+
+- **Default:** `null`. No `default` is rendered and existing forms are unchanged.
+  It is not derived from `credentialConnectorType`.
+- **Changes:** `config.properties.connectorType.default`, written after the
+  property's `ui` block.
+- **Does not change:** `defaultConnectorType`, `_input.py`, the manifest or the
+  e2e credential model.
+- **Refused:** on an additional config with `identityProperties = false`, which
+  has no hidden `connectorType` property.
+
 ### Workflow Config
 
 | Property | Type | Description |
 |---|---|---|
 | `uiConfig` | UIConfig | Setup form definition with tasks, rules. |
 | `inputs` | Mapping<FieldName, InputField> | Typed inputs with no setup-form widget. System apps only; see [System App Inputs](#system-app-inputs). |
+
+#### Legacy workflow and credential form keys
+
+Two knobs reproduce keys a legacy marketplace configmap carries. Both are off
+by default, so contracts that do not set them generate byte-identical
+output. See [`examples/legacy-form-keys/`](../examples/legacy-form-keys/).
+
+| Knob | Default | Generated output when set | Unchanged |
+|---|---|---|---|
+| `FieldSpec.byocDisabledAtRoot: Boolean?` | unset: nothing at the root | `"BYOCdisabled": <value>` at the credential property's root, after `ui` | `ui.BYOCdisabled` (still from `byocDisabled`; set both to emit both), `_input.py`, e2e credential codegen |
+| `UIConfig.emitEmptyAnyOf: Boolean` | `false`: no `anyOf` key when `rules` is empty | `"anyOf": []`, between `properties` and `steps` | everything else; no effect when `rules` is non-empty |
+
+```pkl
+credentialCommonFields {
+  new FieldSpec { name = "port"; fieldType = "number"; byocDisabled = true; byocDisabledAtRoot = true }
+}
+
+uiConfig {
+  tasks { ["Credential"] { inputs { ["credential-guid"] = new CredentialInput { credType = "atlan-connectors-x" } } } }
+  emitEmptyAnyOf = true
+}
+```
+
+`emitEmptyAnyOf` pairs with removing `rules` when the legacy configmap had an
+empty `anyOf`. For example, a `whenInputs { ["extraction-method"] = "direct" }`
+rule that a post-generate hook used to overwrite with `[]`.
 
 ### Deploy Configuration
 
@@ -1469,6 +1521,7 @@ See [`examples/dag-required-nodes/`](examples/dag-required-nodes/).
 |---|---|---|---|
 | `workflowConfigName` | String | `name` | Workflow configmap name / output filename. |
 | `workflowConfigAliases` | Listing<String> | `[]` | Extra file names for the workflow config: each writes a byte-identical copy to `app/generated/<alias>.json` (`app/generated/<entrypoint>/<alias>.json` in a bundle), so a legacy configmap name still resolves on the SDK's configmap route. The copy's `id` stays `workflowConfigName` (the route matches the file stem and serves only `config`). Each alias is one more setup form in the directory: when no single file names the entrypoint, the SDK serves the alphabetically first with a warning (the copies are identical). Refused on a bundle root, with no `uiConfig`, and for a name that is not lowercase kebab-case, starts with `atlan-connectors-` / `csa-connectors-`, is `manifest`, repeats, or collides with the workflow or a credential config. |
+| `workflowConfigLogo` | String? | `null` | The workflow config's top-level `logo`; `null` uses the app's `logo`. Only that key changes (not the credential config or `atlan.yaml`). The SDK configmap route serves only `config`, so set it to keep the generated file what the app ships. Refused on a bundle root. |
 | `credentialFieldName` | String? | `"{name}_credential"` | Credential ref field in Input class. Null to omit. |
 | `atlanYamlOverrides` | Mapping<String, Any> | `{}` | Deep overrides applied to the rendered `atlan.yaml` after typed fields and `metadata`. May not set `entrypoints`, and neither may `metadata` (both refused at `pkl eval`): the typed fields render that block. See [Marketplace Tiles](#marketplace-tiles). |
 | `manifestTopLevelArgs` | Mapping<String, String> | `{"credential_guid": "credential-guid", "connection": "connection"}` | Explicit top-level extract args. |
@@ -1603,6 +1656,7 @@ class FieldSpec {
   validationRules: Listing<Dynamic>?     // Validation rules (e.g., required, min, max)
   byocDisabled: Boolean?                 // Emit BYOCdisabled for frontend credential UIs
   addonBefore: String?                   // Fixed text before the input (ui.addonBefore), e.g. "https://"
+  byocDisabledAtRoot: Boolean?           // Emit BYOCdisabled at the property root, after ui (legacy shape)
   includeUiWidget: Boolean = true
   includeUiLabel: Boolean = true
   includeUiHidden: Boolean = true
@@ -1711,6 +1765,7 @@ open class AuthOption {
   nestedHidden: Boolean = true                                    // Hide nested auth pane by default
   nestedHelp: String?                                             // `ui.help` on the nested pane; omitted when null
   nestedWidth: Int?                                               // `ui.grid` on the nested pane; omitted when null
+  nestedRequired: Boolean?                                        // `required` on the nested pane, after `type`; omitted when null
   nestedExtraLabel: String = ""                                   // Label on the per-option `extra` nested section
   nestedExtraHeader: String? = "Advanced"                         // Header on `extra`; null omits it
 }
@@ -1720,6 +1775,15 @@ open class AuthOption {
 Use `NamedWidget` when a workflow-style `UIElement` needs a key inside
 the credential form. `fields`, `extraFields`, and `postExtraFields` all preserve
 declaration order.
+
+**`nestedRequired`.** `required` on the option's nested pane, rendered right
+after its `type`. Default `null` omits the key. Set `false` only to reproduce a
+legacy credential form whose auth panes carried `required: false`. Only the
+pane's own key changes: its fields, the auth-type radio and the `anyOf` rules
+(which still require the option's key when its auth type is chosen) are the same.
+It applies wherever the option renders as a nested pane, including the visible
+panes of a `credentialUrlGroup` form; the top-level agent merge-target copies of a
+JDBC option are not affected. See `examples/auth-type-aliases/`.
 
 Use `fieldType = "fileUpload"` for credential fields that should render the
 frontend upload-only credential widget. Use `fieldType = "credentialFileInput"`
@@ -1992,6 +2056,8 @@ class CredentialConfig {
   authHidden: Boolean?                          // Radio ui.hidden; null = hidden iff one authOption
   namePlaceholder: String?                      // Hidden `name` placeholder (default "Host Name"). Refused when !identityProperties
   connectorDefault: String?                     // Hidden `connector` default; refused when !identityProperties
+  connectorTypeDefault: String?                 // Hidden `connectorType` default, after its `ui`; refused when !identityProperties
+  authTypeAliases: Mapping<String, String> = {} // Legacy auth type -> option whose pane it requires; one extra anyOf branch each
 }
 ```
 
@@ -2006,6 +2072,25 @@ as for the primary, hidden exactly when `authOptions` has a single entry. Set
 only to reproduce a legacy credential form. Only `ui.hidden` changes: `enum`,
 `default` and the `anyOf` rules are emitted either way, so the submitted
 credential body is the same. The primary config has no such override.
+
+**`authTypeAliases`.** Legacy auth-type values that validation still accepts,
+each mapped to the `authOptions` key whose pane it requires. Default: none. Each
+entry renders one more `config.anyOf` branch, after the options' own branches and
+in declaration order:
+
+```json
+{"properties": {"auth-type": {"const": "<alias>"}}, "required": ["<option>", ...]}
+```
+
+`required` is the option's key plus its `anyOfRequiredFields`, the same as the
+option's own branch. Use it only when credentials already saved against the form
+carry an auth type the radio no longer offers, e.g. `token` and `pat` folded into
+one `api` option: without the branch, those saved bodies match no `anyOf` rule.
+The radio's `enum`, `enumNames` and `default` don't change, so a new credential
+can't pick an alias, and the panes are the same. Generation is refused when an
+alias is itself an `authOptions` key (it already has a branch) or maps to a key
+`authOptions` doesn't have. The primary config has no such knob. See
+`examples/auth-type-aliases/`.
 
 **`wrapper` and `identityProperties`.** By default an entry carries what the
 primary carries:
@@ -2028,7 +2113,7 @@ it. Neither is neutral for such a type:
 
 A field that a flag turns off is refused rather than ignored: `connector` /
 `connectorType` / `icon` / `logo` / `helpdeskLink` with `wrapper = false`, and
-`connectorDefault` / `namePlaceholder` with `identityProperties = false`.
+`connectorDefault` / `connectorTypeDefault` / `namePlaceholder` with `identityProperties = false`.
 
 **Output.** A single-entrypoint contract writes `app/generated/<name>.json` per
 entry. A bundle hoists these files to `app/generated/` and dedupes them by name,
@@ -2247,6 +2332,7 @@ class UIConfig {
   hidden tasks: Mapping<String, UIStep>           // Wizard steps
   fixed properties: Map<String, UIElement>         // (Generated) all fields flattened
   hidden rules: Listing<UIRule> = []               // Conditional visibility
+  hidden emitEmptyAnyOf: Boolean = false           // Emit anyOf: [] when rules is empty
   fixed anyOf: List<UIRule>?                       // (Generated) rules as list
   fixed steps: List<UIStep>                        // (Generated) steps from tasks
 }
@@ -2415,10 +2501,33 @@ field retirement:
 
 ```pkl
 class UIRule {
-  hidden whenInputs: Mapping<String, String>       // condition: field → value
-  required: Listing<String>                        // fields to show when condition matches
+  hidden whenInputs: Mapping<String, String|Boolean>   // condition: field → value
+  required: Listing<String>                            // fields to show when condition matches
 }
 ```
+
+Each `whenInputs` entry renders `{"<field>": {"const": <value>}}` in the form's
+`anyOf`. Match the value's type to the input:
+
+- **String** for a text, radio or drop-down input. Renders a string `const`,
+  exactly as before.
+- **Boolean** (`true` / `false`) for a `BooleanInput`. Renders a JSON boolean
+  `const`. The frontend stores a boolean input's value as a JSON boolean, so the
+  String `"true"` renders `"const": "true"`, which never matches it.
+
+```pkl
+rules {
+  new UIRule {
+    whenInputs { ["enable-audit"] = true }   // BooleanInput
+    required { "audit-database" }
+  }
+}
+```
+
+A Boolean on a key that is not a boolean-typed input in the same `uiConfig` is
+refused at generation. Existing String rules are not rewritten, so a form keeps
+its current `anyOf` until the contract switches the value to a Boolean. See
+`examples/boolean-rules/`.
 
 ### Widget Types
 
@@ -2777,10 +2886,52 @@ the frontend renderer shape.
 
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
-| `DateInput` | `date` | `int` | Epoch seconds. `past`, `future`, `defaultDay` |
+| `DateInput` | `date` | `int` | Epoch seconds. `past`, `future`, `defaultDay`, `default` (see below) |
 | `KeygenInput` | `keygen` | `str` | Generates unique key. `placeholderText` |
 | `Schedule` | `schedule` | `str` | Cron schedule picker |
 | `CloudProvider` | `CloudProvider` | `str` | AWS/GCP/Azure |
+
+##### DateInput top-level default
+
+`DateInput` has two defaults:
+
+- `defaultDay` (default `0`) renders `ui.default`, the day the picker opens on.
+- `default` (optional `Int`, unset by default) renders the property's top-level
+  `default`, next to `ui`.
+
+Leave `default` unset unless you are reproducing a legacy workflow configmap
+that carries a top-level default on each date property:
+
+```pkl
+["create-date-after-filter"] = new DateInput {
+  title = "Object create date (after)"
+  past = -11000
+  future = 1000
+  defaultDay = -11000
+  default = 0
+}
+```
+
+renders
+
+```json
+"create-date-after-filter": {
+  "type": "number",
+  "required": false,
+  "ui": { "widget": "date", "...": "...", "default": -11000 },
+  "default": 0
+}
+```
+
+What changes when it is set:
+
+- The workflow config gains `"default": <n>` at the property root, after `ui`.
+- The generated `_input.py` field becomes `int = <n>`, and the
+  `_e2e_substitutions.py` field `Field(default=<n>, ...)`. Unset, both stay `0`.
+
+What does not change: `ui.default`, the manifest, and every other key of the
+property. Unset, the property renders exactly as before the property existed.
+See [`examples/date-default/`](../examples/date-default/).
 
 ---
 

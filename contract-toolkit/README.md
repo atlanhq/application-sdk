@@ -109,11 +109,15 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/minimal/`](examples/minimal/) — smallest possible contract; uses all defaults. Start here.
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
 - [`examples/legacy-widget-keys/`](examples/legacy-widget-keys/) — `SageV2.cred` (`ui.credential`) for a credential selected in a property other than `credential-guid`, with `APITree`s that render the string default `"{}"`.
+- [`examples/date-default/`](examples/date-default/) — `DateInput.default`: a top-level `default` next to `ui` on a date property (legacy configmap shape), set to 0, set non-zero, and unset; the `_input.py` and e2e defaults follow it.
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
+- [`examples/boolean-rules/`](examples/boolean-rules/) — `UIRule.whenInputs` with a Boolean value on a `BooleanInput` (a JSON boolean `const`) next to a String rule on a radio.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders; a `workflowConfigAliases` copy of the crawler's form and `FieldSpec.addonBefore` on the shared host field.
 - [`examples/credential-extra-group/`](examples/credential-extra-group/) — `credentialRules` that require only shared extra fields render into the group's `extra.anyOf`: a private-link list required only in private-link mode.
 - [`examples/credential-reveal-field/`](examples/credential-reveal-field/) — a host and port revealed by a network-mode select in the shared `extra` group: `FieldSpec.conditions` and `uiDisabled`, a form-wide `credentialRules` entry in `config.anyOf`, and `credentialSharedExtraBefore` to render the group above the host.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
+- [`examples/connector-type-default/`](examples/connector-type-default/) — `credentialConnectorTypeDefault` and `CredentialConfig.connectorTypeDefault`: a `default` on the credential form's hidden `connectorType` property.
+- [`examples/auth-type-aliases/`](examples/auth-type-aliases/) — reproducing a legacy credential form: `AuthOption.nestedRequired = false` renders `required: false` on an auth pane, and `CredentialConfig.authTypeAliases` adds `anyOf` branches for legacy auth types the radio no longer offers. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
 - [`examples/card-split/`](examples/card-split/) — two entrypoints where only one is a visible tile: `extract` pins its ID with `packageId`, `extract-lineage` sets `marketplaceCard = false` and stays routable.
 - [`examples/behind-the-scenes/`](examples/behind-the-scenes/) — single-entrypoint app with `marketplaceCard = false`: routable, no visible tile, and it keeps its default `package_id`. Also sets root `e2eOverrides` (`connectionType` / `connectionCategory`) for an app with no `connector`.
 - [`examples/dag-required-nodes/`](examples/dag-required-nodes/) — bundle entrypoints with no `extract` or `publish` step: a single-node DAG whose node is required, a multi-node DAG naming its required node in `e2eOverrides.requiredDagNodes`, and one declaring nothing (`()` plus a comment).
@@ -133,6 +137,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
 - [`examples/own-extract-node/`](examples/own-extract-node/) — a bundle entrypoint that declares its own `extraNodes["extract"]` (`pipeline { extract = null }`); its `_e2e_base.py` still requires `extract`.
 - [`examples/jdbc-legacy-credential/`](examples/jdbc-legacy-credential/) — a `credentialUrlGroup` credential config reproducing a legacy hand-written shape: envelope overrides, no `defaultConnectorType`, keys before `config`, no merge targets, grouped `$or` branches, a URL-derived extra field.
+- [`examples/legacy-form-keys/`](examples/legacy-form-keys/) — legacy configmap parity without a post-generate hook: `FieldSpec.byocDisabledAtRoot` and `anyOf: []` via `UIConfig.emitEmptyAnyOf`.
 - [`examples/agent-e2e/`](examples/agent-e2e/) — agent/SDR e2e codegen: `_e2e_credential.py` emits both `<Name>CredentialBody` (direct) and `<Name>AgentCredentialBody` (lightweight), plus an `extraction-method` ConditionalInput whose `overrideEnum` widens the substitutions `Literal` to `["direct", "agent"]`.
 - [`examples/own-input-model/`](examples/own-input-model/) — `emitInputContract = false`: no `_input.py` for an entrypoint whose input model is hand-written or that takes no form arguments; `__init__.py` and every other file are still emitted.
 - [`examples/trigger-only/`](examples/trigger-only/) — an event-triggered job with no `uiConfig`: `manifest.json` still renders (the triggers live there) and the extract args are only `app_name`; no setup form, workflow or credential config, and no placeholder field. See [Trigger-only contracts](docs/reference.md#trigger-only-contracts-no-setup-form).
@@ -156,8 +161,10 @@ UI form schema fetched by the frontend during "Setup Workflow". Contains `proper
 
 `workflowConfigAliases { "legacy-name" }` also writes the file as
 `app/generated/legacy-name.json` (byte-identical) so a legacy configmap name
-keeps resolving. See
+keeps resolving. `workflowConfigLogo` sets the file's top-level `logo` (default:
+the app's). See
 [`docs/reference.md`](docs/reference.md#other-apppkl-properties).
+Legacy configmap parity, both off by default: `UIConfig.emitEmptyAnyOf` renders `anyOf: []` when there are no rules, and `FieldSpec.byocDisabledAtRoot` renders a credential field's `BYOCdisabled` at the property root, after `ui`. See [docs/reference.md](docs/reference.md#legacy-workflow-and-credential-form-keys) and [`examples/legacy-form-keys/`](examples/legacy-form-keys/).
 
 ### Credential Config (`app/generated/atlan-connectors-{name}.json`)
 
@@ -281,7 +288,7 @@ The single entry point for all new native app contracts. Amend this module and d
 
 - App metadata: `name`, `displayName`, `connector`, `icon`
 - Marketplace metadata: `shortDescription`, `longDescription`, `tags` (emitted top-level into `atlan.yaml`; Build & Publish syncs `tags` to the Global Marketplace App row after each publish, where marketplace search reads them as keywords; `atlan app register` sends all three when it creates the app); `docsUrl` (emitted top-level into `atlan.yaml`)
-- Credential config: `credentialCommonFields`, `credentialAuthOptions`, `credentialConnectorType`; extra or bare (wrapper-less) credential configmaps via `additionalCredentialConfigs`
+- Credential config: `credentialCommonFields`, `credentialAuthOptions`, `credentialConnectorType`, `credentialConnectorTypeDefault` (a `default` on the hidden `connectorType` field); extra or bare (wrapper-less) credential configmaps via `additionalCredentialConfigs`
 - Workflow config: `uiConfig` (form steps and fields using `Widgets.*` types)
 - Pipeline: typed `pipeline` block (extract → parseQueries → popularity → lineage → publish)
 - Deployment: `deploy` (typed `DeployConfig?` — app-level `dapr` / `overrides` plus a named `pools` map; pool keys must match `@task(pool="…")` strings) — see `Deployment.pkl`. `dapr.objectstore` defaults to `true` and must stay on: the SDK requires the deployment object store and fails at startup without it (conformance rule K029 flags `false`)
@@ -657,6 +664,7 @@ Used inside `uiConfig.tasks` — reference them as `Widgets.*`:
 | `Widgets.TextBoxInput` | `TextInput` | `str` |
 | `Widgets.PasswordInput` | `password` | `str` |
 | `Widgets.NumericInput` | `inputNumber` | `int` |
+| `Widgets.DateInput` | `date` | `int` (epoch seconds) |
 | `Widgets.InputRepeater` | `inputRepeater` | `list[str]` |
 | `Widgets.Repeater` | `Repeater` | `list[dict]` |
 
@@ -665,6 +673,14 @@ JSON or regex validation (`new { type = "json"; formatOnBlur = true }` or
 `new { type = "regex"; pattern = "^[a-z0-9_]+$" }`). It renders into `ui.validation`
 and is UI-only — separate from `validationRules`. See `docs/reference.md` and the
 [`full`](examples/full/) example.
+
+`DateInput.default` (optional `Int`) adds a top-level `"default": <n>` next to
+`ui`, the shape some legacy workflow configmaps carry on each date property. It
+also becomes the default of the generated `_input.py` and `_e2e_substitutions.py`
+`int` fields (`0` when unset). Unset, no key is emitted. `ui.default`, the date
+the picker opens on, still comes from `defaultDay`. See
+[DateInput](docs/reference.md#dateinput-top-level-default) and
+[`examples/date-default/`](examples/date-default/).
 
 ### Selection
 

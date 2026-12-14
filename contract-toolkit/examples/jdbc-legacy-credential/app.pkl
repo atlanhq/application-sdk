@@ -15,6 +15,7 @@
 ///     the two IAM options share one `$or` branch per mode; the agent-only option is a
 ///     group of one.
 ///   - `UrlDerivedFieldSpec`: the database field is disabled in URL mode, like host and port.
+///   - `workflowConfigLogo`: the setup form's own top-level `logo`.
 amends "../../src/App.pkl"
 
 import "../../src/Connectors.pkl"
@@ -26,6 +27,7 @@ icon = "https://assets.atlan.com/assets/postgresql.svg"
 credentialFieldName = null
 
 credentialLogo = "https://assets.atlan.com/assets/postgresql-legacy.svg"
+workflowConfigLogo = "https://assets.atlan.com/assets/postgresql-form.svg"
 credentialHelpdeskLink = "https://example.com/docs/jdbc-legacy"
 credentialOmitDefaultConnectorType = true
 

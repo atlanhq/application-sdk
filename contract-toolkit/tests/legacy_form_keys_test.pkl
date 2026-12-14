@@ -1,0 +1,96 @@
+/// Tests for two legacy-configmap knobs: `FieldSpec.byocDisabledAtRoot` and
+/// `UIConfig.emitEmptyAnyOf`.
+///
+/// Each is off by default and must then leave every output byte-identical.
+/// On, each adds exactly its key at the position the legacy configmap has it.
+amends "pkl:test"
+
+import "pkl:json"
+import "../src/App.pkl" as App
+import "../src/Connectors.pkl"
+
+local function parse(text: String) = new json.Parser { useMapping = true }.parse(text)
+local function allFiles(m) = m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local baseApp = (App) {
+  name = "legacy-keys-test"
+  displayName = "Legacy Keys Test"
+  connector = Connectors.POSTGRES
+  icon = "https://example.com/icon.svg"
+  credentialConnectorType = "rest"
+  credentialCommonFields {
+    new App.FieldSpec { name = "host"; displayName = "Host"; required = true }
+    new App.FieldSpec { name = "port"; displayName = "Port"; fieldType = "number"; defaultValue = "443"; byocDisabled = true }
+  }
+  credentialAuthOptions {
+    ["basic"] = new App.AuthOption {
+      label = "Basic"
+      fields { new App.FieldSpec { name = "username"; displayName = "Username" } }
+    }
+  }
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Credential"] {
+        description = "Credential Details"
+        inputs {
+          ["credential-guid"] = new App.CredentialInput { title = ""; credType = "atlan-connectors-legacy-keys-test" }
+        }
+      }
+      ["Connection"] {
+        inputs {
+          ["connection"] = new App.ConnectionCreator { placeholderText = "Connection Name" }
+        }
+      }
+    }
+  }
+}
+
+local rootByocApp = (baseApp) {
+  credentialCommonFields = new Listing {
+    new App.FieldSpec { name = "host"; displayName = "Host"; required = true }
+    new App.FieldSpec {
+      name = "port"; displayName = "Port"; fieldType = "number"; defaultValue = "443"
+      byocDisabled = true; byocDisabledAtRoot = true
+    }
+  }
+}
+
+local emptyAnyOfApp = (baseApp) { uiConfig { emitEmptyAnyOf = true } }
+local rulesApp = (baseApp) {
+  uiConfig {
+    rules { new App.UIRule { whenInputs { ["connection"] = "x" }; required { "credential-guid" } } }
+    emitEmptyAnyOf = true
+  }
+}
+
+local credFile = "app/generated/atlan-connectors-legacy-keys-test.json"
+local wfFile = "app/generated/legacy-keys-test.json"
+
+local basePort = parse(baseApp.output.files[credFile].text)["config"]["properties"]["port"]
+local rootPort = parse(rootByocApp.output.files[credFile].text)["config"]["properties"]["port"]
+local baseWf = parse(baseApp.output.files[wfFile].text)["config"]
+
+facts {
+  ["byocDisabledAtRoot: BYOCdisabled at the root, after ui, alongside ui.BYOCdisabled"] {
+    rootPort.keys.last == "BYOCdisabled"
+    rootPort["BYOCdisabled"] == true
+    rootPort["ui"]["BYOCdisabled"] == true
+    rootPort.toMap().remove("BYOCdisabled") == basePort.toMap()
+    !basePort.containsKey("BYOCdisabled")
+  }
+
+  ["byocDisabledAtRoot: only the credential config changes"] {
+    allFiles(rootByocApp).remove(credFile) == allFiles(baseApp).remove(credFile)
+  }
+
+  ["emitEmptyAnyOf: anyOf [] between properties and steps; off by default"] {
+    !baseWf.containsKey("anyOf")
+    parse(emptyAnyOfApp.output.files[wfFile].text)["config"].keys.toList() == List("properties", "anyOf", "steps")
+    parse(emptyAnyOfApp.output.files[wfFile].text)["config"]["anyOf"].toList().isEmpty
+    allFiles(emptyAnyOfApp).remove(wfFile) == allFiles(baseApp).remove(wfFile)
+  }
+
+  ["emitEmptyAnyOf: no effect when rules are set"] {
+    parse(rulesApp.output.files[wfFile].text)["config"]["anyOf"].toList().length == 1
+  }
+}

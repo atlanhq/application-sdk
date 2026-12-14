@@ -1,0 +1,68 @@
+/// Legacy form keys example — reproduces two keys a legacy marketplace
+/// configmap carries, without a post-generate hook:
+///
+///   - `FieldSpec.byocDisabledAtRoot`: `BYOCdisabled` at a credential field's
+///     root, after `ui` (here alongside `byocDisabled`, which renders
+///     `ui.BYOCdisabled`).
+///   - `UIConfig.emitEmptyAnyOf`: `anyOf: []` when there are no `rules`.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "legacy-form-keys"
+displayName = "Legacy Form Keys Example"
+connector = Connectors.POSTGRES
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+
+credentialConnectorType = "rest"
+credentialCommonFields {
+  new FieldSpec {
+    name = "host"
+    displayName = "Host"
+    placeholder = "source.example.com"
+    width = 6
+    required = true
+  }
+  new FieldSpec {
+    name = "port"
+    displayName = "Port"
+    fieldType = "number"
+    defaultValue = "443"
+    width = 2
+    required = true
+    byocDisabled = true
+    byocDisabledAtRoot = true
+  }
+}
+credentialAuthOptions {
+  ["basic"] = new AuthOption {
+    label = "Basic"
+    fields {
+      new FieldSpec { name = "username"; displayName = "Username"; width = 4 }
+      new FieldSpec { name = "password"; sensitive = true; displayName = "Password"; width = 4 }
+    }
+  }
+}
+
+uiConfig {
+  tasks {
+    ["Credential"] {
+      description = "Credential Details"
+      inputs {
+        ["credential-guid"] = new CredentialInput {
+          title = ""
+          credType = "atlan-connectors-legacy-form-keys"
+        }
+      }
+    }
+    ["Connection"] {
+      description = "Connection Details"
+      inputs {
+        ["connection"] = new ConnectionCreator {
+          placeholderText = "Connection Name"
+        }
+      }
+    }
+  }
+  emitEmptyAnyOf = true
+}

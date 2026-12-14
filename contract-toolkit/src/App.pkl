@@ -615,6 +615,23 @@ credentialNamePlaceholder: String = "Host Name"
 /// Optional default for the hidden credential `connector` field.
 credentialConnectorDefault: String?
 
+/// Optional `default` for the credential form's hidden `connectorType`
+/// property. Default `null`: no `default` is rendered, as before.
+///
+/// Set it when Heracles must see a connector type on every credential this
+/// form saves, e.g. `"dual"` for a JDBC connector whose credentials go through
+/// the JDBC merge. The top-level `defaultConnectorType`
+/// (`credentialConnectorType`) is only a fallback Heracles applies when a
+/// credential body has *no* `connectorType` key. The frontend submits the
+/// hidden `connectorType` property with every save, so without a `default` the
+/// key is present but empty and that fallback never runs.
+///
+/// Renders `config.properties.connectorType.default`, after its `ui` block.
+/// Nothing else changes: `defaultConnectorType`, `_input.py` and the e2e
+/// credential model are the same with or without it. Not derived from
+/// `credentialConnectorType`, so existing forms do not change.
+credentialConnectorTypeDefault: String?
+
 /// Field name for the app's credential reference in the generated Input class.
 credentialFieldName: String? = if (hasCredentialConfig) "\(name.replaceAll("-", "_"))_credential" else null
 
@@ -675,6 +692,20 @@ workflowConfigName: String = name
 /// or collides with the workflow config, the primary credential config or an
 /// additional credential config.
 workflowConfigAliases: Listing<String> = new Listing {}
+
+/// The top-level `logo` of the workflow config (`app/generated/{workflowConfigName}.json`).
+/// Default `null`: the app's `logo`, so output is unchanged unless set.
+///
+/// Use it when a setup form carries its own logo, as some hand-written bundle
+/// forms do, while the credential config, which every entrypoint shares, keeps
+/// the app's `logo`. Only the workflow config's `logo` changes: not the
+/// credential config, `atlan.yaml` (`iconUrl`) or any other key.
+///
+/// Caveat: the SDK's configmap route serves only the file's `config` (and
+/// `defaultConnectorType`), not its top-level `logo`; the marketplace tile icon
+/// comes from `iconUrl`. Set it to keep the generated file what the app ships.
+/// Refused on a multi-entrypoint bundle root, which renders no workflow config.
+workflowConfigLogo: String?
 
 /// UI configuration for the workflow setup form.
 /// Required for single-entrypoint apps (when `entrypoints` is empty).
@@ -1225,6 +1256,15 @@ open class FieldSpec {
   ///
   /// An empty listing is refused: the field would never be revealed.
   conditions: Listing<Widgets.Condition>(!isEmpty)?
+
+  /// `BYOCdisabled` at the property root, after `ui`.
+  ///
+  /// `byocDisabled` renders `ui.BYOCdisabled`; this renders the same key one
+  /// level up, where some legacy credential configmaps carry it. The two are
+  /// independent: set both to emit both. Unset (the default) emits nothing at
+  /// the root, so the field renders exactly as before. Only the credential
+  /// config changes; `_input.py` and the e2e credential codegen do not.
+  byocDisabledAtRoot: Boolean?
 }
 
 /// A credential field whose visibility/label/placeholder is driven by a compound boolean filter.
@@ -1280,6 +1320,18 @@ open class AuthOption {
 
   /// Width of the nested pane (`ui.grid`; 8 is full width). Omitted when null.
   nestedWidth: Int?
+
+  /// `required` on the nested pane, rendered right after its `type`. Default
+  /// `null` omits the key, as before.
+  ///
+  /// Use it only to reproduce a legacy credential form whose auth panes carried
+  /// `required: false`. Only the pane's own key changes: the pane's fields, the
+  /// auth-type radio and the `anyOf` rules (which still require this option's
+  /// key when its auth type is chosen) are the same either way. It applies
+  /// wherever the option renders as a nested pane, including the visible panes
+  /// of a `credentialUrlGroup` form; the top-level agent merge-target copies of
+  /// a JDBC option are not affected.
+  nestedRequired: Boolean?
 
   nestedExtraLabel: String = ""
 
@@ -1386,6 +1438,31 @@ class CredentialConfig {
 
   /// Default for the hidden `connector` property. Requires `identityProperties`.
   connectorDefault: String?
+
+  /// `default` for the hidden `connectorType` property, rendered after its
+  /// `ui` block. Default `null` (no `default`). Same meaning as the primary's
+  /// `credentialConnectorTypeDefault`. Requires `identityProperties`.
+  connectorTypeDefault: String?
+
+  /// Legacy auth-type values that validation still accepts, each mapped to the
+  /// `authOptions` key whose pane it requires. Default: none.
+  ///
+  /// Each entry renders one more `config.anyOf` branch, after the options' own
+  /// branches and in declaration order:
+  /// `{"properties": {"auth-type": {"const": <alias>}}, "required": [<option>, ...]}`,
+  /// where `required` is the option's key plus its `anyOfRequiredFields`, the
+  /// same as the option's own branch.
+  ///
+  /// Use it only when credentials already saved against this form carry an
+  /// auth type the radio no longer offers, e.g. a form whose `token` and `pat`
+  /// types were folded into one `api` option. Without the branch those saved
+  /// bodies match no `anyOf` rule. The radio's `enum`, `enumNames` and
+  /// `default` don't change, so a new credential can't pick an alias, and the
+  /// panes are the same. The primary config has no such knob.
+  ///
+  /// Refused when an alias is itself an `authOptions` key (it already has a
+  /// branch), or when it maps to a key `authOptions` doesn't have.
+  authTypeAliases: Mapping<String, String> = new Mapping {}
 }
 
 // ── JDBC URL credential types ─────────────────────────────────────────────────
@@ -3050,6 +3127,8 @@ local function renderField(f: FieldSpec): Mapping<String, Any> = new Mapping {
       }
     }
   }
+
+  when (f.byocDisabledAtRoot != null) { ["BYOCdisabled"] = f.byocDisabledAtRoot }
 }
 
 local function renderConditionalField(cf: ConditionalFieldSpec): Mapping<String, Any> = new Mapping {
@@ -3075,6 +3154,7 @@ local function renderAuthOptionWith(
   renderEntry: (CredentialFieldEntry) -> Any
 ): Mapping<String, Any> = new Mapping {
   ["type"] = "object"
+  when (opt.nestedRequired != null) { ["required"] = opt.nestedRequired }
   ["ui"] = new Mapping {
     ["widget"] = "nested"
     ["label"] = opt.nestedLabel
@@ -3666,6 +3746,7 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   authHiddenEnumListForCreating = credentialAuthHiddenEnumListForCreating
   namePlaceholder = credentialNamePlaceholder
   connectorDefault = credentialConnectorDefault
+  connectorTypeDefault = credentialConnectorTypeDefault
 }
 
 /// Render one credential configmap. `urlGroup` is the primary's JDBC Host↔URL
@@ -3681,6 +3762,7 @@ local function renderCredentialConfigWith(
   omitConnectorType: Boolean
 ): Mapping<String, Any> =
   let (_layoutCheck = checkCredentialLayout(c, urlGroup))
+  let (_aliasCheck = checkAuthTypeAliases(c))
   // Same rule as `credentialAuthHidden` (a one-option radio adds nothing),
   // unless the config forces it.
   let (authHidden = c.authHidden ?? (c.authOptions.length == 1))
@@ -3712,6 +3794,7 @@ local function renderCredentialConfigWith(
           ["type"] = "string"
           ["required"] = false
           ["ui"] = new Mapping { ["key"] = "_host"; ["label"] = "connectorType"; ["placeholder"] = "connectorType"; ["hidden"] = true }
+          when (c.connectorTypeDefault != null) { ["default"] = c.connectorTypeDefault }
         }
       }
       when (urlGroup == null) {
@@ -3769,6 +3852,21 @@ local function renderCredentialConfigWith(
             ["required"] = new Listing {
               k
               for (field in opt.anyOfRequiredFields) {
+                field
+              }
+            }
+          }
+        }
+        // Legacy auth types that saved credentials still carry. Every target is
+        // an `authOptions` key: `checkAuthTypeAliases` refuses any other.
+        for (alias, target in c.authTypeAliases) {
+          new Mapping {
+            ["properties"] = new Mapping {
+              ["auth-type"] = new Mapping { ["const"] = alias }
+            }
+            ["required"] = new Listing {
+              target
+              for (field in c.authOptions[target].anyOfRequiredFields) {
                 field
               }
             }
@@ -3884,6 +3982,20 @@ local function checkCredentialLayout(c: CredentialConfig, urlGroup: AdvancedJDBC
     throw("Credential config `\(c.name)` has a form-wide rule that requires \(unknownRequired.join(", ")), "
       + "which is not a top-level property of the form (\(topNames.join(", "))). The form could never "
       + "satisfy it.")
+  else null
+
+/// Refuse `authTypeAliases` entries that would duplicate an option's own
+/// `anyOf` branch or require a pane the form doesn't render.
+local function checkAuthTypeAliases(c: CredentialConfig): Any =
+  let (keys = c.authOptions.keys)
+  let (shadowing = c.authTypeAliases.keys.filter((a) -> keys.contains(a)).toList())
+  let (missing = c.authTypeAliases.toMap().filter((_, t) -> !keys.contains(t)).keys.toList())
+  if (!shadowing.isEmpty)
+    throw("Credential config \(c.name): authTypeAliases \(shadowing.join(", ")) are already authOptions keys, "
+      + "which have their own anyOf branch. An alias is only for a legacy auth type the radio no longer offers; remove it.")
+  else if (!missing.isEmpty)
+    throw("Credential config \(c.name): authTypeAliases \(missing.join(", ")) map to an option authOptions doesn't have "
+      + "(options: \(keys.toList().join(", "))). Map each alias to the option whose pane its saved credentials fill.")
   else null
 
 local function generateCredentialConfig(): Mapping<String, Any> =
@@ -4687,7 +4799,7 @@ local workflowConfigOutput: FileOutput = new FileOutput {
   value = new Mapping {
     ["id"] = workflowConfigName
     ["name"] = displayName
-    ["logo"] = logo
+    ["logo"] = workflowConfigLogo ?? logo
     ["config"] = connectorInjectedUiConfig
   }
   renderer = new JsonRenderer {
@@ -4841,7 +4953,7 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
         default = if ((u as Widgets.NumericInput).default != null) (u as Widgets.NumericInput).default!!.toInt() else 0
       }
     else if (u is Widgets.DateInput)
-      new InputsPkg.IntField { default = 0 }
+      new InputsPkg.IntField { default = (u as Widgets.DateInput).default ?? 0 }
     else if (u is Widgets.FileUploader)
       new InputsPkg.FileReferenceField { nullable = true }
     else if (u is Widgets.ConnectionCreator)
@@ -5275,7 +5387,7 @@ local function getSubsFieldLine(k: String, u: Widgets.UIElement): String? =
   // `_input.py` then validates. The `str` fallback below would submit `""`,
   // which neither `int` nor `FileReference | None` accepts.
   else if (u is Widgets.DateInput)
-    fmtSubsField(pyName, "int", "default=0", k)
+    fmtSubsField(pyName, "int", "default=\((u as Widgets.DateInput).default ?? 0)", k)
   else if (u is Widgets.FileUploader)
     fmtSubsField(pyName, "dict[str, Any] | None", "default=None", k)
   else if (u is Widgets.TagsInput || u is Widgets.InputRepeater)
@@ -6809,7 +6921,7 @@ local _additionalCredentialConfigsCheck: Any =
     && (c.connector != null || c.connectorType != null || c.icon != null || c.logo != null
       || c.helpdeskLink != null)).map((c) -> c.name))
   let (unusedIdentityKeys = cs.filter((c) -> !c.identityProperties
-    && (c.connectorDefault != null || c.namePlaceholder != null)).map((c) -> c.name))
+    && (c.connectorDefault != null || c.connectorTypeDefault != null || c.namePlaceholder != null)).map((c) -> c.name))
   if (cs.isEmpty) null
   else if (!entrypoints.isEmpty)
     throw("additionalCredentialConfigs \(names) are declared on a multi-entrypoint bundle root, which "
@@ -6837,7 +6949,7 @@ local _additionalCredentialConfigsCheck: Any =
       + "`connector`, `connectorType`, `icon`, `logo` or `helpdeskLink`, which only the envelope carries. Remove them.")
   else if (!unusedIdentityKeys.isEmpty)
     throw("additionalCredentialConfigs \(unusedIdentityKeys.join(", ")) set `identityProperties = false` but also set "
-      + "`connectorDefault` or `namePlaceholder`, which only the hidden identity properties carry. Remove them.")
+      + "`connectorDefault`, `connectorTypeDefault` or `namePlaceholder`, which only the hidden identity properties carry. Remove them.")
   else null
 
 /// Refuses `workflowConfigAliases` that would be dropped or would overwrite or
@@ -6850,7 +6962,10 @@ local _workflowConfigAliasesCheck: Any =
   let (reserved = List(workflowConfigName, "manifest", connectorConfigName)
     + additionalCredentialConfigs.toList().map((c) -> c.name))
   let (clashes = aliases.filter((a) -> reserved.contains(a)))
-  if (aliases.isEmpty) null
+  if (!entrypoints.isEmpty && workflowConfigLogo != null)
+    throw("workflowConfigLogo is set on a multi-entrypoint bundle root, which renders no workflow config of "
+      + "its own, so it would be dropped. Set it on the `contract` of the entrypoint whose setup form it is for.")
+  else if (aliases.isEmpty) null
   else if (!entrypoints.isEmpty)
     throw("workflowConfigAliases \(aliases.join(", ")) are declared on a multi-entrypoint bundle root, which renders "
       + "no workflow config of its own, so they would be dropped. Declare them on the `contract` of the "

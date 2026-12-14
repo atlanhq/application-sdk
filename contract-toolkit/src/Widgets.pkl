@@ -71,8 +71,33 @@ class UIConfig {
   /// Listing of rules to control which [inputs][UIElement] appear based on values selected in other inputs.
   hidden rules: Listing<UIRule> = new Listing {}
 
+  /// Whether to emit `anyOf: []` when `rules` is empty.
+  ///
+  /// Default `false`: with no rules the workflow config has no `anyOf` key,
+  /// as before. Set it to reproduce a legacy workflow configmap that carries
+  /// an empty `anyOf`. The key renders in its usual place, between
+  /// `properties` and `steps`. It has no effect when `rules` is non-empty, and
+  /// changes nothing outside the workflow config.
+  hidden emitEmptyAnyOf: Boolean = false
+
   /// (Generated) Details of all UI rules to use to control the UI.
-  fixed anyOf: List<UIRule>? = if (rules.isEmpty) null else rules.toList()
+  fixed anyOf: List<UIRule>? =
+    let (_check = _booleanRuleConstCheck)
+    if (rules.isEmpty && !emitEmptyAnyOf) null else rules.toList()
+
+  /// A Boolean `whenInputs` value renders a JSON boolean `const`, which can only
+  /// match a boolean-typed input. Refuse one on any other key.
+  hidden _booleanRuleConstCheck: Any =
+    let (props = properties)
+    let (bad = rules.toList()
+      .flatMap((r) -> r.whenInputs.toMap().entries
+        .filter((e) -> e.value is Boolean && props.getOrNull(e.key)?.type != "boolean")
+        .map((e) -> e.key))
+      .distinct)
+    if (bad.isEmpty) null
+    else throw("UIRule.whenInputs sets a Boolean value on \(bad.join(", ")), which is not a boolean input "
+      + "(BooleanInput) in this uiConfig. A Boolean renders a JSON boolean `const`, which only a "
+      + "boolean-typed input can match. Use the input's String value instead.")
 
   /// (Generated) Details about each task (top-level step) to use in the UI.
   fixed steps: List<UIStep> = tasks.fold(List(), (acc: List<UIStep>, key, value) ->
@@ -125,7 +150,7 @@ local const lower_snake_case = (str) -> str.matches(Regex("[a-z0-9_-]*"))
 /// Configure basic UI rules that when the specified inputs have specified values, certain
 /// other fields become required.
 class UIRule {
-  fixed properties: Mapping<String, Mapping<String, String>> = new Mapping {
+  fixed properties: Mapping<String, Mapping<String, String|Boolean>> = new Mapping {
     for (k, v in whenInputs) {
       [k] = new Mapping {
         ["const"] = v
@@ -133,8 +158,15 @@ class UIRule {
     }
   }
 
-  /// Mapping from input ID (variable name for the input) to value for the step
-  hidden whenInputs: Mapping<String, String>
+  /// Mapping from input ID (variable name for the input) to the value it must
+  /// have for the rule to apply. Each entry renders `{"const": <value>}`.
+  ///
+  /// Use a String for a text, radio or drop-down input. For a `BooleanInput`
+  /// use a Boolean (`true` / `false`): the frontend stores a boolean input's
+  /// value as a JSON boolean, so the String `"true"` renders `"const": "true"`
+  /// and never matches it. A Boolean on any input that is not boolean-typed is
+  /// refused at generation. String values render exactly as before.
+  hidden whenInputs: Mapping<String, String|Boolean>
 
   /// List of input IDs (variable names) that should become required when the inputs all match
   required: Listing<String>
@@ -909,6 +941,20 @@ class DateInput extends UIElement {
     max = future
     default = defaultDay
   }
+
+  /// The property's top-level `default`, next to `ui`.
+  ///
+  /// Unset (the default) emits no key, so the property renders exactly as
+  /// before: the only default is `ui.default` (from `defaultDay`), which sets
+  /// the date the picker opens on. Set it to reproduce a legacy workflow
+  /// configmap that also carries a top-level default on each date property,
+  /// such as `"default": 0`.
+  ///
+  /// Generated output: `"default": <n>` at the property root, after `ui`. The
+  /// generated `_input.py` `int` field takes the same value as its default; it
+  /// is `0` when this is unset. `ui.default`, the manifest and the e2e codegen
+  /// do not change.
+  default: Int?
 }
 
 /// Widget that allows you to choose either "Yes" or "No".

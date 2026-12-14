@@ -1,7 +1,7 @@
 {
   "id": "jdbc-legacy",
   "name": "JDBC Legacy Credential",
-  "logo": "https://assets.atlan.com/assets/postgresql.svg",
+  "logo": "https://assets.atlan.com/assets/postgresql-form.svg",
   "config": {
     "properties": {
       "credential-guid": {
