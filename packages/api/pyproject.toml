@@ -27,7 +27,7 @@ dependencies = [
     "orjson>=3.11.6,<4.0.0",
     # Form parsing for the file-upload route. The SDK declares it directly with
     # the same pin; the floor is the SDK's CVE constraint.
-    "python-multipart>=0.0.26",
+    "python-multipart>=0.0.31",
     # application_sdk.errors maps httpx failures onto the error leaves
     # (errors/http.py); same pin as the SDK's core dependency.
     "httpx>=0.29.0,<1",

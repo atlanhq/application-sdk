@@ -79,10 +79,12 @@ CONSUMER_SUPPLIED: dict[str, str] = {
 #: Core dependencies with no import site, and why they are declared anyway.
 NO_IMPORT_SITE: dict[str, str] = {
     "atlan-application-sdk-api": "ships part of application_sdk/ itself",
+    "anyio": "published CVE floor on an httpx / starlette dependency",
     "authlib": "published CVE floor on a pyatlan dependency",
     "protobuf": "published CVE floor on a temporalio / opentelemetry dependency",
     "pyjwt": "published CVE floor on an azure-identity dependency",
     "python-multipart": "fastapi imports it for File/Form parsing; carries a CVE floor",
+    "urllib3": "published CVE floor on a requests (pyatlan) dependency",
 }
 
 #: Extra requirements with no import site, and why the extra carries them.
