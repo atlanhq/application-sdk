@@ -1,0 +1,36 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "extract": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Extract Reconcile Metadata",
+      "app_name": "reconcile",
+      "inputs": {
+        "workflow_type": "reconcile",
+        "app_name": "reconcile",
+        "app_id": "",
+        "argo_workflow_slug": "",
+        "task_queue": "atlan-reconcile-{deployment_name}",
+        "args": {
+          "app_name": "reconcile",
+          "credential": "{{credential}}",
+          "agent_json": "{{agent-json}}",
+          "extraction_method": "{{extraction-method}}"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    }
+  },
+  "triggers": {
+    "schedules": [
+      {
+        "name": "reconcile-daily",
+        "cron_expression": "17 3 * * *",
+        "timezone": "UTC",
+        "status": "ACTIVE"
+      }
+    ]
+  }
+}

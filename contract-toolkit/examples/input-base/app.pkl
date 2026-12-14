@@ -1,0 +1,42 @@
+/// Input base example — demonstrates `inputBase = "Input"` per entrypoint.
+///
+/// Two entrypoints share one deployed service, and neither is a SQL
+/// extraction, so each entrypoint's contract sets `inputBase = "Input"` and
+/// its `_input.py` extends the SDK's plain `Input` instead of
+/// `ExtractionInput`:
+///
+///   topics      an extraction whose include/exclude filters are topic-name
+///               regexes, not SQL filters (topics.pkl). Under `ExtractionInput`
+///               a regex such as `orders--prod.*` is refused by the SQL
+///               deny-list; here the filters are plain `str` fields.
+///   reconcile   a scheduled utility entrypoint with no setup form
+///               (reconcile.pkl). Its class declares no extraction-run
+///               fields.
+///
+/// `inputBase` is set on each entrypoint's contract, never on this bundle
+/// root (which renders no `_input.py` and refuses it). An entrypoint that
+/// leaves it unset keeps the derived base, so a bundle can mix the two.
+amends "../../src/App.pkl"
+
+import "topics.pkl" as Topics
+import "reconcile.pkl" as Reconcile
+
+name = "input-base"
+displayName = "Input Base Example"
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+hasCredentialConfig = false
+
+entrypoints {
+  new Entrypoint {
+    name = "topics"
+    displayName = "Topics"
+    contract = Topics
+  }
+  new Entrypoint {
+    name = "reconcile"
+    displayName = "Reconcile"
+    type = "utility"
+    marketplaceCard = false
+    contract = Reconcile
+  }
+}

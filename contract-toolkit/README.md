@@ -101,6 +101,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 
 - [`examples/minimal/`](examples/minimal/) — smallest possible contract; uses all defaults. Start here.
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
+- [`examples/input-base/`](examples/input-base/) — `inputBase = "Input"` on each entrypoint's contract: an extraction whose include/exclude filters are topic-name regexes (no SQL deny-list), and a scheduled utility entrypoint with no form. Both `AppInputContract`s extend the SDK's plain `Input`. See [Input Base](docs/reference.md#input-base-inputbase).
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
@@ -197,6 +198,8 @@ See [`docs/reference.md`](docs/reference.md) → *Legacy Workflow Type Aliases*.
 ### `_input.py` (`app/generated/_input.py`)
 
 Typed Python `AppInputContract` dataclass. SDK-owned fields inherited from `ExtractionInput`; app-specific fields generated from `uiConfig.properties`. Inherited `include_filter` and `exclude_filter` fields accept APITree object selections by normalizing them to the SDK filter-map shape before validation.
+
+Set `inputBase = "Input"` on the contract of an entrypoint that is not a SQL extraction (a utility, event-drain or scheduled run, or an extraction whose filters are not SQL filters, such as topic-name regexes) to extend the SDK's plain `Input` instead. `ExtractionInput` checks `include_filter` / `exclude_filter` against a SQL deny-list (`'`, `"`, `;`, `--`, `/*`, `*/`, NUL), so a regex such as `orders--prod.*` is refused. With `Input`, those widgets render as plain `str` fields, `connection` as `ConnectionRef | None` (also parsed from the JSON string the Automation Engine sends), and an `AgentSelector` as `AgentCredentialSpec | None` with `ExtractionInput`'s ingress. Only `_input.py` changes. Refused on a bundle root, on a SQL-family connector, and with a `treeSelection` filter widget. In a bundle, set it per entrypoint. See [Input Base](docs/reference.md#input-base-inputbase) and [`examples/input-base/`](examples/input-base/).
 
 Framework-populated fields (`workflow_id`, `correlation_id`, `app_name`) are declared by
 the SDK's base `Input` and are never regenerated from a `uiConfig` property — redeclaring

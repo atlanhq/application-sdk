@@ -1,0 +1,9 @@
+{
+  "id": "reconcile",
+  "name": "Reconcile",
+  "logo": "https://assets.atlan.com/assets/fullscreen-exit.svg",
+  "config": {
+    "properties": {},
+    "steps": []
+  }
+}

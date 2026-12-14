@@ -1,0 +1,122 @@
+{
+  "id": "topics",
+  "name": "Topics",
+  "logo": "https://assets.atlan.com/assets/fullscreen-exit.svg",
+  "config": {
+    "properties": {
+      "extraction-method": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "radio",
+          "label": "Extraction method",
+          "hidden": false,
+          "help": "",
+          "grid": 8
+        },
+        "default": "direct",
+        "enum": [
+          "direct",
+          "agent"
+        ],
+        "enumNames": [
+          "Direct",
+          "Self-Deployed Runtime"
+        ]
+      },
+      "credential-guid": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "credential",
+          "label": "",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "credentialType": "atlan-connectors-topics",
+          "isTestAuthenticationDisabled": false
+        }
+      },
+      "agent-json": {
+        "type": "object",
+        "required": false,
+        "ui": {
+          "widget": "agent",
+          "label": "",
+          "hidden": false,
+          "help": "",
+          "placeholder": "Agent JSON",
+          "grid": 8
+        }
+      },
+      "connection": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "connection",
+          "label": "",
+          "hidden": false,
+          "help": "",
+          "placeholder": "Connection Name",
+          "grid": 8,
+          "connector": "api"
+        }
+      },
+      "include-filter": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "input",
+          "label": "Include topics regex",
+          "hidden": false,
+          "help": "Regex of topic names to include. Empty includes every topic.",
+          "placeholder": "orders--.*",
+          "grid": 8
+        },
+        "default": ""
+      },
+      "exclude-filter": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "input",
+          "label": "Exclude topics regex",
+          "hidden": false,
+          "help": "Regex of topic names to skip. Takes priority over the include regex.",
+          "placeholder": ".*--tmp",
+          "grid": 8
+        },
+        "default": ""
+      }
+    },
+    "steps": [
+      {
+        "title": "Credential",
+        "description": "",
+        "id": "credential",
+        "properties": [
+          "extraction-method",
+          "credential-guid",
+          "agent-json"
+        ]
+      },
+      {
+        "title": "Connection",
+        "description": "",
+        "id": "connection",
+        "properties": [
+          "connection"
+        ]
+      },
+      {
+        "title": "Metadata",
+        "description": "",
+        "id": "metadata",
+        "properties": [
+          "include-filter",
+          "exclude-filter"
+        ]
+      }
+    ]
+  }
+}

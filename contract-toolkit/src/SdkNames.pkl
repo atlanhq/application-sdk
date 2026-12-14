@@ -81,6 +81,7 @@ inputModuleNames: Set<String> = Set(
   "MaxItems",
   "TreeSelection",
   "CredentialRef",
+  "AgentCredentialSpec",
   "Annotated",
   "Any",
   "ClassVar",

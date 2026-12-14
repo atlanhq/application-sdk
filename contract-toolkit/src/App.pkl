@@ -543,6 +543,53 @@ uiConfig: Widgets.UIConfig?
 /// different `ObjectField`s sharing a `className`.
 inputs: Mapping<InputsPkg.FieldName, InputsPkg.InputField> = new Mapping {}
 
+/// Base class of the generated input model (`app/generated/_input.py`).
+///
+/// Default `null` derives it as before: `Input` for a system app; otherwise
+/// `ExtractionInput`, or `TreeSelectionExtractionInput` when the filter widgets
+/// set `treeSelection`.
+///
+/// Set `"Input"` on the contract of an entrypoint that is not a SQL extraction
+/// run: a utility, event-drain or scheduled entrypoint, or an extraction whose
+/// `include-filter` / `exclude-filter` are not SQL filters (topic-name regexes,
+/// for example). `ExtractionInput` validates those two fields, and
+/// `exclude_table_regex`, against a SQL deny-list (`'`, `"`, `;`, `--`, `/*`,
+/// `*/`, NUL) because a SQL extraction substitutes them into queries; a value
+/// such as `orders--prod.*` is then refused even though nothing builds SQL from
+/// it. The property sits on the contract, so in a bundle set it on each
+/// entrypoint's `contract` that needs it, and leave the others on the default.
+///
+/// What changes, in `_input.py` only: the class extends
+/// `application_sdk.contracts.base.Input`, and a form field `ExtractionInput`
+/// declared (`connection`, `credential-guid`, `extraction-method`,
+/// `agent-json`, `include-filter`, `exclude-filter`, `exclude-table-regex`, ...)
+/// is rendered from its widget like any other field. A `TextInput` filter
+/// becomes a plain `str` with no deny-list. Two keep `ExtractionInput`'s type
+/// and ingress: a `ConnectionCreator` becomes `ConnectionRef | None` that also
+/// parses the JSON string the Automation Engine substitutes, and an
+/// `AgentSelector` becomes `AgentCredentialSpec | None` normalised by the SDK's
+/// `normalize_agent_json`, so the class still satisfies the SDK's
+/// credential-routing protocol. `ExtractionInput`'s other ingress (lifting a
+/// nested `metadata` block, hyphenated keys, the legacy filter shapes) is not
+/// applied. Values in a plain `str` filter reach the app unchecked: an app that
+/// builds SQL or a command from them must validate them itself. What does not change: `manifest.json`, the configmaps, `atlan.yaml`
+/// and the e2e files. The extract node still passes `credential`, `agent_json`
+/// and `extraction_method`; `Input` ignores (and logs) any of them the class
+/// does not declare.
+///
+/// Refused at eval: on a multi-entrypoint bundle root (which renders no
+/// `_input.py`), on a SQL-family connector (`warehouse`, `database`, `lake`,
+/// `queryengine`, whose filters are substituted into SQL), and together with
+/// a `treeSelection` filter widget (`TreeSelection` filters need
+/// `TreeSelectionExtractionInput`).
+inputBase: "Input"?
+
+/// (Derived) Whether the connector is SQL-family: its filters are substituted
+/// into SQL, and its e2e suite extends `SQLAppE2ETest`.
+local isSqlFamilyConnector: Boolean =
+  let (cat = connector?.category)
+  cat == "warehouse" || cat == "database" || cat == "lake" || cat == "queryengine"
+
 /// (Derived) An extraction app's `include-filter` / `exclude-filter` widgets.
 /// `ExtractionInput` declares both fields, so they generate no field of their own.
 local filterWidgets: Map<String, Widgets.UIElement> =
@@ -567,14 +614,14 @@ local treeFilterMode: Boolean = filterWidgets.values.any((u) -> setsTreeSelectio
 /// the args its callers pass, not an extraction run's, so it extends the SDK's
 /// plain `Input` instead of `ExtractionInput`.
 local inputBaseClass: String =
-  if (isSystemApp) "Input"
+  if (isSystemApp || inputBase == "Input") "Input"
   else if (treeFilterMode) "TreeSelectionExtractionInput"
   else "ExtractionInput"
 
 /// (Derived) Fields the base input class already declares. A generated field
 /// with one of these names is skipped (UI) or refused (`inputs`).
 local inputBaseProvidedFields: Set<String> =
-  if (isSystemApp) SdkNamesPkg.inputFields
+  if (inputBaseClass == "Input") SdkNamesPkg.inputFields
   else SdkNamesPkg.extractionInputFields
 
 /// (Derived) Skipped form fields the base class declares only from a recent SDK
@@ -4144,6 +4191,13 @@ local function toPyFieldName(k: String): String =
 ///
 /// Widgets that a setup form posts as a JSON-encoded string set
 /// `coerceJsonString`, which adds them to the generated `field_validator`.
+/// An `AgentSelector`'s field on an explicit `inputBase = "Input"`: the SDK's
+/// `AgentCredentialSpec`, normalised by `normalize_agent_json` as
+/// `ExtractionInput` does. Not offered for `inputs`.
+local class AgentSpecField extends InputsPkg.InputField {
+  pyType = "AgentCredentialSpec"
+}
+
 local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
   let (base =
     if (u is Widgets.BooleanInput)
@@ -4159,7 +4213,10 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
     else if (u is Widgets.FileUploader)
       new InputsPkg.FileReferenceField { nullable = true }
     else if (u is Widgets.ConnectionCreator)
-      new InputsPkg.ConnectionRefField { nullable = true }
+      // The Automation Engine substitutes `{{connection}}` as a JSON string.
+      // `ExtractionInput` parses it in a model validator; on an explicit
+      // `inputBase = "Input"` the generated field validator does instead.
+      new InputsPkg.ConnectionRefField { nullable = true; coerceJsonString = inputBase == "Input" }
     else if (u is Widgets.ConnectionRefInput)
       (if ((u as Widgets.ConnectionRefInput).multiSelect)
         new InputsPkg.ListField { items = new InputsPkg.ConnectionRefField {} }
@@ -4198,6 +4255,11 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
       new InputsPkg.MapField { values = new InputsPkg.StringField {}; coerceJsonString = true }
     else if (u is Widgets.APITree && (u as Widgets.APITree).treeSelection)
       new InputsPkg.TreeSelectionField { coerceJsonString = true }
+    else if (u is Widgets.AgentSelector && inputBase == "Input")
+      // `ExtractionInput` declares `agent_json` as `AgentCredentialSpec`; keep that
+      // type (and its ingress, see `generateInputClassPy`) so the class still
+      // satisfies the SDK's credential-routing protocol with a typed spec.
+      new AgentSpecField { nullable = true }
     else if (u is Widgets.NestedInput || u is Widgets.APITree || u is Widgets.ApiTreeSelect || u is Widgets.DsnTreeMap || u is Widgets.AgentSelector)
       new InputsPkg.JsonObjectField { coerceJsonString = true }
     else
@@ -4251,6 +4313,16 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     "            if isinstance(parsed, dict):\n" +
     "                return parsed\n" +
     "        return value\n\n"
+  else ""
+  // `ExtractionInput._normalize_agent_json`'s ingress, for an `AgentSpecField`:
+  // a placeholder or unparseable value becomes `None` instead of failing the run.
+  local agentSpecFields: List<String> =
+    classFields.filter((e) -> e.second is AgentSpecField).map((e) -> e.first)
+  local agentSpecBlock: String = if (!agentSpecFields.isEmpty)
+    "    @field_validator(\(pyQuotedCsv(agentSpecFields)), mode=\"before\")\n" +
+    "    @classmethod\n" +
+    "    def _normalize_agent_json(cls, value: Any) -> Any:\n" +
+    "        return normalize_agent_json(value)\n\n"
   else ""
   local sdkFloorBlock: String = if (sdkFloorVersion == null) "" else
     "# \(inputBaseClass) declares these fields only from atlan-application-sdk\n" +
@@ -4309,7 +4381,7 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
   local coercionFieldsPresent: Boolean =
     !objectStringCoercionFields.isEmpty || !stringMapCoercionFields.isEmpty
   local objectStringCoercionSeparator: String =
-    if (!fieldLines.isEmpty && coercionFieldsPresent) "\n" else ""
+    if (!fieldLines.isEmpty && (coercionFieldsPresent || !agentSpecFields.isEmpty)) "\n" else ""
   local credFieldLine: String = if (credentialFieldName != null && !skipFields.contains(credentialFieldName!!))
     "    \(credentialFieldName!!): CredentialRef | None = None\n"
   else ""
@@ -4377,11 +4449,12 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     objectStringCoercionSeparator +
     objectStringCoercionBlock +
     stringMapCoercionBlock +
+    agentSpecBlock +
     credFieldLine +
     publishFieldBlock +
     streamingFieldBlock
   local usesAnnotated: Boolean = fieldText.contains("Annotated[")
-  local usesAny: Boolean = fieldText.contains("dict[str, Any]") || coercionFieldsPresent
+  local usesAny: Boolean = fieldText.contains("dict[str, Any]") || coercionFieldsPresent || !agentSpecFields.isEmpty
   local usesLiteral: Boolean = fieldText.contains("Literal[")
   local usesClassVar: Boolean = includePublishInputFields
   local typingImports: List<String> = (new Listing {
@@ -4413,7 +4486,7 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     when (fieldText.contains(" = Field(")) {
       "Field"
     }
-    when (coercionFieldsPresent) {
+    when (coercionFieldsPresent || !agentSpecFields.isEmpty) {
       "field_validator"
     }
   }).toList()
@@ -4438,6 +4511,10 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
       "from application_sdk.contracts.types import \(sdkTypeImports.join(", "))\n"
     else "") +
     (if (!credFieldLine.isEmpty) "from application_sdk.credentials.ref import CredentialRef\n" else "") +
+    (if (!agentSpecFields.isEmpty)
+      "from application_sdk.credentials.ingress import normalize_agent_json\n" +
+      "from application_sdk.credentials.spec import AgentCredentialSpec\n"
+    else "") +
     (if (coercionFieldsPresent)
       "from application_sdk.observability.logger_adaptor import get_logger\n"
     else "") +
@@ -5990,6 +6067,18 @@ local _treeFilterModeCheck: Any =
     + "include_filter and exclude_filter as TreeSelection | str. Filter widget(s) \(bad.join(", ")) "
     + "must be tree widgets that also set treeSelection, or a TextInput.")
 
+// `inputBase` is read only where `_input.py` renders, so each refusal is forced
+// at output time: a bundle root's value would otherwise vanish unread.
+local _inputBaseCheck: Any =
+  if (inputBase == null) null
+  else if (!entrypoints.isEmpty)
+    throw("App.pkl: `inputBase` is declared on a multi-entrypoint bundle root, which renders no `_input.py` of its own, so it would be dropped. Set `inputBase` on each entrypoint's `contract` instead.")
+  else if (isSqlFamilyConnector)
+    throw("App.pkl: `inputBase = \"Input\"` is refused on a SQL-family connector (category \"\(connector!!.category)\"): its include/exclude filters are substituted into SQL, and only ExtractionInput validates them against the SQL deny-list. Remove `inputBase`.")
+  else if (treeFilterMode)
+    throw("App.pkl: `inputBase = \"Input\"` cannot be combined with a treeSelection filter widget (\(filterWidgets.filter((_, u) -> setsTreeSelection(u)).keys.toList().sort().join(", "))): TreeSelection filters are TreeSelectionExtractionInput fields. Remove `inputBase` or `treeSelection`.")
+  else null
+
 local _legacyWorkflowTypesPlacementCheck: Any =
   if (legacyWorkflowTypes.isEmpty)
     null
@@ -6110,6 +6199,7 @@ output =
   let (_treeSelectionCheck = _treeSelectionWidgetCheck)
   let (_stringMapCheck = _stringMapWidgetCheck)
   let (_treeFilterCheck = _treeFilterModeCheck)
+  let (_inputBaseOutputCheck = _inputBaseCheck)
   let (_e2eCredOutput = generateE2ECredentialPy())
   let (_e2eSubsOutput = generateE2ESubstitutionsPy())
   new ModuleOutput {

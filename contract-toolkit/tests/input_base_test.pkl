@@ -1,0 +1,144 @@
+// Tests for `inputBase = "Input"`: `_input.py` extends the SDK's plain `Input`
+// instead of `ExtractionInput`, so a non-SQL entrypoint's filters skip the SQL
+// deny-list and a utility entrypoint declares no extraction-run fields.
+//
+// Each refusal is asserted by message, forcing every output file the way
+// `pkl eval -m` does, beside a control showing the same contract without the
+// offending value generates.
+
+amends "pkl:test"
+
+import "../src/App.pkl" as App
+import "../src/Connectors.pkl"
+import "../examples/input-base/app.pkl" as InputBaseExample
+
+local base = (App) {
+  name = "input-base-test"
+  displayName = "Input Base Test"
+  connector = Connectors.API
+  icon = "https://example.com/icon.svg"
+  credentialConnectorType = "rest"
+
+  credentialAuthOptions {
+    ["basic"] = new App.AuthOption {
+      label = "Basic"
+      fields {
+        new App.FieldSpec { name = "username"; displayName = "Username" }
+        new App.FieldSpec { name = "password"; displayName = "Password"; sensitive = true }
+      }
+    }
+  }
+
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Credential"] {
+        inputs {
+          ["credential-guid"] = new App.CredentialInput { credType = "atlan-connectors-input-base-test" }
+          ["agent-json"] = new App.AgentSelector { title = "" }
+        }
+      }
+      ["Connection"] {
+        inputs {
+          ["connection"] = new App.ConnectionCreator {}
+        }
+      }
+      ["Metadata"] {
+        inputs {
+          ["include-filter"] = new App.TextInput { title = "Include regex"; defaultValue = "" }
+          ["exclude-filter"] = new App.TextInput { title = "Exclude regex"; defaultValue = "" }
+        }
+      }
+    }
+  }
+}
+
+local plain = (base) { inputBase = "Input" }
+
+local treeFilter = new App.APITree {
+  title = "Include"
+  credentialType = "atlan-connectors-input-base-test"
+  treeSelection = true
+}
+
+local treeFilterDefault = (base) {
+  uiConfig { tasks { ["Metadata"] { inputs { ["include-filter"] = treeFilter } } } }
+}
+local treeFilterPlain = (treeFilterDefault) { inputBase = "Input" }
+
+local sqlDefault = (base) { connector = Connectors.POSTGRES; credentialConnectorType = "jdbc" }
+local sqlPlain = (sqlDefault) { inputBase = "Input" }
+
+local bundleDefault = (App) {
+  name = "input-base-bundle"
+  displayName = "Input Base Bundle"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  entrypoints {
+    new App.Entrypoint { name = "one"; contract = plain }
+  }
+}
+local bundlePlain = (bundleDefault) { inputBase = "Input" }
+
+local function inputPy(app) = app.output.files["app/generated/_input.py"].text
+local function allFiles(app) = app.output.files.toMap().mapValues((_, f) -> f.text)
+local function forced(app) = module.catch(() -> allFiles(app))
+
+facts {
+  ["Default: an extraction contract still extends ExtractionInput"] {
+    inputPy(base).contains("class AppInputContract(ExtractionInput):")
+    !inputPy(base).contains("include_filter")
+    !inputPy(base).contains("_coerce_json_object_strings")
+  }
+  ["inputBase = Input extends the plain SDK Input"] {
+    inputPy(plain).contains("from application_sdk.contracts.base import Input\n")
+    inputPy(plain).contains("class AppInputContract(Input):")
+    !inputPy(plain).contains("ExtractionInput")
+  }
+  ["Filters render as plain str fields, with no SQL deny-list"] {
+    inputPy(plain).contains("    include_filter: str = \"\"\n")
+    inputPy(plain).contains("    exclude_filter: str = \"\"\n")
+  }
+  ["credential_guid renders from its widget"] {
+    inputPy(plain).contains("    credential_guid: str = \"\"\n")
+  }
+  ["connection is a ConnectionRef that also parses AE's JSON string"] {
+    inputPy(plain).contains("    connection: ConnectionRef | None = None\n")
+    inputPy(plain).contains("@field_validator(\"connection\", mode=\"before\")")
+  }
+  ["agent_json keeps AgentCredentialSpec and ExtractionInput's ingress"] {
+    inputPy(plain).contains("    agent_json: AgentCredentialSpec | None = None\n")
+    inputPy(plain).contains("from application_sdk.credentials.spec import AgentCredentialSpec\n")
+    inputPy(plain).contains("@field_validator(\"agent_json\", mode=\"before\")")
+    inputPy(plain).contains("        return normalize_agent_json(value)\n")
+    !inputPy(plain).contains("dict[str, Any]")
+  }
+  ["Only _input.py changes: every other file is identical"] {
+    let (a = allFiles(base).remove("app/generated/_input.py"))
+    let (b = allFiles(plain).remove("app/generated/_input.py"))
+      a == b
+  }
+  ["Control: a treeSelection filter widget generates on the default base"] {
+    inputPy(treeFilterDefault).contains("class AppInputContract(TreeSelectionExtractionInput):")
+  }
+  ["inputBase = Input with a treeSelection filter widget is refused"] {
+    forced(treeFilterPlain).contains("cannot be combined with a treeSelection filter widget (include-filter)")
+  }
+  ["Control: a SQL-family connector generates on the default base"] {
+    inputPy(sqlDefault).contains("class AppInputContract(ExtractionInput):")
+  }
+  ["inputBase = Input on a SQL-family connector is refused"] {
+    forced(sqlPlain).contains("is refused on a SQL-family connector (category \"database\")")
+  }
+  ["Control: a bundle root without inputBase generates"] {
+    allFiles(bundleDefault).containsKey("app/generated/one/_input.py")
+  }
+  ["inputBase on a bundle root is refused"] {
+    forced(bundlePlain).contains("`inputBase` is declared on a multi-entrypoint bundle root")
+  }
+  ["The input-base example: each entrypoint extends Input"] {
+    let (files = allFiles(InputBaseExample))
+      files["app/generated/topics/_input.py"].contains("class TopicsAppInputContract(Input):")
+        && files["app/generated/reconcile/_input.py"].contains("class ReconcileAppInputContract(Input):")
+        && !files["app/generated/reconcile/_input.py"].contains("extraction_method")
+  }
+}

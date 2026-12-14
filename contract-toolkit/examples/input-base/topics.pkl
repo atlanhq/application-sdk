@@ -1,0 +1,82 @@
+/// topics entrypoint for the input-base example: an extraction whose filters
+/// are topic-name regexes. Not an eval root: `app.pkl` renders its files under
+/// `app/generated/topics/`.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "topics"
+displayName = "Topics"
+connector = Connectors.API
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+credentialConnectorType = "rest"
+
+// The filters are matched against topic names in Python, never substituted into
+// SQL, so the SQL deny-list ExtractionInput applies to them does not fit.
+inputBase = "Input"
+
+credentialCommonFields {
+  new FieldSpec { name = "host"; displayName = "Host"; width = 6 }
+}
+
+credentialAuthOptions {
+  ["basic"] = new AuthOption {
+    label = "Basic"
+    fields {
+      new FieldSpec { name = "username"; displayName = "Username"; width = 4 }
+      new FieldSpec { name = "password"; sensitive = true; displayName = "Password"; width = 4 }
+    }
+  }
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Credential"] {
+      inputs {
+        // ExtractionInput declared these four fields. On `Input` each renders
+        // from its widget: `extraction_method` and `credential_guid` as `str`,
+        // `agent_json` as `AgentCredentialSpec | None` with ExtractionInput's
+        // ingress, and `connection` as `ConnectionRef | None` that also accepts
+        // the JSON string the Automation Engine substitutes.
+        ["extraction-method"] = new Radio {
+          title = "Extraction method"
+          possibleValues {
+            ["direct"] = "Direct"
+            ["agent"] = "Self-Deployed Runtime"
+          }
+          default = "direct"
+        }
+        ["credential-guid"] = new CredentialInput {
+          credType = "atlan-connectors-topics"
+        }
+        ["agent-json"] = new AgentSelector {
+          title = ""
+          placeholderText = "Agent JSON"
+        }
+      }
+    }
+    ["Connection"] {
+      inputs {
+        ["connection"] = new ConnectionCreator {
+          placeholderText = "Connection Name"
+        }
+      }
+    }
+    ["Metadata"] {
+      inputs {
+        ["include-filter"] = new TextInput {
+          title = "Include topics regex"
+          helpText = "Regex of topic names to include. Empty includes every topic."
+          placeholderText = "orders--.*"
+          defaultValue = ""
+        }
+        ["exclude-filter"] = new TextInput {
+          title = "Exclude topics regex"
+          helpText = "Regex of topic names to skip. Takes priority over the include regex."
+          placeholderText = ".*--tmp"
+          defaultValue = ""
+        }
+      }
+    }
+  }
+}

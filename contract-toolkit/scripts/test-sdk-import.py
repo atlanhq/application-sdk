@@ -7,7 +7,9 @@ copies by hand must match the installed SDK, and every default in a generated
 generated beside it. The connector constants ``src/Connectors.pkl`` copies by
 hand must match pyatlan's ``AtlanConnectorType``. A ``stringMap``
 ConditionalInput's generated validator must coerce and refuse the documented
-value matrix (``check_string_map_matrix``).
+value matrix (``check_string_map_matrix``), and the ``inputBase = "Input"``
+example must extend plain ``Input`` and accept the payloads it exists for
+(``check_input_base``).
 
 Importing ``_input.py`` also proves it is valid Python and that the SDK's
 payload-safety check accepts it: ``Input.__init_subclass__`` refuses an
@@ -303,6 +305,95 @@ def check_string_map_matrix() -> list[str]:
             errors.append(
                 f"{_STRING_MAP_FIELD}={value!r}: got {got!r}, expected {expected!r}"
             )
+    return errors
+
+
+_INPUT_BASE_DIR = EXAMPLES_DIR / "input-base" / "app" / "generated"
+# A topic-name regex the ExtractionInput SQL deny-list refuses (`--`).
+_REGEX_FILTER = "orders--prod.*"
+_CONNECTION = {"attributes": {"qualifiedName": "default/api/1", "name": "topics"}}
+# AE replays this placeholder for some packages; the ingress turns it into None.
+_AGENT_PLACEHOLDER = '{"port": "port"}'
+
+
+def check_input_base() -> list[str]:
+    """Instantiate the ``inputBase = "Input"`` example against real payloads.
+
+    Each entrypoint must extend plain ``Input``, not ``ExtractionInput``. The
+    topics entrypoint must accept a regex filter the ``ExtractionInput``
+    deny-list refuses (checked against the SDK class as a control), parse
+    ``connection`` from the JSON string AE substitutes, type ``agent_json`` as
+    ``AgentCredentialSpec`` and turn a placeholder into ``None``. The reconcile
+    entrypoint must accept an empty payload and declare no extraction field.
+    """
+    from pydantic import ValidationError
+
+    from application_sdk.contracts.base import Input
+    from application_sdk.contracts.types import ConnectionRef
+    from application_sdk.credentials.spec import AgentCredentialSpec
+    from application_sdk.templates.contracts import ExtractionInput
+
+    errors: list[str] = []
+    classes: dict[str, type] = {}
+    for ep in ("topics", "reconcile"):
+        path = _INPUT_BASE_DIR / ep / "_input.py"
+        mod, err = _load_module(path)
+        cls = getattr(mod, "AppInputContract", None) if mod is not None else None
+        if cls is None:
+            errors.append(f"{path}: cannot load AppInputContract ({err})")
+            continue
+        if issubclass(cls, ExtractionInput) or not issubclass(cls, Input):
+            errors.append(
+                f"{path}: {cls.__name__} must extend Input, not ExtractionInput"
+            )
+        classes[ep] = cls
+
+    try:
+        ExtractionInput(include_filter=_REGEX_FILTER)
+        errors.append(
+            f"control: ExtractionInput accepted {_REGEX_FILTER!r}; pick a refused value"
+        )
+    except ValidationError:
+        pass
+
+    topics = classes.get("topics")
+    if topics is not None:
+        try:
+            got = topics(
+                include_filter=_REGEX_FILTER,
+                exclude_filter=_REGEX_FILTER,
+                connection=json.dumps(_CONNECTION),
+                agent_json=_AGENT_PLACEHOLDER,
+            )
+        except ValidationError as exc:
+            errors.append(f"topics: representative payload refused: {exc}")
+        else:
+            if (
+                got.include_filter != _REGEX_FILTER
+                or got.exclude_filter != _REGEX_FILTER
+            ):
+                errors.append("topics: regex filters not kept as given")
+            if not isinstance(got.connection, ConnectionRef) or (
+                got.connection.attributes.qualified_name != "default/api/1"
+            ):
+                errors.append(
+                    f"topics: connection not parsed from JSON: {got.connection!r}"
+                )
+            if got.agent_json is not None:
+                errors.append(
+                    f"topics: agent_json placeholder not normalised: {got.agent_json!r}"
+                )
+        if topics.model_fields["agent_json"].annotation != AgentCredentialSpec | None:
+            errors.append("topics: agent_json must be typed AgentCredentialSpec | None")
+
+    reconcile = classes.get("reconcile")
+    if reconcile is not None:
+        reconcile()
+        leaked = set(reconcile.model_fields) & (
+            set(ExtractionInput.model_fields) - set(Input.model_fields)
+        )
+        if leaked:
+            errors.append(f"reconcile: declares extraction field(s) {sorted(leaked)}")
     return errors
 
 
@@ -663,6 +754,13 @@ def main() -> int:
             "  OK: %d stringMap cases behave as documented", len(_STRING_MAP_CASES)
         )
 
+    logger.info(":: Validating the inputBase = Input example payloads...")
+    input_base_errors = check_input_base()
+    for err in input_base_errors:
+        logger.error("FAIL: %s", err)
+    if not input_base_errors:
+        logger.info("  OK: inputBase = Input classes accept their payloads")
+
     logger.info(":: Comparing SdkNames.pkl with the SDK...")
     name_errors = check_sdk_names(input_files)
     for err in name_errors:
@@ -685,13 +783,15 @@ def main() -> int:
         or round_trip_errors
         or connector_errors
         or string_map_errors
+        or input_base_errors
     ):
         logger.error(
             "%d/%d files failed import test; %d missing __init__.py; "
             "%d SdkNames.pkl mismatch(es); "
             "%d substitution default(s) rejected by _input.py; "
             "%d Connectors.pkl mismatch(es); "
-            "%d stringMap case(s) wrong.",
+            "%d stringMap case(s) wrong; "
+            "%d inputBase case(s) wrong.",
             failed,
             total,
             len(init_errors),
@@ -699,6 +799,7 @@ def main() -> int:
             len(round_trip_errors),
             len(connector_errors),
             len(string_map_errors),
+            len(input_base_errors),
         )
         return 1
 

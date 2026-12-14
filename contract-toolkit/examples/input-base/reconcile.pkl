@@ -1,0 +1,32 @@
+/// reconcile entrypoint for the input-base example: a daily utility run with no
+/// setup form. Not an eval root: `app.pkl` renders its files under
+/// `app/generated/reconcile/`.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "reconcile"
+displayName = "Reconcile"
+connector = Connectors.API
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+
+// Not an extraction run: no connection, credential routing or filters to declare.
+inputBase = "Input"
+
+pipeline {
+  publish = null
+}
+
+// A task must exist or the toolkit emits no manifest. The schedule starts it.
+uiConfig = new UIConfig {
+  tasks {}
+}
+
+schedules {
+  new ScheduleSpec {
+    name = "reconcile-daily"
+    cronExpression = "17 3 * * *"
+    timezone = "UTC"
+    status = "ACTIVE"
+  }
+}

@@ -1,0 +1,21 @@
+# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
+# To regenerate: pkl eval -m . contract/app.pkl
+name: input-base
+display_name: Input Base Example
+type: connector
+execution_mode: native
+icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
+visibility: public
+build_tag: v1
+self_deployed_runtime: true
+entrypoints:
+- name: topics
+  display_name: Topics
+  icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
+  type: connector
+  marketplace_card: true
+- name: reconcile
+  display_name: Reconcile
+  icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
+  type: utility
+  marketplace_card: false

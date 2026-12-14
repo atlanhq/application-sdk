@@ -903,6 +903,7 @@ The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.le
 |---|---|---|
 | `uiConfig` | UIConfig | Setup form definition with tasks, rules. |
 | `inputs` | Mapping<FieldName, InputField> | Typed inputs with no setup-form widget. System apps only; see [System App Inputs](#system-app-inputs). |
+| `inputBase` | `"Input"?` | Base class of `_input.py`. Default `null` derives it (`Input` for a system app, otherwise `ExtractionInput` or `TreeSelectionExtractionInput`). `"Input"` extends the SDK's plain `Input`; see [Input Base](#input-base-inputbase). |
 
 ### Deploy Configuration
 
@@ -3880,10 +3881,65 @@ behavior.
 }
 ```
 
+### Input Base (`inputBase`)
+
+`inputBase: "Input"?`, default `null`. It is a contract property, so in a bundle
+it is set on each entrypoint's `contract` and every entrypoint chooses its own
+base. `null` derives the base as before: `Input` for a system app, otherwise
+`ExtractionInput`, or `TreeSelectionExtractionInput` when the filter widgets set
+`treeSelection`.
+
+**When to use it.** On an entrypoint that is not a SQL extraction:
+
+- a utility, event-drain or scheduled entrypoint with no setup form, whose
+  `ExtractionInput` base would advertise a connector run's fields (`connection`,
+  `credential_ref`, `agent_json`, the filters, `output_prefix`, ...) it never
+  reads;
+- an extraction whose `include-filter` / `exclude-filter` are not substituted
+  into SQL, for example topic-name regexes. `ExtractionInput` validates both
+  fields, and `exclude_table_regex`, against a SQL deny-list (`'`, `"`, `;`,
+  `--`, `/*`, `*/`, NUL), so a value such as `orders--prod.*` is refused.
+
+**What changes (only `_input.py`).** The class extends
+`application_sdk.contracts.base.Input`, whose fields are `workflow_id`,
+`correlation_id`, `app_name` and `workflow_slug`. A form field `ExtractionInput`
+declared is now rendered from its widget like any other field:
+
+| Widget | Rendered field |
+|---|---|
+| `TextInput` filter (`include-filter`, `exclude-filter`, `exclude-table-regex`) | `str`, with no deny-list or regex-syntax check |
+| `CredentialInput` (`credential-guid`), `Radio` / `ConditionalInput` (`extraction-method`) | `str` |
+| `ConnectionCreator` (`connection`) | `ConnectionRef \| None`, plus a `field_validator` that parses the JSON string the Automation Engine substitutes for `{{connection}}` |
+| `AgentSelector` (`agent-json`) | `AgentCredentialSpec \| None`, plus a `field_validator` calling the SDK's `normalize_agent_json`, as `ExtractionInput` does: a placeholder or unparseable value becomes `None` |
+
+The class therefore still satisfies the SDK's `CredentialResolvable` protocol
+when the form declares `extraction-method`, `credential-guid` and `agent-json`.
+
+**What does not change.** `manifest.json`, the configmaps, `atlan.yaml` and the
+e2e files. The extract node still passes `credential`, `agent_json` and
+`extraction_method`; a key the class does not declare is dropped by `Input`,
+which logs one warning per process. `ExtractionInput`'s other ingress (lifting a
+nested `metadata` block, mapping hyphenated keys, the legacy quoted-CSV filter
+shape, routing `exclude_table_regex` into `temp_table_regex`) is not applied.
+
+**Refused at eval:**
+
+- on a multi-entrypoint bundle root, which renders no `_input.py` (set it on
+  each entrypoint's `contract`);
+- on a SQL-family connector (`warehouse`, `database`, `lake`, `queryengine`),
+  whose filters are substituted into SQL;
+- with a `treeSelection` filter widget, whose `TreeSelection` filters are
+  `TreeSelectionExtractionInput` fields.
+
+**Caveat.** Values in a plain `str` filter reach the app unchecked. An app that
+builds SQL, a shell command or a query string from them must validate them
+itself. See [`examples/input-base/`](../examples/input-base/).
+
 ### Input Contract (`app/generated/_input.py`)
 
 Generated as a Pydantic model extending
-`application_sdk.templates.contracts.ExtractionInput`. The parent class supplies
+`application_sdk.templates.contracts.ExtractionInput` (or the plain `Input`; see
+[Input Base](#input-base-inputbase)). The parent class supplies
 `allow_unbounded_fields=True` (so object-valued UI fields validate without
 writing the escape hatch into connector-owned code), AE-payload normalization
 (`metadata.{...}` to top level, hyphenated keys to underscores), and typed SDK
