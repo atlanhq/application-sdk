@@ -69,11 +69,13 @@ facts {
 
   // ADR-0026: a sub-contract's queue is the bundle's. One that hand-sets another
   // is refused, naming the `legacy` entry; one that hand-sets the bundle's still generates.
-  ["A sub-contract taskQueuePrefix that differs from the system bundle's is refused"] {
-    module.catch(() -> bundleOf(new Listing {
+  ["A sub-contract taskQueuePrefix that differs from the system bundle's is ignored, with a warning"] {
+    let (b = bundleOf(new Listing {
       (nightlyEp) { contract = (Rollup) { taskQueuePrefix = "atlan-elsewhere" } }
-    }).output.files.toMap().mapValues((_, f) -> f.text))
-      .contains("`taskQueuePrefix = \"atlan-elsewhere\"` differs from the derived \"atlan-system-triggers\" (ADR-0026). Remove `taskQueuePrefix` to take the derived name. If the app runs on \"atlan-elsewhere\" today, declare it once instead, as `legacy { taskQueuePrefix = \"atlan-elsewhere\" }` on the bundle's root contract")
+    }))
+      b.output.files["app/generated/rollup/manifest.json"].text.contains("\"task_queue\": \"atlan-system-triggers-{deployment_name}\"")
+        && (b.entrypointContracts["rollup"].getProperty("namesWarnings") as List<String>).single
+          .contains("`taskQueuePrefix = \"atlan-elsewhere\"` on a bundle entrypoint's `contract` is ignored")
     bundleOf(new Listing {
       (nightlyEp) { contract = (Rollup) { taskQueuePrefix = "atlan-system-triggers" } }
     }).output.files["app/generated/rollup/manifest.json"].text

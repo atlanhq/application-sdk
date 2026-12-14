@@ -144,8 +144,10 @@ typealias KebabCase = String(matches(Regex("[a-z][a-z0-9]*(-[a-z0-9]+)*")))
 /// On a bundle entrypoint's `contract`, `name` is the tile's step name and form
 /// id, derived from the bundle: `{app}` for a one-tile app, `{app}-{tile}` for
 /// a multi-tile app (`{app}` for a tile named after the app). Leave it unset
-/// there. A hand-set value that equals the derived one still evaluates; one that
-/// differs fails generation and names the `legacy` entry to declare instead.
+/// there. A hand-set value that equals the derived one still evaluates. One that
+/// differs is deprecated: it keeps every name it gave the tile before ADR-0026
+/// (step name, form id, and its workflow type, queue and configmap where those
+/// are unset), and generation warns with the `legacy` entry to declare instead.
 name: KebabCase =
   if (bundleNames != null && bundleNames!!.isTile) bundleNames!!.stepName
   else if (bundleNames != null)
@@ -340,9 +342,10 @@ emitGeneratedArtifacts: Boolean = true
 ///
 /// `{app}` is `legacy.registeredAppName` when the App registers under another name. A
 /// hand-set value that equals the derived one still evaluates. One that differs
-/// fails generation: an app that runs on another type today declares it once as
-/// `legacy { workflowType = "..." }` (a bundle:
-/// `legacy { entrypoints { ["<tile>"] { workflowType = "..." } } }`).
+/// is deprecated: it still applies, and generation warns. An app that runs on
+/// another type today declares it once as `legacy { workflowType = "..." }` (a
+/// bundle: `legacy { entrypoints { ["<tile>"] { workflowType = "..." } } }`).
+/// One that differs from a `legacy` entry is refused.
 workflowType: String?
 
 /// Workflow type the DAG dispatches when this entrypoint's event triggers use AE's
@@ -415,9 +418,18 @@ hidden _streamingEntrypointCheck: Any =
 
 /// Task queue prefix for the extract node in the AE manifest. Derived:
 /// `atlan-{app}`, the bundle's on every entrypoint of a bundle. Leave it unset.
-/// A hand-set value that differs fails generation; an app on another queue today
-/// declares it as `legacy { taskQueuePrefix = "..." }`.
-taskQueuePrefix: String = names.taskQueuePrefix
+/// A hand-set value that differs is deprecated: it still applies, and generation
+/// warns. An app on another queue today declares it as
+/// `legacy { taskQueuePrefix = "..." }`. On a bundle entrypoint's `contract` a
+/// differing value applies to that entrypoint only, as it always has (`legacy`
+/// has no per-entrypoint queue); a system bundle's sub-contract ignores it.
+taskQueuePrefix: String = defaultTaskQueuePrefix
+
+/// (Derived) `taskQueuePrefix`'s default. A bundle tile that hand-sets its
+/// `name` keeps the queue that name gave it before ADR-0026 (deprecated; see
+/// `handSetTileName`).
+local defaultTaskQueuePrefix: String =
+  if (handSetTileName && !isSystemApp) "atlan-\(name)" else baseNames.taskQueuePrefix
 
 // ── E2E TEST HARNESS ──────────────────────────────────────────────────────────
 
@@ -460,10 +472,16 @@ hasCredentialConfig: Boolean = !isSystemApp
 
 /// Name for the credential configmap (e.g., "atlan-connectors-redshift").
 /// Derived: `atlan-connectors-{app}`, the bundle's on every entrypoint of a
-/// bundle. Leave it unset. A hand-set value that differs fails generation; an
-/// app on another configmap today declares it as
-/// `legacy { connectorConfigName = "..." }`.
-connectorConfigName: String = names.connectorConfigName
+/// bundle. Leave it unset. A hand-set value that differs is deprecated: it still
+/// applies, and generation warns. An app on another configmap today declares it
+/// as `legacy { connectorConfigName = "..." }`.
+connectorConfigName: String = defaultConnectorConfigName
+
+/// (Derived) `connectorConfigName`'s default. A bundle tile that hand-sets its
+/// `name` keeps the configmap that name gave it before ADR-0026 (deprecated;
+/// see `handSetTileName`).
+local defaultConnectorConfigName: String =
+  if (handSetTileName) "atlan-connectors-\(name)" else baseNames.connectorConfigName
 
 /// (Derived) The credential configmap every output reads: the resolved name,
 /// which in a switch-over release is the derived one even while the hand-set
@@ -951,9 +969,10 @@ entrypoints: Listing<Entrypoint> = new Listing {}
 /// The names this app runs on today that differ from the derived ones
 /// (ADR-0026). Declaring it changes nothing at runtime: the generated output
 /// keeps the names the app has. It is the one place a contract may declare a
-/// non-derived name; a hand-set `workflowType`, `taskQueuePrefix`,
+/// non-derived name. A hand-set `workflowType`, `taskQueuePrefix`,
 /// `connectorConfigName`, node `appName` or tile `name` that differs from its
-/// derived value fails generation and names the entry to declare here instead.
+/// derived value is deprecated: it still applies, and generation warns with the
+/// entry to declare here instead. One that differs from an entry here is refused.
 ///
 /// Default: `null`, for an app whose names are all derived. Each entry must
 /// differ from its derived value; an entry that equals it is refused as
@@ -1002,9 +1021,63 @@ local previousLegacy: LegacyNames? = if (legacy?.switchOver == true) legacy else
 /// `name`.
 hidden bundleNames: ResolvedNames?
 
-/// (Derived) This contract's resolved names: the bundle's, on a bundle
-/// entrypoint's `contract`; otherwise derived from `name` and `legacy`.
-local names: ResolvedNames = bundleNames ?? selfNames
+/// (Derived) This contract's names before its own hand-set values: the
+/// bundle's, on a bundle entrypoint's `contract`; otherwise derived from `name`
+/// and `legacy`.
+local baseNames: ResolvedNames = bundleNames ?? selfNames
+
+/// (Derived) Whether this bundle tile's contract hand-sets a `name` that differs
+/// from its derived step name. Deprecated: it keeps every name that `name` gave
+/// the tile before ADR-0026 (its step name, and its workflow type and configmap
+/// where those are unset), with a warning naming the `legacy` entry to use.
+local handSetTileName: Boolean =
+  bundleNames != null && bundleNames!!.isTile
+    && name != bundleNames!!.stepName && name != bundleNames!!.pinned?.stepName
+
+/// (Derived) A hand-set `workflowType` that differs from the resolved one (not
+/// the value a switch-over release replaces), or null.
+local handSetWorkflowType: String? =
+  if (workflowType == null || (!entrypoints.isEmpty && bundleNames == null)) null
+  else if (workflowType == baseNames.workflowType || workflowType == baseNames.pinned?.workflowType) null
+  else workflowType
+
+/// (Derived) The task queue prefix a hand-set `taskQueuePrefix` gives this
+/// contract, or null. On a bundle tile it applies to that tile only, as it
+/// always has; a system bundle's sub-contract always runs on the bundle's.
+local handSetTaskQueuePrefix: String? =
+  if ((bundleNames != null && isSystemApp) || taskQueuePrefix == baseNames.taskQueuePrefix
+      || taskQueuePrefix == baseNames.pinned?.taskQueuePrefix) null
+  else taskQueuePrefix
+
+/// (Derived) The configmap a hand-set `connectorConfigName` (or, on a tile,
+/// a hand-set `name`) gives this contract, or null.
+local handSetConnectorConfigName: String? =
+  if (connectorConfigName == baseNames.connectorConfigName
+      || connectorConfigName == baseNames.pinned?.connectorConfigName) null
+  else connectorConfigName
+
+/// (Derived) This contract's resolved names: `baseNames`, with any hand-set
+/// name that differs from it applied. A differing hand-set name is deprecated
+/// (ADR-0026): it still applies, and generation warns with the `legacy` entry
+/// to declare instead. It is refused when `legacy` declares another value.
+local names: ResolvedNames =
+  let (wt =
+    handSetWorkflowType ??
+      (if (handSetTileName && workflowType == null && baseNames.workflowType == baseNames.derivedWorkflowType) name
+       else baseNames.workflowType))
+  let (step = if (handSetTileName) name else baseNames.stepName)
+  let (tqp = handSetTaskQueuePrefix ?? baseNames.taskQueuePrefix)
+  let (ccn = handSetConnectorConfigName ?? baseNames.connectorConfigName)
+  (baseNames) {
+    workflowType = wt
+    stepName = step
+    taskQueuePrefix = tqp
+    connectorConfigName = ccn
+  }
+
+/// (Internal; read by a bundle root) This contract's resolved names. Not a
+/// stable API.
+hidden fixed resolvedNames: ResolvedNames = names
 
 /// The system apps that run nodes inside other apps' DAGs, by the app segment of
 /// their queue (`atlan-<queue-app>-{deployment_name}`), mapped to their step
@@ -1138,7 +1211,8 @@ local function entrypointNamesFor(ep: Entrypoint, lb: LegacyNames?): ResolvedNam
     derivedWorkflowType = _derivedWorkflowType
     workflowType = l?.workflowType ?? _derivedWorkflowType
     derivedTaskQueuePrefix = appNames.derivedTaskQueuePrefix
-    taskQueuePrefix = appNames.taskQueuePrefix
+    // The root's hand-set `taskQueuePrefix` (deprecated) applies to every tile.
+    taskQueuePrefix = if (lb == activeLegacy) handSetTaskQueuePrefix ?? appNames.taskQueuePrefix else appNames.taskQueuePrefix
     derivedConnectorConfigName = appNames.derivedConnectorConfigName
     connectorConfigName = appNames.connectorConfigName
     persistentName = appNames.persistentName
@@ -1265,22 +1339,68 @@ local _namesCheck: Any =
     throw("App.pkl: `legacyWorkflowTypes` and `legacy.workflowTypeAliases` are both declared. Move the aliases into `legacy.workflowTypeAliases` and remove `legacyWorkflowTypes`.")
   else if (legacyWorkflowTypesRemovalVersion != "" && !n.workflowTypeAliases.isEmpty)
     throw("App.pkl: `legacyWorkflowTypesRemovalVersion` is set with `legacy.workflowTypeAliases`. Declare it as `legacy.workflowTypeAliasesRemovalVersion`.")
-  else if (workflowType != null && (entrypoints.isEmpty || bundleNames != null) && workflowType!! != c.workflowType && workflowType!! != n.workflowType)
-    throw(handSetNameError("workflowType", workflowType!!, c.workflowType, c.derivedWorkflowType,
-      legacySnippet(n.entrypoint, "workflowType", workflowType!!), onRoot))
-  else if (taskQueuePrefix != c.taskQueuePrefix && taskQueuePrefix != n.taskQueuePrefix)
-    throw(handSetNameError("taskQueuePrefix", taskQueuePrefix, c.taskQueuePrefix, c.derivedTaskQueuePrefix,
-      legacySnippet(null, "taskQueuePrefix", taskQueuePrefix), onRoot))
-  else if (connectorConfigName != c.connectorConfigName && connectorConfigName != n.connectorConfigName)
-    throw(handSetNameError("connectorConfigName", connectorConfigName, c.connectorConfigName, c.derivedConnectorConfigName,
-      legacySnippet(null, "connectorConfigName", connectorConfigName), onRoot))
-  else if (bundleNames != null && n.isTile && name != c.stepName && name != n.stepName)
-    throw(handSetNameError("name", name, c.stepName, c.derivedStepName,
-      legacySnippet(n.entrypoint, "stepName", name), onRoot))
+  else if (handSetWorkflowType != null && baseNames.workflowType != baseNames.derivedWorkflowType)
+    throw(handSetNameError("workflowType", workflowType!!, baseNames.workflowType, baseNames.derivedWorkflowType, "", onRoot))
+  else if (handSetTaskQueuePrefix != null && baseNames.taskQueuePrefix != baseNames.derivedTaskQueuePrefix)
+    throw(handSetNameError("taskQueuePrefix", taskQueuePrefix, baseNames.taskQueuePrefix, baseNames.derivedTaskQueuePrefix, "", onRoot))
+  else if (handSetConnectorConfigName != null && !handSetTileName && baseNames.connectorConfigName != baseNames.derivedConnectorConfigName)
+    throw(handSetNameError("connectorConfigName", connectorConfigName, baseNames.connectorConfigName, baseNames.derivedConnectorConfigName, "", onRoot))
+  else if (handSetTileName && baseNames.stepName != baseNames.derivedStepName)
+    throw(handSetNameError("name", name, baseNames.stepName, baseNames.derivedStepName, "", onRoot))
   else if (uiConfig != null && !c.nodeAppNames.isEmpty
       && !c.nodeAppNames.keys.filter((k) -> !_dagNodeIds.contains(k)).isEmpty)
     throw("App.pkl: `legacy` nodeAppNames names \(c.nodeAppNames.keys.filter((k) -> !_dagNodeIds.contains(k)).toList().sort()), which are not nodes of \(if (n.entrypoint != null) "entrypoint \"\(n.entrypoint)\"'s" else "this app's") DAG (\(_dagNodeIds)).")
   else null
+
+/// The deprecation warnings for this contract's hand-set names that differ from
+/// their derived values (ADR-0026). Each still applies; `legacy` is where it
+/// belongs, and a later major version refuses it. Printed when `output` renders.
+local namesDeprecations: List<String> =
+  let (onRoot = bundleNames != null)
+  let (ep = baseNames.entrypoint)
+  List()
+  + (if (handSetWorkflowType != null) List(handSetNameMessage("workflowType", handSetWorkflowType!!, baseNames.derivedWorkflowType, baseNames.derivedWorkflowType, legacySnippet(ep, "workflowType", handSetWorkflowType!!), onRoot)) else List())
+  + (if (handSetTileName) List(handSetNameMessage("name", name, baseNames.derivedStepName, baseNames.derivedStepName, legacySnippet(ep, "stepName", name), onRoot)
+      + (if (workflowType == null && names.workflowType == name) " Until then it also keeps the workflow type \"\(name)\" (`legacy { entrypoints { [\"\(ep)\"] { workflowType = \"\(name)\" } } }`)." else "")
+      + (if (taskQueuePrefix == defaultTaskQueuePrefix && names.taskQueuePrefix != baseNames.taskQueuePrefix) " It also keeps the queue prefix \"\(names.taskQueuePrefix)\", which `legacy` cannot declare per entrypoint: set `taskQueuePrefix` on this contract until the entrypoint moves onto the bundle's \"\(baseNames.taskQueuePrefix)\"." else "")
+      + (if (connectorConfigName == defaultConnectorConfigName && names.connectorConfigName != baseNames.connectorConfigName) " It also keeps the configmap \"\(names.connectorConfigName)\" (`legacy { connectorConfigName = \"\(names.connectorConfigName)\" }` on the bundle's root contract)." else "")) else List())
+  + (if (handSetTaskQueuePrefix != null && bundleNames == null) List(handSetNameMessage("taskQueuePrefix", taskQueuePrefix, baseNames.derivedTaskQueuePrefix, baseNames.derivedTaskQueuePrefix, legacySnippet(null, "taskQueuePrefix", taskQueuePrefix), false)) else List())
+  + (if (handSetTaskQueuePrefix != null && bundleNames != null && taskQueuePrefix != defaultTaskQueuePrefix) List("entrypoint \"\(ep)\": `taskQueuePrefix = \"\(taskQueuePrefix)\"` differs from the bundle's \"\(baseNames.taskQueuePrefix)\". It still applies to this entrypoint, but every entrypoint of a bundle runs on the bundle's queue (ADR-0026), and `legacy` has no per-entrypoint queue: move this entrypoint onto the bundle's queue, or into an app of its own.") else List())
+  + (if (bundleNames != null && isSystemApp && taskQueuePrefix != baseNames.taskQueuePrefix) List("`taskQueuePrefix = \"\(taskQueuePrefix)\"` on a bundle entrypoint's `contract` is ignored: every entrypoint runs on the bundle's queue, \"\(baseNames.taskQueuePrefix)\". Remove it.") else List())
+  + (if (handSetConnectorConfigName != null && connectorConfigName != defaultConnectorConfigName) List(handSetNameMessage("connectorConfigName", connectorConfigName, baseNames.derivedConnectorConfigName, baseNames.derivedConnectorConfigName, legacySnippet(null, "connectorConfigName", connectorConfigName), onRoot)) else List())
+
+/// The deprecation warnings for DAG nodes whose `app_name` is a hand-set
+/// `appName` that differs from the name their queue derives. Read from the
+/// rendered DAG: an unset `appName` always takes the derived name.
+local nodeNameDeprecations: List<String> =
+  if (uiConfig == null) List()
+  else generateDAG().toMap().entries
+    .filter((e) -> e.value is Mapping && (e.value as Mapping).getOrNull("inputs") is Mapping
+      && ((e.value as Mapping)["inputs"] as Mapping).getOrNull("task_queue") is String)
+    .map((e) ->
+      let (node = e.value as Mapping)
+      let (appName = node["app_name"] as String)
+      let (derived = derivedNodeAppName((node["inputs"] as Mapping)["task_queue"] as String))
+      if (derived == null || appName == derived || names.nodeAppNames.containsKey(e.key)) null
+      else "DAG node \"\(e.key)\"" + (if (names.entrypoint == null) "" else " of entrypoint \"\(names.entrypoint)\"")
+        + ": `appName = \"\(appName)\"` differs from the derived \"\(derived)\" (ADR-0026). "
+        + "Set `appName = \"\(derived)\"` (on a bundle entrypoint's contract, `appName = module.name`), or remove it if the node sets `taskQueue`. "
+        + "If the node runs on \"\(appName)\" today, declare it once instead, as `"
+        + (if (names.entrypoint == null) "legacy { nodeAppNames { [\"\(e.key)\"] = \"\(appName)\" } }"
+           else "legacy { entrypoints { [\"\(names.entrypoint)\"] { nodeAppNames { [\"\(e.key)\"] = \"\(appName)\" } } } }")
+        + "`" + (if (bundleNames != null) " on the bundle's root contract" else "") + ", which keeps it until the app's switch-over release (ADR-0026 rule 6).")
+    .filterNonNull()
+    .toList() as List<String>
+
+local function deprecationWarning(message: String): String = "App.pkl: deprecated (ADR-0026): " + message
+
+/// Prints each of `namesDeprecations` (`pkl: TRACE: warning = "…"`). Generation
+/// still succeeds.
+local _namesWarnings: List<String> = namesWarnings.map((warning) -> trace(warning))
+
+/// (Internal; for the toolkit's tests) The deprecation warnings generation
+/// prints. Not a stable API.
+hidden fixed namesWarnings: List<String> = (namesDeprecations + nodeNameDeprecations).map((m) -> deprecationWarning(m))
 
 /// The `names` block rendered into `manifest.json`: this manifest's resolved
 /// names, the only names the SDK reads (FND-6319).
@@ -1319,21 +1439,21 @@ local function renderLegacyNames(l: LegacyNames): Mapping<String, Any> = new Map
 /// The `names` block rendered into `atlan.yaml`: the app-level resolved names,
 /// and each entrypoint's on a bundle.
 local atlanYamlNames: Mapping<String, Any> = new Mapping {
-  ["app"] = selfNames.app
-  ["registered_app_name"] = selfNames.registeredAppName
+  ["app"] = names.app
+  ["registered_app_name"] = names.registeredAppName
   when (entrypoints.isEmpty) {
-    ["step_name"] = selfNames.stepName
-    ["workflow_type"] = selfNames.workflowType
+    ["step_name"] = names.stepName
+    ["workflow_type"] = names.workflowType
   }
-  ["task_queue_prefix"] = selfNames.taskQueuePrefix
-  ["connector_config_name"] = selfNames.connectorConfigName
-  ["persistent_name"] = selfNames.persistentName
+  ["task_queue_prefix"] = names.taskQueuePrefix
+  ["connector_config_name"] = names.connectorConfigName
+  ["persistent_name"] = names.persistentName
   when (!entrypoints.isEmpty) {
     // Not `entrypoints`: that top-level `atlan.yaml` key is the marketplace's.
     ["by_entrypoint"] = new Mapping {
       for (ep in namedEntrypoints) {
         when (ep.contract != null) {
-          [ep.name] = let (n = entrypointNames(ep)) new Mapping {
+          [ep.name] = let (n = (ep.contract!!.getProperty("resolvedNames")) as ResolvedNames) new Mapping {
             ["registered_app_name"] = n.registeredAppName
             ["step_name"] = n.stepName
             ["workflow_type"] = n.workflowType
@@ -1696,9 +1816,9 @@ open class DAGNode {
   ///   - with neither `appName` nor `taskQueue`: `"automation-engine"`, a node
   ///     Automation Engine hosts.
   /// Set it only for a node on another app's queue, where nothing is derived. A
-  /// hand-set value that differs from the derived one fails generation; a node
-  /// that runs under another name today declares it in `legacy`'s
-  /// `nodeAppNames`, keyed by node id.
+  /// hand-set value that differs from the derived one is deprecated: it still
+  /// applies, and generation warns. A node that runs under another name today
+  /// declares it in `legacy`'s `nodeAppNames`, keyed by node id.
   appName: String?
 
   /// The node's task queue. When unset it is derived from `appName`:
@@ -4362,17 +4482,12 @@ local function nodeAppName(nodeId: String, node: DAGNode): String =
   else if (node.appName != null && names.pinned != null
       && (node.appName == names.pinned!!.nodeAppNames.getOrNull(nodeId) || node.appName == names.pinned!!.stepName))
     resolved
-  else if (node.appName != null && derived != null && node.appName != resolved)
-    throw("App.pkl: DAG node \"\(nodeId)\"\(where): " + (if (node.taskQueue == null && resolved == derived)
-      "`appName = \"\(node.appName)\"` differs from the derived \"\(derived)\" (ADR-0026). Set `appName = \"\(derived)\"` (on a bundle entrypoint's contract, `appName = module.name`); do not remove it: with no `taskQueue`, `appName` also picks the node's queue, and an unset one runs it on Automation Engine. "
-        + "If the node runs on \"\(node.appName)\" today, declare it once instead, as `"
-        + (if (names.entrypoint == null) "legacy { nodeAppNames { [\"\(nodeId)\"] = \"\(node.appName)\" } }"
-           else "legacy { entrypoints { [\"\(names.entrypoint)\"] { nodeAppNames { [\"\(nodeId)\"] = \"\(node.appName)\" } } } }")
-        + "`" + (if (bundleNames != null) " on the bundle's root contract" else "") + ", which keeps it until the app's switch-over release (ADR-0026 rule 6)."
-      else handSetNameMessage("appName", node.appName!!, resolved, derived!!,
-      if (names.entrypoint == null) "legacy { nodeAppNames { [\"\(nodeId)\"] = \"\(node.appName)\" } }"
-      else "legacy { entrypoints { [\"\(names.entrypoint)\"] { nodeAppNames { [\"\(nodeId)\"] = \"\(node.appName)\" } } } }",
-      bundleNames != null)))
+  else if (node.appName != null && legacyName != null && node.appName != legacyName)
+    throw("App.pkl: DAG node \"\(nodeId)\"\(where): " + handSetNameMessage("appName", node.appName!!, legacyName!!, derived ?? legacyName!!, "", false))
+  // Deprecated: a differing hand-set `appName` still applies (warned by
+  // `nodeNameDeprecations`).
+  else if (node.appName != null && derived != null && node.appName != derived && legacyName == null)
+    node.appName!!
   else resolved
 
 local function renderNode(nodeId: String, node: DAGNode): Mapping<String, Any> =
@@ -6707,9 +6822,11 @@ output =
   // Forced here because a bundle root never evaluates manifestData, which is the only
   // other reader of legacyWorkflowTypes — the misplacement would otherwise stay lazy.
   let (_legacyAliasPlacementCheck = _legacyWorkflowTypesPlacementCheck)
-  // ADR-0026: a hand-set name that differs from its resolved value, and a
-  // misplaced or redundant `legacy` entry, fail generation.
+  // ADR-0026: a hand-set name that differs from its `legacy` entry, and a
+  // misplaced or redundant `legacy` entry, fail generation; a hand-set name
+  // that differs from its derived value warns.
   let (_namesOutputCheck = _namesCheck)
+  let (_namesOutputWarnings = _namesWarnings)
   // Forced here rather than inside generateExtractNode: `pipeline { extract = null }`
   // is a supported opt-out, and a lazily-evaluated check inside that node would
   // let a reserved-name collision through for exactly those contracts.

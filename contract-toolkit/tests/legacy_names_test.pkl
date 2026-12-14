@@ -1,8 +1,10 @@
 // FND-6322: every name is derived from the marketplace `name` and the tile
 // (entrypoint) names (ADR-0026). A hand-set name that equals its derived value
-// still evaluates and changes nothing; one that differs fails generation and
-// names the `legacy` entry that would keep it. `legacy` lives only on the root
-// contract (app.pkl), and an entry equal to its derived value is refused.
+// still evaluates and changes nothing. One that differs is deprecated: it still
+// applies, so the output is unchanged, and generation warns with the `legacy`
+// entry that would keep it. It is refused only when `legacy` declares another
+// value. `legacy` lives only on the root contract (app.pkl), and an entry equal
+// to its derived value is refused.
 
 amends "pkl:test"
 
@@ -24,6 +26,10 @@ local function manifestOf(m: Module, path: String): Mapping =
   parser.parse(m.output.files[path].text) as Mapping
 
 local minimalManifest = manifestOf(minimal, "app/generated/manifest.json")
+
+/// The deprecation warnings generation prints for `m` and its bundle entrypoints.
+local function warnings(m: App): List<String> =
+  m.namesWarnings + m.entrypointContracts.values.flatMap((c) -> c.getProperty("namesWarnings") as List<String>)
 
 local setupForm = new App.UIConfig {
   tasks { ["Settings"] { inputs { ["target"] = new App.TextInput { title = "Target" } } } }
@@ -104,26 +110,53 @@ facts {
   }
 
   // ── Divergent hand-set names: refused, naming the legacy entry ─────────────
-  ["A hand-set workflowType that differs is refused, naming the legacy entry"] {
-    err((minimal) { workflowType = "MinimalWorkflow" })
-      .contains("`workflowType = \"MinimalWorkflow\"` differs from the derived \"\(minimal.name)\" (ADR-0026). Remove `workflowType` to take the derived name. If the app runs on \"MinimalWorkflow\" today, declare it once instead, as `legacy { workflowType = \"MinimalWorkflow\" }`")
-    render((minimal) { legacy { workflowType = "MinimalWorkflow" } }) != null
+  ["A hand-set workflowType that differs still applies, and warns with the legacy entry"] {
+    let (m = (minimal) { workflowType = "MinimalWorkflow" })
+      let (man = manifestOf(m, "app/generated/manifest.json"))
+        man["dag"]["extract"]["inputs"]["workflow_type"] == "MinimalWorkflow"
+          && man["names"]["workflow_type"] == "MinimalWorkflow"
+          && warnings(m) == List("App.pkl: deprecated (ADR-0026): `workflowType = \"MinimalWorkflow\"` differs from the derived \"\(minimal.name)\" (ADR-0026). Remove `workflowType` to take the derived name. If the app runs on \"MinimalWorkflow\" today, declare it once instead, as `legacy { workflowType = \"MinimalWorkflow\" }`, which keeps it until the app's switch-over release (ADR-0026 rule 6).")
+    // Declared in `legacy`, the same name generates the same output with no warning.
+    let (m = (minimal) { legacy { workflowType = "MinimalWorkflow" } })
+      warnings(m).isEmpty
+        && manifestOf(m, "app/generated/manifest.json")["dag"] == manifestOf((minimal) { workflowType = "MinimalWorkflow" }, "app/generated/manifest.json")["dag"]
+    // Hand-set to a value other than the one `legacy` declares: refused.
+    err((minimal) { workflowType = "Other"; legacy { workflowType = "MinimalWorkflow" } })
+      .contains("`workflowType = \"Other\"` differs from \"MinimalWorkflow\", which `legacy` declares for it. A name is declared once: remove `workflowType`.")
+    warnings(minimal).isEmpty
   }
 
-  ["A hand-set taskQueuePrefix or connectorConfigName that differs is refused"] {
-    err((minimal) { taskQueuePrefix = "atlan-other" })
-      .contains("`legacy { taskQueuePrefix = \"atlan-other\" }`")
-    err((minimal) { connectorConfigName = "atlan-connectors-other" })
-      .contains("`legacy { connectorConfigName = \"atlan-connectors-other\" }`")
+  ["A hand-set taskQueuePrefix or connectorConfigName that differs still applies, and warns"] {
+    let (m = (minimal) { taskQueuePrefix = "atlan-other" })
+      manifestOf(m, "app/generated/manifest.json")["dag"]["extract"]["inputs"]["task_queue"] == "atlan-other-{deployment_name}"
+        && manifestOf(m, "app/generated/manifest.json")["names"]["task_queue_prefix"] == "atlan-other"
+        && warnings(m).single.contains("`legacy { taskQueuePrefix = \"atlan-other\" }`")
+    let (m = (minimal) { connectorConfigName = "atlan-connectors-other" })
+      manifestOf(m, "app/generated/manifest.json")["names"]["connector_config_name"] == "atlan-connectors-other"
+        && warnings(m).single.contains("`legacy { connectorConfigName = \"atlan-connectors-other\" }`")
+    err((minimal) { taskQueuePrefix = "atlan-other"; legacy { taskQueuePrefix = "atlan-third" } })
+      .contains("which `legacy` declares for it")
   }
 
-  ["A tile's hand-set name that differs is refused, naming the root's legacy entry"] {
-    err((twoTileBundle) {
+  ["A tile's hand-set name that differs keeps every name it gave the tile, and warns"] {
+    let (m = (twoTileBundle) {
       entrypoints = new Listing {
         new App.Entrypoint { name = "crawler"; contract = (tileContract) { name = "crawler" } }
         new App.Entrypoint { name = "miner"; contract = tileContract }
       }
-    }).contains("`legacy { entrypoints { [\"crawler\"] { stepName = \"crawler\" } } }` on the bundle's root contract")
+    })
+      let (man = manifestOf(m, "app/generated/crawler/manifest.json"))
+        // The names `name` gave a tile before ADR-0026: step name, form id,
+        // workflow type, queue and configmap.
+        man["dag"]["extract"]["app_name"] == "crawler"
+          && man["dag"]["extract"]["inputs"]["workflow_type"] == "crawler"
+          && man["dag"]["extract"]["inputs"]["task_queue"] == "atlan-crawler-{deployment_name}"
+          && m.output.files.toMap().containsKey("app/generated/crawler/crawler.json")
+          && man["names"]["step_name"] == "crawler"
+          && man["names"]["workflow_type"] == "crawler"
+          && warnings(m).single.contains("`legacy { entrypoints { [\"crawler\"] { stepName = \"crawler\" } } }` on the bundle's root contract")
+          && warnings(m).single.contains("Until then it also keeps the workflow type \"crawler\"")
+          && manifestOf(m, "app/generated/miner/manifest.json")["names"]["step_name"] == "two-tile-miner"
   }
 
   ["A hand-set name that differs from its legacy value is refused"] {
@@ -210,7 +243,8 @@ facts {
       legacy { nodeAppNames { ["markers"] = "markers-app" } }
     })
       manifestOf(m, "app/generated/manifest.json")["dag"]["markers"]["app_name"] == "markers-app"
-    err((minimal) {
+    // A hand-set `appName` that differs still applies, and warns.
+    let (m = (minimal) {
       extraNodes {
         ["markers"] = new App.DAGNode {
           displayName = "Markers"
@@ -220,15 +254,20 @@ facts {
           dependsOn { "extract" }
         }
       }
-    }).contains("App.pkl: DAG node \"markers\": `appName = \"markers-app\"` differs from the derived \"\(minimal.name)\" (ADR-0026).")
+    })
+      manifestOf(m, "app/generated/manifest.json")["dag"]["markers"]["app_name"] == "markers-app"
+        && warnings(m).single.contains("DAG node \"markers\": `appName = \"markers-app\"` differs from the derived \"\(minimal.name)\" (ADR-0026).")
+        && warnings(m).single.contains("`legacy { nodeAppNames { [\"markers\"] = \"markers-app\" } }`")
     err((minimal) { legacy { nodeAppNames { ["nope"] = "x" } } })
       .contains("`legacy` nodeAppNames names List(\"nope\"), which are not nodes of this app's DAG")
   }
 
   // ── System workflow types (ADR-0026 rule 5) ───────────────────────────────
-  ["An exempt system workflow type is kept for its owner, refused for any other app"] {
-    manifestOf((minimal) { name = "popularity"; workflowType = "PopularityWorkflow" }, "app/generated/manifest.json")["dag"]["extract"]["inputs"]["workflow_type"] == "PopularityWorkflow"
-    err((minimal) { workflowType = "PopularityWorkflow" })
+  ["An exempt system workflow type is derived for its owner, deprecated for any other app"] {
+    let (owner = (minimal) { name = "popularity"; workflowType = "PopularityWorkflow" })
+      manifestOf(owner, "app/generated/manifest.json")["dag"]["extract"]["inputs"]["workflow_type"] == "PopularityWorkflow"
+        && warnings(owner).isEmpty
+    warnings((minimal) { workflowType = "PopularityWorkflow" }).single
       .contains("`workflowType = \"PopularityWorkflow\"` differs from the derived")
   }
 
@@ -309,7 +348,7 @@ facts {
     }).contains("`legacyWorkflowTypes` and `legacy.workflowTypeAliases` are both declared")
   }
   // ── Review regressions ────────────────────────────────────────────────────
-  ["A node with no taskQueue is told to set its derived appName, not to remove it"] {
+  ["A node with no taskQueue is told to set its derived appName"] {
     let (bad = (twoTileBundle) {
       entrypoints = new Listing {
         new App.Entrypoint { name = "crawler"; contract = (tileContract) {
@@ -318,7 +357,8 @@ facts {
         new App.Entrypoint { name = "miner"; contract = tileContract }
       }
     })
-      err(bad).contains("Set `appName = \"two-tile-crawler\"` (on a bundle entrypoint's contract, `appName = module.name`); do not remove it")
+      warnings(bad).single.contains("Set `appName = \"two-tile-crawler\"` (on a bundle entrypoint's contract, `appName = module.name`), or remove it if the node sets `taskQueue`.")
+        && manifestOf(bad, "app/generated/crawler/manifest.json")["dag"]["own"]["app_name"] == "two-tile"
     let (good = (twoTileBundle) {
       entrypoints = new Listing {
         new App.Entrypoint { name = "crawler"; contract = (tileContract) {

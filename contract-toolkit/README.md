@@ -275,9 +275,9 @@ The SDK names `App.pkl` needs to render `_input.py` without shadowing the SDK: t
 
 The module also holds the e2e and artifact names `App.pkl` copies from the SDK. `mustacheSubstitutionFields` and `sqlMustacheSubstitutionFields` are the fields of the SDK's two substitution parents, which a generated `_e2e_substitutions.py` never redeclares; CI checks they equal the SDK models' fields. `e2eBaseAttributes` are the class attributes a generated `_e2e_base.py` may assign: `App.pkl` refuses to emit any other, CI checks each is declared on `BaseE2ETest`, and it checks every name a generated base assigns is declared on its SDK base class. `e2eConnectionCategoryDefault` is `BaseE2ETest.connection_category`'s default, which the base leaves out. `artifactFieldTypes`, `artifactFieldTypesExtended` and `artifactFormats` must equal the SDK's `ARTIFACT_FIELD_TYPES`, `ARTIFACT_FIELD_TYPES_EXTENDED` and `ARTIFACT_FORMATS`, and `tests/artifact_schemas_test.pkl` checks the `ArtifactFieldType`, `ArtifactFieldTypeExtended` and `ArtifactFormat` typealiases accept exactly these.
 
-### Changed in 2.0.0
+### Changed in 1.2.0
 
-Names derive from the marketplace name (ADR-0026). A contract that hand-sets a name differing from its derived value, most often a bundle tile contract with `name = "crawler"`, fails `pkl eval`. Delete it, or keep the old name in the root contract's `legacy` block. `legacyWorkflowTypes` is deprecated in favour of `legacy.workflowTypeAliases`. See [Names and `legacy`](#names-and-legacy) and the migration note in `docs/reference.md`.
+Names derive from the marketplace name (ADR-0026). Every contract generates the same output as on 1.1.0, plus a `names` block. A contract that hand-sets a name differing from its derived value, most often a bundle tile contract with `name = "crawler"`, still generates it, and `pkl eval` prints a deprecation warning (`pkl: TRACE: warning = "App.pkl: deprecated (ADR-0026): …"`) naming the root contract's `legacy` entry that keeps it. Delete the name, or move it into `legacy`; a later major version refuses it. `legacyWorkflowTypes` and the top-level `argoPackageNames` / `argoTemplateName` are deprecated in favour of `legacy`. See [Names and `legacy`](#names-and-legacy) and the migration note in `docs/reference.md`.
 
 ### Removed in 1.0.0
 
@@ -484,10 +484,11 @@ seven system workflow types (`PublishWorkflow`, `QueryIntelligenceWorkflow`,
 `PowerQueryParserApp`, `PopularityWorkflow`) are exempt: the app that owns one
 keeps it as its `workflowType`.
 
-A hand-set `workflowType`, `taskQueuePrefix`, `connectorConfigName` or tile
-`name` that equals its derived value still evaluates, and changes nothing. One
-that differs fails `pkl eval` with a message that names the `legacy` entry that
-would keep it.
+A hand-set `workflowType`, `taskQueuePrefix`, `connectorConfigName`, node
+`appName` or tile `name` that equals its derived value still evaluates, and
+changes nothing. One that differs is deprecated: it still applies, and `pkl eval`
+prints a warning that names the `legacy` entry that would keep it. A later major
+version refuses it. One that differs from a `legacy` entry is refused now.
 
 An app that runs on a non-derived name today (an *outlier*) declares it, and
 only it, in one `legacy` block on its root contract (`contract/app.pkl`). It

@@ -119,7 +119,7 @@ The single entry point for all native app contracts.
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `name` | String | required on a root; derived on a bundle entrypoint's `contract` | The app's marketplace name (e.g. `"snowflake"`). Every other name derives from it: see [Names and `legacy`](#names-and-legacy). A bundle entrypoint's `contract` derives its `name` (its step name) from the bundle; a tile that hand-sets a different one fails at `pkl eval`. |
+| `name` | String | required on a root; derived on a bundle entrypoint's `contract` | The app's marketplace name (e.g. `"snowflake"`). Every other name derives from it: see [Names and `legacy`](#names-and-legacy). A bundle entrypoint's `contract` derives its `name` (its step name) from the bundle; a tile that hand-sets a different one is deprecated: it keeps the names it gave the tile, with a warning. |
 | `displayName` | String | `name.capitalize()` | UI display name. |
 | `connector` | Connectors.Type? | null | Connector from the registry. Required when `hasCredentialConfig = true`. |
 | `icon` | String | required | Icon URL. |
@@ -140,8 +140,8 @@ The single entry point for all native app contracts.
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `workflowType` | String? | null | Derived: `{app}`, or `{app}:{entrypoint}` on a bundle tile. Leave it unset. A hand-set value equal to the derived one (or to an exempt system type the app owns) is accepted; any other fails at `pkl eval`, naming the `legacy` entry that keeps it. |
-| `taskQueuePrefix` | String | `"atlan-{app}"` | Derived; every entrypoint of a bundle shares the root's. A hand-set value that differs fails at `pkl eval`; declare a legacy one as `legacy { taskQueuePrefix = "…" }`. |
+| `workflowType` | String? | null | Derived: `{app}`, or `{app}:{entrypoint}` on a bundle tile. Leave it unset. A hand-set value equal to the derived one (or to an exempt system type the app owns) is accepted. Any other is deprecated: it still applies, and `pkl eval` warns with the `legacy` entry that keeps it. One that differs from a `legacy` entry is refused. |
+| `taskQueuePrefix` | String | `"atlan-{app}"` | Derived; every entrypoint of a bundle shares the root's. A hand-set value that differs is deprecated: it still applies, with a warning; declare a legacy one as `legacy { taskQueuePrefix = "…" }`. On a bundle entrypoint's `contract` a differing value applies to that entrypoint only (`legacy` has no per-entrypoint queue); a system bundle's sub-contract ignores it. |
 | `legacy` | LegacyNames? | null | The one place an outlier declares a non-derived name, on the root contract only. See [Names and `legacy`](#names-and-legacy). |
 
 ### Names and `legacy`
@@ -166,11 +166,15 @@ app's `workflowType` keeps it. A `DAGNode` on a system app's queue derives that
 app's step name as its `app_name`.
 
 **Hand-set names.** A contract that sets `workflowType`, `taskQueuePrefix`,
-`connectorConfigName`, or a tile contract's `name`, to its derived value generates
-the same output as one that does not. A value that differs fails at `pkl eval`:
+`connectorConfigName`, a node's `appName`, or a tile contract's `name`, to its derived
+value generates the same output as one that does not. A value that differs is
+deprecated: it still applies, so the output is what it was before ADR-0026, and
+`pkl eval` prints a warning naming the `legacy` entry that keeps it. A later major
+version refuses it. A tile's hand-set `name` also keeps the workflow type, queue and
+configmap it gave the tile, where those are unset.
 
 ```
-App.pkl: `workflowType = "MinimalWorkflow"` differs from the derived "minimal" (ADR-0026).
+pkl: TRACE: warning = "App.pkl: deprecated (ADR-0026): `workflowType = "MinimalWorkflow"` differs from the derived "minimal" (ADR-0026).
 Remove `workflowType` to take the derived name. If the app runs on "MinimalWorkflow" today,
 declare it once instead, as `legacy { workflowType = "MinimalWorkflow" }`, which keeps it
 until the app's switch-over release (ADR-0026 rule 6).
@@ -202,7 +206,8 @@ Refused at `pkl eval`:
 - `workflowType` / `stepName` / `nodeAppNames` at the top level of a bundle's block, `entrypoints` on a single-entrypoint app's, or an `entrypoints` key that is not an entrypoint;
 - a `nodeAppNames` key that is not a node of the DAG;
 - `legacyWorkflowTypes` together with `legacy.workflowTypeAliases`, and `argoPackageNames` together with `legacy.argoPackageNames`;
-- `switchOver = true` on a block that declares no name to switch over from.
+- `switchOver = true` on a block that declares no name to switch over from;
+- a hand-set name that differs from the value its `legacy` entry declares (`` `workflowType = "Other"` differs from "MinimalWorkflow", which `legacy` declares for it ``).
 
 **Output.** Every `manifest.json` gets a `names` block with the resolved names, the
 only names the SDK reads (FND-6319); the SDK's manifest model ignores keys it does
@@ -969,7 +974,7 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `hasCredentialConfig` | Boolean | `true` (`false` when `type = "system"`) | Whether to generate credential JSON. |
-| `connectorConfigName` | String | `"atlan-connectors-{app}"` | Credential configmap name; every bundle entrypoint shares the root's. Derived: a hand-set value that differs fails at `pkl eval`; declare a legacy one as `legacy { connectorConfigName = "…" }`. |
+| `connectorConfigName` | String | `"atlan-connectors-{app}"` | Credential configmap name; every bundle entrypoint shares the root's. Derived: a hand-set value that differs is deprecated: it still applies, with a warning; declare a legacy one as `legacy { connectorConfigName = "…" }`. |
 | `credentialConnectorType` | String | `"rest"` | Default connector type (`"jdbc"`, `"rest"`). |
 | `credentialCommonFields` | Listing<CredentialFieldEntry> | `[]` | Fields shared across all auth types. |
 | `credentialSharedExtraFields` | Listing<CredentialFieldEntry> | `[]` | Fields under shared top-level `extra`. |
@@ -1549,8 +1554,8 @@ skipped by `_input.py` codegen and never redeclared from a `uiConfig` property.
 > the app's step name, or the system app's. A node with neither `appName` nor
 > `taskQueue` is `"automation-engine"`. When `taskQueue` is left unset it is derived
 > from `appName`, so the two stay consistent. A hand-set `appName` that differs from
-> the derived one fails at `pkl eval`; a node that runs under another name today
-> declares it in `legacy`'s `nodeAppNames`.
+> the derived one is deprecated: it still applies, with a warning. A node that runs
+> under another name today declares it in `legacy`'s `nodeAppNames`.
 
 ---
 
@@ -4213,25 +4218,25 @@ Notes:
 
 ## Migration Notes
 
-### 2.0.0: names derive from the marketplace name (ADR-0026)
+### 1.2.0: names derive from the marketplace name (ADR-0026)
 
-**What changed:** every name an app runs on is derived from `name` and the tile names (see [Names and `legacy`](#names-and-legacy)). A name that differs is declared once, in the root contract's `legacy` block.
+**What changed:** every name an app runs on is derived from `name` and the tile names (see [Names and `legacy`](#names-and-legacy)). A name that differs is declared once, in the root contract's `legacy` block. Every contract that generated on 1.1.0 still generates, with the same output apart from the two changes below.
 
-**Refused at `pkl eval`, with the `legacy` entry to use in the error:**
+**Deprecated, with a warning that names the `legacy` entry to use** (`pkl: TRACE: warning = "App.pkl: deprecated (ADR-0026): …"`). Each still applies; a later major version refuses it:
 
 - a bundle tile contract whose `name` differs from its derived step name (`name = "crawler"` under bundle `teradata` derives `teradata-crawler`). Delete the line, or declare `legacy { entrypoints { ["crawler"] { stepName = "crawler" } } }` on the root;
 - a hand-set `workflowType`, `taskQueuePrefix` or `connectorConfigName` that differs from its derived value (on a bundle, a tile's `connectorConfigName = "atlan-connectors-<bundle>"` is now the derived value and can be deleted);
 - a `DAGNode.appName` on the app's own queue, or a system app's, that differs from the derived step name. Use `legacy`'s `nodeAppNames`;
-- `legacy` on a bundle entrypoint's `contract`;
-- `argoPackageNames` together with `legacy.argoPackageNames`.
+- the top-level `argoPackageNames` and `argoTemplateName` (declare them as `legacy.argoPackageNames` / `legacy.argoTemplateName`), and `legacyWorkflowTypes` / `legacyWorkflowTypesRemovalVersion` (use `legacy.workflowTypeAliases` / `legacy.workflowTypeAliasesRemovalVersion`, which render the same `legacy_workflow_types`).
+
+**Refused at `pkl eval`** (each needs the new `legacy` block, so no 1.1.0 contract hits it): `legacy` on a bundle entrypoint's `contract`; a hand-set name that differs from its `legacy` entry; `argoPackageNames` together with `legacy.argoPackageNames`.
 
 **Output changes on regenerate:**
 
 - Every `manifest.json` gains `names`, and `atlan.yaml` gains `names` (plus `by_entrypoint` on a bundle).
-- A bundle tile that drops its entrypoint-named `name` runs on `{app}-{ep}` as its step name: the extract node's `app_name`, the form file (`app/generated/<ep>/<app>-<ep>.json`, was `<ep>.json`), and the `_e2e_*` class names. Its workflow type is `{app}:{ep}` and its queue `atlan-{app}`. Keep the old names with `legacy` until the app's switch-over release.
-- A `DAGNode` that sets `taskQueue` to the app's own queue (or a system app's) and leaves `appName` unset now gets the derived step name as `app_name`. It used to get `"automation-engine"`.
+- A `DAGNode` that sets `taskQueue` to the app's own queue (or a system app's) and leaves `appName` unset now gets the derived step name as `app_name`. It used to get `"automation-engine"`, which misattributed the node's logs; Automation Engine routes the node by `task_queue`, which is unchanged.
 
-**Deprecated:** the top-level `argoPackageNames` and `argoTemplateName` (declare them as `legacy.argoPackageNames` / `legacy.argoTemplateName` on the root contract; the output is byte-identical), and `legacyWorkflowTypes` / `legacyWorkflowTypesRemovalVersion` (use `legacy.workflowTypeAliases` / `legacy.workflowTypeAliasesRemovalVersion`, which render the same `legacy_workflow_types`).
+When an app adopts the derived names (it deletes a deprecated name instead of moving it into `legacy`), its output changes: a bundle tile that drops its entrypoint-named `name` runs on `{app}-{ep}` as its step name (the extract node's `app_name`, the form file `app/generated/<ep>/<app>-<ep>.json`, was `<ep>.json`, and the `_e2e_*` class names), with workflow type `{app}:{ep}` and queue `atlan-{app}`.
 
 ### Marketplace tiles: `packageId` and `marketplaceCard` are independent
 
