@@ -5,7 +5,7 @@
 
 # Prescription Rules (P-series)
 
-**64 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_name_alignment` (P025), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
+**68 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_name_alignment` (P025), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051, P074–P077), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -87,6 +87,10 @@ reassigned.
 | [P071](#p071) | `CatalogStoreOutsideJoeStar` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 | [P072](#p072) | `JoeStarInternalImport` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 | [P073](#p073) | `ConnectionCacheReference` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
+| [P074](#p074) | `SdrTestAuthenticationDisabled` | `block` | `app` | `sdr-readiness` | — | 0.67.0 |
+| [P075](#p075) | `SdrPreflightNotRequired` | `block` | `app` | `sdr-readiness` | — | 0.67.0 |
+| [P076](#p076) | `SdrSecretFieldNotMarkedSensitive` | `block` | `app` | `sdr-readiness` | — | 0.67.0 |
+| [P077](#p077) | `SdrLiteralSecretGuardMissing` | `block` | `app` | `sdr-readiness` | — | 0.67.0 |
 
 ---
 
@@ -3895,5 +3899,148 @@ stays visible in SARIF.
 
 Temporary: once the connection cache is retired, any app still reading it breaks and
 must migrate, and this rule has nothing left to catch.  It is removed then (FND-5996).
+
+---
+
+## P074 — `SdrTestAuthenticationDisabled` {#p074}
+
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `sdr-readiness` · **Autofixable:** — · **Since:** 0.67.0
+
+> SDR entrypoint form does not enable Test Authentication on the agent widget
+
+**Rationale:** The SDR (agent) credential form shows its Test Authentication action only when the
+generated agent widget sets ui.showTestAuthentication: true. Without it the customer
+saves SDR credentials untested, and a typed-in secret or a wrong secret-store reference
+is only discovered on the first run. Customer impact: credentials are saved and
+scheduled without ever being checked, so a misconfigured or plain-text credential
+reaches the stored workflow config and fails the customer's runs instead of being caught
+on the setup screen.
+
+### What correct looks like
+
+- **Compliant example:** application_sdk contract-toolkit/src/Widgets.pkl — the AgentSelector widget defaults
+  allowTestAuthentication to true and emits it as ui.showTestAuthentication, so an app
+  generated on that toolkit offers Test Authentication on its SDR form with no contract
+  change.
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+
+For apps declaring `self_deployed_runtime: true` in `atlan.yaml`, every generated
+entrypoint form under `app/generated/` that has an `agent-json` property must set
+`ui.showTestAuthentication: true` on it.
+
+The flag comes from the agent widget's `allowTestAuthentication` in `contract/app.pkl`.
+`app-contract-toolkit` versions that default it to `true` emit it with no contract
+change: bump the toolkit in `contract/PklProject` and re-run the repo's own generate
+task. On an older toolkit, set `allowTestAuthentication = true` on the agent widget.
+
+`BLOCK`: an SDR form without Test Authentication fails the PR.
+
+---
+
+## P075 — `SdrPreflightNotRequired` {#p075}
+
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `sdr-readiness` · **Autofixable:** — · **Since:** 0.67.0
+
+> SDR entrypoint form does not require preflight-check in its agent branch
+
+**Rationale:** An SDR entrypoint form runs preflight only when its agent branch (the UIRule whose
+required set contains agent-json) also requires preflight-check. Without it the SDR form
+is saved with no preflight: the secret-store, credential and connectivity checks never
+run before the first scheduled run. Miner entrypoints are exempt until the SDR preflight
+dispatch carries the entrypoint (today it would run the crawler's checks). Customer
+impact: a self-deployed workflow is saved and scheduled without its preflight, so a
+credential typed in as plain text, an unreachable source or a missing secret is only
+found when the customer's run fails.
+
+### What correct looks like
+
+- **Compliant example:** application_sdk contract-toolkit/examples/agent-e2e/app.pkl — declares a SageV2
+  "preflight-check" and lists it in the extraction-method=agent UIRule's required set,
+  so the SDR form runs preflight before it can be saved.
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+
+For apps declaring `self_deployed_runtime: true` in `atlan.yaml`, every generated
+entrypoint form under `app/generated/` that has an `agent-json` property must:
+
+* declare a `preflight-check` property (`SageV2` with its `checks`), and
+* list `"preflight-check"` in every `required` set that lists `"agent-json"` (the
+  `extraction-method = agent` UIRule).
+
+Forms whose path or file name names a miner are exempt: the SDR `sdr:preflight_check`
+dispatch does not yet carry the entrypoint, so a miner's preflight would run the
+crawler's checks.
+
+Fix `contract/app.pkl` (or the entrypoint's `.pkl`) and re-run the repo's own generate
+task.  `BLOCK`: an SDR form without preflight fails the PR.
+
+---
+
+## P076 — `SdrSecretFieldNotMarkedSensitive` {#p076}
+
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `sdr-readiness` · **Autofixable:** — · **Since:** 0.67.0
+
+> Credential field that holds a secret is not rendered as a password field
+
+**Rationale:** The SDK refuses to keep a typed-in value for a sensitive credential field in SDR mode: a
+password, key or token must come from the customer's secret store. It reads sensitivity
+from the app's credential template (a field rendered with the password widget) and from
+the field name. A secret field the template does not mask and whose name does not say so
+(an IAM service-account key in a text box) keeps the legacy fallback, and its plain-text
+value is stored with the workflow config. Customer impact: a customer who types that
+secret into the SDR form has it saved in plain text in the workflow configuration, shown
+unmasked on the Config tab and copied into every run, instead of being refused.
+
+### What correct looks like
+
+- **Compliant example:** atlan-mysql-app app/generated/atlan-connectors-mysql.json — every secret field
+  (basic.password, iam_user.password) renders with the password widget, so the SDK
+  treats it as sensitive and never keeps a typed-in value for it.
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+
+For apps declaring `self_deployed_runtime: true`, every field of the credential
+templates (`app/generated/atlan-connectors-*.json` / `csa-connectors-*.json`) that holds
+a secret must render with `"widget": "password"` (or carry `"sensitive": true`).  A
+field holds a secret when its name ends in a secret word (password, secret, token,
+private key, API key, passphrase, keytab, service-account JSON, connection string, the
+same rule the SDK applies at runtime) or its label names one (password, secret, token,
+private key, passphrase, service account key / JSON, keytab).
+
+File-upload fields (`fileUpload` / `credentialFileInput`) are exempt: the toolkit cannot
+render them as password fields.
+
+Fix: set `sensitive = true` on the field in `contract/app.pkl` and re-run the repo's own
+generate task.  `BLOCK`: an unmasked secret field fails the PR.
+
+---
+
+## P077 — `SdrLiteralSecretGuardMissing` {#p077}
+
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `packaging` · **Category:** `sdr-readiness` · **Autofixable:** — · **Since:** 0.67.0
+
+> SDR app locks application-sdk below the literal-secret guard floor
+
+**Rationale:** Below the guard floor, application-sdk resolves an SDR credential field the secret store
+has no entry for by keeping the value as typed, including for passwords, keys and
+tokens. A real secret typed into the SDR form therefore works and is stored with the
+workflow config. From the floor on, the SDK refuses a literal value for a sensitive
+field. Customer impact: on a worker below the floor, a password typed into the SDR form
+is accepted and used, and stays in plain text in the stored workflow config, its
+versions and runs.
+
+### What correct looks like
+
+- **Compliant example:** application_sdk application_sdk/credentials/agent.py — the SDR agent credential
+  resolver, which refuses a typed-in value for a sensitive field from the guard release
+  on; an app complies once its uv.lock resolves that release or newer.
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+
+For apps declaring `self_deployed_runtime: true`, `uv.lock` must resolve
+`atlan-application-sdk` to the release that refuses a literal value for a sensitive SDR
+credential field, or newer.  An unresolvable version is left silent (the D-series
+governs that).
+
+Fix: raise the pin in `pyproject.toml`, re-lock (`uv lock --upgrade-package
+atlan-application-sdk`), and redeploy the SDR worker on the new image.  `BLOCK`: an SDR
+app below the floor fails the PR.
 
 ---
