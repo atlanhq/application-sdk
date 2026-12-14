@@ -458,6 +458,23 @@ def test_empty_step_name_is_a_wrong_name_not_a_missing_one(tmp_path: Path) -> No
     assert "step name (app_name) ''" in finding.message
 
 
+@pytest.mark.parametrize(
+    ("workflow_type", "task_queue", "kind"),
+    [("", "atlan-mysql-x", "workflow-type"), ("mysql", "", "task-queue")],
+)
+def test_empty_workflow_type_or_task_queue_is_flagged(
+    tmp_path: Path, workflow_type: str, task_queue: str, kind: str
+) -> None:
+    root = _repo(tmp_path, name="mysql")
+    _manifest(
+        root,
+        "app/generated/manifest.json",
+        {"extract": _node(workflow_type, "mysql", task_queue)},
+    )
+    (finding,) = _active(root)
+    assert finding.discriminator.endswith(f":{kind}")
+
+
 def test_task_queue_with_an_empty_deployment_is_flagged(tmp_path: Path) -> None:
     root = _repo(tmp_path, name="mysql")
     _manifest(

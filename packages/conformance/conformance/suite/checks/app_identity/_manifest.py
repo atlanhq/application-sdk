@@ -120,13 +120,9 @@ def _one_tile_has_no_tile(
     return [(rel, None, path) for rel, _, path in found]
 
 
-def _str(value: Any) -> str | None:
-    return value if isinstance(value, str) and value else None
-
-
-def _step(value: Any) -> str | None:
-    """A step-name position's value. An empty string is a (wrong) name, kept so
-    it is reported; only a missing or non-string position is absent."""
+def _named(value: Any) -> str | None:
+    """A name position's value. An empty string is a (wrong) name, kept so it
+    is reported; only a missing or non-string position is absent."""
     return value if isinstance(value, str) else None
 
 
@@ -145,9 +141,9 @@ def _nodes(rel: str, tile: str | None, data: Any) -> Iterator[_Node]:
             dict.fromkeys(
                 n
                 for n in (
-                    _step(node.get("app_name")),
-                    _step(inputs.get("app_name")),
-                    _step(args.get("app_name")),
+                    _named(node.get("app_name")),
+                    _named(inputs.get("app_name")),
+                    _named(args.get("app_name")),
                 )
                 if n is not None
             )
@@ -156,8 +152,8 @@ def _nodes(rel: str, tile: str | None, data: Any) -> Iterator[_Node]:
             manifest=rel,
             tile=tile,
             node_id=str(node_id),
-            workflow_type=_str(inputs.get("workflow_type")),
-            task_queue=_str(inputs.get("task_queue")),
+            workflow_type=_named(inputs.get("workflow_type")),
+            task_queue=_named(inputs.get("task_queue")),
             step_names=names,
         )
 
