@@ -484,13 +484,43 @@ def test_k004_system_app_without_inputs_needs_no_input_py(tmp_path: Path) -> Non
     assert [f for f in _scan(tmp_path, files) if f.rule_id == "K004"] == []
 
 
-def test_k004_system_app_empty_inputs_block_needs_no_input_py(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "inputs_decl",
+    [
+        "inputs {\n  // none yet\n}\n",
+        "inputs = new Mapping<InputsPkg.FieldName, InputsPkg.InputField> {\n}\n",
+        "inputs = new {\n}\n",
+    ],
+    ids=["amend", "new-typed-mapping", "new"],
+)
+def test_k004_system_app_empty_inputs_block_needs_no_input_py(
+    tmp_path: Path, inputs_decl: str
+) -> None:
     files = _system_app_files()
-    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL + (
-        "\ninputs {\n  // none yet\n}\n"
-    )
+    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL + "\n" + inputs_decl
     del files["app/generated/_input.py"]
     assert [f for f in _scan(tmp_path, files) if f.rule_id == "K004"] == []
+
+
+@pytest.mark.parametrize(
+    "inputs_decl",
+    [
+        "inputs = sharedInputs\n\ndapr {\n}\n",
+        "inputs = sharedInputs\n",
+    ],
+    ids=["reference-then-empty-block", "reference-only"],
+)
+def test_k004_system_app_inputs_by_reference_still_requires_input_py(
+    tmp_path: Path, inputs_decl: str
+) -> None:
+    """``inputs`` bound to a reference can't be read statically, so assume it has
+    entries and keep requiring ``_input.py`` rather than reading another block."""
+    files = _system_app_files()
+    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL + "\n" + inputs_decl
+    del files["app/generated/_input.py"]
+    messages = [f.message for f in _scan(tmp_path, files) if f.rule_id == "K004"]
+    assert len(messages) == 1
+    assert "_input.py" in messages[0]
 
 
 def test_k004_ungenerated_system_app_without_inputs_still_fires(

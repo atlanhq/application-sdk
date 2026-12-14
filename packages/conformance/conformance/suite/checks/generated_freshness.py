@@ -162,6 +162,13 @@ _UI_CONFIG_RE = re.compile(r"(?m)^\s*uiConfig\b(?!\s*=\s*null\b)")
 # whose offsets line up with the original text so the body can be read back.
 _INPUTS_RE = re.compile(r"(?m)^\s*inputs\b")
 
+# K004 — what may sit between ``inputs`` and the ``{`` of a literal block:
+# nothing (amend syntax, ``inputs { … }``) or ``= new`` / ``= new Mapping<…>``.
+# Anything else binds ``inputs`` to an expression the rule can't read.
+_INPUTS_LITERAL_OPENER_RE = re.compile(
+    r"\s*(?:=\s*new\s*(?:Mapping\s*(?:<[^>{]*>)?)?\s*)?"
+)
+
 
 def _top_level_skeleton(text: str) -> str:
     r"""*text* with comments and every ``{ … }`` body blanked out.
@@ -779,14 +786,19 @@ def _declares_inputs(text: str, skeleton: str) -> bool:
 
     The skeleton blanks every ``{ … }`` body but keeps offsets, so the match
     position is used to read the block back from *text*.  Comments inside the
-    body do not count as entries.
+    body do not count as entries.  ``inputs`` bound to anything but a literal
+    block (``inputs = sharedInputs``) can't be read statically, so it counts as
+    declaring inputs: the rule then keeps requiring ``_input.py`` instead of
+    reading some later block's body.
     """
     match = _INPUTS_RE.search(skeleton)
     if match is None:
         return False
     open_at = text.find("{", match.end())
-    if open_at < 0:
-        return False
+    if open_at < 0 or not _INPUTS_LITERAL_OPENER_RE.fullmatch(
+        text, match.end(), open_at
+    ):
+        return True
     close_at = _matching_brace_end(text, open_at)
     if close_at is None:
         return True
