@@ -97,7 +97,8 @@ def _line_matches(
 ) -> bool:
     """A line whose keyword is code (``kw`` on the masked line) and whose value matches ``full``."""
     return any(
-        kw.match(code) and full.match(raw) for raw, code in zip(raw_lines, code_lines)
+        kw.match(code) and full.match(raw)
+        for raw, code in zip(raw_lines, code_lines, strict=True)
     )
 
 

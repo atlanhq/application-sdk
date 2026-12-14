@@ -279,7 +279,7 @@ def _map_file_refs(
     if isinstance(data, _SEQUENCES):
         old_items = list(data)
         items = [recurse(v) for v in old_items]
-        if all(a is b for a, b in zip(items, old_items)):
+        if all(a is b for a, b in zip(items, old_items, strict=True)):
             return data
         return _rebuild_sequence(data, items)
     if isinstance(data, dict):
@@ -773,7 +773,7 @@ async def _replace_refs(
             if leftover:
                 await asyncio.wait(leftover)
             raise
-        _needs = {id(ref): needs for ref, needs in zip(unique, verdicts)}
+        _needs = {id(ref): needs for ref, needs in zip(unique, verdicts, strict=True)}
         for node in _candidates:
             if not _needs[id(node)]:
                 continue

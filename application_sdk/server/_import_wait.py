@@ -87,7 +87,7 @@ def _is_import_machinery(filename: str) -> bool:
 
 def _import_site(stack: traceback.StackSummary) -> str | None:
     """Return the outermost frame that called into the import machinery."""
-    for caller, callee in zip(stack, stack[1:]):
+    for caller, callee in zip(stack, stack[1:], strict=False):
         if _is_import_machinery(callee.filename) and not _is_import_machinery(
             caller.filename
         ):

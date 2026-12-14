@@ -276,7 +276,8 @@ def _compare_status_bounds(node: ast.expr) -> list[_StatusBound] | None:
         return None
     operands = [node.left, *node.comparators]
     bounds: list[_StatusBound] = []
-    for left, op, right in zip(operands, node.ops, operands[1:]):
+    # operands has one more entry than ops: each op pairs the two sides it joins.
+    for left, op, right in zip(operands, node.ops, operands[1:], strict=False):
         bound = _status_code_bound(left, op, right)
         if bound is None:
             return None
@@ -342,7 +343,9 @@ def _compare_is_failure(node: ast.Compare) -> bool:
     takes every 2xx response, so it is not a failure test.
     """
     operands = [node.left, *node.comparators]
-    for index, (op, comparator) in enumerate(zip(node.ops, node.comparators)):
+    for index, (op, comparator) in enumerate(
+        zip(node.ops, node.comparators, strict=True)
+    ):
         if isinstance(op, ast.NotEq):
             status = _int_constant(comparator)
             if status is None:
@@ -407,7 +410,7 @@ def _is_http_success_predicate(
     if _is_bounded_2xx_status_range(node):
         return True
     if isinstance(node, ast.Compare):
-        for op, comparator in zip(node.ops, node.comparators):
+        for op, comparator in zip(node.ops, node.comparators, strict=True):
             if (
                 isinstance(op, (ast.Eq, ast.Is))
                 and isinstance(comparator, ast.Constant)

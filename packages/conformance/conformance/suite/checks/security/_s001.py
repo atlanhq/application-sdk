@@ -231,7 +231,7 @@ class HardcodedCredentialChecker(ast.NodeVisitor):
         if _is_field_alias_map(node.values) or _is_message_table(node):
             self.generic_visit(node)
             return
-        for key, value in zip(node.keys, node.values):
+        for key, value in zip(node.keys, node.values, strict=True):
             if (
                 isinstance(key, ast.Constant)
                 and isinstance(key.value, str)

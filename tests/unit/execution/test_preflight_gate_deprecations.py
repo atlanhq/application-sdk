@@ -154,7 +154,7 @@ class TestDeprecationNudge:
     def test_unknown_attribute_still_raises(self) -> None:
         """``__getattr__`` must not turn every typo into a silent ``None``."""
         with pytest.raises(AttributeError, match="no attribute"):
-            preflight_gate.definitely_not_a_gate_symbol
+            _ = preflight_gate.definitely_not_a_gate_symbol
 
 
 class TestDeprecatedEnforceKeyword:

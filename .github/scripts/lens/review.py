@@ -42,7 +42,13 @@ from reviewer_core.diff import (
 from reviewer_core.dismiss_policy import DismissPolicy, refusal
 from reviewer_core.index import build_index
 from reviewer_core.inert import inert, tag_pattern
-from reviewer_core.llm import BudgetExhausted, Client, Ledger, LLMError
+from reviewer_core.llm import (
+    BudgetExhausted,
+    Client,
+    Ledger,
+    LLMError,
+    assistant_turn,
+)
 from reviewer_core.pr_range import (  # noqa: F401 - re-exported
     BASELINE_EXTRA_FILES,
     author_files_in_range,
@@ -78,6 +84,7 @@ from reviewer_core.summary import spiral_lines as _spiral_lines
 from reviewer_core.summary import where as _where
 from reviewer_core.tooling import Lookups, parse_args, secret_diff, secret_path
 from reviewer_core.triage import Triage, triage
+from reviewer_core.typed import objects
 from reviewer_core.verify_facts import (  # noqa: F401 - re-exported
     BASE_EXCERPT_LINES,
     MAX_CHECKOUT_TARGETS,
@@ -1841,15 +1848,22 @@ def round_diff(
     exclude: tuple[str, ...] | list[str] = DEFAULT_EXCLUDE,
 ) -> str:
     """What changed this round, for the verify call: files holding an open finding
-    first, then the rest, within a fixed budget (a cached, bounded prompt).
+    first, then the rest, within a fixed budget (a cached, bounded prompt). A
+    file the PR deletes takes one line, not its removed body.
 
     `files` is the round's range or the whole PR, never filtered by selection,
     so a change that may hold secrets and an excluded file are dropped here."""
     files = model_visible(files, exclude)
     owners = {f.path for f in open_}
-    out, used = [], 0
+    out: list[str] = []
+    used = 0
     for fd in sorted(files, key=lambda d: (d.path not in owners, d.path)):
         if fd.is_binary or not fd.hunks:
+            continue
+        if fd.status == "deleted":
+            # <paths_removed_by_this_pr> already says it is gone: its removed
+            # body would spend the budget a fix in another file needs.
+            out.append(f"--- {fd.path} (deleted by this PR)")
             continue
         block = f"--- {fd.path}\n{fd.render(max_lines=200)}"
         if used + len(block) > ROUND_DIFF_CHARS:
@@ -1868,6 +1882,14 @@ def _current_line(ws: Workspace, f: Finding, text: str) -> int:
 
 
 VERIFY_BATCH = 20  # findings per verify call; every open finding is checked
+# Lookups (find_symbol, search_code, read_file) one verify call may make before
+# it must answer. A fix can land in another file than the finding's, outside
+# the round diff's budget: the lookups let verify follow the claim there.
+VERIFY_MAX_LOOKUPS = 6
+_VERIFY_LOOKUPS = ("find_symbol", "search_code", "read_file")
+VERIFY_LOOKUP_TOOLS = [
+    t for t in TOOL_SCHEMAS if t["function"]["name"] in _VERIFY_LOOKUPS
+] + prompts.VERIFY_TOOLS
 
 
 @dataclass
@@ -1882,6 +1904,7 @@ class Verified:
     error: str = ""
     # Every id the reply gave a verdict for (fixed, moot or open).
     judged: list[str] = field(default_factory=list)
+    lookups: int = 0  # lookups the verify calls made
 
 
 def _verify(
@@ -1921,6 +1944,7 @@ def _verify(
         out.cut_off += got.cut_off
         out.moot += got.moot
         out.judged += got.judged
+        out.lookups += got.lookups
         out.error = out.error or got.error
     return out
 
@@ -1937,6 +1961,7 @@ def _verify_batch(
     added: PRAdditions | None = None,
     max_tokens: int = AgentLimits.verify_max_tokens,
     new: bool = False,
+    max_lookups: int = VERIFY_MAX_LOOKUPS,
 ) -> Verified:
     """One verify call. `new` marks the findings as raised this round, not
     earlier: they are judged against the base branch before being published."""
@@ -1990,35 +2015,86 @@ def _verify_batch(
             f"<code_now>\n{code}\n</code_now>\n"
             f"<at_base_branch>\n{at_base_branch(ws, f, sym, at)}\n</at_base_branch>\n</finding>"
         )
-    messages = [
+    messages: list[dict[str, Any]] = [
         {"role": "system", "content": prompts.VERIFY_SYSTEM},
         {"role": "user", "content": "\n".join(items)},
     ]
+    lookups, turns, cost = 0, 0, 0.0
+    verdict_calls: list[dict[str, Any]] = []
     try:
-        comp = client.complete(
-            "verify",
-            messages,
-            max_tokens=max_tokens,
-            tools=prompts.VERIFY_TOOLS,
-            tool_choice="required",
-            cache_key="lens-verify",
-        )
+        for turn in range(max_lookups + 1):
+            # The final turn: the turns are used up, or the lookups are (one
+            # response can ask for several, so turns alone do not bound them).
+            last = turn == max_lookups or lookups >= max_lookups
+            if last and turn:
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": "Lookups are exhausted: call verdicts now.",
+                    }
+                )
+            comp = client.complete(
+                "verify",
+                messages,
+                max_tokens=max_tokens,
+                # The same tools every turn, so every turn shares one cached prefix.
+                tools=VERIFY_LOOKUP_TOOLS,
+                tool_choice="required",
+                cache_key="lens-verify",
+            )
+            turns, cost = turns + 1, cost + comp.cost
+            # Verdicts can come in the same reply as lookups (for the findings
+            # the model is sure of): keep them, run the lookups, and let a later
+            # verdict for the same id replace an earlier one.
+            verdict_calls += [
+                tc for tc in comp.tool_calls if _tool_name(tc) == "verdicts"
+            ]
+            asks = [tc for tc in comp.tool_calls if _tool_name(tc) != "verdicts"]
+            if not asks or last:
+                break
+            messages.append(assistant_turn(comp))
+            for tc in comp.tool_calls:
+                name = _tool_name(tc)
+                if name == "verdicts":
+                    reply = "Recorded. Give verdicts for the remaining ids after your lookups."
+                elif name in _VERIFY_LOOKUPS and lookups < max_lookups:
+                    lookups += 1
+                    args = parse_args(str(_tool_call_fn(tc).get("arguments") or ""))
+                    reply = run_tool(ws, name, args)
+                    # Never the arguments: a search term can be a literal the
+                    # model copied from code, a credential included.
+                    trace.line(f"verify lookup {lookups}: {name} ← {len(reply)} chars")
+                else:
+                    reply = "Unavailable: call verdicts."
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.get("id") or name,
+                        "content": reply,
+                    }
+                )
     except BudgetExhausted:
-        return Verified(error="budget")
+        return Verified(error="budget", lookups=lookups)
     except LLMError as e:
-        return Verified(error=str(e)[:200] or "model error")
-    if not comp.tool_calls and _out_of_output_budget(comp, max_tokens):
+        return Verified(error=str(e)[:200] or "model error", lookups=lookups)
+    finally:
+        trace.line(
+            f"verify call: {turns} turn(s), {lookups}/{max_lookups} lookup(s), ${cost:.4f}"
+        )
+    if not verdict_calls and _out_of_output_budget(comp, max_tokens):
         # No verdict is not "nothing fixed": the model reasoned to the cap and
         # never answered. Keep every item as it was, and say so.
         return Verified(
-            cut_off=[f.id for f in open_] + [cid for cid, _ in concerns or []]
+            cut_off=[f.id for f in open_] + [cid for cid, _ in concerns or []],
+            lookups=lookups,
         )
     fixed: list[str] = []
     moot: list[str] = []
     judged: list[str] = []
     by_id = {f.id: f for f in open_}
     concern_ids = {cid for cid, _ in concerns or []}
-    for it in verdict_items(comp.tool_calls):
+    latest = {str(it.get("id")): it for it in verdict_items(verdict_calls)}
+    for it in latest.values():
         verdict = it.get("status")
         iid, ok = str(it.get("id")), verdict in ("fixed", "moot")
         f = by_id.get(iid)
@@ -2031,7 +2107,16 @@ def _verify_batch(
                 moot.append(f.id)
         elif iid in concern_ids and ok:
             fixed.append(iid)
-    return Verified(fixed=fixed, moot=moot, judged=judged)
+    return Verified(fixed=fixed, moot=moot, judged=judged, lookups=lookups)
+
+
+def _tool_call_fn(tc: dict[str, Any]) -> dict[str, Any]:
+    """A tool call's `function` object; model output, so it may be missing."""
+    return next(iter(objects([tc.get("function")])), {})
+
+
+def _tool_name(tc: dict[str, Any]) -> str:
+    return str(_tool_call_fn(tc).get("name") or "")
 
 
 def verdict_items(tool_calls: list[dict[str, Any]]) -> list[dict[str, Any]]:

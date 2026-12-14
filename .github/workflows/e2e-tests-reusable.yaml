@@ -1798,6 +1798,10 @@ jobs:
           # no cross-job lease — another run can replace it in between. Empty
           # disables the check, so an unadopted repo is untouched.
           expected-app-version: ${{ needs.merge-e2e-image.outputs.version }}
+          # The build a route suite must see answer through the ingress. Empty for
+          # a hosted api app: the common app server answers its routes, so the
+          # app's own build never appears on them (FND-6348).
+          expected-route-build: ${{ needs.prepare-host-image.outputs.hosted != 'true' && needs.merge-e2e-image.outputs.version || '' }}
           # One suite per leg (the matrix file), not the whole e2e directory.
           test-path: ${{ matrix.file }}
           # Full-DAG defaults (formerly in the deleted e2e-full-reusable.yaml). The

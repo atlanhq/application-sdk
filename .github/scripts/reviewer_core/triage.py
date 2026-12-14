@@ -235,7 +235,7 @@ def line_swaps(old: str, new: str) -> list[tuple[str, str]] | None:
     a, b = _TOKEN.findall(old), _TOKEN.findall(new)
     if len(a) != len(b):
         return None
-    swaps = [(x, y) for x, y in zip(a, b) if x != y]
+    swaps = [(x, y) for x, y in zip(a, b, strict=True) if x != y]
     if not swaps or not all(
         re.match(r"[A-Za-z_]", x)
         and re.match(r"[A-Za-z_]", y)
@@ -259,7 +259,7 @@ def hunk_swaps(
     if not rem or len(rem) != len(add):
         return None
     out: set[tuple[str, str]] = set()
-    for o, n in zip(rem, add):
+    for o, n in zip(rem, add, strict=True):
         s = line_swaps(o, n)
         if s is None:
             return None
@@ -277,7 +277,7 @@ def _swap_positions(old: str, new: str) -> list[tuple[str, str, str | None]]:
     name, such as `f().error`), or None when it is a plain name."""
     a, b = _TOKEN.findall(old), _TOKEN.findall(new)
     out: list[tuple[str, str, str | None]] = []
-    for i, (x, y) in enumerate(zip(a, b)):
+    for i, (x, y) in enumerate(zip(a, b, strict=True)):
         if x == y:
             continue
         side = (

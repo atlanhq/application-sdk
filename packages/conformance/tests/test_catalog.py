@@ -288,7 +288,7 @@ def test_warn_justifying_phrases_do_not_over_match() -> None:
         "tier is warn (new-rule tier policy)",
         "tier is warn (per the new-rule tier policy)",
     )
-    for phrase, prose in zip(_WARN_JUSTIFYING_PHRASES, canonical):
+    for phrase, prose in zip(_WARN_JUSTIFYING_PHRASES, canonical, strict=True):
         assert phrase.search(prose), f"{phrase.pattern!r} stopped matching {prose!r}"
 
 
@@ -516,6 +516,7 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
     # P070: a small-object read written to a local file — the SDK's own
     # storage modules define these readers and are not the consumer of them.
     assert app_scoped == {
+        "C005",
         "B001",
         "B007",
         "B008",
@@ -547,6 +548,7 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
         "P071",
         "P072",
         "P073",
+        "P074",
         "C002",
         "D001",
         "D002",
@@ -765,7 +767,7 @@ def test_catalog_c_series_present() -> None:
     """The C-series CI/workflow supply-chain rules are all present."""
     rules = load_catalog()
     c_ids = {r.id for r in rules if r.id.startswith("C")}
-    expected = {"C001", "C002", "C003", "C004"}
+    expected = {"C001", "C002", "C003", "C004", "C005"}
     missing = expected - c_ids
     assert not missing, f"Missing C-series rules: {missing}"
 
@@ -944,6 +946,7 @@ def test_catalog_p_series_present() -> None:
         "P071",
         "P072",
         "P073",
+        "P074",
     }
     missing = expected - p_ids
     assert not missing, f"Missing P-series rules: {missing}"

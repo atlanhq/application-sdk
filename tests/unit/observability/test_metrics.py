@@ -26,7 +26,6 @@ def mock_meter():
 
 def test_meter_name_is_application_sdk_user(mock_meter):
     _metrics_module.create_counter("test.counter")
-    mock_meter  # meter is constructed inside _meter() on each call
     # get_meter is patched at the module level; verify the name passed
     from unittest.mock import patch as _patch
 

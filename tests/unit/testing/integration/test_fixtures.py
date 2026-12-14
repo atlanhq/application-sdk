@@ -772,7 +772,7 @@ class TestLazyPackage:
         from application_sdk.testing import integration
 
         with pytest.raises(AttributeError):
-            integration.definitely_not_exported  # type: ignore[attr-defined]
+            _ = integration.definitely_not_exported  # type: ignore[attr-defined]
 
     def test_lazy_map_matches_the_public_api(self) -> None:
         from application_sdk.testing import integration

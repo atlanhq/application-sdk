@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 74 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 61 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 250 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 251 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 75 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 85 |
@@ -35,7 +35,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 51 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.preflight` | _(no description)_ | 78 |
-| `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
+| `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 31 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 149 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 32 |
 | `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 528 |
@@ -2670,6 +2670,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 
 - **Import:** `from application_sdk.common.build_identity import BUILD_ID_ENV`
 - **Signature:** `BUILD_ID_ENV`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/common/build_identity.py`
+
+#### `BUILD_ID_HEADER`
+
+- **Import:** `from application_sdk.common.build_identity import BUILD_ID_HEADER`
+- **Signature:** `BUILD_ID_HEADER`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/common/build_identity.py`
 
@@ -10843,6 +10850,14 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 FastAPI server, MCP integration, middleware, health endpoint
 
 ### Classes
+
+#### `BuildIdentityHeaderMiddleware`
+
+- **Import:** `from application_sdk.server.middleware import BuildIdentityHeaderMiddleware`
+- **Also importable from:** `application_sdk.server.middleware.build_identity`
+- **Signature:** `class BuildIdentityHeaderMiddleware(app: ASGIApp, *, build_id: str)`
+- **Summary:** Add :data:`BUILD_ID_HEADER` with *build_id* to every HTTP response.
+- **Defined in:** `application_sdk/server/middleware/build_identity.py`
 
 #### `HealthStatus`
 

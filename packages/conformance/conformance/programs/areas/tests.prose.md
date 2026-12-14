@@ -253,11 +253,15 @@ residue for a human to apply, not an applied edit:
 
 - **T005 AssertionFreeTest** — a collected test's body is non-empty but
   contains no recognised assertion. Read the test body and the function it
-  calls to determine what outcome the test was meant to verify, then add a
-  concrete assertion on that outcome — e.g. a return value, a record count, a
-  side effect on disk, or a raised exception. Do not add `assert True` or any
-  other constant-true placeholder to make the finding go away — that
-  converts a T005 into a T007 (`VacuousAssertion`), which is not a fix.
+  calls to identify the intended outcome, then assert on a concrete outcome —
+  e.g. a return value, a record count, a side effect on disk, or a raised
+  exception. If successful completion without an exception is itself the
+  substantive outcome and the call has no meaningful return value or separate
+  observable state to assert (e.g. a TLS handshake), mark the call with
+  `# should not raise` / `# must not raise`; T005 recognizes this as the
+  assertion. Do not add `assert True` or any other constant-true placeholder to
+  make the finding go away — that converts a T005 into a T007
+  (`VacuousAssertion`), which is not a fix.
 
   A direct same-name override of the SDK's `BaseE2ETest.test_full_dag_runs_end_to_end`
   is already assertion-bearing: the inherited full-DAG scenario grades the run's
@@ -267,10 +271,11 @@ residue for a human to apply, not an applied edit:
   `app/generated/_e2e_base.py`; an app-local intermediate base, or an arbitrary
   call to a superclass test/helper, still needs an outcome assertion.
 
-  If the test's only real purpose is confirming a call doesn't raise (rare —
-  most such tests are better expressed by also asserting on the return
-  value), leave it flagged and route to residue with that assessment rather
-  than fabricating an assertion that doesn't reflect real intent.
+  When a meaningful return value or observable state change is available,
+  assert on that outcome instead (and keep a no-raise marker only if successful
+  completion is also part of the contract). Route to residue only when the
+  intended outcome remains unclear after inspecting the test and callee, or
+  requires an app-specific decision; explain that uncertainty.
 
   `classification` is always `"judgment"` — knowing what outcome a test
   *should* verify requires reading the code under test, not just the finding.

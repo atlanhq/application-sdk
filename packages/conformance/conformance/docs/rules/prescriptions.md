@@ -5,7 +5,7 @@
 
 # Prescription Rules (P-series)
 
-**64 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_name_alignment` (P025), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
+**65 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_identity` (P074, folding in P025, K009, K013 and O005), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -87,6 +87,7 @@ reassigned.
 | [P071](#p071) | `CatalogStoreOutsideJoeStar` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 | [P072](#p072) | `JoeStarInternalImport` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 | [P073](#p073) | `ConnectionCacheReference` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
+| [P074](#p074) | `AppNameNotDerived` | `block` | `app` | `app-name-alignment` | — | 0.68.0 |
 
 ---
 
@@ -1356,7 +1357,7 @@ suppress with `# conformance: ignore[P024] <reason>`.
 
 **Tier:** `block` · **Scope:** `app` · **Category:** `app-name-alignment` · **Autofixable:** — · **Since:** 0.9.0
 
-> App name in code, atlan.yaml, or .env.example do not agree
+> Superseded by P074: app name in code, atlan.yaml, or .env.example do not agree
 
 **Rationale:** Three independent sources declare an app's name: the App subclass (code, authoritative),
 atlan.yaml top-level name: (contract), and ATLAN_APPLICATION_NAME in .env.example (env).
@@ -1375,6 +1376,11 @@ reports progress, the same silent-zero-asset class P030 polices at the upload se
   listening on.
 - **Decision:** app owner decides — align the contract and .env.example to the code name, or rename
   App.name with a legacy_workflow_types alias
+
+**Superseded by P074 AppNameNotDerived.** This check now runs inside P074, which
+compares every App class, `ATLAN_APPLICATION_NAME` and generated name with the
+marketplace name, bundles included. P025 no longer reports findings; the ID is kept so
+existing links resolve. Suppress P074, not P025.
 
 Three independent sources declare an app's name:
 
@@ -1426,8 +1432,9 @@ The code-derived name is the source of truth (mirrors
 
 3. Update `ATLAN_APPLICATION_NAME` in `.env.example` to match the code name.
 
-Suppress with `# conformance: ignore[P025] <reason>` on the App class definition line
-(or the comment-only line directly above it) when a deliberate mismatch is justified.
+P074 now reports this, so `ignore[P025]` suppresses nothing. An existing outlier
+suppresses with `# conformance: ignore[P074] <M5 issue> <reason>` on the App class
+definition line (or the comment-only line directly above it).
 
 ---
 
@@ -3895,5 +3902,100 @@ stays visible in SARIF.
 
 Temporary: once the connection cache is retired, any app still reading it breaks and
 must migrate, and this rule has nothing left to catch.  It is removed then (FND-5996).
+
+---
+
+## P074 — `AppNameNotDerived` {#p074}
+
+**Tier:** `block` · **Scope:** `app` · **Category:** `app-name-alignment` · **Autofixable:** — · **Since:** 0.68.0
+
+> An app name is not the value derived from the marketplace name (ADR-0026)
+
+**Rationale:** One app went by several names (Power BI: `powerbi`, `power-bi-app`, `powerbi-crawler`),
+and every reader kept its own hand-written map between them. When a map fell behind,
+something broke without an error: the run page showed 'No error logs available' for a
+blocked run (FND-6315), bundle apps' logs went missing (CNCT-129), and extract and
+publish read different object-store prefixes (BLDX-1491). ADR-0026 makes the marketplace
+name the one name an app declares and derives the rest. This rule blocks any name that
+is not the derived value, so no new divergence lands while the existing outliers switch
+over. Customer impact: a divergent name hides a run's logs from the customer, or
+publishes nothing while the run reports success.
+
+### What correct looks like
+
+- **Compliant example:** atlan-metabase-app contract/app.pkl — `name = "metabase"` is the marketplace name, and
+  every name it generates is derived from it: app/generated/manifest.json runs
+  `metabase:extract-metadata` and `metabase:extract-lineage` under step name `metabase`
+  on queue `atlan-metabase-{deployment_name}`, and `MetabaseApp` registers `metabase`.
+- **Decision:** app owner decides — set every name to the value ADR-0026 derives from the marketplace
+  name; an existing app renames in one pinned switch-over release and is suppressed
+  (naming FND-6331 or FND-6332) until then
+- **Interacts with:** P016 (blocking) keeps each tile equal to its `@entrypoint`, the other half of the tile
+  rule. P074 replaces P025, K009, K013 and O005, which stay in the catalog as pointers.
+  T016, T017, T024 and T025 check the e2e side of the same table.
+- **Already correct when:** Zero findings. The only accepted suppressions are on the existing outliers ADR-0026
+  lists, each naming its switch-over issue (FND-6331 for Power BI, FND-6332 for the
+  rest), and each removed in the release that switches the app over.
+
+`app` is the marketplace name: the top-level `name` in `contract/app.pkl`, or
+`atlan.yaml`'s `name` when there is no contract (or it sets no literal name).
+`atlan.yaml` is generated from the contract, so a stale one never decides the
+comparison. Every other app name is derived from it
+([ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/0026-app-names-derive-from-the-marketplace-name.md)).
+This rule checks every name the repo commits against that table:
+
+| Name | Must be | Read from | | --- | --- | --- | | Marketplace name | plain
+lowercase-hyphenated, no `atlan-` prefix, no `-app` suffix | `contract/app.pkl`, else
+`atlan.yaml` | | `atlan.yaml` `name` | the contract's name, when there is a contract |
+`atlan.yaml` (it is generated from the contract) | | Registered App name | `{app}` |
+every leaf App class (`name`, or the kebab-cased class name when unset) | | Workflow
+type | `{app}` or `{app}:{entrypoint}`, or one of the six system types | the app's own
+nodes in `app/generated/**/manifest.json` | | Step name (`app_name`) | `{app}` in a
+one-tile app; `{app}-{tile}` in a multi-tile app, or `{app}` for a tile named after the
+app | the app's own nodes | | Task queue | `atlan-{app}-{deployment}` | the app's own
+nodes | | `ATLAN_APPLICATION_NAME` | unset, or `{app}` | `.env.example`, `Dockerfile`,
+`.github/workflows/tests.yaml` | | Tests workflow `app-name` | `{app}` |
+`.github/workflows/tests.yaml` |
+
+A node is another app's when it runs on a system app's queue (`atlan-publish-…`,
+`atlan-query-intelligence-…`, …), runs a toolkit-owned workflow, or is an Automation
+Engine node. Its names are that app's, so only its step name is checked: it must be the
+app that runs it (formerly K013).
+
+The system workflow types `PublishWorkflow`, `QueryIntelligenceWorkflow`,
+`LineageWorkflow`, `KeifuWorkflow`, `NotificationWorkflow` and `PowerQueryParserApp` are
+the only fixed exemptions (ADR-0026 rule 5).
+
+It also fails:
+
+* a single-brace placeholder (`{app_name}`, `{name}`, …) left unrendered in a generated
+  artifact (formerly K009);
+* a plain Python string literal that freezes `{app_name}` (formerly O005);
+* a log call that passes `app_name` itself, as a keyword, in `extra=`, or through
+  `bind()`: the framework stamps it (ADR-0026 rule 3).
+
+Every message names the canonical value.
+
+**Where it reports.** Contract-derived names (the marketplace name and every manifest
+finding) are reported on `contract/app.pkl`'s top-level `name =` line, because the
+manifest is a `pkl eval` output and JSON has no comment syntax. The others are reported
+on the line that sets the value.
+
+**Not checked yet.** Names built by hand in app code (`f"atlan-{app}-…"`,
+`artifacts/apps/<name>/` literals) are left to FND-6319, which adds the SDK module that
+derives them. Until then a literal check cannot tell another app's legitimate prefix
+(publish's state prefix, a per-connector configmap) from drift. A previous name declared
+for a switch-over release (FND-6317) is not recognised yet; an app switching over keeps
+its suppression until that release.
+
+**Fix.** Set the name in `contract/app.pkl` (or the App class, or the env file) to the
+derived value and regenerate with `pkl eval -m . contract/app.pkl`. An existing app
+renames in one pinned switch-over release (ADR-0026 rule 6).
+
+**Suppression.** Only the existing outliers may suppress this rule, with a reason that
+names their switch-over issue: FND-6331 for Power BI, FND-6332 for every other outlier.
+On the contract: `// conformance: ignore[P074] FND-6332 <reason>` above the `name =`
+line. Elsewhere: `# conformance: ignore[P074] FND-6332 <reason>` above the line. A new
+app, or a new divergent name, never gets a suppression.
 
 ---

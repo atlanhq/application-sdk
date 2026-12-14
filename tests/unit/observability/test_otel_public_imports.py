@@ -58,7 +58,7 @@ def _internal_imports(tree: ast.Module) -> list[tuple[int, str]]:
 def _log_record_names(tree: ast.Module) -> set[str]:
     """Local names bound to OTel ``LogRecord``, aliases included.
 
-    ``from opentelemetry._logs import LogRecord as OTelLogRecord`` binds
+    ``from opentelemetry.logs import LogRecord as OTelLogRecord`` binds
     ``OTelLogRecord``; matching on the literal ``LogRecord`` alone would let
     that alias reintroduce the deprecated keywords unseen.
     """
@@ -118,7 +118,7 @@ def test_no_opentelemetry_internal_imports() -> None:
     ]
     assert not offenders, (
         "Import OpenTelemetry from its public modules (e.g. "
-        "opentelemetry.sdk._logs.export), not an _internal path a 1.x minor "
+        "opentelemetry.sdk.logs.export), not an _internal path a 1.x minor "
         "may move:\n" + "\n".join(offenders)
     )
 
@@ -140,18 +140,18 @@ def test_no_deprecated_log_record_trace_kwargs() -> None:
     ("source", "expected"),
     [
         (
-            "from opentelemetry.sdk._logs._internal.export import X",
-            [(1, "opentelemetry.sdk._logs._internal.export")],
+            "from opentelemetry.sdk.logs._internal.export import X",
+            [(1, "opentelemetry.sdk.logs._internal.export")],
         ),
         (
-            "import opentelemetry.sdk._logs._internal",
-            [(1, "opentelemetry.sdk._logs._internal")],
+            "import opentelemetry.sdk.logs._internal",
+            [(1, "opentelemetry.sdk.logs._internal")],
         ),
         (
-            "def f():\n    from opentelemetry.sdk._logs import _internal",
-            [(2, "opentelemetry.sdk._logs._internal")],
+            "def f():\n    from opentelemetry.sdk.logs import _internal",
+            [(2, "opentelemetry.sdk.logs._internal")],
         ),
-        ("from opentelemetry.sdk._logs.export import X", []),
+        ("from opentelemetry.sdk.logs.export import X", []),
         ("from mylib._internal import X", []),
     ],
 )
@@ -168,12 +168,12 @@ def test_internal_import_detector(source: str, expected: list[tuple[int, str]]) 
             [(1, "span_id"), (1, "trace_flags")],
         ),
         (
-            "from opentelemetry._logs import LogRecord as OTelLogRecord\n"
+            "from opentelemetry.logs import LogRecord as OTelLogRecord\n"
             "OTelLogRecord(trace_id=1, body='x')",
             [(2, "trace_id")],
         ),
         (
-            "import opentelemetry._logs as otel_logs\n"
+            "import opentelemetry.logs as otel_logs\n"
             "otel_logs.LogRecord(trace_flags=f)",
             [(2, "trace_flags")],
         ),

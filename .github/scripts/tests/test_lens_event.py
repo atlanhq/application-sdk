@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import re
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -635,7 +636,11 @@ def test_a_run_changing_status_between_the_status_queries_is_never_missed():
         calls = iter(timeline)
 
         def transport(
-            method: str, path: str, body: object, accept: str
+            method: str,
+            path: str,
+            body: object,
+            accept: str,
+            calls: Iterator[int] = calls,
         ) -> tuple[int, str]:
             now = lifecycle[next(calls)]
             asked = path.split("status=")[1].split("&")[0]

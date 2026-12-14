@@ -60,6 +60,18 @@ execution layer copies it onto :class:`~application_sdk.app.context.AppContext`,
 so every app inherits it with no per-app change. The handler serves it on the
 already-proxied configmap route under :data:`BUILD_IDENTITY_CONFIGMAP_ID`, so
 reading it from outside the cluster needs no new Heracles rule.
+
+On every response, for e2e images
+---------------------------------
+The configmap route answers through Heracles, which is not the path an app's
+own routes take. A route suite (``RouteE2ETest``) calls the app through the
+tenant ingress, so the question it needs answered is narrower: *which build
+answered this request?* When the ``ATLAN_BUILD_ID`` ENV is set, the handler
+service stamps it on every HTTP response as :data:`BUILD_ID_HEADER`, and the
+route suite compares it with the build CI installed (FND-6348).
+
+ENV only, not the baked file: the ENV is the e2e carrier, so a released image
+never sends the header, and production responses carry no build tag.
 """
 
 from __future__ import annotations
@@ -70,6 +82,7 @@ from application_sdk._build_info import load_build_info
 
 __all__ = [
     "BUILD_ID_ENV",
+    "BUILD_ID_HEADER",
     "BUILD_IDENTITY_CONFIGMAP_ID",
     "BUILD_INFO_BUILD_ID_KEY",
     "build_identity",
@@ -77,6 +90,13 @@ __all__ = [
 
 #: Image ``ENV`` carrying the build identity. Stamped at image build time.
 BUILD_ID_ENV = "ATLAN_BUILD_ID"
+
+#: Response header carrying the ``ATLAN_BUILD_ID`` stamp of an e2e image.
+#:
+#: Sent by the handler service on every HTTP response when the ENV is set, so a
+#: route suite can tell which build answered each request through the tenant
+#: ingress. Never sent by a released image (see the module docstring).
+BUILD_ID_HEADER = "X-Atlan-Build-Id"
 
 #: The configmap id the handler answers with the build identity.
 #:
