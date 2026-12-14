@@ -218,6 +218,26 @@ the tenant's ingress, the same way the UI does.
       ingress_path = "/api/demo-events"
       oauth_scopes = ("demo-events-scope",)
   ```
+- The suite checks which build answers it (FND-6348). CI installs this PR's
+  build before every leg, but the pre-leg `verify` asks through Heracles, not
+  through the app's ingress, and settles for the install record when the pod
+  does not answer it. A rollout still in flight, or a concurrent run on the same
+  pool tenant, can leave another pod answering the suite. So an e2e image sends
+  its `ATLAN_BUILD_ID` on every response as `X-Atlan-Build-Id` (released images
+  send nothing), and CI passes the installed build to the suite as
+  `E2E_EXPECTED_BUILD_ID`. With it set:
+  - before the first test of the class, the readiness wait also requires a
+    response carrying that build, and runs even without a `readiness_path`
+    (it then probes the ingress root, where any status counts);
+  - every later response below `ingress_path` that carries a build must carry
+    that one. A response with no header, such as a gateway's auth refusal, is
+    not checked.
+
+  Either failure raises `RouteBuildMismatchError` (a `RouteNotReadyError`),
+  naming the expected build and the one seen, or saying no response carried the
+  header. CI leaves the variable empty for a hosted api app, whose routes the
+  common app server answers, and for a run that installed nothing; a local run
+  without it checks nothing.
 - Register undo steps with `self.add_cleanup(fn, *args)`. They run after each
   test, last added first, even when the test failed.
 - `self.assert_status(response, status)` asserts the status with the method,
@@ -230,7 +250,7 @@ the tenant's ingress, the same way the UI does.
   never exist. The shared tenant auth comes from `application_sdk.testing.harness`
   instead. Put the suite in its own file under
   `tests/e2e/`; CI runs each file as its own leg, after installing this PR's
-  build on the tenant and checking the running pod's build identity.
+  build on the tenant.
 
 ### The SDR base class
 
