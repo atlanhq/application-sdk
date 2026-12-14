@@ -1,9 +1,4 @@
 {
-  "icon": "https://assets.atlan.com/assets/fullscreen-exit.svg",
-  "helpdeskLink": "",
-  "logo": "https://assets.atlan.com/assets/fullscreen-exit.svg",
-  "connector": "postgres",
-  "defaultConnectorType": "rest",
   "config": {
     "properties": {
       "host": {

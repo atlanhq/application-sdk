@@ -9,7 +9,9 @@
 ///     `DropDown.emptyDefault` on a multi-select.
 ///   - `credentialIdentityProperties = false` and the shared `extra` group's
 ///     heading (`credentialSharedExtraLabel` / `Header` / `NestedValue`).
-///   - `ConnectionCreator.emitMultipleMode`: `ui.mode: "multiple"`.
+///   - `ConnectionCreator.emitMultipleMode`: `ui.mode: "multiple"`, and
+///     `injectConnector = false`: no injected `ui.connector`.
+///   - `credentialWrapper = false`: the credential config is only `config`.
 ///   - `ConnectionSelector.multiSelectMaxItems`: the `_input.py` list bound a
 ///     multi-select connection field already shipped with (`MaxItems(50)`).
 amends "../../src/App.pkl"
@@ -42,6 +44,7 @@ credentialCommonFields {
   }
 }
 credentialIdentityProperties = false
+credentialWrapper = false
 credentialSharedExtraLabel = "Network"
 credentialSharedExtraHeader = null
 credentialSharedExtraNestedValue = false
@@ -75,6 +78,7 @@ uiConfig {
         ["connection"] = new ConnectionCreator {
           placeholderText = "Connection Name"
           emitMultipleMode = true
+          injectConnector = false
         }
         ["name-regex"] = new TextInput {
           title = "Name regex"

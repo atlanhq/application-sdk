@@ -774,6 +774,13 @@ class ConnectionCreator extends UIElement {
   /// in which case the key is omitted and behaviour is unchanged.
   hidden connectorType: String?
 
+  /// Whether the toolkit injects the app's `connector` as `ui.connector`.
+  /// Default `true`. `false` keeps the hand-written form's shape with no
+  /// `ui.connector`; the frontend then falls back to the workflow's source
+  /// label for a new connection's qualified name, so set it only when that
+  /// label equals the connector type. Only the workflow config changes.
+  hidden injectConnector: Boolean = true
+
   /// Render `ui.mode = "multiple"` after `ui.connector`, as some hand-written
   /// forms carry on the connection widget. Default `false`: no `ui.mode`. Only
   /// the workflow config changes; the manifest arg and `_input.py` do not.

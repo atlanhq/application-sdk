@@ -52,6 +52,18 @@ local credShaped = (credBase) {
   credentialSharedExtraHeader = null
   credentialSharedExtraNestedValue = false
 }
+local credTwo = (credBase) {
+  credentialAuthOptions { ["token"] = new App.AuthOption { label = "Token"; fields { new App.FieldSpec { name = "password"; sensitive = true } } } }
+}
+local credBare = (credTwo) { credentialWrapper = false; credentialAuthEmitHidden = false }
+local function credDoc(m: App) =
+  parse(m.output.files["app/generated/atlan-connectors-shape-test.json"].text)
+local creatorNoInject = (credBase) {
+  uiConfig { tasks { ["Configuration"] { inputs { ["connection"] = new App.ConnectionCreator { injectConnector = false } } } } }
+}
+local creatorInject = (credBase) {
+  uiConfig { tasks { ["Configuration"] { inputs { ["connection"] = new App.ConnectionCreator {} } } } }
+}
 local function credProps(m: App) =
   parse(m.output.files["app/generated/atlan-connectors-shape-test.json"].text)["config"]["properties"]
 
@@ -118,5 +130,25 @@ facts {
     module.catch(() -> allFiles((credShaped) { credentialConnectorTypeDefault = "dual" }))
       .contains("credentialIdentityProperties = false drops the hidden name / connector / connectorType")
     allFiles(credShaped).containsKey("app/generated/atlan-connectors-shape-test.json")
+  }
+
+  ["credentialWrapper = false and credentialAuthEmitHidden = false; defaults keep both"] {
+    credDoc(credTwo).keys.toList() == List("icon", "helpdeskLink", "logo", "connector", "defaultConnectorType", "config")
+    credDoc(credBare).keys.toList() == List("config")
+    credDoc(credTwo)["config"]["properties"]["auth-type"]["ui"]["hidden"] == false
+    !credDoc(credBare)["config"]["properties"]["auth-type"]["ui"].containsKey("hidden")
+    credDoc(credBare)["config"]["properties"]["auth-type"]["ui"].toMap()
+      == credDoc(credTwo)["config"]["properties"]["auth-type"]["ui"].toMap().remove("hidden")
+  }
+
+  ["refused: credentialWrapper = false with an envelope setting, and authEmitHidden = false on a hidden radio"] {
+    module.catch(() -> allFiles((credBare) { credentialLogo = "x" })).contains("credentialWrapper = false writes no envelope")
+    module.catch(() -> allFiles((credBase) { credentialAuthEmitHidden = false }))
+      .contains("sets authEmitHidden = false (credentialAuthEmitHidden on the primary) but its auth-type radio is hidden")
+  }
+
+  ["ConnectionCreator.injectConnector = false leaves ui.connector out"] {
+    props(creatorInject)["connection"]["ui"]["connector"] == "shape-test"
+    !props(creatorNoInject)["connection"]["ui"].containsKey("connector")
   }
 }

@@ -638,6 +638,18 @@ credentialSharedExtraNestedValue: Boolean?
 /// `identityProperties`). Only the credential config changes.
 credentialIdentityProperties: Boolean = true
 
+/// Whether the primary credential config has its envelope (`icon`,
+/// `helpdeskLink`, `logo`, `connector`, `defaultConnectorType`). Default
+/// `true`. `false` writes only `{"config": ...}` (plus any
+/// `credentialTemplates`), like `CredentialConfig.wrapper = false`, for a
+/// hand-written form that never had them. Refused together with
+/// `credentialIcon` / `credentialLogo` / `credentialHelpdeskLink` /
+/// `credentialOmitDefaultConnectorType`, which would be dropped.
+credentialWrapper: Boolean = true
+
+/// See `CredentialConfig.authEmitHidden`. Default `true`.
+credentialAuthEmitHidden: Boolean = true
+
 /// Conditional-required rules for the credential form: the one rule list per
 /// credential config. Each rule lands where the frontend can apply it.
 ///
@@ -1557,6 +1569,12 @@ class CredentialConfig {
   /// submitted credential body is the same. The primary config is not
   /// affected; it always uses the auto-derived rule.
   authHidden: Boolean?
+
+  /// Whether the auth-type radio's `ui` carries `hidden`. Default `true`.
+  /// `false` leaves the key out, as a hand-written form whose radio is shown
+  /// does; refused when the radio is hidden, since dropping `hidden: true`
+  /// would show it. The primary mirrors it as `credentialAuthEmitHidden`.
+  authEmitHidden: Boolean = true
 
   /// Placeholder for the hidden `name` property. Default `"Host Name"`.
   /// Refused when `!identityProperties`.
@@ -3884,6 +3902,8 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   sharedExtraHeader = credentialSharedExtraHeader
   sharedExtraNestedValue = credentialSharedExtraNestedValue
   identityProperties = credentialIdentityProperties
+  wrapper = credentialWrapper
+  authEmitHidden = credentialAuthEmitHidden
   rules = credentialRules
   authTitle = credentialAuthTitle
   authDefault = credentialAuthDefault
@@ -3915,6 +3935,10 @@ local function renderCredentialConfigWith(
   // Same rule as `credentialAuthHidden` (a one-option radio adds nothing),
   // unless the config forces it.
   let (authHidden = c.authHidden ?? (c.authOptions.length == 1))
+  let (_authEmitHiddenCheck = if (!c.authEmitHidden && authHidden)
+      throw("Credential config `\(c.name)` sets authEmitHidden = false (credentialAuthEmitHidden on the primary) "
+        + "but its auth-type radio is hidden; leaving `ui.hidden` out would show it. Remove the setting.")
+    else null)
   new Mapping {
   when (c.wrapper) {
     ["icon"] = c.icon ?? icon
@@ -3976,7 +4000,7 @@ local function renderCredentialConfigWith(
           }
           ["ui"] = new Mapping {
             ["widget"] = "radio"
-            ["hidden"] = authHidden
+            when (c.authEmitHidden) { ["hidden"] = authHidden }
             ["label"] = c.authTitle
             when (c.authRules != null) { ["rules"] = c.authRules }
             when (c.authPlaceholder != null) { ["placeholder"] = c.authPlaceholder }
@@ -4210,16 +4234,21 @@ local function generateCredentialConfig(): Mapping<String, Any> =
 /// Refuses primary-credential knobs that would be dropped. Forced from `output`.
 local _credentialTopLevelCheck: Any =
   let (declared = credentialOmitDefaultConnectorType || credentialTemplates != null || !credentialIdentityProperties
+    || !credentialWrapper || !credentialAuthEmitHidden
     || credentialIcon != null || credentialLogo != null || credentialHelpdeskLink != null)
   if (!declared) null
   else if (!entrypoints.isEmpty)
-    throw("credentialOmitDefaultConnectorType / credentialIdentityProperties / credentialTemplates / credentialIcon / credentialLogo / "
+    throw("credentialOmitDefaultConnectorType / credentialIdentityProperties / credentialWrapper / credentialAuthEmitHidden / credentialTemplates / credentialIcon / credentialLogo / "
       + "credentialHelpdeskLink is set on a multi-entrypoint bundle root, which renders no credential config of its "
       + "own. Set it on the `contract` of the entrypoint that owns the credential config.")
   else if (!primaryConfigmapWritten)
-    throw("credentialOmitDefaultConnectorType / credentialIdentityProperties / credentialTemplates / credentialIcon / credentialLogo / "
+    throw("credentialOmitDefaultConnectorType / credentialIdentityProperties / credentialWrapper / credentialAuthEmitHidden / credentialTemplates / credentialIcon / credentialLogo / "
       + "credentialHelpdeskLink is set but the primary credential config is not generated (it needs uiConfig, "
       + "hasCredentialConfig = true and credentialAuthOptions), so the setting would be dropped.")
+  else if (!credentialWrapper && (credentialIcon != null || credentialLogo != null || credentialHelpdeskLink != null
+      || credentialOmitDefaultConnectorType))
+    throw("credentialWrapper = false writes no envelope, so credentialIcon / credentialLogo / "
+      + "credentialHelpdeskLink / credentialOmitDefaultConnectorType would be dropped. Remove them.")
   else if (!credentialIdentityProperties && primaryConfigmapWritten
       && (credentialConnectorTypeDefault != null || credentialConnectorDefault != null))
     throw("credentialIdentityProperties = false drops the hidden name / connector / connectorType properties, but "
@@ -4994,7 +5023,7 @@ local connectorInjectedUiConfig: Widgets.UIConfig? =
           inputs {
             for (inKey, inEl in step.inputs) {
               [inKey] =
-                if (inEl is Widgets.ConnectionCreator)
+                if (inEl is Widgets.ConnectionCreator && (inEl as Widgets.ConnectionCreator).injectConnector)
                   (inEl as Widgets.ConnectionCreator) { connectorType = connector!!.value }
                 else inEl
             }
