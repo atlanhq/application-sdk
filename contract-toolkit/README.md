@@ -496,6 +496,13 @@ changes nothing. One that differs is deprecated: it still applies, and `pkl eval
 prints a warning that names the `legacy` entry that would keep it. A later major
 version refuses it. One that differs from a `legacy` entry is refused now.
 
+While any name is deprecated, generation also writes
+`app/generated/names-deprecations.yaml`: each warning (`deprecations`, with its
+`entrypoint` on a bundle) and `legacy`, the one block that keeps them all, ready to
+paste into `contract/app.pkl` (merge it into the existing block when
+`legacy_declared` is true). Conformance reads it (FND-6423). With the block in place
+the output is the same, the warnings stop, and the file is no longer generated.
+
 An app that runs on a non-derived name today (an *outlier*) declares it, and
 only it, in one `legacy` block on its root contract (`contract/app.pkl`). It
 keeps that name until the app's switch-over release:

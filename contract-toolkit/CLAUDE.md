@@ -23,6 +23,7 @@ Contracts generate — from one `pkl eval --project-dir contract -m . contract/a
 - `app/generated/manifest.json` — Automation Engine DAG
 - `app/generated/_input.py` — typed SDK input model
 - `app/generated/artifact_schemas.json` — data hand-off declarations (only when `artifactSchemas` is non-empty)
+- `app/generated/names-deprecations.yaml` — deprecated hand-set names and the `legacy` block that keeps them, for conformance (only while there is one; ADR-0026 rule 6a)
 
 ## Main Files
 

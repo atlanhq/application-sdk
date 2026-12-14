@@ -180,6 +180,35 @@ declare it once instead, as `legacy { workflowType = "MinimalWorkflow" }`, which
 until the app's switch-over release (ADR-0026 rule 6).
 ```
 
+**`names-deprecations.yaml`.** While a contract has a deprecated name, generation
+also writes `app/generated/names-deprecations.yaml` (single-entrypoint app or bundle
+root; a bundle's entrypoints are included), for conformance (FND-6423) to report and
+fix:
+
+```yaml
+adr: ADR-0026
+deprecations:
+- entrypoint: crawler        # bundle only
+  message: '`name = "crawler"` differs from the derived "teradata-crawler" (ADR-0026). …'
+legacy_declared: false       # true: merge `legacy` into the contract's existing block
+legacy: |
+  legacy {
+    entrypoints {
+      ["crawler"] {
+        stepName = "crawler"
+        workflowType = "crawler"
+      }
+    }
+  }
+```
+
+`legacy` keeps every deprecated name, so pasting it into `contract/app.pkl` leaves the
+generated output the same and stops the warnings; the file is then no longer
+generated. Where every manifest-bearing contract hand-sets a workflow type
+`{X}:{entrypoint}` for one `X`, the block declares `registeredAppName = "X"` instead
+of each type. The file is YAML because the SDK serves every `app/generated/**/*.json`
+as a configmap.
+
 **`legacy`.** An outlier declares each non-derived name once, in the root
 contract's `legacy` block. The generated files carry only the resolved names, so the
 root contract is the one place a divergence is visible, and so the one place a P074

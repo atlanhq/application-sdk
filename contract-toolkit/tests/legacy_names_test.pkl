@@ -9,6 +9,7 @@
 amends "pkl:test"
 
 import "pkl:json"
+import "pkl:yaml"
 
 import "../examples/minimal/app.pkl" as minimal
 import "../examples/bundle/app.pkl" as bundle
@@ -26,6 +27,23 @@ local function manifestOf(m: Module, path: String): Mapping =
   parser.parse(m.output.files[path].text) as Mapping
 
 local minimalManifest = manifestOf(minimal, "app/generated/manifest.json")
+
+/// A bundle whose tiles hand-set deprecated names.
+local handSetBundle = (twoTileBundle) {
+  entrypoints = new Listing {
+    new App.Entrypoint { name = "crawler"; contract = (tileContract) {
+      name = "crawler"
+      extraNodes { ["own"] = new App.DAGNode { displayName = "Own"; taskQueue = "atlan-crawler-{deployment_name}"; workflowType = "crawler:own"; appName = "own-app"; dependsOn { "extract" } } }
+    } }
+    new App.Entrypoint { name = "miner"; contract = (tileContract) { connectorConfigName = "atlan-connectors-miner" } }
+  }
+}
+
+local deprecationsPath = "app/generated/names-deprecations.yaml"
+
+/// `app/generated/names-deprecations.yaml` of `m`, parsed.
+local function deprecationsOf(m: Module): Mapping =
+  new yaml.Parser { useMapping = true }.parse(m.output.files[deprecationsPath].text) as Mapping
 
 /// The deprecation warnings generation prints for `m` and its bundle entrypoints.
 local function warnings(m: App): List<String> =
@@ -535,5 +553,105 @@ facts {
         man["names"]["streaming_workflow_type"] == "\(minimal.name):stream"
           && man["previous_names"]["streaming_workflow_type"] == "OtherStream"
           && warnings(m).isEmpty
+  }
+
+  // ── names-deprecations.yaml: the machine-readable warnings, for conformance ──
+  ["A deprecated name writes names-deprecations.yaml with the legacy block that keeps it"] {
+    let (d = deprecationsOf((minimal) { workflowType = "MinimalWorkflow" }))
+      d["adr"] == "ADR-0026"
+        && (d["deprecations"] as Listing).length == 1
+        && ((d["deprecations"] as Listing)[0] as Mapping)["message"].startsWith("`workflowType = \"MinimalWorkflow\"` differs")
+        && d["legacy_declared"] == false
+        && d["legacy"] == """
+          legacy {
+            workflowType = "MinimalWorkflow"
+          }
+
+          """
+    // No deprecation, no file: an app that declares nothing outside `legacy`
+    // generates exactly what it did.
+    !minimal.output.files.toMap().containsKey(deprecationsPath)
+    !(minimal) { legacy { workflowType = "MinimalWorkflow" } }.output.files.toMap().containsKey(deprecationsPath)
+  }
+
+  ["A bundle's file is written once, by the root, with every entrypoint's entries"] {
+    let (m = handSetBundle)
+      let (d = deprecationsOf(m))
+        m.output.files.toMap().keys.filter((k) -> k.endsWith("names-deprecations.yaml")) == Set(deprecationsPath)
+          && (d["deprecations"] as Listing).length == 3
+          && d["legacy"] == """
+            legacy {
+              entrypoints {
+                ["crawler"] {
+                  connectorConfigName = "atlan-connectors-crawler"
+                  nodeAppNames {
+                    ["own"] = "own-app"
+                  }
+                  stepName = "crawler"
+                  taskQueuePrefix = "atlan-crawler"
+                  workflowType = "crawler"
+                }
+                ["miner"] {
+                  connectorConfigName = "atlan-connectors-miner"
+                }
+              }
+            }
+
+            """
+    // The block, declared: the same output, and neither warnings nor file.
+    let (declared = (twoTileBundle) {
+      entrypoints = new Listing {
+        new App.Entrypoint { name = "crawler"; contract = (tileContract) {
+          name = "crawler"
+          extraNodes { ["own"] = new App.DAGNode { displayName = "Own"; taskQueue = "atlan-crawler-{deployment_name}"; workflowType = "crawler:own"; appName = "own-app"; dependsOn { "extract" } } }
+        } }
+        new App.Entrypoint { name = "miner"; contract = (tileContract) { connectorConfigName = "atlan-connectors-miner" } }
+      }
+      legacy {
+        entrypoints {
+          ["crawler"] {
+            connectorConfigName = "atlan-connectors-crawler"
+            nodeAppNames { ["own"] = "own-app" }
+            stepName = "crawler"
+            taskQueuePrefix = "atlan-crawler"
+            workflowType = "crawler"
+          }
+          ["miner"] { connectorConfigName = "atlan-connectors-miner" }
+        }
+      }
+    })
+      warnings(declared).isEmpty
+        && !declared.output.files.toMap().containsKey(deprecationsPath)
+        && manifestOf(declared, "app/generated/crawler/manifest.json")["dag"] == manifestOf(handSetBundle, "app/generated/crawler/manifest.json")["dag"]
+        && manifestOf(declared, "app/generated/miner/manifest.json")["dag"] == manifestOf(handSetBundle, "app/generated/miner/manifest.json")["dag"]
+  }
+
+  ["The block uses registeredAppName only when every entrypoint's type would stay the same"] {
+    let (all = (twoTileBundle) {
+      entrypoints = new Listing {
+        new App.Entrypoint { name = "crawler"; contract = (tileContract) { workflowType = "old-app:crawler" } }
+        new App.Entrypoint { name = "miner"; contract = (tileContract) { workflowType = "old-app:miner" } }
+      }
+    })
+      deprecationsOf(all)["legacy"] == """
+        legacy {
+          registeredAppName = "old-app"
+        }
+
+        """
+    // The miner's type is derived today ("two-tile:miner"): `registeredAppName`
+    // would rename it, so each hand-set type is declared instead.
+    let (one = (twoTileBundle) {
+      entrypoints = new Listing {
+        new App.Entrypoint { name = "crawler"; contract = (tileContract) { workflowType = "old-app:crawler" } }
+        new App.Entrypoint { name = "miner"; contract = tileContract }
+      }
+    })
+      deprecationsOf(one)["legacy"].contains("[\"crawler\"] {\n      workflowType = \"old-app:crawler\"")
+        && !deprecationsOf(one)["legacy"].contains("registeredAppName")
+  }
+
+  ["legacy_declared says to merge into the contract's existing block"] {
+    deprecationsOf((minimal) { workflowType = "MinimalWorkflow"; legacy { persistentName = "old" } })["legacy_declared"] == true
   }
 }

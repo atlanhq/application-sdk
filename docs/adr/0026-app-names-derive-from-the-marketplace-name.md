@@ -14,6 +14,12 @@ popularity's `PopularityWorkflow` becomes rule 5's seventh exemption, lineage's
 card step `standard-lineage` is renamed to `lineage` (rule 4), and bridge's
 partner extracts (`altr`, `bigid`) are apps of their own (rule 5).
 
+Amended under FND-6322, which builds rule 2 into the contract toolkit: rule 6a
+says where an outlier declares its current names (one `legacy` block on the root
+contract) and how a hand-set name is phased out (a deprecation warning now, a
+refusal in a later major release). Rule 6.3's previous names are generated from
+that block, not declared. Rule 2 adds the streaming workflow type.
+
 ## Context
 
 Nothing written says what an app is called. Most apps picked the same names anyway,
@@ -82,6 +88,7 @@ tile, task or deployment). None of them is written by hand.
 | Registered App name | `{app}` | `powerbi` | 74 / 90 | SDK App registration |
 | Workflow type, one implicit entrypoint | `{app}` | `mysql` | 88 / 90 follow one of the two shapes | SDK (`app/entrypoint.py`) |
 | Workflow type, explicit `@entrypoint` | `{app}:{entrypoint}` | `powerbi:crawler` | (as above) | SDK (`app/entrypoint.py`) |
+| Streaming workflow type (an entrypoint whose event triggers stream) | `{app}:{entrypoint}`, the `@entrypoint` that takes the stream | `example:cdc-stream` | not scanned | Contract (`streamingWorkflowType`, checked against this form) |
 | Activity type | `{app}:{task}` | `powerbi:preflight` | follows the registered name (74 / 90) | SDK (`get_activity_name`) |
 | Step name (DAG-node `app_name`, and the log `app_name`) | `{app}` for a one-tile app; `{app}-{tile}` for a multi-tile app, except `{app}` for a tile named after the app | `powerbi-crawler` | 70 / 89 | Contract toolkit |
 | Task queue | `atlan-{app}-{deployment}`; bare `{app}` when no deployment name is set (local runs) | `atlan-powerbi-production`; `powerbi` | not scanned; the SDK derives it | SDK (`derive_task_queue`) |
@@ -261,11 +268,14 @@ platform.
 2. **Log rows are append-only.** A row written before the switch keeps its old
    `app_name`. A run from before the switch is read by the step name its own saved
    DAG recorded, so old runs stay readable without rewriting a row.
-3. **Previous names are declared for that release only.** The contract lists the
-   app's previous app name, workflow types, activity-type prefix and step names in
-   the release that changes them, for the platform's migration jobs to read. A
-   contract that still lists them in the following release fails generation and
-   conformance. The mechanism is FND-6317's `previousNames` block.
+3. **Previous names are published for that release only.** In the release that
+   changes them, the contract sets `legacy { switchOver = true }` (rule 6a), and the
+   toolkit generates `previous_names` into the manifest and `atlan.yaml` from the
+   `legacy` block: the app's previous app name, workflow types and step names, for
+   the platform's migration jobs to read (FND-6317). No contract declares previous
+   names by hand. The activity-type prefix is not in the block yet (FND-6438). A
+   contract that still carries `switchOver` in the following release is to fail
+   conformance (FND-6423); the toolkit cannot tell one release from the next.
 4. **Owned starters are migrated when the new build is promoted.** Whatever we own
    that starts a run or looks something up under the old name is rewritten at
    promotion: saved automation-engine DAGs and schedules (FND-6327), configmaps
@@ -283,19 +293,48 @@ platform.
 `App.legacy_workflow_types` is retired once its current users have switched over
 (FND-6333).
 
+### 6a. An outlier declares its current names once, in `legacy`
+
+Until its switch-over release, an outlier keeps running on the names it has. It
+declares each name that differs from rule 2, and only those, in one `legacy` block
+on its root contract (`contract/app.pkl`). The block changes nothing at runtime:
+the generated files carry the names the app runs on, so the root contract is the
+only place a divergence is visible. The block's entries are the registered App
+name, the workflow, streaming workflow and step names, DAG nodes' `app_name`, the
+task queue prefix, credential configmap and persistent name, the Argo package and
+template names (legacy by definition: nothing derives them), and the workflow-type
+aliases that replace `App.legacy_workflow_types`. A bundle declares per-tile
+entries under `entrypoints`, including a tile's own queue or configmap where it
+does not run on the bundle's.
+
+A contract that hand-sets one of these names outside `legacy` is phased out in two
+steps, so that no app's generated output changes when the toolkit adopts this rule:
+
+1. **Deprecated now.** A hand-set name that differs from rule 2 still applies.
+   Generating the contract prints a deprecation warning naming the `legacy` entry
+   that keeps it, and writes `app/generated/names-deprecations.yaml`: every
+   warning, and the `legacy` block that keeps them all. Conformance reads that file
+   (FND-6423): the warnings are its findings, and the block is its automatic fix.
+   Pasting the block makes the warnings stop and leaves the output the same. A
+   hand-set name that differs from a `legacy` entry is refused now, since no
+   existing contract can have both.
+2. **Refused in a later major release** of the toolkit, once every outlier has its
+   block (FND-6380). A hand-set name is then allowed only where it equals its
+   derived value.
+
 ### 7. Enforcement
 
 - **One blocking conformance rule**, P074 `AppNameNotDerived` (FND-6324), checks every name an app writes
   (contract and generated manifests, `atlan.yaml`, `.env.example`, Dockerfile,
   `tests.yaml`, App classes, code and tests) against the table in rule 2. A name
   passes if it is the derived value, one of rule 5's exemptions, or a previous name
-  declared for the current switch-over release. It also fails a log call that passes
+  published for the current switch-over release. It also fails a log call that passes
   `app_name`, and an `ATLAN_APPLICATION_NAME` that is set to anything but `app`.
   It folds in the rules that each checked one pair of names today (P025, K013, K009,
   O005), and points T016, T017, T024 and T025 at this table.
-- **Suppression policy.** An existing outlier may suppress the rule only with a
-  reason that names its M5 issue: FND-6331 for Power BI, FND-6332 for every other
-  outlier. A suppression with no issue, or naming any other issue, is not accepted
+- **Suppression policy.** An existing outlier may suppress the rule only on its
+  `legacy` block (rule 6a; FND-6423), with a reason that names its M5 issue: FND-6331
+  for Power BI, FND-6332 for every other outlier. A suppression with no issue, or naming any other issue, is not accepted
   in review. The suppression is removed in the release that switches the app over.
   A new app or a new divergent name never gets a suppression.
 - **ADR-0025's logger tests stay.** The tests listed in ADR-0025's Enforcement
@@ -351,7 +390,10 @@ platform.
   read.
 - application-sdk #2951 (CNCT-129): why the log `app_name` is the step name.
 - FND-6315: the regression that ADR-0025 fixed.
-- FND-6317: the switch-over procedure and `previousNames`.
+- FND-6317: the switch-over procedure and `previous_names`.
+- FND-6322: the toolkit derives every name, and the `legacy` block (rule 6a).
+- FND-6380: every outlier declares its `legacy` block.
+- FND-6423: P074 reads `legacy` and `names-deprecations.yaml`.
 - FND-6319, FND-6320, FND-6321, FND-6322, FND-6323: the SDK and toolkit derive every
   name (M3).
 - FND-6324: the conformance rule (M2).
