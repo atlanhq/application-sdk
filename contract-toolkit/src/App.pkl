@@ -305,7 +305,7 @@ marketplaceCard: Boolean = !isSystemApp
 ///
 /// Refused on a multi-entrypoint app (set `Entrypoint.packageId` on the
 /// entrypoint instead) and on a system app, which never renders a card.
-packageId: String? = if (isSystemApp || !entrypoints.isEmpty) null else "@atlan/\(names.app)"
+packageId: String? = if (isSystemApp || !entrypoints.isEmpty) null else "@atlan/\(name)"
 
 /// Extra top-level metadata fields for atlan.yaml.
 metadata: Mapping<String, Any> = new Mapping {}
@@ -421,31 +421,33 @@ taskQueuePrefix: String = names.taskQueuePrefix
 
 // ── E2E TEST HARNESS ──────────────────────────────────────────────────────────
 
-/// Argo WorkflowTemplate package names. The single knob for Argo package
-/// naming — drives two outputs:
-///   - rendered into `atlan.yaml` as `argo_package_names` (between `visibility`
-///     and `build_tag`), consumed by the marketplace; emitted only when non-empty.
-///   - the e2e test harness's single `argo_package_name`, taken as the first
-///     entry.
-/// Single-package apps can leave this empty: the harness falls back to
-/// `"@atlan/<name>"` and `atlan.yaml` omits the key. Set one entry for a scoped
-/// or non-standard package, or several for a multi-package app.
+/// Deprecated: declare Argo package names as `legacy.argoPackageNames` on the
+/// root contract. Argo packages are legacy by definition (ADR-0026): nothing
+/// derives them, and the output is unchanged. Refused together with it.
+@Deprecated { message = "Declare Argo package names as `legacy { argoPackageNames { ... } }` on the root contract (ADR-0026)." }
 argoPackageNames: Listing<String> = new Listing {}
 
-/// (Derived) Single Argo package name for the e2e harness: the first entry of
-/// `argoPackageNames`, or `"@atlan/<name>"` when the list is empty.
-local resolvedArgoPackageName: String =
-  if (!argoPackageNames.isEmpty) argoPackageNames.first else "@atlan/\(names.app)"
+/// (Derived) The app's Argo package names: `legacy.argoPackageNames`, or the
+/// deprecated top-level `argoPackageNames`.
+local argoPackages: Listing<String> =
+  if (legacy != null && !legacy!!.argoPackageNames.isEmpty) legacy!!.argoPackageNames
+  else argoPackageNames
 
-/// Argo WorkflowTemplate resource name as deployed in the cluster.
-/// Default: `"atlan-<app>"`, where `<app>` is the marketplace name (the
-/// bundle's, on a bundle entrypoint's contract).
-argoTemplateName: String = "atlan-\(names.app)"
+/// (Derived) Single Argo package name for the e2e harness: the first Argo
+/// package name, or `"@atlan/<name>"` when there is none.
+local resolvedArgoPackageName: String =
+  if (!argoPackages.isEmpty) argoPackages.first else "@atlan/\(name)"
+
+/// Deprecated: declare a non-default template name as `legacy.argoTemplateName`.
+/// The Argo WorkflowTemplate resource name the e2e harness reads. Default:
+/// `legacy.argoTemplateName`, else `"atlan-<name>"`.
+@Deprecated { message = "Declare a non-default Argo template name as `legacy { argoTemplateName = \"...\" }` on the root contract (ADR-0026)." }
+argoTemplateName: String = legacy?.argoTemplateName ?? "atlan-\(name)"
 
 /// In-cluster HTTP URL for the app's Dapr service; used by the e2e harness to
 /// forward AE workflow calls to the running app.
 /// Default: `"http://<app>.<app>-app.svc.cluster.local"`.
-appServiceUrl: String = "http://\(names.app).\(names.app)-app.svc.cluster.local"
+appServiceUrl: String = "http://\(name).\(name)-app.svc.cluster.local"
 
 // ── CREDENTIAL CONFIG ─────────────────────────────────────────────────────────
 
@@ -462,6 +464,11 @@ hasCredentialConfig: Boolean = !isSystemApp
 /// app on another configmap today declares it as
 /// `legacy { connectorConfigName = "..." }`.
 connectorConfigName: String = names.connectorConfigName
+
+/// (Derived) The credential configmap every output reads: the resolved name,
+/// which in a switch-over release is the derived one even while the hand-set
+/// `connectorConfigName` still holds the old value.
+local resolvedConnectorConfigName: String = names.connectorConfigName
 
 /// Default connector type for credentials (e.g., "jdbc", "rest").
 credentialConnectorType: String = "rest"
@@ -898,8 +905,8 @@ deploy: DeployConfig? = null
 ///
 /// Only `connectorShortName`, `connectionType` and `connectionCategory` apply
 /// here; `argoPackageName`, `argoTemplateName` and `connectorConfigName` are
-/// refused, because the root `argoPackageNames`, `argoTemplateName` and
-/// `connectorConfigName` already drive the same lines. Setting
+/// refused, because `legacy.argoPackageNames`, `legacy.argoTemplateName` and
+/// the derived `connectorConfigName` already drive the same lines. Setting
 /// `connectorShortName` changes which app the run targets, because the harness
 /// fills the manifest's `{app_name}` token from it. With a primary credential
 /// config it also emits `connector_config_name` (the root `connectorConfigName`),
@@ -932,13 +939,14 @@ entrypoints: Listing<Entrypoint> = new Listing {}
 //   task queue prefix      atlan-{app}
 //   credential configmap   atlan-connectors-{app}
 //   persistent name        {app}
-//   Argo package/template  @atlan/{app} / atlan-{app}
 //
 // A tile is an entrypoint whose contract renders a manifest (it has a
 // `uiConfig`), as P074 counts them. An app whose names differ today declares
 // each difference once, in `legacy`. The resolved names (the `legacy` entry
 // where there is one, else the derived value) are emitted as `names` into every
-// `manifest.json` and into `atlan.yaml`, for the SDK to read.
+// `manifest.json` and into `atlan.yaml`, for the SDK to read. Argo package and
+// template names are not derived: they are legacy by definition, declared in
+// `legacy` and rendered unchanged.
 
 /// The names this app runs on today that differ from the derived ones
 /// (ADR-0026). Declaring it changes nothing at runtime: the generated output
@@ -967,18 +975,26 @@ entrypoints: Listing<Entrypoint> = new Listing {}
 ///
 /// Rendered: as the resolved `names` in `manifest.json` and `atlan.yaml`
 /// (`legacy` itself is not rendered), plus `legacy_workflow_types` for
-/// `workflowTypeAliases`. The app's switch-over release (ADR-0026 rule 6) moves
-/// the block to `previousNames` and runs on the derived names.
+/// `workflowTypeAliases` and `argo_package_names` for `argoPackageNames`.
+///
+/// Switch-over (ADR-0026 rule 6, FND-6317): in the app's switch-over release,
+/// set `switchOver = true` and change nothing else. The app then runs on its
+/// derived names, and the toolkit renders every name the block changed as
+/// `previous_names` in `manifest.json` and `atlan.yaml`, for the platform's
+/// migration hooks. In the following release, delete those entries. Previous
+/// names are only ever generated from this block; a contract cannot declare
+/// them any other way. `marketplaceName`, `argoPackageNames`, `argoTemplateName`
+/// and `workflowTypeAliases` are not renamed by a switch-over: they stay in
+/// effect, and stay in the block.
 legacy: LegacyNames?
 
-/// The names this release replaces (FND-6317): the app's `legacy` block, moved
-/// here in its switch-over release, valid for that one release. Same schema as
-/// `legacy`, and each entry must differ from its derived value. Rendered as
-/// `previous_names` in `manifest.json` (the app-level entries plus this
-/// entrypoint's) and `atlan.yaml`, for the platform's migration hooks to read.
-/// It does not change any name the app runs on. Refused together with `legacy`,
-/// and on a bundle entrypoint's `contract`.
-previousNames: LegacyNames?
+/// (Derived) The `legacy` entries the app runs on: none in its switch-over
+/// release.
+local activeLegacy: LegacyNames? = if (legacy?.switchOver == true) null else legacy
+
+/// (Derived) The `legacy` entries the app's switch-over release replaces,
+/// rendered as `previous_names`.
+local previousLegacy: LegacyNames? = if (legacy?.switchOver == true) legacy else null
 
 /// (Set by a bundle root) The bundle's resolved names for this entrypoint. Not
 /// for authors: a bundle root amends each entrypoint's `contract` with it, so
@@ -1029,34 +1045,60 @@ local function isOwnWorkflowType(wt: String, registered: String): Boolean =
 
 local selfApp: String = legacy?.marketplaceName ?? name
 
-local selfRegistered: String = legacy?.registeredAppName ?? selfApp
+/// The registered App name, under the `legacy` block `l` (or none).
+local function selfRegisteredFor(l: LegacyNames?): String = l?.registeredAppName ?? selfApp
+
+local selfRegistered: String = selfRegisteredFor(activeLegacy)
 
 /// The derived extract workflow type of a single-entrypoint app: `{registered}`,
 /// or a hand-set `{registered}:{entrypoint}`.
-local selfDerivedWorkflowType: String =
-  if (workflowType != null && isOwnWorkflowType(workflowType!!, selfRegistered)) workflowType!!
-  else selfRegistered
+local function selfDerivedWorkflowTypeFor(l: LegacyNames?): String =
+  let (reg = selfRegisteredFor(l))
+  if (workflowType != null && isOwnWorkflowType(workflowType!!, reg)) workflowType!! else reg
 
-local selfNames: ResolvedNames = new ResolvedNames {
+local selfDerivedWorkflowType: String = selfDerivedWorkflowTypeFor(activeLegacy)
+
+/// A single-entrypoint app's (or a bundle root's app-level) names under the
+/// `legacy` block `l`, without `previousNames` or `pinned`.
+local function selfNamesFor(l: LegacyNames?): ResolvedNames = new ResolvedNames {
   app = selfApp
-  registeredAppName = selfRegistered
+  registeredAppName = selfRegisteredFor(l)
   isTile = true
   derivedStepName = selfApp
-  stepName = legacy?.stepName ?? selfApp
-  derivedWorkflowType = selfDerivedWorkflowType
-  workflowType = legacy?.workflowType ?? selfDerivedWorkflowType
+  stepName = l?.stepName ?? selfApp
+  derivedWorkflowType = selfDerivedWorkflowTypeFor(l)
+  workflowType = l?.workflowType ?? selfDerivedWorkflowTypeFor(l)
   derivedTaskQueuePrefix = "atlan-\(selfApp)"
-  taskQueuePrefix = legacy?.taskQueuePrefix ?? "atlan-\(selfApp)"
+  taskQueuePrefix = l?.taskQueuePrefix ?? "atlan-\(selfApp)"
   derivedConnectorConfigName = "atlan-connectors-\(selfApp)"
-  connectorConfigName = legacy?.connectorConfigName ?? "atlan-connectors-\(selfApp)"
-  persistentName = legacy?.persistentName ?? selfApp
-  nodeAppNames = legacy?.nodeAppNames ?? new Mapping {}
-  // The aliases render from `previousNames` too: moving the block there in the
-  // switch-over release must not drop the aliases the old callers still need.
-  workflowTypeAliases = (legacy ?? module.previousNames)?.workflowTypeAliases ?? new Listing {}
-  workflowTypeAliasesRemovalVersion = (legacy ?? module.previousNames)?.workflowTypeAliasesRemovalVersion ?? ""
-  previousNames = if (module.previousNames == null) null else renderLegacyNames(module.previousNames!!)
+  connectorConfigName = l?.connectorConfigName ?? "atlan-connectors-\(selfApp)"
+  persistentName = l?.persistentName ?? selfApp
+  nodeAppNames = l?.nodeAppNames ?? new Mapping {}
+  // Aliases are not renamed by a switch-over: the old callers still need them.
+  workflowTypeAliases = legacy?.workflowTypeAliases ?? new Listing {}
+  workflowTypeAliasesRemovalVersion = legacy?.workflowTypeAliasesRemovalVersion ?? ""
+  previousNames = null
 }
+
+/// The `previous_names` of a switch-over: every name `before` (with `legacy` in
+/// force) that differs from `after` (the derived names the release runs on).
+/// Generated here, never declared by a contract.
+local function previousNamesOf(before: ResolvedNames, after: ResolvedNames): Mapping<String, Any> =
+  let (b = renderNames(before))
+  let (a = renderNames(after))
+  new Mapping {
+    for (k, v in b) { when (a.getOrNull(k) != v) { [k] = v } }
+    when (!before.nodeAppNames.isEmpty) { ["node_app_names"] = before.nodeAppNames }
+  }
+
+local selfNames: ResolvedNames =
+  if (previousLegacy == null) selfNamesFor(activeLegacy)
+  else
+    let (before = selfNamesFor(previousLegacy))
+    (selfNamesFor(null)) {
+      pinned = before
+      previousNames = previousNamesOf(before, selfNamesFor(null))
+    }
 
 /// Whether a bundle entrypoint is a tile: its contract renders a manifest.
 local function isTileEntrypoint(ep: Entrypoint): Boolean =
@@ -1064,12 +1106,13 @@ local function isTileEntrypoint(ep: Entrypoint): Boolean =
 
 local bundleTileCount: Int = entrypoints.toList().filter((ep) -> isTileEntrypoint(ep)).length
 
-/// A bundle entrypoint's resolved names, handed to its contract as `bundleNames`.
-local function entrypointNames(ep: Entrypoint): ResolvedNames =
-  let (l = legacy?.entrypoints?.getOrNull(ep.name))
+/// A bundle entrypoint's names under the `legacy` block `lb` (or none).
+local function entrypointNamesFor(ep: Entrypoint, lb: LegacyNames?): ResolvedNames =
+  let (l = lb?.entrypoints?.getOrNull(ep.name))
+  let (appNames = selfNamesFor(lb))
   let (_tile = isTileEntrypoint(ep))
   let (_ownRegistered = l?.registeredAppName)
-  let (_registered = _ownRegistered ?? selfRegistered)
+  let (_registered = _ownRegistered ?? appNames.registeredAppName)
   let (_handWorkflowType = ep.contract!!.getPropertyOrNull("workflowType"))
   let (_derivedStep =
     if (!_tile || bundleTileCount < 2 || ep.name == selfApp) selfApp else "\(selfApp)-\(ep.name)")
@@ -1083,7 +1126,6 @@ local function entrypointNames(ep: Entrypoint): ResolvedNames =
     if (_handWorkflowType is String && isOwnWorkflowType(_handWorkflowType, _registered)) _handWorkflowType
     else if (_ownRegistered == null) "\(_registered):\(ep.name)"
     else _registered)
-  let (_previous = previousNames)
   new ResolvedNames {
     app = selfApp
     registeredAppName = _registered
@@ -1095,27 +1137,27 @@ local function entrypointNames(ep: Entrypoint): ResolvedNames =
        else throw("App.pkl: entrypoint \"\(ep.name)\" is a tile, so its step name is derived as \"\(_derivedStep)\", which is not lowercase kebab-case. Name the entrypoint in kebab-case, as its `@entrypoint` is; or, if the app runs on another step name today, declare it as `legacy { entrypoints { [\"\(ep.name)\"] { stepName = \"...\" } } }`."))
     derivedWorkflowType = _derivedWorkflowType
     workflowType = l?.workflowType ?? _derivedWorkflowType
-    derivedTaskQueuePrefix = selfNames.derivedTaskQueuePrefix
-    taskQueuePrefix = selfNames.taskQueuePrefix
-    derivedConnectorConfigName = selfNames.derivedConnectorConfigName
-    connectorConfigName = selfNames.connectorConfigName
-    persistentName = selfNames.persistentName
+    derivedTaskQueuePrefix = appNames.derivedTaskQueuePrefix
+    taskQueuePrefix = appNames.taskQueuePrefix
+    derivedConnectorConfigName = appNames.derivedConnectorConfigName
+    connectorConfigName = appNames.connectorConfigName
+    persistentName = appNames.persistentName
     nodeAppNames = l?.nodeAppNames ?? new Mapping {}
-    workflowTypeAliases = selfNames.workflowTypeAliases
-    workflowTypeAliasesRemovalVersion = selfNames.workflowTypeAliasesRemovalVersion
-    previousNames =
-      if (_previous == null) null
-      else
-        let (ep_ = _previous.entrypoints.getOrNull(ep.name))
-        new Mapping {
-          for (k, v in renderLegacyNames(_previous)) {
-            when (k != "by_entrypoint") { [k] = v }
-          }
-          when (ep_ != null) {
-            for (k, v in renderLegacyEntrypointNames(ep_)) { [k] = v }
-          }
-        }
+    workflowTypeAliases = appNames.workflowTypeAliases
+    workflowTypeAliasesRemovalVersion = appNames.workflowTypeAliasesRemovalVersion
+    previousNames = null
   }
+
+/// A bundle entrypoint's resolved names, handed to its contract as `bundleNames`.
+local function entrypointNames(ep: Entrypoint): ResolvedNames =
+  if (previousLegacy == null) entrypointNamesFor(ep, activeLegacy)
+  else
+    let (before = entrypointNamesFor(ep, previousLegacy))
+    let (after = entrypointNamesFor(ep, null))
+    (after) {
+      pinned = before
+      previousNames = previousNamesOf(before, after)
+    }
 
 /// The bundle's entrypoints, each `contract` amended with its `bundleNames`.
 /// Every read of an entrypoint contract's output goes through these, so a
@@ -1155,7 +1197,7 @@ local function handSetNameMessage(field: String, value: String, resolved: String
 local function redundantLegacyError(entry: String, value: String): String =
   "App.pkl: `\(entry) = \"\(value)\"` equals its derived value, so it declares nothing. Remove it: `legacy` lists only the names that differ from the derived ones (ADR-0026)."
 
-/// Refuses an entry of a `legacy` or `previousNames` block that equals its
+/// Refuses an entry of a `legacy` block that equals its
 /// derived value, or that the contract's shape cannot use.
 local function checkLegacyEntries(l: LegacyNames, block: String): Any =
   let (single = entrypoints.isEmpty)
@@ -1180,7 +1222,7 @@ local function checkLegacyEntries(l: LegacyNames, block: String): Any =
     throw("App.pkl: `\(block).entrypoints` names \(unknownEps.toList().sort()), which are not entrypoints of this bundle.")
   else if (!contractlessEps.isEmpty)
     throw("App.pkl: `\(block).entrypoints` names \(contractlessEps.toList().sort()), which have no `contract`, so they render no manifest and run on no names of their own. Remove those entries.")
-  else if (single && l.workflowType != null && l.workflowType == selfDerivedWorkflowType)
+  else if (single && l.workflowType != null && l.workflowType == selfDerivedWorkflowTypeFor(l))
     throw(redundantLegacyError("\(block).workflowType", l.workflowType!!))
   else if (single && l.stepName != null && l.stepName == selfApp)
     throw(redundantLegacyError("\(block).stepName", l.stepName!!))
@@ -1189,9 +1231,8 @@ local function checkLegacyEntries(l: LegacyNames, block: String): Any =
       let (e = l.entrypoints.getOrNull(ep.name))
       if (e == null) null
       else
-        // The derived values ignore the entry's own stepName / workflowType,
-        // so `previousNames` is checked against the same values as `legacy`.
-        let (n = entrypointNames(ep))
+        // The derived values ignore the entry's own stepName / workflowType.
+        let (n = entrypointNamesFor(ep, l))
         let (path = "\(block).entrypoints[\"\(ep.name)\"]")
         if (e.registeredAppName != null && e.registeredAppName == (l.registeredAppName ?? selfApp))
           throw(redundantLegacyError("\(path).registeredAppName", e.registeredAppName!!))
@@ -1203,35 +1244,42 @@ local function checkLegacyEntries(l: LegacyNames, block: String): Any =
     null
 
 /// Refuses a hand-set name that differs from its resolved value, and a `legacy`
-/// or `previousNames` block where it cannot apply. Forced when `output` renders.
+/// block where it cannot apply. Forced when `output` renders.
 local _namesCheck: Any =
   let (n = names)
+  // A switch-over release still accepts the hand-set names it ran on.
+  let (c = n.pinned ?? n)
   let (onRoot = bundleNames != null)
-  if (bundleNames != null && (legacy != null || previousNames != null))
-    throw("App.pkl: `legacy` / `previousNames` is declared on a bundle entrypoint's `contract`. Declare it once, on the bundle's root contract, with this entrypoint's entries under `entrypoints { [\"\(n.entrypoint)\"] { … } }`.")
-  else if (legacy != null && previousNames != null)
-    throw("App.pkl: both `legacy` and `previousNames` are declared. In the switch-over release the `legacy` block moves to `previousNames` (FND-6317); an app declares one or the other.")
+  if (bundleNames != null && legacy != null)
+    throw("App.pkl: `legacy` is declared on a bundle entrypoint's `contract`. Declare it once, on the bundle's root contract, with this entrypoint's entries under `entrypoints { [\"\(n.entrypoint)\"] { … } }`.")
   else if (legacy != null && checkLegacyEntries(legacy!!, "legacy") != null) null
-  else if (previousNames != null && checkLegacyEntries(previousNames!!, "previousNames") != null) null
+  else if (legacy != null && !legacy!!.argoPackageNames.isEmpty && !argoPackageNames.isEmpty)
+    throw("App.pkl: `argoPackageNames` and `legacy.argoPackageNames` are both declared. Move the list into `legacy.argoPackageNames` and remove `argoPackageNames`.")
+  else if (legacy?.argoTemplateName != null && argoTemplateName != legacy!!.argoTemplateName)
+    throw("App.pkl: `argoTemplateName = \"\(argoTemplateName)\"` differs from `legacy.argoTemplateName = \"\(legacy!!.argoTemplateName)\"`. Declare it once, in `legacy`.")
+  else if (legacy?.argoTemplateName != null && legacy!!.argoTemplateName == "atlan-\(name)")
+    throw(redundantLegacyError("legacy.argoTemplateName", legacy!!.argoTemplateName!!))
+  else if (legacy?.switchOver == true && renderLegacyNames(legacy!!).isEmpty)
+    throw("App.pkl: `legacy.switchOver = true` but the block declares no name to switch over from, so there are no previous names. Delete `switchOver` (and the block, if it is now empty).")
   else if (!legacyWorkflowTypes.isEmpty && !n.workflowTypeAliases.isEmpty)
     throw("App.pkl: `legacyWorkflowTypes` and `legacy.workflowTypeAliases` are both declared. Move the aliases into `legacy.workflowTypeAliases` and remove `legacyWorkflowTypes`.")
   else if (legacyWorkflowTypesRemovalVersion != "" && !n.workflowTypeAliases.isEmpty)
     throw("App.pkl: `legacyWorkflowTypesRemovalVersion` is set with `legacy.workflowTypeAliases`. Declare it as `legacy.workflowTypeAliasesRemovalVersion`.")
-  else if (workflowType != null && (entrypoints.isEmpty || bundleNames != null) && workflowType!! != n.workflowType)
-    throw(handSetNameError("workflowType", workflowType!!, n.workflowType, n.derivedWorkflowType,
+  else if (workflowType != null && (entrypoints.isEmpty || bundleNames != null) && workflowType!! != c.workflowType && workflowType!! != n.workflowType)
+    throw(handSetNameError("workflowType", workflowType!!, c.workflowType, c.derivedWorkflowType,
       legacySnippet(n.entrypoint, "workflowType", workflowType!!), onRoot))
-  else if (taskQueuePrefix != n.taskQueuePrefix)
-    throw(handSetNameError("taskQueuePrefix", taskQueuePrefix, n.taskQueuePrefix, n.derivedTaskQueuePrefix,
+  else if (taskQueuePrefix != c.taskQueuePrefix && taskQueuePrefix != n.taskQueuePrefix)
+    throw(handSetNameError("taskQueuePrefix", taskQueuePrefix, c.taskQueuePrefix, c.derivedTaskQueuePrefix,
       legacySnippet(null, "taskQueuePrefix", taskQueuePrefix), onRoot))
-  else if (connectorConfigName != n.connectorConfigName)
-    throw(handSetNameError("connectorConfigName", connectorConfigName, n.connectorConfigName, n.derivedConnectorConfigName,
+  else if (connectorConfigName != c.connectorConfigName && connectorConfigName != n.connectorConfigName)
+    throw(handSetNameError("connectorConfigName", connectorConfigName, c.connectorConfigName, c.derivedConnectorConfigName,
       legacySnippet(null, "connectorConfigName", connectorConfigName), onRoot))
-  else if (bundleNames != null && n.isTile && name != n.stepName)
-    throw(handSetNameError("name", name, n.stepName, n.derivedStepName,
+  else if (bundleNames != null && n.isTile && name != c.stepName && name != n.stepName)
+    throw(handSetNameError("name", name, c.stepName, c.derivedStepName,
       legacySnippet(n.entrypoint, "stepName", name), onRoot))
-  else if (uiConfig != null && !n.nodeAppNames.isEmpty
-      && !n.nodeAppNames.keys.filter((k) -> !_dagNodeIds.contains(k)).isEmpty)
-    throw("App.pkl: `legacy` nodeAppNames names \(n.nodeAppNames.keys.filter((k) -> !_dagNodeIds.contains(k)).toList().sort()), which are not nodes of \(if (n.entrypoint != null) "entrypoint \"\(n.entrypoint)\"'s" else "this app's") DAG (\(_dagNodeIds)).")
+  else if (uiConfig != null && !c.nodeAppNames.isEmpty
+      && !c.nodeAppNames.keys.filter((k) -> !_dagNodeIds.contains(k)).isEmpty)
+    throw("App.pkl: `legacy` nodeAppNames names \(c.nodeAppNames.keys.filter((k) -> !_dagNodeIds.contains(k)).toList().sort()), which are not nodes of \(if (n.entrypoint != null) "entrypoint \"\(n.entrypoint)\"'s" else "this app's") DAG (\(_dagNodeIds)).")
   else null
 
 /// The `names` block rendered into `manifest.json`: this manifest's resolved
@@ -1254,19 +1302,13 @@ local function renderLegacyEntrypointNames(l: LegacyEntrypointNames): Mapping<St
   when (!l.nodeAppNames.isEmpty) { ["node_app_names"] = l.nodeAppNames }
 }
 
+/// The renamed entries of a `legacy` block, as `previous_names`. Not the entries
+/// a switch-over keeps (`marketplaceName`, Argo names, workflow type aliases).
 local function renderLegacyNames(l: LegacyNames): Mapping<String, Any> = new Mapping {
-  when (l.marketplaceName != null) { ["marketplace_name"] = l.marketplaceName }
   for (k, v in renderLegacyEntrypointNames(l)) { [k] = v }
   when (l.taskQueuePrefix != null) { ["task_queue_prefix"] = l.taskQueuePrefix }
   when (l.connectorConfigName != null) { ["connector_config_name"] = l.connectorConfigName }
   when (l.persistentName != null) { ["persistent_name"] = l.persistentName }
-  when (!l.workflowTypeAliases.isEmpty) {
-    ["workflow_type_aliases"] = new Listing {
-      for (a in l.workflowTypeAliases) {
-        new Mapping { ["alias"] = a.alias; ["entrypoint"] = a.entrypoint }
-      }
-    }
-  }
   when (!l.entrypoints.isEmpty) {
     ["by_entrypoint"] = new Mapping {
       for (k, v in l.entrypoints) { [k] = renderLegacyEntrypointNames(v) }
@@ -3664,7 +3706,7 @@ local credentialAuthHidden: Boolean =
 /// top-level `credential*` properties. Read only when the primary is emitted
 /// (`hasCredentialConfig && credentialAuthOptions != null`).
 local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
-  name = connectorConfigName
+  name = resolvedConnectorConfigName
   connector = module.connector?.value
   connectorType = credentialConnectorType
   authOptions = credentialAuthOptions!!
@@ -3991,10 +4033,32 @@ open class LegacyEntrypointNames {
 /// The names an app runs on today that differ from the derived ones. See the
 /// `legacy` property.
 class LegacyNames extends LegacyEntrypointNames {
+  /// The app's switch-over release (ADR-0026 rule 6, FND-6317). `true` runs the
+  /// app on its derived names and renders every name this block changed as
+  /// `previous_names`, for the platform's migration hooks; delete those entries
+  /// in the following release. `marketplaceName`, `argoPackageNames`,
+  /// `argoTemplateName` and `workflowTypeAliases` are not renamed: they stay in
+  /// effect. Default `false`: the app runs on the names declared here.
+  switchOver: Boolean = false
+
   /// The marketplace name, for the one app whose listing breaks the naming
   /// rule. `name` is then the canonical name, and every derived name is built
-  /// from this one, as it is today.
+  /// from this one, as it is today. Not renamed by a switch-over.
   marketplaceName: KebabCase?
+
+  /// Argo WorkflowTemplate package names. Argo packages are legacy by
+  /// definition: nothing derives them, and the generated output keeps them
+  /// byte-for-byte. Rendered into `atlan.yaml` as `argo_package_names` (between
+  /// `visibility` and `build_tag`), consumed by the marketplace; the e2e
+  /// harness's `argo_package_name` is the first entry (or, on a bundle, the
+  /// entry whose leaf matches the entrypoint). Empty (the default): no
+  /// `argo_package_names` key, and the harness uses `"@atlan/<name>"`. Not
+  /// renamed by a switch-over.
+  argoPackageNames: Listing<String> = new Listing {}
+
+  /// The Argo WorkflowTemplate resource name the e2e harness reads, when it is
+  /// not `"atlan-<name>"`. Not renamed by a switch-over.
+  argoTemplateName: String?
 
   /// The task queue prefix, when it differs from `atlan-{app}`.
   taskQueuePrefix: String?
@@ -4043,6 +4107,9 @@ class ResolvedNames {
   workflowTypeAliases: Listing<LegacyWorkflowTypeSpec>
   workflowTypeAliasesRemovalVersion: String
   previousNames: Mapping<String, Any>?
+  /// In a switch-over release, the names as they resolved with `legacy` in
+  /// force: a hand-set name equal to one of these is still accepted.
+  pinned: ResolvedNames? = null
 }
 
 local function renderFilterRule(rule: FilterRuleSpec): Mapping<String, Any> =
@@ -4290,6 +4357,11 @@ local function nodeAppName(nodeId: String, node: DAGNode): String =
     throw("App.pkl: `legacy` nodeAppNames[\"\(nodeId)\"] is set, but node \"\(nodeId)\"\(where) runs on \"\(queue)\", which is neither this app's queue nor a system app's, so it has no derived name to differ from. Set `appName` on the node instead.")
   else if (legacyName != null && legacyName == derived)
     throw(redundantLegacyError("nodeAppNames[\"\(nodeId)\"]", legacyName!!))
+  // A switch-over release still accepts the name the node ran on (its `legacy`
+  // nodeAppNames entry, or the old step name), and runs it on the derived one.
+  else if (node.appName != null && names.pinned != null
+      && (node.appName == names.pinned!!.nodeAppNames.getOrNull(nodeId) || node.appName == names.pinned!!.stepName))
+    resolved
   else if (node.appName != null && derived != null && node.appName != resolved)
     throw("App.pkl: DAG node \"\(nodeId)\"\(where): " + (if (node.taskQueue == null && resolved == derived)
       "`appName = \"\(node.appName)\"` differs from the derived \"\(derived)\" (ADR-0026). Set `appName = \"\(derived)\"` (on a bundle entrypoint's contract, `appName = module.name`); do not remove it: with no `taskQueue`, `appName` also picks the node's queue, and an unset one runs it on Automation Engine. "
@@ -5231,7 +5303,7 @@ local function generateE2EBasePy(): FileOutput = new FileOutput {
       e2eAttr("app_service_url") + "\(InputsPkg.pyStr(appServiceUrl))\n") +
     e2eConnectionLines(e2eOverrides, connector?.value, connector?.category) +
     (if (!isSystemApp && primaryConfigmapWritten && e2eOverrides.connectorShortName != null)
-      e2eAttr("connector_config_name") + "\(InputsPkg.pyStr(connectorConfigName))\n"
+      e2eAttr("connector_config_name") + "\(InputsPkg.pyStr(resolvedConnectorConfigName))\n"
     else "") +
     // No manifest.json is generated without a uiConfig, so the harness's
     // default manifest_path names a file that does not exist.
@@ -5361,7 +5433,7 @@ local function epMatchedPackage(ep: Entrypoint): String? =
   else
     let (suffix = "-" + ep.name)
     let (hits = (new Listing {
-      for (pkg in argoPackageNames) {
+      for (pkg in argoPackages) {
         when (pkgLeaf(pkg) == ep.name || pkgLeaf(pkg).endsWith(suffix)) { pkg }
       }
     }).toList())
@@ -5399,7 +5471,7 @@ local function generateBundleE2EBasePy(ep: Entrypoint): FileOutput = new FileOut
   // Per-entrypoint marketplace package and template — see `epMatchedPackage`.
   local pkgName = ep.e2eOverrides.argoPackageName ?? epPackageName(ep)
   local tmplName = ep.e2eOverrides.argoTemplateName ?? epTemplateName(ep)
-  local configName = ep.e2eOverrides.connectorConfigName ?? connectorConfigName
+  local configName = ep.e2eOverrides.connectorConfigName ?? resolvedConnectorConfigName
   local publishes = epPublishes(c)
   local expectsLineage = epProducesLineage(c)
   // Precedence: the contract's declaration, then extract/publish from the
@@ -5537,7 +5609,7 @@ local function agentCredentialClass(cname: String, firstAuthKey: String): String
   "\n\nclass \(cname)AgentCredentialBody(CredentialBody):\n" +
   "    name: str = Field(alias=\"name\")\n" +
   "    auth_type: str = Field(default=\"\(firstAuthKey)\", alias=\"authType\")\n" +
-  "    connector_config_name: str = Field(default=\"\(connectorConfigName)\", alias=\"connectorConfigName\")\n" +
+  "    connector_config_name: str = Field(default=\"\(resolvedConnectorConfigName)\", alias=\"connectorConfigName\")\n" +
   "    extra: dict = Field(default_factory=dict, alias=\"extra\")\n"
 
 local function generateE2ECredentialPy(): FileOutput? =
@@ -6028,13 +6100,28 @@ local generatedAtlanYamlData: Mapping<String, Any> = new Mapping {
   ["execution_mode"] = "native"
   when (iconUrl != null) { ["icon_url"] = iconUrl }
   ["visibility"] = visibility
-  when (!argoPackageNames.isEmpty) { ["argo_package_names"] = argoPackageNames }
+  when (!argoPackages.isEmpty) { ["argo_package_names"] = argoPackages }
   ["build_tag"] = buildTag
   ["self_deployed_runtime"] = selfDeployedRuntime
   when (tags.toList().length > 0) { ["tags"] = tags }
   // ADR-0026: the resolved names, read by the SDK (FND-6319).
   ["names"] = atlanYamlNames
-  when (previousNames != null) { ["previous_names"] = renderLegacyNames(previousNames!!) }
+  when (selfNames.previousNames != null) {
+    ["previous_names"] = new Mapping {
+      for (k, v in selfNames.previousNames!!) { when (entrypoints.isEmpty || !List("step_name", "workflow_type", "node_app_names").contains(k)) { [k] = v } }
+      when (!entrypoints.isEmpty) {
+        ["by_entrypoint"] = new Mapping {
+          for (ep in namedEntrypoints) {
+            when (ep.contract != null) {
+              [ep.name] = let (p = entrypointNames(ep).previousNames!!) new Mapping {
+                for (k, v in p) { when (List("registered_app_name", "step_name", "workflow_type", "node_app_names").contains(k)) { [k] = v } }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
   when (emitsEntrypointsBlock) {
     ["entrypoints"] = new Listing {
       for (ep in if (isSystemApp) systemTriggerEntrypoints else effectiveEntrypoints) {
@@ -6312,8 +6399,8 @@ hidden _e2eOverridesCheck: Any =
       || e2eOverrides.argoTemplateName != null || e2eOverrides.connectorConfigName != null))
     throw("App.pkl: `e2eOverrides.argoPackageName`, `argoTemplateName` and "
       + "`connectorConfigName` are bundle-entrypoint overrides. On a single-entrypoint "
-      + "app set the root `argoPackageNames`, `argoTemplateName` or `connectorConfigName` "
-      + "instead, which already drive _e2e_base.py.")
+      + "app declare `legacy.argoPackageNames` or `legacy.argoTemplateName` instead, which "
+      + "already drive _e2e_base.py; `connectorConfigName` is derived.")
   else if (entrypoints.isEmpty && !isSystemApp && e2eOverrides.connectorShortName != null
       && !primaryConfigmapWritten && !additionalCredentialConfigs.isEmpty)
     throw("App.pkl: `e2eOverrides.connectorShortName` is set on an app whose only credential "
@@ -6557,7 +6644,7 @@ local _additionalCredentialConfigsCheck: Any =
   let (badPrefix = names.filter((n) -> !n.matches(Regex(#"(atlan|csa)-connectors-[a-z0-9]+(-[a-z0-9]+)*"#))))
   let (dupes = names.filter((n) -> names.filter((m) -> m == n).length > 1).distinct)
   let (reserved = List(workflowConfigName)
-    + (if (primaryConfigmapWritten) List(connectorConfigName) else List()))
+    + (if (primaryConfigmapWritten) List(resolvedConnectorConfigName) else List()))
   let (clashes = names.filter((n) -> reserved.contains(n)))
   let (noConnector = cs.filter((c) -> c.wrapper && c.connector == null && connector == null).map((c) -> c.name))
   let (unusedWrapperKeys = cs.filter((c) -> !c.wrapper
@@ -6621,7 +6708,7 @@ output =
   // other reader of legacyWorkflowTypes — the misplacement would otherwise stay lazy.
   let (_legacyAliasPlacementCheck = _legacyWorkflowTypesPlacementCheck)
   // ADR-0026: a hand-set name that differs from its resolved value, and a
-  // misplaced or redundant `legacy` / `previousNames` entry, fail generation.
+  // misplaced or redundant `legacy` entry, fail generation.
   let (_namesOutputCheck = _namesCheck)
   // Forced here rather than inside generateExtractNode: `pipeline { extract = null }`
   // is a supported opt-out, and a lazily-evaluated check inside that node would
@@ -6667,7 +6754,7 @@ output =
         when (uiConfig != null) {
           ["app/generated/\(workflowConfigName).json"] = workflowConfigOutput
           when (primaryConfigmapWritten) {
-            ["app/generated/\(connectorConfigName).json"] = credentialConfigOutput
+            ["app/generated/\(resolvedConnectorConfigName).json"] = credentialConfigOutput
           }
           for (c in additionalCredentialConfigs) {
             ["app/generated/\(c.name).json"] = additionalCredentialConfigOutputs[c.name]

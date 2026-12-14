@@ -125,8 +125,10 @@ over a raw `DAGNode` in `extraNodes`.
   in the root contract's `legacy` block, the only place it may be declared. A hand-set
   `workflowType` of the form `{registeredApp}:{entrypoint}` (an explicit `@entrypoint`)
   and the owner's exempt system workflow type are derived values, not exceptions. Not yet
-  folded in (follow-up): `workflowConfigName` (form id), `argoPackageNames` /
-  `argoTemplateName`, `packageId` (tile ID) and `e2eOverrides`.
+  folded in (follow-up, FND-6438): `workflowConfigName` (form id), `packageId` (tile ID)
+  and `e2eOverrides`. Argo package/template names are legacy by definition: they live
+  in `legacy` and are never derived. `previous_names` is only generated, from
+  `legacy { switchOver = true }`; never add a property that declares it.
 - Prefer typed APIs over raw mappings.
 - New workflow widgets belong in `Widgets.pkl`; re-export via typealias in `App.pkl`.
 - All native rendering behavior belongs in `App.pkl`.

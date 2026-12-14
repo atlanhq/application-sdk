@@ -514,7 +514,7 @@ legacy {
 ```
 
 - An entry equal to its derived value is refused: `legacy` lists only real differences.
-- `legacy` (and `previousNames`) is refused on a bundle entrypoint's `contract`. The root
+- `legacy` is refused on a bundle entrypoint's `contract`. The root
   contract is the one place an outlier is declared, so it is the one place a P074
   suppression can live (FND-6423).
 - A bundle declares `workflowType`, `stepName` and `nodeAppNames` under `entrypoints`;
@@ -528,9 +528,14 @@ Every generated `manifest.json` carries the resolved `names` (`app`, `registered
 `connector_config_name`, `persistent_name`), the only names the SDK reads
 (FND-6319). `atlan.yaml` carries the app-level names, plus `by_entrypoint` on a bundle.
 
-In the switch-over release the `legacy` block becomes `previousNames { … }` (same shape,
-FND-6317): the app runs on its derived names, and `manifest.json` and `atlan.yaml`
-carry `previous_names` for the platform's migration hooks. An app declares one or the other.
+Argo package and template names are legacy by definition: nothing derives them. Declare
+them as `legacy.argoPackageNames` / `legacy.argoTemplateName`; the output is byte-identical.
+The top-level `argoPackageNames` and `argoTemplateName` are deprecated.
+
+In the switch-over release (FND-6317), set `legacy { switchOver = true }` and change nothing
+else: the app runs on its derived names, and the toolkit generates `previous_names` into
+`manifest.json` and `atlan.yaml` from the block, for the platform's migration hooks.
+`previous_names` is never declared by hand. Delete the renamed entries in the next release.
 
 See [`docs/reference.md`](docs/reference.md#names-and-legacy).
 
@@ -659,7 +664,7 @@ e2eOverrides {
 }
 ```
 
-At a single-entrypoint root only `connectorShortName`, `connectionType`, `connectionCategory` and `requiredDagNodes` apply; it changes only `_e2e_base.py`. The Argo names come from the root `argoPackageNames` and `argoTemplateName`. `connector_config_name` is emitted only for a `connectorShortName` alias on an app that generates a primary credential config; an alias on an app whose only credential configs are `additionalCredentialConfigs` is refused. Bundles declare `e2eOverrides` per `Entrypoint` (see above).
+At a single-entrypoint root only `connectorShortName`, `connectionType`, `connectionCategory` and `requiredDagNodes` apply; it changes only `_e2e_base.py`. The Argo names come from the root `legacy.argoPackageNames` and `legacy.argoTemplateName`. `connector_config_name` is emitted only for a `connectorShortName` alias on an app that generates a primary credential config; an alias on an app whose only credential configs are `additionalCredentialConfigs` is refused. Bundles declare `e2eOverrides` per `Entrypoint` (see above).
 
 A single-entrypoint base names no `required_dag_nodes` unless `e2eOverrides.requiredDagNodes` is set, so the harness default `("extract", "publish")` applies. Set it when the DAG lacks `extract` or `publish`; every name must be a node of the generated DAG. It is refused on a contract with no `uiConfig` (no manifest, so nothing to check it against).
 

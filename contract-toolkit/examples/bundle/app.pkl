@@ -30,18 +30,18 @@ hasCredentialConfig = false
 // Every entrypoint's manifest carries the same `legacy_workflow_types` block, which
 // conformance K015 holds against the SDK's `App.legacy_workflow_types`.
 legacy {
+  // Multi-package app: Argo packages are legacy by definition, rendered into
+  // atlan.yaml as `argo_package_names` unchanged.
+  argoPackageNames {
+    "@atlan/crawler"
+    "@atlan/miner"
+  }
   workflowTypeAliases {
     new LegacyWorkflowTypeSpec {
       alias = "SnowflakeCrawlerWorkflow"
       entrypoint = "crawler"
     }
   }
-}
-
-// Multi-package app: rendered into atlan.yaml as `argo_package_names`.
-argoPackageNames {
-  "@atlan/crawler"
-  "@atlan/miner"
 }
 
 entrypoints {

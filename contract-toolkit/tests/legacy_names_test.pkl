@@ -176,7 +176,7 @@ facts {
       entrypoints = new Listing {
         new App.Entrypoint { name = "crawler"; contract = (tileContract) { legacy { stepName = "crawler" } } }
       }
-    }).contains("`legacy` / `previousNames` is declared on a bundle entrypoint's `contract`. Declare it once, on the bundle's root contract")
+    }).contains("`legacy` is declared on a bundle entrypoint's `contract`. Declare it once, on the bundle's root contract")
   }
 
   ["A bundle declares per-entrypoint legacy names under `entrypoints`"] {
@@ -232,15 +232,60 @@ facts {
       .contains("`workflowType = \"PopularityWorkflow\"` differs from the derived")
   }
 
-  // ── previousNames (FND-6317) ──────────────────────────────────────────────
-  ["previousNames renders previous_names and changes no name the app runs on"] {
-    let (m = (minimal) { previousNames { workflowType = "MinimalWorkflow" } })
+  // ── Switch-over: previous_names is generated, never declared (FND-6317) ──
+  ["legacy.switchOver runs on the derived names and generates previous_names from the block"] {
+    let (pinned = (minimal) { legacy { workflowType = "MinimalWorkflow"; taskQueuePrefix = "atlan-min" } })
+      let (switched = (pinned) { legacy { switchOver = true } })
+        let (man = manifestOf(switched, "app/generated/manifest.json"))
+          man["dag"] == minimalManifest["dag"]
+            && man["names"] == minimalManifest["names"]
+            && man["previous_names"]["workflow_type"] == "MinimalWorkflow"
+            && man["previous_names"]["task_queue_prefix"] == "atlan-min"
+            && !manifestOf(pinned, "app/generated/manifest.json").containsKey("previous_names")
+            && switched.output.files["atlan.yaml"].text.contains("\nprevious_names:\n  workflow_type: MinimalWorkflow\n")
+  }
+
+  ["A switch-over's previous_names include names derived from a legacy entry"] {
+    // Only `registeredAppName` is declared; each tile's workflow type derived from it.
+    let (m = (twoTileBundle) { legacy { registeredAppName = "old-app"; switchOver = true } })
+      let (crawler = manifestOf(m, "app/generated/crawler/manifest.json"))
+        crawler["names"]["workflow_type"] == "two-tile:crawler"
+          && crawler["previous_names"]["registered_app_name"] == "old-app"
+          && crawler["previous_names"]["workflow_type"] == "old-app:crawler"
+          && manifestOf(m, "app/generated/miner/manifest.json")["previous_names"]["workflow_type"] == "old-app:miner"
+          && m.output.files["atlan.yaml"].text.contains("\nprevious_names:\n  registered_app_name: old-app\n  by_entrypoint:\n    crawler:\n      registered_app_name: old-app\n      workflow_type: old-app:crawler\n")
+  }
+
+  ["A switch-over keeps the names it does not rename"] {
+    let (m = (minimal) {
+      legacy {
+        switchOver = true
+        workflowType = "MinimalWorkflow"
+        argoPackageNames { "@atlan/old-minimal" }
+        argoTemplateName = "atlan-old-minimal"
+        workflowTypeAliases { new App.LegacyWorkflowTypeSpec { alias = "OldMinimal"; entrypoint = minimal.name } }
+      }
+    })
       let (man = manifestOf(m, "app/generated/manifest.json"))
-        man["previous_names"]["workflow_type"] == "MinimalWorkflow"
-          && man["dag"] == minimalManifest["dag"]
-          && m.output.files["atlan.yaml"].text.contains("\nprevious_names:\n  workflow_type: MinimalWorkflow\n")
-    err((minimal) { legacy { workflowType = "A" }; previousNames { workflowType = "A" } })
-      .contains("both `legacy` and `previousNames` are declared")
+        man["legacy_workflow_types"]["aliases"].toList().first["alias"] == "OldMinimal"
+          && !man["previous_names"].containsKey("workflow_type_aliases")
+          && m.output.files["atlan.yaml"].text.contains("argo_package_names:\n- '@atlan/old-minimal'\n")
+          && m.output.files["app/generated/_e2e_base.py"].text.contains("argo_template_name = \"atlan-old-minimal\"")
+  }
+
+  ["switchOver with nothing to switch over from is refused"] {
+    err((minimal) { legacy { switchOver = true; argoPackageNames { "@atlan/x" } } })
+      .contains("`legacy.switchOver = true` but the block declares no name to switch over from")
+  }
+
+  // ── Argo names: legacy by definition, byte-identical ───────────────────────
+  ["legacy Argo names render exactly as the deprecated top-level ones did"] {
+    render((minimal) { legacy { argoPackageNames { "@atlan/a"; "@atlan/b" }; argoTemplateName = "atlan-a" } })
+      == render((minimal) { argoPackageNames { "@atlan/a"; "@atlan/b" }; argoTemplateName = "atlan-a" })
+    err((minimal) { argoPackageNames { "@atlan/a" }; legacy { argoPackageNames { "@atlan/b" } } })
+      .contains("`argoPackageNames` and `legacy.argoPackageNames` are both declared")
+    err((minimal) { legacy { argoTemplateName = "atlan-\(minimal.name)" } })
+      .contains("`legacy.argoTemplateName = \"atlan-\(minimal.name)\"` equals its derived value")
   }
 
   ["legacy.workflowTypeAliases render the manifest's legacy_workflow_types"] {
@@ -250,9 +295,11 @@ facts {
       }
     })
       manifestOf(m, "app/generated/manifest.json")["legacy_workflow_types"]["aliases"].toList().first["alias"] == "MinimalWorkflow"
-    // The switch-over release moves the block to `previousNames`; the aliases still render.
+    // The switch-over release keeps rendering the aliases.
     manifestOf((minimal) {
-      previousNames {
+      legacy {
+        switchOver = true
+        workflowType = "MinimalWorkflow"
         workflowTypeAliases { new App.LegacyWorkflowTypeSpec { alias = "MinimalWorkflow"; entrypoint = minimal.name } }
       }
     }, "app/generated/manifest.json")["legacy_workflow_types"]["aliases"].toList().first["alias"] == "MinimalWorkflow"

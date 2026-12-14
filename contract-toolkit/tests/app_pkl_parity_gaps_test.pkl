@@ -1,6 +1,6 @@
 /// Unit tests for the HYP-1848 App.pkl parity gaps:
 ///   Gap 1 — Widgets.CredentialInput renders `placeholderText` as `ui.placeholder`.
-///   Gap 2 — `argoPackageNames` renders to atlan.yaml as `argo_package_names`,
+///   Gap 2 — `legacy.argoPackageNames` renders to atlan.yaml as `argo_package_names`,
 ///           in canonical position between `visibility` and `build_tag`.
 ///   Gap 3 — a non-derived workflow type, declared in `legacy`, is emitted
 ///           verbatim; when nothing is declared it is derived from `name`.
@@ -78,7 +78,7 @@ local appArgoPkgs = (App) {
   icon = "https://example.com/icon.svg"
   hasCredentialConfig = false
   pipeline { publish = null }
-  argoPackageNames { "@atlan/a"; "@atlan/b" }
+  legacy = new App.LegacyNames { argoPackageNames { "@atlan/a"; "@atlan/b" } }
 }
 
 local appNoArgoPkgs = (App) {

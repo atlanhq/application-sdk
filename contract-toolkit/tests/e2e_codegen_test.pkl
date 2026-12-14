@@ -84,8 +84,7 @@ local overrideApp = (App) {
   displayName = "My Connector"
   icon = "https://assets.atlan.com/assets/fullscreen-open.svg"
   hasCredentialConfig = false
-  argoPackageNames { "@custom/scope" }
-  argoTemplateName = "custom-template"
+  legacy { argoPackageNames { "@custom/scope" }; argoTemplateName = "custom-template" }
   appServiceUrl = "http://custom.svc.local"
   pipeline { publish = null }
   uiConfig = minimalUiConfig
@@ -440,8 +439,7 @@ local bundleApp = (App) {
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
   // A shared configmap name that is not derived from `name` (ADR-0026) is a legacy entry.
-  legacy { connectorConfigName = "atlan-connectors-shared" }
-  argoPackageNames { "@atlan/crawler"; "@atlan/miner" }
+  legacy { connectorConfigName = "atlan-connectors-shared"; argoPackageNames { "@atlan/crawler"; "@atlan/miner" } }
   entrypoints {
     new App.Entrypoint {
       name = "crawler"
@@ -467,7 +465,7 @@ local suffixBundleApp = (App) {
   displayName = "Teradata"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
-  argoPackageNames { "@atlan/teradata"; "@atlan/teradata-miner" }
+  legacy { argoPackageNames { "@atlan/teradata"; "@atlan/teradata-miner" } }
   entrypoints {
     new App.Entrypoint {
       name = "crawler"
@@ -525,7 +523,7 @@ local explicitPackageBundleApp = (App) {
   displayName = "Explicit Bundle"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
-  argoPackageNames { "@atlan/unrelated-crawler"; "@atlan/unrelated-miner" }
+  legacy { argoPackageNames { "@atlan/unrelated-crawler"; "@atlan/unrelated-miner" } }
   entrypoints {
     new App.Entrypoint {
       name = "crawler"
@@ -552,7 +550,7 @@ local e2eOverridesPlainApp = (App) {
   displayName = "E2E Overrides Bundle"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
-  argoPackageNames { "@atlan/alpha"; "@atlan/beta" }
+  legacy { argoPackageNames { "@atlan/alpha"; "@atlan/beta" } }
   entrypoints {
     new App.Entrypoint {
       name = "cloud"
@@ -574,7 +572,7 @@ local e2eOverridesApp = (App) {
   displayName = "E2E Overrides Bundle"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
-  argoPackageNames { "@atlan/alpha"; "@atlan/beta" }
+  legacy { argoPackageNames { "@atlan/alpha"; "@atlan/beta" } }
   entrypoints {
     new App.Entrypoint {
       name = "cloud"
