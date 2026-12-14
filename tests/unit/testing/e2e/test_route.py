@@ -15,9 +15,10 @@ from application_sdk.testing.e2e._errors import (
     MissingHarnessClassAttrError,
     MissingHarnessEnvError,
     OffTenantRequestError,
+    RouteBuildMismatchError,
     RouteNotReadyError,
 )
-from application_sdk.testing.e2e.route import RouteE2ETest
+from application_sdk.testing.e2e.route import EXPECTED_BUILD_ENV, RouteE2ETest
 from tests.unit.private_stdlib import private_stdlib
 
 BASE_URL = "https://tenant.example.com"
@@ -620,3 +621,137 @@ def test_route_base_is_exported_from_the_e2e_package() -> None:
     assert exported is RouteE2ETest
     assert "RouteE2ETest" in e2e.__all__
     assert e2e.route is route_mod
+
+
+BUILD = "sdr-test-1234abcd-9f8e7d6c"
+OLD_BUILD = "sdr-test-0000beef-11112222"
+
+
+def _from(build: str | None, status: int = 200) -> httpx.Response:
+    headers = {} if build is None else {"X-Atlan-Build-Id": build}
+    return httpx.Response(status, headers=headers)
+
+
+@pytest.fixture
+def expected_build(tenant_env: None, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    del tenant_env
+    monkeypatch.setenv(EXPECTED_BUILD_ENV, BUILD)
+    yield
+
+
+@pytest.mark.usefixtures("expected_build")
+class TestBuildCheck:
+    """FND-6348: the suite proves which build answers, through the ingress."""
+
+    def test_without_readiness_path_probes_the_ingress_root(
+        self, clock: list[float]
+    ) -> None:
+        del clock
+        seen: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request.url.path)
+            # Any status counts without a readiness_path: a GET on a POST-only
+            # route still proves which pod answered.
+            return _from(BUILD, 405)
+
+        _suite(handler)().setup_method(None)
+        assert seen == ["/demo-app/api/"]
+
+    def test_waits_through_the_old_build_then_passes(self, clock: list[float]) -> None:
+        answers = iter([_from(None), _from(OLD_BUILD), _from(BUILD)])
+        _suite(lambda request: next(answers))().setup_method(None)
+        assert clock[0] == 10.0
+
+    def test_no_header_ever_fails_closed(self, clock: list[float]) -> None:
+        del clock
+        suite_cls = _suite(
+            lambda request: _from(None),
+            readiness_timeout_seconds=12.0,
+            readiness_interval_seconds=5.0,
+        )
+        with pytest.raises(RouteBuildMismatchError) as raised:
+            suite_cls().setup_method(None)
+        err = raised.value
+        assert err.expected_build == BUILD
+        assert err.served_build is None
+        assert "X-Atlan-Build-Id" in str(err)
+        assert not suite_cls._route_ready
+
+    def test_another_build_to_the_end_names_both(self, clock: list[float]) -> None:
+        del clock
+        suite_cls = _suite(
+            lambda request: _from(OLD_BUILD),
+            readiness_timeout_seconds=12.0,
+            readiness_interval_seconds=5.0,
+        )
+        with pytest.raises(RouteBuildMismatchError) as raised:
+            suite_cls().setup_method(None)
+        assert raised.value.served_build == OLD_BUILD
+        assert OLD_BUILD in str(raised.value) and BUILD in str(raised.value)
+        # The class stops, like any readiness failure.
+        with pytest.raises(RouteBuildMismatchError):
+            suite_cls().setup_method(None)
+
+    def test_right_build_but_never_2xx_is_not_ready_not_mismatch(
+        self, clock: list[float]
+    ) -> None:
+        del clock
+        suite_cls = _suite(
+            lambda request: _from(BUILD, 503),
+            readiness_path="/v1/state",
+            readiness_timeout_seconds=12.0,
+            readiness_interval_seconds=5.0,
+        )
+        with pytest.raises(RouteNotReadyError) as raised:
+            suite_cls().setup_method(None)
+        assert not isinstance(raised.value, RouteBuildMismatchError)
+
+    def test_readiness_needs_both_2xx_and_the_build(self, clock: list[float]) -> None:
+        answers = iter([_from(OLD_BUILD, 200), _from(BUILD, 503), _from(BUILD, 200)])
+        _suite(
+            lambda request: next(answers), readiness_path="/v1/state"
+        )().setup_method(None)
+        assert clock[0] == 10.0
+
+    def test_a_later_response_from_another_build_fails(
+        self, clock: list[float]
+    ) -> None:
+        del clock
+        answers = iter([_from(BUILD), _from(OLD_BUILD)])
+        suite = _suite(lambda request: next(answers))()
+        suite.setup_method(None)
+        with pytest.raises(RouteBuildMismatchError) as raised:
+            suite.api.post("/events")
+        assert raised.value.served_build == OLD_BUILD
+
+    def test_a_later_response_without_the_header_is_not_checked(
+        self, clock: list[float]
+    ) -> None:
+        del clock
+        answers = iter([_from(BUILD), _from(None, 401)])
+        suite = _suite(lambda request: next(answers))()
+        suite.setup_method(None)
+        assert suite.anonymous.post("/demo-app/api/events").status_code == 401
+
+    def test_another_build_outside_the_ingress_is_not_checked(
+        self, clock: list[float]
+    ) -> None:
+        del clock
+        answers = iter([_from(BUILD), _from(OLD_BUILD)])
+        suite = _suite(lambda request: next(answers))()
+        suite.setup_method(None)
+        assert suite.anonymous.get("/other-app/page").status_code == 200
+
+    def test_unset_checks_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv(EXPECTED_BUILD_ENV)
+        seen: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return _from(OLD_BUILD)
+
+        suite = _suite(handler)()
+        suite.setup_method(None)
+        assert seen == []
+        assert suite.api.get("/x").status_code == 200
