@@ -1,0 +1,82 @@
+/// Typed options that keep a hand-written form's shape: `UIElement.emitUiWidget`
+/// (TextInput and a ConditionalInput's base `ui`), `TextInput.placeholderText = null`,
+/// `DropDown.emptyDefault` and `LineageNode.sessionKey = null`.
+///
+/// Each defaults to today's output; set, each changes only its own key.
+amends "pkl:test"
+
+import "pkl:json"
+import "../src/App.pkl" as App
+
+local function parse(text: String) = new json.Parser { useMapping = true }.parse(text)
+local function allFiles(m: App) = m.output.files.toMap().mapValues((_, f) -> f.text)
+local wf = "app/generated/shape-test.json"
+local mf = "app/generated/manifest.json"
+
+local function formApp(fields: Mapping<String, App.UIElement>) = (App) {
+  name = "shape-test"
+  displayName = "Shape Test"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  uiConfig = new App.UIConfig {
+    tasks { ["Configuration"] { inputs = fields } }
+  }
+}
+
+local base = formApp(new Mapping {
+  ["regex"] = new App.TextInput { title = "Regex" }
+  ["tree"] = new App.ConditionalInput { title = "Tree"; baseWidgetType = "sqltree"; additionalProperties = new Dynamic { type = "array" } }
+  ["types"] = new App.DropDown { title = "Types"; multiSelect = true; possibleValues { ["a"] = "A" } }
+})
+local shaped = formApp(new Mapping {
+  ["regex"] = new App.TextInput { title = "Regex"; emitUiWidget = false; placeholderText = null }
+  ["tree"] = new App.ConditionalInput { title = "Tree"; baseWidgetType = "sqltree"; emitUiWidget = false; additionalProperties = new Dynamic { type = "array" } }
+  ["types"] = new App.DropDown { title = "Types"; multiSelect = true; emptyDefault = true; possibleValues { ["a"] = "A" } }
+})
+local function props(m: App) = parse(m.output.files[wf].text)["config"]["properties"]
+
+local function lineageApp(key: String?) = (base) {
+  extraNodes {
+    ["lineage"] = new App.LineageNode { connectorName = "pg"; sqlUnquotedCase = "lower"; ignoreAllCase = false; sessionKey = key }
+  }
+}
+local function lineageArgs(m: App) = parse(m.output.files[mf].text)["dag"]["lineage"]["inputs"]["args"]
+
+facts {
+  ["defaults: widget, placeholder and no multi-select default"] {
+    props(base)["regex"]["ui"]["widget"] == "input"
+    props(base)["regex"]["ui"]["placeholder"] == ""
+    props(base)["tree"]["ui"]["widget"] == "sqltree"
+    !props(base)["types"].containsKey("default")
+  }
+
+  ["emitUiWidget = false and placeholderText = null leave only those keys out"] {
+    props(shaped)["regex"]["ui"].toMap() == props(base)["regex"]["ui"].toMap().remove("widget").remove("placeholder")
+    props(shaped)["tree"]["ui"].toMap() == props(base)["tree"]["ui"].toMap().remove("widget")
+  }
+
+  ["emptyDefault renders an empty default on a multi-select DropDown"] {
+    props(shaped)["types"]["default"] == ""
+    props(shaped)["types"].toMap().remove("default") == props(base)["types"].toMap()
+  }
+
+  ["the options change only the workflow config"] {
+    allFiles(shaped).remove(wf).remove("app/generated/_e2e_substitutions.py")
+      == allFiles(base).remove(wf).remove("app/generated/_e2e_substitutions.py")
+  }
+
+  ["refused: emptyDefault on a single-select DropDown, and with defaultSelection"] {
+    module.catch(() -> allFiles(formApp(new Mapping {
+      ["types"] = new App.DropDown { title = "T"; emptyDefault = true; possibleValues { ["a"] = "A" } }
+    }))).contains("DropDown `emptyDefault` is multi-select only")
+    module.catch(() -> allFiles(formApp(new Mapping {
+      ["types"] = new App.DropDown { title = "T"; multiSelect = true; emptyDefault = true; defaultSelection { "a" }; possibleValues { ["a"] = "A" } }
+    }))).contains("DropDown `emptyDefault` and `defaultSelection` are both set")
+  }
+
+  ["LineageNode.sessionKey = null leaves session_key out; default keeps it"] {
+    lineageArgs(lineageApp("view-lineage"))["session_key"] == "view-lineage"
+    !lineageArgs(lineageApp(null)).containsKey("session_key")
+    lineageArgs(lineageApp(null)).toMap() == lineageArgs(lineageApp("view-lineage")).toMap().remove("session_key")
+  }
+}

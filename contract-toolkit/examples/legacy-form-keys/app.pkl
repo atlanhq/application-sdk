@@ -5,6 +5,8 @@
 ///     root, after `ui` (here alongside `byocDisabled`, which renders
 ///     `ui.BYOCdisabled`).
 ///   - `UIConfig.emitEmptyAnyOf`: `anyOf: []` when there are no `rules`.
+///   - `emitUiWidget = false` / `placeholderText = null` on a TextInput, and
+///     `DropDown.emptyDefault` on a multi-select.
 ///   - `ConnectionSelector.multiSelectMaxItems`: the `_input.py` list bound a
 ///     multi-select connection field already shipped with (`MaxItems(50)`).
 amends "../../src/App.pkl"
@@ -62,6 +64,17 @@ uiConfig {
       inputs {
         ["connection"] = new ConnectionCreator {
           placeholderText = "Connection Name"
+        }
+        ["name-regex"] = new TextInput {
+          title = "Name regex"
+          emitUiWidget = false
+          placeholderText = null
+        }
+        ["asset-types"] = new DropDown {
+          title = "Asset types"
+          multiSelect = true
+          emptyDefault = true
+          possibleValues { ["Table"] = "Table"; ["View"] = "View" }
         }
         ["lineage-connections"] = new ConnectionSelector {
           title = "Lineage connections"

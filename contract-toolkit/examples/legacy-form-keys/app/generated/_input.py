@@ -7,6 +7,7 @@ from typing import Annotated, ClassVar
 from application_sdk.contracts.types import MaxItems
 from application_sdk.credentials.ref import CredentialRef
 from application_sdk.templates.contracts import ExtractionInput
+from pydantic import Field
 
 
 class AppInputContract(ExtractionInput):
@@ -17,6 +18,8 @@ class AppInputContract(ExtractionInput):
         "publish_dry_run",
     }
 
+    name_regex: str = ""
+    asset_types: Annotated[list[str], MaxItems(1000)] = Field(default_factory=list)
     lineage_connections: str | Annotated[list[str], MaxItems(50)] = ""
     legacy_form_keys_credential: CredentialRef | None = None
     output_dir: str = ""

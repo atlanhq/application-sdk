@@ -30,6 +30,37 @@
           "connector": "postgres"
         }
       },
+      "name-regex": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "label": "Name regex",
+          "hidden": false,
+          "help": "",
+          "grid": 8
+        }
+      },
+      "asset-types": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "select",
+          "label": "Asset types",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "mode": "multiple"
+        },
+        "default": "",
+        "enum": [
+          "Table",
+          "View"
+        ],
+        "enumNames": [
+          "Table",
+          "View"
+        ]
+      },
       "lineage-connections": {
         "type": "string",
         "required": false,
@@ -60,6 +91,8 @@
         "id": "connection",
         "properties": [
           "connection",
+          "name-regex",
+          "asset-types",
           "lineage-connections"
         ]
       }

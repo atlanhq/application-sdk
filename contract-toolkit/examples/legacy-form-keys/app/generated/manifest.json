@@ -18,6 +18,8 @@
           "extraction_method": "{{extraction-method}}",
           "credential_guid": "{{credential-guid}}",
           "connection": "{{connection}}",
+          "name_regex": "{{name-regex}}",
+          "asset_types": "{{asset-types}}",
           "lineage_connections": "{{lineage-connections}}"
         }
       },

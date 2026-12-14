@@ -709,5 +709,6 @@
         ]
       }
     }
-  }
+  },
+  "jdbcCredentialTemplate": "{\"className\": \"org.postgresql.Driver\", \"url\": \"jdbc:postgresql://{{ host }}:{{ port }}/{{ extra.database }}\"}"
 }

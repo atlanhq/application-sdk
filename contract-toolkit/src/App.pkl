@@ -508,6 +508,77 @@ credentialConnectorType: String = "rest"
 /// that value would be dropped.
 credentialOmitDefaultConnectorType: Boolean = false
 
+/// Legacy connector templates of the primary credential config, rendered after
+/// `config` as top-level keys. Default `null`: none are written.
+///
+/// Heracles reads these keys from the tenant ConfigMap built from the
+/// credential config when it routes a request around the native app: data
+/// quality, reverse sync and the roles / warehouses queries
+/// (`bypassNativeShortCircuitRules`), and the legacy Sage preflight path. Set
+/// it for a connector whose shipped credential config carries them, so those
+/// paths keep their templates. Nothing else changes: the SDK's configmap route
+/// serves only `config` and `defaultConnectorType`.
+///
+/// Keys render in the order of the class's properties; unset ones are omitted.
+/// Refused on a bundle root and when the primary credential config is not
+/// generated.
+credentialTemplates: CredentialTemplates?
+
+/// See `credentialTemplates`. Each property renders the legacy key named in its
+/// comment, with its value as given.
+class CredentialTemplates {
+  /// `TestAuthV2`, e.g. `"true"`.
+  testAuthV2: String?
+  /// `jdbcCredentialTemplate`: the JDBC driver template (a JSON string).
+  jdbcCredentialTemplate: String?
+  /// `restCredentialTemplate`.
+  restCredentialTemplate: String?
+  /// `odbcCredentialTemplate`.
+  odbcCredentialTemplate: String?
+  /// `grpcCredentialTemplate`.
+  grpcCredentialTemplate: String?
+  /// `sodaConnectionTemplate`: the data-quality connection template.
+  sodaConnectionTemplate: String?
+  /// `restMetadataTemplate`.
+  restMetadataTemplate: String?
+  /// `restMetadataOutputTransformerTemplate`.
+  restMetadataOutputTransformerTemplate: String?
+  /// `sageTemplate`: named preflight checks, in declaration order.
+  sageTemplate: Mapping<String, SageCheck>?
+  /// `errorMappingTemplate`: credential-test error messages.
+  errorMappingTemplate: ErrorMappingTemplate?
+}
+
+/// One `sageTemplate` check.
+class SageCheck {
+  curls: Listing<SageCurl> = new Listing {}
+  /// `IsV2`; omitted when null.
+  isV2: Boolean?
+  responseTemplate: String = ""
+}
+
+/// One curl of a `SageCheck`.
+class SageCurl {
+  name: String
+  curl: String
+  /// Omitted when null.
+  addCredential: Boolean?
+  /// Omitted when null.
+  credentialConnectorType: String?
+}
+
+/// `errorMappingTemplate`: a help link and regex-to-message mappings.
+class ErrorMappingTemplate {
+  docLink: String
+  errorMappings: Listing<ErrorMapping> = new Listing {}
+}
+
+/// One `errorMappingTemplate` entry.
+class ErrorMapping {
+  errorRegex: String
+  message: String
+}
+
 /// Top-level `icon` / `logo` / `helpdeskLink` of the primary credential config.
 /// Default `null`: the app's `icon`, `logo` and `helpdeskLink`.
 ///
@@ -2538,7 +2609,10 @@ open class LineageNode extends DAGNode {
 
   connectorName: String
 
-  sessionKey: String = "view-lineage"
+  /// `args.session_key`. Default `"view-lineage"`. `null` leaves the arg out,
+  /// for a manifest that never passed one (the lineage app defaults it to
+  /// `""`). Only the node's `args` change.
+  sessionKey: String? = "view-lineage"
 
   sqlUnquotedCase: "upper"|"lower"|"preserve"
 
@@ -2631,7 +2705,7 @@ open class LineageNode extends DAGNode {
   args {
     ["connection_qualified_name"] = connectionQualifiedName
     ["connector_name"] = connectorName
-    ["session_key"] = sessionKey
+    when (sessionKey != null) { ["session_key"] = sessionKey }
     ["sql_unquoted_case"] = sqlUnquotedCase
     ["ignore_all_case"] = ignoreAllCase
     ["input_path"] = inputPath
@@ -3790,14 +3864,16 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
 /// Render one credential configmap. `urlGroup` is the primary's JDBC Host↔URL
 /// form (`credentialUrlGroup`); additional configs pass null.
 local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDBCUrlGroup?): Mapping<String, Any> =
-  renderCredentialConfigWith(c, urlGroup, false)
+  renderCredentialConfigWith(c, urlGroup, false, null)
 
-/// `omitConnectorType` is the primary's `credentialOmitDefaultConnectorType`;
-/// additional configs pass `false`.
+/// `omitConnectorType` and `templates` are the primary's
+/// `credentialOmitDefaultConnectorType` / `credentialTemplates`; additional
+/// configs pass `false` and `null`.
 local function renderCredentialConfigWith(
   c: CredentialConfig,
   urlGroup: AdvancedJDBCUrlGroup?,
-  omitConnectorType: Boolean
+  omitConnectorType: Boolean,
+  templates: CredentialTemplates?
 ): Mapping<String, Any> =
   let (_layoutCheck = checkCredentialLayout(c, urlGroup))
   let (_aliasCheck = checkAuthTypeAliases(c))
@@ -3920,6 +3996,12 @@ local function renderCredentialConfigWith(
       }
     }
   }
+  // The primary's legacy templates, after `config`; see `credentialTemplates`.
+  when (templates != null) {
+    for (k, v in renderCredentialTemplates(templates!!)) {
+      [k] = v
+    }
+  }
 }
 
 /// The shared `extra` group of a credential config. Rendered after the
@@ -4036,22 +4118,65 @@ local function checkAuthTypeAliases(c: CredentialConfig): Any =
       + "(options: \(keys.toList().join(", "))). Map each alias to the option whose pane its saved credentials fill.")
   else null
 
+local function renderCredentialTemplates(t: CredentialTemplates): Mapping<String, Any> = new Mapping {
+  when (t.testAuthV2 != null) { ["TestAuthV2"] = t.testAuthV2 }
+  when (t.jdbcCredentialTemplate != null) { ["jdbcCredentialTemplate"] = t.jdbcCredentialTemplate }
+  when (t.restCredentialTemplate != null) { ["restCredentialTemplate"] = t.restCredentialTemplate }
+  when (t.odbcCredentialTemplate != null) { ["odbcCredentialTemplate"] = t.odbcCredentialTemplate }
+  when (t.grpcCredentialTemplate != null) { ["grpcCredentialTemplate"] = t.grpcCredentialTemplate }
+  when (t.sodaConnectionTemplate != null) { ["sodaConnectionTemplate"] = t.sodaConnectionTemplate }
+  when (t.restMetadataTemplate != null) { ["restMetadataTemplate"] = t.restMetadataTemplate }
+  when (t.restMetadataOutputTransformerTemplate != null) {
+    ["restMetadataOutputTransformerTemplate"] = t.restMetadataOutputTransformerTemplate
+  }
+  when (t.sageTemplate != null) {
+    ["sageTemplate"] = new Mapping {
+      for (name, check in t.sageTemplate!!) {
+        [name] = new Mapping {
+          ["curls"] = new Listing {
+            for (c in check.curls) {
+              new Mapping {
+                ["name"] = c.name
+                ["curl"] = c.curl
+                when (c.addCredential != null) { ["addCredential"] = c.addCredential }
+                when (c.credentialConnectorType != null) { ["credentialConnectorType"] = c.credentialConnectorType }
+              }
+            }
+          }
+          when (check.isV2 != null) { ["IsV2"] = check.isV2 }
+          ["responseTemplate"] = check.responseTemplate
+        }
+      }
+    }
+  }
+  when (t.errorMappingTemplate != null) {
+    ["errorMappingTemplate"] = new Mapping {
+      ["docLink"] = t.errorMappingTemplate!!.docLink
+      ["errorMappings"] = new Listing {
+        for (m in t.errorMappingTemplate!!.errorMappings) {
+          new Mapping { ["errorRegex"] = m.errorRegex; ["message"] = m.message }
+        }
+      }
+    }
+  }
+}
+
 local function generateCredentialConfig(): Mapping<String, Any> =
   let (_ = jdbcInvariant)
   renderCredentialConfigWith(
-    primaryCredentialConfig, credentialUrlGroup, credentialOmitDefaultConnectorType)
+    primaryCredentialConfig, credentialUrlGroup, credentialOmitDefaultConnectorType, credentialTemplates)
 
 /// Refuses primary-credential knobs that would be dropped. Forced from `output`.
 local _credentialTopLevelCheck: Any =
-  let (declared = credentialOmitDefaultConnectorType
+  let (declared = credentialOmitDefaultConnectorType || credentialTemplates != null
     || credentialIcon != null || credentialLogo != null || credentialHelpdeskLink != null)
   if (!declared) null
   else if (!entrypoints.isEmpty)
-    throw("credentialOmitDefaultConnectorType / credentialIcon / credentialLogo / "
+    throw("credentialOmitDefaultConnectorType / credentialTemplates / credentialIcon / credentialLogo / "
       + "credentialHelpdeskLink is set on a multi-entrypoint bundle root, which renders no credential config of its "
       + "own. Set it on the `contract` of the entrypoint that owns the credential config.")
   else if (!primaryConfigmapWritten)
-    throw("credentialOmitDefaultConnectorType / credentialIcon / credentialLogo / "
+    throw("credentialOmitDefaultConnectorType / credentialTemplates / credentialIcon / credentialLogo / "
       + "credentialHelpdeskLink is set but the primary credential config is not generated (it needs uiConfig, "
       + "hasCredentialConfig = true and credentialAuthOptions), so the setting would be dropped.")
   else if (credentialOmitDefaultConnectorType && credentialConnectorType != "rest")

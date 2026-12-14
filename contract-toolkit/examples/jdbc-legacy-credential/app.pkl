@@ -16,6 +16,8 @@
 ///     group of one.
 ///   - `UrlDerivedFieldSpec`: the database field is disabled in URL mode, like host and port.
 ///   - `workflowConfigLogo`: the setup form's own top-level `logo`.
+///   - `credentialTemplates`: the legacy JDBC template Heracles reads on its
+///     non-native routes, after `config`.
 amends "../../src/App.pkl"
 
 import "../../src/Connectors.pkl"
@@ -30,6 +32,9 @@ credentialLogo = "https://assets.atlan.com/assets/postgresql-legacy.svg"
 workflowConfigLogo = "https://assets.atlan.com/assets/postgresql-form.svg"
 credentialHelpdeskLink = "https://example.com/docs/jdbc-legacy"
 credentialOmitDefaultConnectorType = true
+credentialTemplates {
+  jdbcCredentialTemplate = "{\"className\": \"org.postgresql.Driver\", \"url\": \"jdbc:postgresql://{{ host }}:{{ port }}/{{ extra.database }}\"}"
+}
 
 credentialAuthPlaceholder = "Credential Type"
 

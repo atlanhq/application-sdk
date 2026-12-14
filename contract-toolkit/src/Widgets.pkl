@@ -283,6 +283,13 @@ abstract class UIElement {
   /// Whether to emit the default `ui.grid` field.
   hidden emitUiGrid: Boolean = true
 
+  /// Whether to emit `ui.widget` on a `TextInput` or a `ConditionalInput`'s
+  /// base `ui`. Default `true`. `false` leaves the key out, as some
+  /// hand-written forms do (the frontend then picks the component from the
+  /// property's `type`, and a matching condition's `ui.widget` still applies).
+  /// Only the workflow config changes.
+  hidden emitUiWidget: Boolean = true
+
   /// Optional CSS class for the rendered form item.
   hidden uiClass: String?
 
@@ -390,8 +397,9 @@ abstract class UIElementWithEnum extends UIElement {
 /// Base class for all generated elements of the UI.
 class Widget {
 
-  /// Internal name of this widget.
-  widget: String
+  /// Internal name of this widget. `null` (via `UIElement.emitUiWidget = false`)
+  /// leaves `ui.widget` out.
+  widget: String?
 
   /// Widget-specific type.
   type: String?
@@ -669,7 +677,8 @@ class TextInput extends UIElement {
   fixed type = "string"
   required: Boolean? = false
 
-  hidden placeholderText: String = ""
+  /// `ui.placeholder`. Default `""`; `null` leaves the key out.
+  hidden placeholderText: String? = ""
 
   hidden defaultValue: String?
 
@@ -694,7 +703,7 @@ class TextInput extends UIElement {
   hidden validation: WidgetValidation?
 
   fixed ui {
-    widget = "input"
+    widget = if (outer.emitUiWidget) "input" else null
     placeholder = placeholderText
     addonBefore = prepend
     disabled = if (enabled != null) !enabled else null
@@ -1016,6 +1025,12 @@ class DropDown extends UIElementWithEnum {
   /// A single-select DropDown sets `default` directly instead.
   hidden defaultSelection: Listing<String>?
 
+  /// Multi-select only: render `"default": ""`, the empty pre-selection some
+  /// hand-written forms carry, instead of no `default`. Default `false`. Only
+  /// the workflow config changes. Refused on a single-select DropDown (set
+  /// `default = ""` there) and together with `defaultSelection`.
+  hidden emptyDefault: Boolean = false
+
   /// (Generated on a multi-select) The JSON-stringified `defaultSelection`.
   ///
   /// Set this directly only on a single-select DropDown. On a multi-select it is
@@ -1027,6 +1042,8 @@ class DropDown extends UIElementWithEnum {
   default: String?(
     if (!multiSelect || this == null)
       true
+    else if (emptyDefault && this == "")
+      true
     else if (defaultSelection == null)
       throw("DropDown `default` cannot be set by hand when `multiSelect` is true — the widget needs a JSON-stringified array, which the toolkit generates for you. Replace it with `defaultSelection { \"key1\"; \"key2\" }`.")
     else if (this != jsonStringArray(defaultSelection!!.toList()))
@@ -1036,8 +1053,12 @@ class DropDown extends UIElementWithEnum {
       throw("DropDown `default` is generated from `defaultSelection` when `multiSelect` is true; remove the `default` assignment and keep `defaultSelection` alone.")
     else true
   ) =
-    if (defaultSelection == null)
-      null
+    if (emptyDefault && !multiSelect)
+      throw("DropDown `emptyDefault` is multi-select only. On a single-select DropDown set `default = \"\"` directly.")
+    else if (emptyDefault && defaultSelection != null)
+      throw("DropDown `emptyDefault` and `defaultSelection` are both set. Keep one: `emptyDefault` renders an empty `default`, `defaultSelection` a pre-selection.")
+    else if (defaultSelection == null)
+      if (emptyDefault) "" else null
     else if (!multiSelect)
       throw("DropDown `defaultSelection` is multi-select only. Set `multiSelect = true`, or use `default` for a single-select DropDown.")
     else
@@ -1897,7 +1918,7 @@ class ConditionalInput extends UIElement {
   fixed enumNames: List<String>? = if (baseEnumNames != null) baseEnumNames.toList() else null
 
   fixed ui {
-    widget = baseWidgetType
+    widget = if (outer.emitUiWidget) baseWidgetType else null
     placeholder = placeholderText
     rules = validationRules
     config = if (widgetConfig != null) widgetConfig else checks

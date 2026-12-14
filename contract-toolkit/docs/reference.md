@@ -986,7 +986,7 @@ credentialConnectorTypeDefault = "dual"
 
 #### Legacy workflow and credential form keys
 
-Two knobs reproduce keys a legacy marketplace configmap carries. Both are off
+These knobs reproduce keys a legacy marketplace configmap carries. All are off
 by default, so contracts that do not set them generate byte-identical
 output. See [`examples/legacy-form-keys/`](../examples/legacy-form-keys/).
 
@@ -994,6 +994,11 @@ output. See [`examples/legacy-form-keys/`](../examples/legacy-form-keys/).
 |---|---|---|---|
 | `FieldSpec.byocDisabledAtRoot: Boolean?` | unset: nothing at the root | `"BYOCdisabled": <value>` at the credential property's root, after `ui` | `ui.BYOCdisabled` (still from `byocDisabled`; set both to emit both), `_input.py`, e2e credential codegen |
 | `UIConfig.emitEmptyAnyOf: Boolean` | `false`: no `anyOf` key when `rules` is empty | `"anyOf": []`, between `properties` and `steps` | everything else; no effect when `rules` is non-empty |
+| `UIElement.emitUiWidget: Boolean` | `true` | no `ui.widget` on a `TextInput` or a `ConditionalInput`'s base `ui` (a condition's `ui.widget` still applies) | manifest, `_input.py`, e2e codegen |
+| `TextInput.placeholderText: String?` | `""` | `null` leaves `ui.placeholder` out | everything else |
+| `DropDown.emptyDefault: Boolean` | `false` | `"default": ""` on a multi-select; refused on a single-select and with `defaultSelection` | manifest, `_input.py` |
+| `LineageNode.sessionKey: String?` | `"view-lineage"` | `null` leaves `args.session_key` out of the lineage node | every other arg and node |
+| `credentialTemplates: CredentialTemplates?` | `null`: none | the legacy top-level keys Heracles reads from the tenant ConfigMap on its non-native routes, after `config`, in class order: `TestAuthV2`, `jdbcCredentialTemplate`, `restCredentialTemplate`, `odbcCredentialTemplate`, `grpcCredentialTemplate`, `sodaConnectionTemplate`, `restMetadataTemplate`, `restMetadataOutputTransformerTemplate`, `sageTemplate` (typed `SageCheck` / `SageCurl`), `errorMappingTemplate` (typed `ErrorMappingTemplate` / `ErrorMapping`). Refused on a bundle root and without a primary credential config | `config`, every other file |
 
 ```pkl
 credentialCommonFields {
