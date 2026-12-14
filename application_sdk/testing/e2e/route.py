@@ -61,6 +61,7 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Callable, Generator
+from concurrent.futures import ThreadPoolExecutor
 from typing import ClassVar, ParamSpec
 
 import httpx
@@ -75,7 +76,7 @@ from application_sdk.testing.e2e._errors import (
     RouteNotReadyError,
 )
 from application_sdk.testing.harness._errors import MissingTenantEnvError
-from application_sdk.testing.harness.bridge import run_sync
+from application_sdk.testing.harness.bridge import close_loop, run_sync
 from application_sdk.testing.harness.identity import TenantAuth, read_tenant_auth
 
 logger = get_logger(__name__)
@@ -137,6 +138,38 @@ class _TenantBearerAuth(httpx.Auth):
         yield request
 
 
+class _ScopedTokens:
+    """Fetch tokens from *service* on a thread of their own, whatever the caller.
+
+    ``OAuthTokenService`` is async, and ``self.api`` is a sync client that an
+    ``async def`` test may call while its event loop runs on the test's thread.
+    The sync bridge refuses to run there, so every fetch runs on one dedicated
+    worker thread instead. One thread means one bridge loop, so the service's
+    lock and renewal state never see a second loop.
+
+    Args:
+        service: Mints and renews the scoped token.
+    """
+
+    def __init__(self, service: OAuthTokenService) -> None:
+        self._service = service
+        self._worker = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="route-e2e-oauth"
+        )
+
+    def __call__(self) -> str:
+        return self._worker.submit(lambda: run_sync(self._service.get_token())).result()
+
+    def close(self) -> None:
+        """Close the worker's bridge loop, then the worker. Idempotent."""
+        try:
+            self._worker.submit(close_loop).result()
+        except RuntimeError:
+            return  # already shut down
+        finally:
+            self._worker.shutdown(wait=True)
+
+
 class RouteE2ETest:
     """Pytest base for an app's route suite on the tenant."""
 
@@ -148,6 +181,7 @@ class RouteE2ETest:
     request_timeout_seconds: ClassVar[float] = 30.0
     _route_ready: ClassVar[bool] = False
     _route_not_ready: ClassVar[RouteNotReadyError | None] = None
+    _scoped_tokens: _ScopedTokens | None = None
 
     base_url: str
     api: httpx.Client
@@ -314,18 +348,23 @@ class RouteE2ETest:
                 scopes=scopes,
             )
         )
-
-        def token() -> str:
-            return run_sync(service.get_token())
-
-        token()
-        return _TenantBearerAuth(token, tenant, credential="the scoped OAuth token")
+        tokens = _ScopedTokens(service)
+        try:
+            tokens()
+        except BaseException:
+            tokens.close()
+            raise
+        self._scoped_tokens = tokens
+        return _TenantBearerAuth(tokens, tenant, credential="the scoped OAuth token")
 
     def _close_clients(self) -> None:
         for name in ("api", "anonymous"):
             client = getattr(self, name, None)
             if client is not None:
                 client.close()
+        if self._scoped_tokens is not None:
+            self._scoped_tokens.close()
+            self._scoped_tokens = None
 
     def _wait_until_ready(self, prefix: str) -> None:
         """Probe ``readiness_path`` until it answers 2xx, within the deadline.
