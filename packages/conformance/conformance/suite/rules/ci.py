@@ -269,7 +269,7 @@ RULES: tuple[RuleDefinition, ...] = (
         canonical_reference=(
             "atlan-openapi-app .pre-commit-config.yaml — ruff and ruff-format, then "
             "pyright, and nothing else that sorts or formats Python. No isort hook, no "
-            "`isort` dev dependency and no `[tool.isort]` table; atlan-mysql-app is the "
+            "isort dev dependency and no isort config table; atlan-mysql-app is the "
             "same. The SDK itself dropped isort the same way (FND-4247)."
         ),
         fix_locus=FixLocus.CI,
