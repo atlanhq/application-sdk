@@ -699,3 +699,20 @@ LM refuses any value but `common-api-server-e2e`. Renaming the key on one side
 is silent: LM sees no key, treats the release as an ordinary canary and serves
 the app from its own pods, which tests the PR code but not on a host. The
 contract test above is what guards the key.
+
+## The resolved app names (`names`, `previous_names`)
+
+| | |
+|---|---|
+| **Produced by** | The contract toolkit (`contract-toolkit/src/App.pkl`: `renderNames`, `atlanYamlNames`, `renderLegacyNames`), from the marketplace `name`, the tile names and the root contract's `legacy` / `previousNames` blocks (ADR-0026) |
+| **Served at** | `app/generated/[<ep>/]manifest.json` → `names` (and `previous_names`); `atlan.yaml` → `names` (with `by_entrypoint` on a bundle) and `previous_names` |
+| **Key** | `names`: `app`, `registered_app_name`, `entrypoint` (bundle only), `step_name`, `workflow_type`, `task_queue_prefix`, `connector_config_name`, `persistent_name`. `previous_names`: the declared `previousNames` entries only, same key spellings |
+| **Read by** | The SDK (FND-6319), which reads the names it runs on from the manifest; the platform's switch-over migration hooks (FND-6317), which read `previous_names`; the marketplace reads `atlan.yaml` and ignores the keys today |
+| **Pinned by** | `contract-toolkit/tests/legacy_names_test.pkl` and the committed example outputs under `contract-toolkit/examples/` |
+
+`names` holds resolved values: each is the `legacy` entry where there is one, else the
+derived value, so a reader never re-derives a name. `registered_app_name` is the
+registered App name, not a step name; the DAG nodes' `app_name` keeps meaning the
+step name. The SDK's `AppManifest` ignores unknown keys, so an older SDK reading a
+manifest with `names` is unaffected. Renaming a key, or changing a value from resolved to
+derived-only, breaks every reader above.

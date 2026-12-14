@@ -36,20 +36,6 @@ tags = new Listing {
 credentialConnectorType = "jdbc"
 notifications = true
 
-// Inbound-only aliases for the pre-migration workflow types callers still dispatch.
-// The SDK App must declare the same pairs in `legacy_workflow_types`; conformance K015
-// fails the app on any disagreement.
-legacyWorkflowTypes {
-  new LegacyWorkflowTypeSpec {
-    alias = "FullFeaturedWorkflow"
-    entrypoint = "full-featured"
-  }
-  new LegacyWorkflowTypeSpec {
-    alias = "legacy-app:full-featured"
-    entrypoint = "full-featured"
-  }
-}
-legacyWorkflowTypesRemovalVersion = "4.2.0"
 
 // ADR-0026: this app's names are derived from `name`, except the extract node's
 // workflow type, which it registered before the naming rule. `legacy` is the one
@@ -57,6 +43,20 @@ legacyWorkflowTypesRemovalVersion = "4.2.0"
 // fails generation. The generated output keeps the declared name.
 legacy {
   workflowType = "FullFeaturedExampleWorkflow"
+  // Inbound-only aliases for the pre-migration workflow types callers still dispatch.
+  // The SDK App must declare the same pairs in `legacy_workflow_types`; conformance K015
+  // fails the app on any disagreement.
+  workflowTypeAliases {
+    new LegacyWorkflowTypeSpec {
+      alias = "FullFeaturedWorkflow"
+      entrypoint = "full-featured"
+    }
+    new LegacyWorkflowTypeSpec {
+      alias = "legacy-app:full-featured"
+      entrypoint = "full-featured"
+    }
+  }
+  workflowTypeAliasesRemovalVersion = "4.2.0"
 }
 
 pipeline {

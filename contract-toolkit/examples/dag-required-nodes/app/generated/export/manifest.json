@@ -61,7 +61,7 @@
   },
   "names": {
     "app": "dag-required-nodes",
-    "app_name": "dag-required-nodes",
+    "registered_app_name": "dag-required-nodes",
     "entrypoint": "export",
     "step_name": "dag-required-nodes-export",
     "workflow_type": "dag-required-nodes:export",

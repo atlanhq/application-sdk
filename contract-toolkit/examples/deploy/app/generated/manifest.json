@@ -26,7 +26,7 @@
   },
   "names": {
     "app": "deploy",
-    "app_name": "deploy",
+    "registered_app_name": "deploy",
     "step_name": "deploy",
     "workflow_type": "deploy",
     "task_queue_prefix": "atlan-deploy",

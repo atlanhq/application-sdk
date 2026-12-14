@@ -10,7 +10,7 @@ build_tag: v1
 self_deployed_runtime: true
 names:
   app: agent-e2e
-  app_name: agent-e2e
+  registered_app_name: agent-e2e
   step_name: agent-e2e
   workflow_type: agent-e2e
   task_queue_prefix: atlan-agent-e2e

@@ -10,7 +10,7 @@ build_tag: v1
 self_deployed_runtime: true
 names:
   app: connection-ref
-  app_name: connection-ref
+  registered_app_name: connection-ref
   step_name: connection-ref
   workflow_type: connection-ref
   task_queue_prefix: atlan-connection-ref

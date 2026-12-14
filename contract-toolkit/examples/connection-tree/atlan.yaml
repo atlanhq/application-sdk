@@ -10,7 +10,7 @@ build_tag: v1
 self_deployed_runtime: true
 names:
   app: connection-tree
-  app_name: connection-tree
+  registered_app_name: connection-tree
   step_name: connection-tree
   workflow_type: connection-tree
   task_queue_prefix: atlan-connection-tree

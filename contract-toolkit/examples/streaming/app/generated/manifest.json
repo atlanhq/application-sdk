@@ -60,7 +60,7 @@
   },
   "names": {
     "app": "streaming",
-    "app_name": "streaming",
+    "registered_app_name": "streaming",
     "step_name": "streaming",
     "workflow_type": "streaming",
     "task_queue_prefix": "atlan-streaming",

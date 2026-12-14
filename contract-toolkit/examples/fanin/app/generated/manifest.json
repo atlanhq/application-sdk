@@ -199,7 +199,7 @@
   },
   "names": {
     "app": "fanin",
-    "app_name": "fanin",
+    "registered_app_name": "fanin",
     "step_name": "fanin",
     "workflow_type": "fanin",
     "task_queue_prefix": "atlan-fanin",

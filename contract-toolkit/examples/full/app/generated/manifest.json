@@ -183,7 +183,7 @@
   },
   "names": {
     "app": "full-featured",
-    "app_name": "full-featured",
+    "registered_app_name": "full-featured",
     "step_name": "full-featured",
     "workflow_type": "FullFeaturedExampleWorkflow",
     "task_queue_prefix": "atlan-full-featured",

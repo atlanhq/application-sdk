@@ -180,19 +180,20 @@ until the app's switch-over release (ADR-0026 rule 6).
 
 **`legacy`.** An outlier declares each non-derived name once, in the root
 contract's `legacy` block. The generated files carry only the resolved names, so the
-root contract is the one place a divergence is visible, and the one place conformance
-(P074) accepts a suppression.
+root contract is the one place a divergence is visible, and so the one place a P074
+suppression can live (FND-6423 makes P074 read it; today P074 checks only the generated
+output).
 
 | `LegacyNames` field | Replaces | Scope |
 |---|---|---|
-| `marketplaceName` | the marketplace name, when `name` differs from it (`name = "auth"`, `marketplaceName = "atlan-auth"`) | app |
-| `appName` | the registered App name; every derived workflow type uses it | app |
+| `marketplaceName` | the marketplace name, for an app whose contract `name` must differ from its listing (`name = "auth"`, `marketplaceName = "atlan-auth"`). It then becomes `{app}`: `atlan.yaml`'s `name` and every derived name use it, not `name`. | app |
+| `registeredAppName` | the registered App name; every derived workflow type uses it | app |
 | `workflowType` | the extract node's workflow type | single-entrypoint app |
 | `stepName` | the step name | single-entrypoint app |
 | `nodeAppNames` | `app_name` of DAG nodes, by node id (a node on this app's queue, or on a system app's queue, that runs under another name today) | single-entrypoint app |
 | `taskQueuePrefix`, `connectorConfigName`, `persistentName` | those names | app |
 | `workflowTypeAliases`, `workflowTypeAliasesRemovalVersion` | `legacyWorkflowTypes` / `legacyWorkflowTypesRemovalVersion`; rendered into every entrypoint's manifest | app |
-| `entrypoints { ["<ep>"] { … } }` | per-entrypoint `appName` (a tile with its own App class: its workflow type becomes that App's name), `workflowType`, `stepName`, `nodeAppNames` | bundle |
+| `entrypoints { ["<ep>"] { … } }` | per-entrypoint `registeredAppName` (a tile with its own App class: its workflow type becomes that App's name), `workflowType`, `stepName`, `nodeAppNames` | bundle |
 
 Refused at `pkl eval`:
 
@@ -208,14 +209,14 @@ not know, so older SDKs are unaffected:
 
 ```json
 "names": {
-  "app": "bundle", "app_name": "bundle", "entrypoint": "crawler",
+  "app": "bundle", "registered_app_name": "bundle", "entrypoint": "crawler",
   "step_name": "bundle-crawler", "workflow_type": "bundle:crawler",
   "task_queue_prefix": "atlan-bundle", "connector_config_name": "atlan-connectors-bundle",
   "persistent_name": "bundle"
 }
 ```
 
-`atlan.yaml` gets `names` with the app-level names, plus `by_entrypoint` (`app_name`,
+`atlan.yaml` gets `names` with the app-level names, plus `by_entrypoint` (`registered_app_name`,
 `step_name`, `workflow_type` per entrypoint) on a bundle. `previousNames`, when
 declared, renders `previous_names` in both, in the block's own shape.
 
@@ -4199,6 +4200,25 @@ Notes:
 ---
 
 ## Migration Notes
+
+### 2.0.0: names derive from the marketplace name (ADR-0026)
+
+**What changed:** every name an app runs on is derived from `name` and the tile names (see [Names and `legacy`](#names-and-legacy)). A name that differs is declared once, in the root contract's `legacy` block.
+
+**Refused at `pkl eval`, with the `legacy` entry to use in the error:**
+
+- a bundle tile contract whose `name` differs from its derived step name (`name = "crawler"` under bundle `teradata` derives `teradata-crawler`). Delete the line, or declare `legacy { entrypoints { ["crawler"] { stepName = "crawler" } } }` on the root;
+- a hand-set `workflowType`, `taskQueuePrefix` or `connectorConfigName` that differs from its derived value (on a bundle, a tile's `connectorConfigName = "atlan-connectors-<bundle>"` is now the derived value and can be deleted);
+- a `DAGNode.appName` on the app's own queue, or a system app's, that differs from the derived step name. Use `legacy`'s `nodeAppNames`;
+- `legacy` or `previousNames` on a bundle entrypoint's `contract`.
+
+**Output changes on regenerate:**
+
+- Every `manifest.json` gains `names`, and `atlan.yaml` gains `names` (plus `by_entrypoint` on a bundle).
+- A bundle tile that drops its entrypoint-named `name` runs on `{app}-{ep}` as its step name: the extract node's `app_name`, the form file (`app/generated/<ep>/<app>-<ep>.json`, was `<ep>.json`), and the `_e2e_*` class names. Its workflow type is `{app}:{ep}` and its queue `atlan-{app}`. Keep the old names with `legacy` until the app's switch-over release.
+- A `DAGNode` that sets `taskQueue` to the app's own queue (or a system app's) and leaves `appName` unset now gets the derived step name as `app_name`. It used to get `"automation-engine"`.
+
+**Deprecated:** `legacyWorkflowTypes` and `legacyWorkflowTypesRemovalVersion`. Use `legacy.workflowTypeAliases` and `legacy.workflowTypeAliasesRemovalVersion` on the root contract, which render the same `legacy_workflow_types` block into every entrypoint's manifest. Declaring both is refused.
 
 ### Marketplace tiles: `packageId` and `marketplaceCard` are independent
 

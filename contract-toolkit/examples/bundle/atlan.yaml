@@ -13,17 +13,17 @@ build_tag: v1
 self_deployed_runtime: true
 names:
   app: bundle
-  app_name: bundle
+  registered_app_name: bundle
   task_queue_prefix: atlan-bundle
   connector_config_name: atlan-connectors-bundle
   persistent_name: bundle
   by_entrypoint:
     crawler:
-      app_name: bundle
+      registered_app_name: bundle
       step_name: bundle-crawler
       workflow_type: bundle:crawler
     miner:
-      app_name: bundle
+      registered_app_name: bundle
       step_name: bundle-miner
       workflow_type: bundle:miner
 entrypoints:

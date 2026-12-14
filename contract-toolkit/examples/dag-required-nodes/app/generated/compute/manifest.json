@@ -23,7 +23,7 @@
   },
   "names": {
     "app": "dag-required-nodes",
-    "app_name": "dag-required-nodes",
+    "registered_app_name": "dag-required-nodes",
     "entrypoint": "compute",
     "step_name": "dag-required-nodes-compute",
     "workflow_type": "dag-required-nodes:compute",

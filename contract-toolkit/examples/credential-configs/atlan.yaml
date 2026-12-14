@@ -10,17 +10,17 @@ build_tag: v1
 self_deployed_runtime: true
 names:
   app: credential-configs
-  app_name: credential-configs
+  registered_app_name: credential-configs
   task_queue_prefix: atlan-credential-configs
   connector_config_name: atlan-connectors-credential-configs
   persistent_name: credential-configs
   by_entrypoint:
     export:
-      app_name: credential-configs
+      registered_app_name: credential-configs
       step_name: credential-configs-export
       workflow_type: credential-configs:export
     report:
-      app_name: credential-configs
+      registered_app_name: credential-configs
       step_name: credential-configs-report
       workflow_type: credential-configs:report
 entrypoints:

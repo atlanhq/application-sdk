@@ -182,7 +182,7 @@ SDK stamps on that node's logs (CNCT-93; metric labels stay connector-level).
 **`app_name` is framework-owned:**
 it is the step name derived from `name` (see [Names and `legacy`](#names-and-legacy)), or `DAGNode.appName`, never a form field. A
 `uiConfig` property named `app_name` (or `app-name`) is a **generation error**, because
-the extract node bakes the contract `name` so failure logs stay attributable — a
+the extract node bakes the step name so failure logs stay attributable — a
 tenant-typed value would render a widget that reaches nothing. See
 [`docs/reference.md`](docs/reference.md) → *Per-node `app_name` in `inputs.args`*.
 
@@ -274,6 +274,10 @@ connector = Connectors.SNOWFLAKE  // { value = "snowflake"; category = "warehous
 The SDK names `App.pkl` needs to render `_input.py` without shadowing the SDK: the fields `Input` and `ExtractionInput` declare (a form field of one of these names generates no field, so the SDK's type and validators win), and the class-shaped names `_input.py` imports (a nested `ObjectField` class of one of these names is refused). In CI, `scripts/test-sdk-import.py` checks that the field sets equal the installed SDK models' fields, and that every class-shaped name a generated example's `_input.py` imports is reserved. The class-name check runs one way only: a reserved name that nothing imports any more is not flagged. When the SDK adds or renames a base-class field, update this module. If the new field is newer than some app's SDK pin, also add it to `fieldMinSdk` with the release that added it. When a generated `_input.py` skips such a field, it raises `ImportError` at import on an older SDK, instead of the base class silently dropping the form value.
 
 The module also holds the e2e and artifact names `App.pkl` copies from the SDK. `mustacheSubstitutionFields` and `sqlMustacheSubstitutionFields` are the fields of the SDK's two substitution parents, which a generated `_e2e_substitutions.py` never redeclares; CI checks they equal the SDK models' fields. `e2eBaseAttributes` are the class attributes a generated `_e2e_base.py` may assign: `App.pkl` refuses to emit any other, CI checks each is declared on `BaseE2ETest`, and it checks every name a generated base assigns is declared on its SDK base class. `e2eConnectionCategoryDefault` is `BaseE2ETest.connection_category`'s default, which the base leaves out. `artifactFieldTypes`, `artifactFieldTypesExtended` and `artifactFormats` must equal the SDK's `ARTIFACT_FIELD_TYPES`, `ARTIFACT_FIELD_TYPES_EXTENDED` and `ARTIFACT_FORMATS`, and `tests/artifact_schemas_test.pkl` checks the `ArtifactFieldType`, `ArtifactFieldTypeExtended` and `ArtifactFormat` typealiases accept exactly these.
+
+### Changed in 2.0.0
+
+Names derive from the marketplace name (ADR-0026). A contract that hand-sets a name differing from its derived value, most often a bundle tile contract with `name = "crawler"`, fails `pkl eval`. Delete it, or keep the old name in the root contract's `legacy` block. `legacyWorkflowTypes` is deprecated in favour of `legacy.workflowTypeAliases`. See [Names and `legacy`](#names-and-legacy) and the migration note in `docs/reference.md`.
 
 ### Removed in 1.0.0
 
@@ -492,7 +496,7 @@ keeps that name until the app's switch-over release:
 ```pkl
 // contract/app.pkl of a bundle whose marketplace name is "example"
 legacy {
-  appName = "example-app"                // registered App name
+  registeredAppName = "example-app"      // registered App name
   taskQueuePrefix = "atlan-ex"           // also: connectorConfigName, persistentName,
                                          // marketplaceName
   workflowTypeAliases {                  // replaces `legacyWorkflowTypes`
@@ -504,22 +508,22 @@ legacy {
       stepName = "example-app"
       nodeAppNames { ["process-lineage"] = "example-app" }  // a node on this tile's DAG
     }
-    ["miner"] { appName = "example-miner" }  // a tile with its own App class
+    ["miner"] { registeredAppName = "example-miner" }  // a tile with its own App class
   }
 }
 ```
 
 - An entry equal to its derived value is refused: `legacy` lists only real differences.
 - `legacy` (and `previousNames`) is refused on a bundle entrypoint's `contract`. The root
-  contract is the one place an outlier is declared, so it is the one place conformance
-  (P074) looks for a suppression.
+  contract is the one place an outlier is declared, so it is the one place a P074
+  suppression can live (FND-6423).
 - A bundle declares `workflowType`, `stepName` and `nodeAppNames` under `entrypoints`;
   a single-entrypoint app declares them at the top level.
 - `legacy.marketplaceName` sets the marketplace name when `name` must differ from it
   (`name = "auth"`, `legacy { marketplaceName = "atlan-auth" }`); every name derives from
   the marketplace name.
 
-Every generated `manifest.json` carries the resolved `names` (`app`, `app_name`,
+Every generated `manifest.json` carries the resolved `names` (`app`, `registered_app_name`,
 `entrypoint` on a bundle, `step_name`, `workflow_type`, `task_queue_prefix`,
 `connector_config_name`, `persistent_name`), the only names the SDK reads
 (FND-6319). `atlan.yaml` carries the app-level names, plus `by_entrypoint` on a bundle.
@@ -612,7 +616,7 @@ See [`examples/bundle/`](examples/bundle/) for a runnable example.
 
 - Its files go to `app/generated/<entrypoint_snake>/` (`usage-analysis` → `usage_analysis`), so `from app.generated.usage_analysis._input import UsageAnalysisAppInputContract` imports. A hyphen-free name is unchanged. The SDK already imports `app.generated.<entrypoint_snake>._input`. The SDK's artifact-schema readers (`validation.sources.artifact_schema_paths` and the registration-time guard) look for `artifact_schemas.json` under the wire-name dir, then the snake_case dir. Conformance K016 does not check these entrypoints: it only sees entrypoint dirs that hold a `manifest.json`.
 - Its caller node goes to `contract/generated/<entrypoint>/input.pkl` instead of `app/generated/<entrypoint>/contract/generated/input.pkl`. This also applies to a system sub-contract that has a `uiConfig`; that entrypoint otherwise keeps its wire-name dir, because the SDK reads its manifest and form under the wire name. Each sub-contract's `inputContractToolkitImport` default (`../App.pkl`) is written for its own planned toolkit home, `src/system/<contract name>.pkl`, as for a single-entrypoint system app.
-- Its caller node takes `appName` from the bundle root's `name` and `taskQueue` from the root's `<taskQueuePrefix>-{deployment_name}` (default `atlan-<root name>-{deployment_name}`), not from the sub-contract. A system bundle is one App class, run by one worker on one queue for every entrypoint, so a node that names the sub-contract would route to an app and queue that nothing serves. `workflowType` is the entrypoint's derived `{app}:{entrypoint}`; declare a legacy one on the root, as `legacy { entrypoints { ["<ep>"] { workflowType = "…" } } }`. The file's header and planned toolkit home (`src/system/<contract name>.pkl`) still name the sub-contract.
+- Its caller node takes `appName` from the entrypoint's step name (the bundle's `name` for a UI-less entrypoint) and `taskQueue` from the root's `<taskQueuePrefix>-{deployment_name}` (default `atlan-<root name>-{deployment_name}`), not from the sub-contract. A system bundle is one App class, run by one worker on one queue for every entrypoint, so a node that names the sub-contract would route to an app and queue that nothing serves. `workflowType` is the entrypoint's derived `{app}:{entrypoint}`; declare a legacy one on the root, as `legacy { entrypoints { ["<ep>"] { workflowType = "…" } } }`. The file's header and planned toolkit home (`src/system/<contract name>.pkl`) still name the sub-contract.
 - Any system entrypoint's `_e2e_base.py` (with or without a `uiConfig`) extends `SystemAppE2ETest` and names no `argo_*`, `app_service_url` or `connector_config_name`: `type` decides the base class, as for a single-entrypoint system app. A UI-less one also has no `manifest_path`, `required_dag_nodes` or `expect_*` lines (it has no manifest or extract/publish DAG), a comment telling the suite to set `manifest_path` and `required_dag_nodes`, and `entrypoint = "<entrypoint>"`.
 
 See [`examples/system-bundle/`](examples/system-bundle/).

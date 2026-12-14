@@ -121,8 +121,12 @@ over a raw `DAGNode` in `extraNodes`.
 ## Editing Rules
 
 - Names derive from the marketplace `name` and tile names (ADR-0026). Never add a
-  property that lets a contract hand-set a name; a non-derived name goes in the root
-  contract's `legacy` block, the only place it may be declared.
+  property that lets a contract hand-set a name the app runs on; a non-derived name goes
+  in the root contract's `legacy` block, the only place it may be declared. A hand-set
+  `workflowType` of the form `{registeredApp}:{entrypoint}` (an explicit `@entrypoint`)
+  and the owner's exempt system workflow type are derived values, not exceptions. Not yet
+  folded in (follow-up): `workflowConfigName` (form id), `argoPackageNames` /
+  `argoTemplateName`, `packageId` (tile ID) and `e2eOverrides`.
 - Prefer typed APIs over raw mappings.
 - New workflow widgets belong in `Widgets.pkl`; re-export via typealias in `App.pkl`.
 - All native rendering behavior belongs in `App.pkl`.

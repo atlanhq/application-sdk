@@ -10,7 +10,7 @@ build_tag: v1
 self_deployed_runtime: true
 names:
   app: streaming
-  app_name: streaming
+  registered_app_name: streaming
   step_name: streaming
   workflow_type: streaming
   task_queue_prefix: atlan-streaming

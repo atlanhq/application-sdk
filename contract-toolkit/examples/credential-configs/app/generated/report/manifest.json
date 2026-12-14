@@ -57,7 +57,7 @@
   },
   "names": {
     "app": "credential-configs",
-    "app_name": "credential-configs",
+    "registered_app_name": "credential-configs",
     "entrypoint": "report",
     "step_name": "credential-configs-report",
     "workflow_type": "credential-configs:report",

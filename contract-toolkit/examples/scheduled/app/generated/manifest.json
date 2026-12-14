@@ -78,7 +78,7 @@
   },
   "names": {
     "app": "scheduled",
-    "app_name": "scheduled",
+    "registered_app_name": "scheduled",
     "step_name": "scheduled",
     "workflow_type": "scheduled",
     "task_queue_prefix": "atlan-scheduled",

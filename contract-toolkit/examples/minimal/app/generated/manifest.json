@@ -26,7 +26,7 @@
   },
   "names": {
     "app": "minimal",
-    "app_name": "minimal",
+    "registered_app_name": "minimal",
     "step_name": "minimal",
     "workflow_type": "minimal",
     "task_queue_prefix": "atlan-minimal",

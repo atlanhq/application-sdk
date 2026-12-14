@@ -26,7 +26,7 @@
   },
   "names": {
     "app": "behind-the-scenes",
-    "app_name": "behind-the-scenes",
+    "registered_app_name": "behind-the-scenes",
     "step_name": "behind-the-scenes",
     "workflow_type": "behind-the-scenes",
     "task_queue_prefix": "atlan-behind-the-scenes",

@@ -36,7 +36,7 @@
   },
   "names": {
     "app": "system-triggers",
-    "app_name": "system-triggers",
+    "registered_app_name": "system-triggers",
     "entrypoint": "rollup",
     "step_name": "system-triggers-rollup",
     "workflow_type": "system-triggers:rollup",

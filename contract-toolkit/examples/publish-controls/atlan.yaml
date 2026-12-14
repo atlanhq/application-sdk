@@ -10,7 +10,7 @@ build_tag: v1
 self_deployed_runtime: true
 names:
   app: publish-controls
-  app_name: publish-controls
+  registered_app_name: publish-controls
   step_name: publish-controls
   workflow_type: publish-controls
   task_queue_prefix: atlan-publish-controls

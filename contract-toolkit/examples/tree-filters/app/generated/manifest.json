@@ -27,7 +27,7 @@
   },
   "names": {
     "app": "tree-filters",
-    "app_name": "tree-filters",
+    "registered_app_name": "tree-filters",
     "step_name": "tree-filters",
     "workflow_type": "tree-filters",
     "task_queue_prefix": "atlan-tree-filters",

@@ -10,7 +10,7 @@ build_tag: v1
 self_deployed_runtime: true
 names:
   app: system-app
-  app_name: system-app
+  registered_app_name: system-app
   step_name: system-app
   workflow_type: system-app
   task_queue_prefix: atlan-system-app

@@ -10,7 +10,7 @@ build_tag: v1
 self_deployed_runtime: true
 names:
   app: artifact-schemas-example
-  app_name: artifact-schemas-example
+  registered_app_name: artifact-schemas-example
   step_name: artifact-schemas-example
   workflow_type: artifact-schemas-example
   task_queue_prefix: atlan-artifact-schemas-example

@@ -26,7 +26,7 @@
   },
   "names": {
     "app": "pools-example",
-    "app_name": "pools-example",
+    "registered_app_name": "pools-example",
     "step_name": "pools-example",
     "workflow_type": "pools-example",
     "task_queue_prefix": "atlan-pools-example",

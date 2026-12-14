@@ -36,7 +36,7 @@
   },
   "names": {
     "app": "bundle",
-    "app_name": "bundle",
+    "registered_app_name": "bundle",
     "entrypoint": "miner",
     "step_name": "bundle-miner",
     "workflow_type": "bundle:miner",
