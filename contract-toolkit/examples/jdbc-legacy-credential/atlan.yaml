@@ -1,0 +1,17 @@
+# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
+# To regenerate: pkl eval -m . contract/app.pkl
+name: jdbc-legacy
+display_name: JDBC Legacy Credential
+type: connector
+execution_mode: native
+icon_url: https://assets.atlan.com/assets/postgresql.svg
+visibility: public
+build_tag: v1
+self_deployed_runtime: true
+entrypoints:
+- name: jdbc-legacy
+  display_name: JDBC Legacy Credential
+  icon_url: https://assets.atlan.com/assets/postgresql.svg
+  type: connector
+  package_id: '@atlan/jdbc-legacy'
+  marketplace_card: true

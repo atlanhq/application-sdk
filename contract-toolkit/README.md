@@ -132,6 +132,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/extract-form-args/`](examples/extract-form-args/) — a `DAGNode` that runs a second workflow of the app with the extract node's form args (`extractFormArgs`), next to a narrow hand-off `DAGNode`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
 - [`examples/own-extract-node/`](examples/own-extract-node/) — a bundle entrypoint that declares its own `extraNodes["extract"]` (`pipeline { extract = null }`); its `_e2e_base.py` still requires `extract`.
+- [`examples/jdbc-legacy-credential/`](examples/jdbc-legacy-credential/) — a `credentialUrlGroup` credential config reproducing a legacy hand-written shape: envelope overrides, no `defaultConnectorType`, keys before `config`, no merge targets, grouped `$or` branches, a URL-derived extra field.
 - [`examples/agent-e2e/`](examples/agent-e2e/) — agent/SDR e2e codegen: `_e2e_credential.py` emits both `<Name>CredentialBody` (direct) and `<Name>AgentCredentialBody` (lightweight), plus an `extraction-method` ConditionalInput whose `overrideEnum` widens the substitutions `Literal` to `["direct", "agent"]`.
 - [`examples/own-input-model/`](examples/own-input-model/) — `emitInputContract = false`: no `_input.py` for an entrypoint whose input model is hand-written or that takes no form arguments; `__init__.py` and every other file are still emitted.
 - [`examples/trigger-only/`](examples/trigger-only/) — an event-triggered job with no `uiConfig`: `manifest.json` still renders (the triggers live there) and the extract args are only `app_name`; no setup form, workflow or credential config, and no placeholder field. See [Trigger-only contracts](docs/reference.md#trigger-only-contracts-no-setup-form).
@@ -198,6 +199,15 @@ A common field can be revealed by another field's value, for example a host show
 - `credentialSharedExtraBefore` (default `null`: last) renders the shared `extra` group just before the named common field. Refused when no group renders or the name isn't a common field.
 
 Only the credential config changes; `_input.py` and the e2e credential models are unchanged. `CredentialConfig` mirrors the last two as `rules` / `sharedExtraBefore`. See [Revealed fields and form-wide rules](docs/reference.md#revealed-fields-and-form-wide-rules) and [`examples/credential-reveal-field/`](examples/credential-reveal-field/).
+
+A legacy hand-written JDBC credential config can usually be generated instead of
+shipped verbatim. Opt-in knobs reproduce its shape: `credentialIcon` /
+`credentialLogo` / `credentialHelpdeskLink` (a credential envelope that differs
+from the setup form's), `credentialOmitDefaultConnectorType`, and on the
+group `authMergeTargets = false`, `baseUiProtocol = false`,
+`urlOmitAddonBeforeFromValue`, `branchOrder = "auth"` with
+`JDBCUrlAuthOption.urlBranchGroup`, and `UrlDerivedFieldSpec` extra fields. Each
+defaults to today's output. See [Reproducing a legacy credential config](docs/reference.md#reproducing-a-legacy-credential-config).
 
 ### Manifest (`app/generated/manifest.json`)
 

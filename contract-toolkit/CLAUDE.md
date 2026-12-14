@@ -99,6 +99,8 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
   `extraNodes`; AE activity nodes mixed with a `DAGNode`, no `extract` step.
 - `own-extract-node`: a bundle entrypoint with `pipeline { extract = null }` and its own
   `extraNodes["extract"]`; its generated `_e2e_base.py` still requires `extract`.
+- `jdbc-legacy-credential`: a `credentialUrlGroup` credential config reproducing a legacy
+  hand-written shape with the opt-in envelope, top-level and branch knobs.
 - `artifact-schemas`: `artifactSchemas` data hand-off declarations — parquet + NDJSON, nested paths, arrays of structs (`[]` element step), an input artifact.
 - `card-split`: two entrypoints where only one is a visible tile (`marketplaceCard = false` on the other).
 - `behind-the-scenes`: single entrypoint with `marketplaceCard = false`; routable, hidden tile, keeps `package_id`; root `e2eOverrides` naming the e2e connection type.
