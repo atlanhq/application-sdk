@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 import pytest
@@ -448,7 +449,7 @@ class TestAgentJsonIngressOnTheHandlerPath:
     rather than a plain-text 500.
     """
 
-    _PLACEHOLDER = {
+    _PLACEHOLDER: ClassVar[dict[str, str]] = {
         "agent-name": "agent-name",
         "aws-auth-method": "aws-auth-method",
         "host": "host",

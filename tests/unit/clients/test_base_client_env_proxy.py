@@ -5,7 +5,7 @@ passed, which ``BaseClient`` always does, so the default transport has to
 apply the proxy itself. Without it, hosts whose egress is proxy-only time out.
 """
 
-from typing import Any
+from typing import Any, ClassVar
 
 import httpcore
 import httpx
@@ -41,7 +41,7 @@ def proxy_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
 class _FakeProxiedTransport:
     """Stands in for the lazily built proxied transport; records its kwargs."""
 
-    instances: list["_FakeProxiedTransport"] = []
+    instances: ClassVar[list["_FakeProxiedTransport"]] = []
 
     def __init__(self, **kwargs: Any) -> None:
         self.kwargs = kwargs

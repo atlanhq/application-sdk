@@ -265,7 +265,7 @@ class _SqlEntityIOMixin(_AppBase):
             def _serialize_batch(batch: list[dict[str, Any]]) -> bytes:
                 return b"".join(raw_record_bytes(record) for record in batch)
 
-            with open(output_file, "wb") as f:
+            with open(output_file, "wb") as f:  # noqa: ASYNC230 — one open() per entity; each batch write already goes through run_in_thread
 
                 def _write_batch(batch: list[dict[str, Any]]) -> None:
                     f.write(_serialize_batch(batch))

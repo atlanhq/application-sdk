@@ -17,6 +17,7 @@ The budget itself and per-attempt behaviour live in
 from __future__ import annotations
 
 import warnings
+from typing import ClassVar
 from unittest import mock
 
 import pytest
@@ -892,8 +893,10 @@ class TestPlumbingPayloadNeverLosesItsPrimary:
 class TestOutcomeLevel:
     """One level policy for both frames (FND-901)."""
 
-    _failed = [PreflightCheck(name="x", passed=False, message="no")]
-    _passed = [PreflightCheck(name="x", passed=True)]
+    _failed: ClassVar[list[PreflightCheck]] = [
+        PreflightCheck(name="x", passed=False, message="no")
+    ]
+    _passed: ClassVar[list[PreflightCheck]] = [PreflightCheck(name="x", passed=True)]
 
     @pytest.mark.parametrize(
         ("outcome", "classification", "checks", "expected"),

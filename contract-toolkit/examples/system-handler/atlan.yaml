@@ -1,0 +1,28 @@
+# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
+# To regenerate: pkl eval -m . contract/app.pkl
+name: system-handler
+display_name: System Handler Example
+type: system
+execution_mode: native
+icon_url: https://assets.atlan.com/assets/ph-gear-light.svg
+visibility: public
+build_tag: v1
+self_deployed_runtime: true
+deploy:
+  execution_mode: native
+  splitDeploymentEnabled: false
+  dapr:
+    objectstore: true
+    secretstore: false
+    statestore: false
+    eventstore: false
+    subscription: false
+    configurationstore: false
+    lock: false
+  env:
+    ATLAN_APP_MODE: handler
+    ATLAN_TENANT_ID: default
+  containerPort: 8000
+  ingress:
+    enabled: true
+    path: /api/system-handler/

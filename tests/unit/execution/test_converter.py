@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import warnings
-from typing import Annotated
+from typing import Annotated, ClassVar
 
 import pytest
 from pydantic import (
@@ -252,7 +252,9 @@ class TestCreateDataConverterForApp:
         from application_sdk.app.base import App
 
         class _ConverterApp(App):
-            payload_converters = [BinaryNullPayloadConverter]
+            payload_converters: ClassVar[list[type[BinaryNullPayloadConverter]]] = [
+                BinaryNullPayloadConverter
+            ]
 
             async def run(self, input: _ConverterInput) -> _ConverterOutput:
                 return _ConverterOutput()

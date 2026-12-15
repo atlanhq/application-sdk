@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from application_sdk.contracts.base import Input
 from application_sdk.contracts.types import MaxItems
@@ -48,7 +48,7 @@ class _EventInput(Input):
 
     endpoint: _Endpoint = _Endpoint()
     """A nested model field."""
-    labels: Annotated[dict[int, str], MaxItems(8)] = {}
+    labels: Annotated[dict[int, str], MaxItems(8)] = Field(default_factory=dict)
     """A mapping whose keys pydantic reports inside the failure's location."""
 
     kind: str = ""

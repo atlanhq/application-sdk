@@ -15,8 +15,9 @@ module-level App would be registered once at import and gone by the first
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 from unittest.mock import MagicMock, patch
 
 import orjson
@@ -105,7 +106,9 @@ def _bundle_activity(output_path: str) -> Any:
     """A bundle: two entry points, one legacy inbound alias, one shared @task."""
 
     class ArtifactBundleApp(App):
-        legacy_workflow_types = {"legacy-extract": "extract"}
+        legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+            "legacy-extract": "extract"
+        }
 
         @task(timeout_seconds=60)
         async def echo(self, input: _EchoIn) -> _EchoOut:

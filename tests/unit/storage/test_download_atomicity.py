@@ -13,6 +13,7 @@ import errno
 import inspect
 import os
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import obstore
@@ -792,7 +793,7 @@ class TestDiskFullDuringDownload:
     @staticmethod
     def _failing_stream(code: int):
         class _Result:
-            meta = {"size": 64}
+            meta: ClassVar[dict[str, int]] = {"size": 64}
 
             async def stream(self, **kw):
                 yield b"x" * 32
@@ -835,7 +836,7 @@ class TestDiskFullDuringDownload:
         fsync that precedes the publish."""
 
         class _Result:
-            meta = {"size": 4}
+            meta: ClassVar[dict[str, int]] = {"size": 4}
 
             async def stream(self, **kw):
                 yield b"data"
@@ -1079,7 +1080,7 @@ class TestDiskFullDuringDownload:
         free, instead of part-way through the transfer."""
 
         class _Result:
-            meta = {"size": 64}
+            meta: ClassVar[dict[str, int]] = {"size": 64}
 
             def stream(self, **kw):
                 raise AssertionError(
@@ -1107,7 +1108,7 @@ class TestDiskFullDuringDownload:
         there must reach the caller typed, not as a bare OSError."""
 
         class _Result:
-            meta = {"size": 4}
+            meta: ClassVar[dict[str, int]] = {"size": 4}
 
             async def stream(self, **kw):
                 yield b"data"

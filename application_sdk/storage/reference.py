@@ -793,7 +793,7 @@ async def persist_file_reference(
     # in _KNOWN_EXTRA_KEYS (logger_adaptor.py "FileReference transfers", lines 106-126).
     # _build_extra_dict promotes them to top-level OTLP attributes — indexed columns in
     # Grafana+ClickHouse. Do not rewrite to %-style; that would lose the promotion.
-    if local.is_dir():
+    if local.is_dir():  # noqa: ASYNC240 — one is_dir() stat to pick the directory-upload branch
         # ── Directory upload ───────────────────────────────────────────────
         # Same precedence as the single-file branch: explicit ``key`` →
         # pinned ``ref.storage_path`` → generated UUID prefix. A pinned
@@ -893,7 +893,7 @@ async def persist_file_reference(
             if pinned
             else _make_storage_path(ref, output_path=output_path)
         )
-        _file_size = local.stat().st_size
+        _file_size = local.stat().st_size  # noqa: ASYNC240 — one stat for the file size that picks the log level
         _log = logger.info if _file_size >= _INFO_LOG_THRESHOLD else logger.debug
         _t0 = time.monotonic()
         _log(
@@ -1367,7 +1367,7 @@ async def _materialize_single_file(
     if (
         reuse is not _Reuse.NEVER
         and ref.local_path is not None
-        and Path(ref.local_path).is_file()
+        and Path(ref.local_path).is_file()  # noqa: ASYNC240 — one is_file() stat before the local-reuse check
     ):
         # Under VERIFIED a local marker whose stat fingerprint still matches
         # stands in for re-reading the file (FND-4081): a concurrent waiter on
@@ -1472,7 +1472,7 @@ async def _materialize_single_file(
     else:
         suffix = Path(ref.storage_path).suffix or ""
         if local_dir:
-            Path(local_dir).mkdir(parents=True, exist_ok=True)
+            Path(local_dir).mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 — one mkdir of the download dir before mkstemp
             fd, out_path = tempfile.mkstemp(suffix=suffix, dir=local_dir)
         else:
             fd, out_path = tempfile.mkstemp(
@@ -1538,7 +1538,7 @@ async def _materialize_single_file(
             # A fresh-named temp can never be resumed — don't strand the
             # partial file or its checkpoint sidecar (best-effort).
             try:
-                Path(out_path).unlink(missing_ok=True)
+                Path(out_path).unlink(missing_ok=True)  # noqa: ASYNC240 — one unlink of a failed download's temp file, best-effort cleanup
                 # The writer's own cleanup, so this site cannot drift from the
                 # staging layout; it leaves the destination alone, which is why
                 # that unlink is separate above.

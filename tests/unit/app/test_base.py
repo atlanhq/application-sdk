@@ -13,6 +13,7 @@ from unittest import mock
 from uuid import UUID
 
 import pytest
+from pydantic import Field
 
 from application_sdk.app.base import (
     App,
@@ -1047,7 +1048,7 @@ class _RefIn(Input, allow_unbounded_fields=True):
 
 
 class _RefOut(Output, allow_unbounded_fields=True):
-    refs: list[FileReference] = []
+    refs: list[FileReference] = Field(default_factory=list)
 
 
 class TestRunStoredRefs:

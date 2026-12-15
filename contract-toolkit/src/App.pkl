@@ -220,6 +220,86 @@ type: String = "connector"
 /// (Derived) Whether this contract is in system-app mode. See `type`.
 local isSystemApp: Boolean = type == "system"
 
+/// What the app runs: `"workflow"` (the default) or `"handler"`.
+///
+/// `"workflow"` is an app with Temporal workflows: a worker runs them and the
+/// handler serves the app's HTTP routes. Nothing changes for it.
+///
+/// `"handler"` declares an HTTP-only app: no Temporal workflows and no worker.
+/// Its input is the request body its handler parses, so it has no workflow
+/// input model to generate. Use it for a service other systems call over HTTP,
+/// such as an ingress endpoint. With `"handler"`:
+///
+///   - `atlan.yaml` carries `ATLAN_APP_MODE: handler` in `deploy.env`. The
+///     platform chart renders a non-split app as one pod and sets no run mode
+///     itself, so without this the SDK would fall back to `combined`: it would
+///     also start a Temporal worker and serve the unauthenticated
+///     `POST /workflows/v1/start` route;
+///   - the contract needs a `deploy` block with `splitDeployment = false`
+///     (the default `true` renders a worker Deployment);
+///   - a `uiConfig`, non-empty `inputs`, an `entrypoints` block, worker
+///     `deploy.pools`, and an `ATLAN_APP_MODE` set by hand in
+///     `deploy.overrides["env"]`, `metadata`, `atlanYamlOverrides` or a
+///     per-channel or per-tenant `deploy.env_overrides` are refused: each
+///     describes workflow runs, or a second source for the run mode. The
+///     split, run-mode and pools checks read the final `atlan.yaml`, so no
+///     overlay can undo them;
+///   - conformance K004 stops requiring `app/generated/_input.py` and
+///     `manifest.json`, which such a contract never generates.
+///
+/// It does not change `type`, the marketplace card, or the e2e scaffolding
+/// (`_e2e_base.py` is still generated). Don't bake `ATLAN_APP_MODE` into the
+/// Dockerfile either (conformance I004): the deployment supplies it.
+runtime: "workflow" | "handler" = "workflow"
+
+/// (Derived) Whether this contract declares an HTTP-only app. See `runtime`.
+local isHandlerApp: Boolean = runtime == "handler"
+
+/// Refuses what a `runtime = "handler"` contract can't have. See `runtime`.
+local _runtimeCheck: Any =
+  if (!isHandlerApp) null
+  else if (uiConfig != null)
+    throw("App.pkl: `runtime = \"handler\"` declares an app with no workflows, but this contract declares a `uiConfig`, the setup form for workflow runs. Remove the `uiConfig`, or drop `runtime = \"handler\"`.")
+  else if (!inputs.isEmpty)
+    throw("App.pkl: `runtime = \"handler\"` declares an app with no workflows, but this contract declares `inputs`, which are workflow run arguments. A handler app's input is the request body its handler parses. Remove `inputs`, or drop `runtime = \"handler\"`.")
+  else if (!entrypoints.isEmpty)
+    throw("App.pkl: `runtime = \"handler\"` can't be declared on a multi-entrypoint bundle: each entrypoint is a workflow.")
+  else if (deploy == null)
+    throw("App.pkl: `runtime = \"handler\"` needs a `deploy` block with `splitDeployment = false`. The run mode reaches the pod through `deploy.env`.")
+  else if (!deploy!!.pools.isEmpty)
+    throw("App.pkl: `runtime = \"handler\"` declares an app with no workflows, but `deploy.pools` declares worker pools \(deploy!!.pools.keys.toList()). Remove them.")
+  else if (asMapping(deploy!!.overrides.getOrNull("env"))?.containsKey("ATLAN_APP_MODE") ?? false)
+    throw("App.pkl: `ATLAN_APP_MODE` is set by hand in `deploy.overrides[\"env\"]`. `runtime = \"handler\"` already sets it; remove the hand-set value.")
+  else if (setsDeployEnvAppMode(metadata) || setsDeployEnvAppMode(atlanYamlOverrides))
+    throw("App.pkl: `ATLAN_APP_MODE` is set by hand under `deploy.env` in `metadata` or `atlanYamlOverrides`. `runtime = \"handler\"` already sets it; remove the hand-set value.")
+  // The rest read the final atlan.yaml, after `metadata` and
+  // `atlanYamlOverrides` are merged over the generated data, so no override
+  // route can undo what `runtime = "handler"` renders.
+  else
+    let (finalDeploy = asMapping(atlanYamlData.getOrNull("deploy")))
+    if (finalDeploy?.getOrNull("splitDeploymentEnabled") != false)
+      throw("App.pkl: `runtime = \"handler\"` needs `splitDeployment = false` in `deploy`, and no `deploy.overrides`, `metadata` or `atlanYamlOverrides` entry that turns it back on. A split deployment renders a Temporal worker Deployment, which a handler app has no use for.")
+    else if (asMapping(finalDeploy?.getOrNull("env"))?.getOrNull("ATLAN_APP_MODE") != "handler")
+      throw("App.pkl: `metadata` or `atlanYamlOverrides` replaces the rendered `deploy.env`, dropping the `ATLAN_APP_MODE: handler` that `runtime = \"handler\"` writes. Remove that override.")
+    else if (setsEnvOverridesAppMode(finalDeploy))
+      throw("App.pkl: `deploy.env_overrides` sets `ATLAN_APP_MODE` for a channel or tenant. `runtime = \"handler\"` sets the run mode for every tenant; remove the override.")
+    else if (atlanYamlData.containsKey("pools"))
+      throw("App.pkl: `runtime = \"handler\"` declares an app with no workflows, but `metadata` or `atlanYamlOverrides` adds worker `pools`. Remove them.")
+    else null
+
+/// Whether an atlan.yaml overlay (`metadata`, `atlanYamlOverrides`) sets
+/// `deploy.env.ATLAN_APP_MODE`.
+local function setsDeployEnvAppMode(overlay: Mapping<String, Any>): Boolean =
+  asMapping(asMapping(overlay.getOrNull("deploy"))?.getOrNull("env"))?.containsKey("ATLAN_APP_MODE") ?? false
+
+/// Whether a rendered `deploy` block sets `ATLAN_APP_MODE` in a per-channel or
+/// per-tenant env override (`env_overrides`, GM's resolver; or `envOverrides`).
+local function setsEnvOverridesAppMode(deployYaml: Mapping<String, Any>?): Boolean =
+  List("env_overrides", "envOverrides").any((key) ->
+    let (byTarget = asMapping(deployYaml?.getOrNull(key)))
+    if (byTarget == null) false
+    else byTarget!!.toMap().values.any((env) -> asMapping(env)?.containsKey("ATLAN_APP_MODE") ?? false))
+
 /// Marketplace icon URL. Defaults to the app `icon` when not set.
 iconUrl: String? = icon
 
@@ -6359,6 +6439,9 @@ local function renderDeployYaml(d: DeployConfig): Mapping<String, Any> =
     ["execution_mode"] = d.executionMode
     ["splitDeploymentEnabled"] = d.splitDeployment
     when (hasDapr) { ["dapr"] = renderDapr(d.dapr, secretstore) }
+    // The run mode of an HTTP-only app; see `runtime`. `overrides["env"]`
+    // deep-merges into it.
+    when (isHandlerApp) { ["env"] = new Mapping { ["ATLAN_APP_MODE"] = "handler" } }
   })
   if (d.pools.isEmpty)
     deepMergeMapping(globalFields, d.overrides)
@@ -7142,6 +7225,7 @@ output =
   // atlan.yaml forces this when it renders; without atlan.yaml nothing else does.
   let (_sysRootTriggerCheck = if (emitAtlanYaml) null else _systemRootTriggersCheck)
   let (_inputsDeclCheck = _inputsCheck)
+  let (_runtimeDeclCheck = _runtimeCheck)
   // Forced here because a bundle root never evaluates manifestData, which is the only
   // other reader of legacyWorkflowTypes — the misplacement would otherwise stay lazy.
   let (_legacyAliasPlacementCheck = _legacyWorkflowTypesPlacementCheck)

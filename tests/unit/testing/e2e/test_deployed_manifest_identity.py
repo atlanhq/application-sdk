@@ -15,7 +15,7 @@ app must go red, and every *unanswerable* outcome must not.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -225,7 +225,7 @@ class TestCompareNodeIdentities:
 
 
 class TestFirstVersionRow:
-    _ROW = {"version": 7, "dag": {"extract": {}}}
+    _ROW: ClassVar[dict[str, Any]] = {"version": 7, "dag": {"extract": {}}}
 
     @pytest.mark.parametrize(
         "body",

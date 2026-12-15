@@ -259,7 +259,7 @@ class LoopStallWatchdog:
 
     async def _rearm_until_stopped(self) -> None:
         try:
-            while self._arm():
+            while self._arm():  # noqa: ASYNC110 — a periodic re-arm on a fixed interval, not a wait for a condition
                 await asyncio.sleep(rearm_interval_seconds(self.timeout_seconds))
         finally:
             self.stop()

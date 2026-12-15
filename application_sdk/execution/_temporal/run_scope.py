@@ -95,6 +95,12 @@ def _runs_with_credential_dirs() -> list[tuple[str, str]]:
         return list(_credential_dirs_by_run)
 
 
+def _rmtree_if_present(path: str) -> None:
+    """Remove the directory at *path* unless nothing is there; runs in a thread."""
+    if os.path.lexists(path):
+        shutil.rmtree(path)
+
+
 async def _remove_run_credential_dirs(run: tuple[str, str]) -> dict[str, bool]:
     """Remove *run*'s credential directories on this worker.
 
@@ -107,8 +113,7 @@ async def _remove_run_credential_dirs(run: tuple[str, str]) -> dict[str, bool]:
     results: dict[str, bool] = {}
     for path in dirs:
         try:
-            if os.path.lexists(path):
-                await run_in_thread(shutil.rmtree, path)
+            await run_in_thread(_rmtree_if_present, path)
             results[path] = True
         except OSError:
             logger.warning("Failed to delete credential file directory", exc_info=True)

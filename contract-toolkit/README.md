@@ -110,6 +110,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/system-app/`](examples/system-app/) — `type = "system"`: an in-tenant app started by other apps' DAG nodes. No `entrypoints` block, no card, no credential config, no manifest. Typed `inputs` (string, number, enum, bounded list/map, nested object) render `_input.py` without a `uiConfig`. They also render `contract/generated/input.pkl`, the typed DAG node for callers. Its planned toolkit home, `src/system/<name>.pkl`, does not exist yet, so callers cannot import it through the toolkit today.
 - [`examples/system-bundle/`](examples/system-bundle/) — `type = "system"` with two entrypoints, each a UI-less system sub-contract with its own `inputs`. Each renders `app/generated/<entrypoint_snake>/` (importable), `contract/generated/<entrypoint>/input.pkl`, and an `_e2e_base.py` extending `SystemAppE2ETest`.
 - [`examples/system-triggers/`](examples/system-triggers/) — `type = "system"` bundle whose entrypoints declare `schedules` and streaming `events`. `atlan.yaml` renders an `entrypoints` block listing those entrypoints (`type: utility`, `marketplace_card: false`), so Local Marketplace reconciles the triggers and no card appears.
+- [`examples/system-handler/`](examples/system-handler/) — `runtime = "handler"`: an HTTP-only system app with no workflows. `atlan.yaml` carries `ATLAN_APP_MODE: handler` in `deploy.env`; no `_input.py` or `manifest.json` is generated.
 - [`examples/deploy/`](examples/deploy/) — single-pool deployment: KEDA, resources, env, and per-pool `overrides` under `deploy.pools["default"]`.
 - [`examples/pools/`](examples/pools/) — `pools` map (preferred): named hot/cold worker pools with per-pool KEDA `cooldownPeriod` and resources.
 - [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget, `pipeline.publish = null`.
@@ -688,6 +689,29 @@ new Entrypoint {
 ```
 
 Every name must be a node of that entrypoint's generated DAG (a key of its `manifest.json` `dag`), listed once, and the listing may not be empty; otherwise eval fails. It replaces the derived value, so it can also narrow or change a crawler's `("extract", "publish")`. Refused on a contract with no `uiConfig`, which generates no manifest. The harness reads it only when `expect_lineage` is False (with lineage it requires every node), and refuses `()` only from the SDK release that ships FND-6185. See [`examples/dag-required-nodes/`](examples/dag-required-nodes/).
+
+## HTTP-Only Apps
+
+Set `runtime = "handler"` for an app that runs no Temporal workflows: an HTTP-only service, such as an ingress endpoint other systems call. Its input is the request body its handler parses, so it has no workflow input model to generate. The default, `"workflow"`, changes nothing.
+
+```pkl
+type = "system"
+runtime = "handler"
+
+deploy = new DeployConfig {
+  splitDeployment = false
+}
+```
+
+What changes with `"handler"`:
+
+- `atlan.yaml` carries `ATLAN_APP_MODE: handler` in `deploy.env`, deep-merged with any env in `deploy.overrides["env"]`. The platform chart renders a non-split app as one pod and sets no run mode itself, so without it the SDK falls back to `combined`: it also starts a Temporal worker and serves the unauthenticated `POST /workflows/v1/start` route.
+- `pkl eval` fails on anything that describes workflow runs, or a second source for the run mode: a `uiConfig`, non-empty `inputs`, an `entrypoints` block, no `deploy` block, a split deployment (`splitDeployment` defaults to `true`, so set it to `false`), worker `deploy.pools`, or `ATLAN_APP_MODE` set by hand in `deploy.overrides["env"]`, `metadata`, `atlanYamlOverrides` or a per-channel or per-tenant `deploy.env_overrides`. The split, run-mode and pools checks read the final `atlan.yaml`, so an overlay can't turn a split deployment or worker pools back on, or drop the run mode.
+- No `_input.py`, `manifest.json` or workflow configmap is generated, and conformance K004 stops requiring them. The exemption rests on this declaration: a system app that just omits `inputs` still needs `_input.py`.
+
+What does not change: `type`, the marketplace card, and the e2e scaffolding (`_e2e_base.py` is still generated). Don't bake `ATLAN_APP_MODE` into the Dockerfile either (conformance I004): the deployment supplies it.
+
+See [`examples/system-handler/`](examples/system-handler/).
 
 ## E2E Harness Overrides
 

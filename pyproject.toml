@@ -72,7 +72,7 @@ dependencies = [
     # Before widening it, check the new minor still has _core.min_level.
     "loguru>=0.8.0,<0.9.0",
     "python-dotenv>=1.2.2,<2.0.0",  # CVE-2026-28684 (symlink file overwrite)
-    "pyyaml>=6.0.2,<7.0.0",
+    "pyyaml>=6.0.5,<7.0.0",  # CVE-2026-142207
     "obstore>=0.12.0,<0.13.0",
     # Cloud credential libraries — required at runtime for any storage auth mode;
     # connectors don't know which auth mechanism a deployment will choose, so
@@ -705,6 +705,41 @@ extend-select = [
     "LOG009",  # logger.warn() is deprecated — use .warning()
     "BLE001",  # blind `except Exception` / `except BaseException` (FND-4294)
     "RUF100",  # unused `noqa` — keeps every suppression live (FND-4294)
+    # ruff-specific correctness rules chosen in FND-4181, named one by one so a
+    # ruff bump cannot change what is enforced (FND-4194). Mirrored in
+    # packages/conformance/pyproject.toml; test_lint_guards.py holds the two equal.
+    "RUF006",  # un-referenced asyncio.create_task(): the task can be garbage-collected mid-run
+    "RUF008",  # mutable default in a dataclass field: one object shared by every instance
+    "RUF009",  # function call as a dataclass default: evaluated once, at class definition
+    "RUF012",  # mutable class attribute default without ClassVar: shared by every instance
+    "RUF013",  # implicit Optional: `x: int = None` hides that None is accepted
+    "RUF016",  # index of an invalid type (str/float on a list): a TypeError at runtime
+    "RUF017",  # sum() over lists: quadratic list concatenation
+    "RUF018",  # walrus inside assert: the assignment vanishes under python -O
+    "RUF020",  # `Never | T`: the Never member is meaningless
+    "RUF021",  # `and` inside `or` without parentheses: precedence is easy to misread
+    "RUF024",  # dict.fromkeys() with a mutable value: every key shares one object
+    "RUF026",  # defaultdict(default_factory=...): becomes a key, not the factory
+    "RUF028",  # formatter suppression comment that has no effect
+    "RUF030",  # print() inside assert: the message prints and the assert gets None
+    "RUF032",  # Decimal(float literal): the float's binary error is kept
+    "RUF033",  # __post_init__ with defaults: InitVar defaults are ignored there
+    "RUF034",  # if-expression whose branches are identical
+    "RUF040",  # non-string literal as an assert message: likely meant to be a string
+    "RUF043",  # pytest.raises(match=) with unescaped regex metacharacters
+    "RUF048",  # map(int, __version__.split(".")): breaks on pre-release tags
+    "RUF049",  # @dataclass on an Enum: unsupported, changes member semantics
+    "RUF053",  # Generic[...] combined with PEP 695 type parameters
+    "RUF060",  # membership test on an empty collection: always False
+    "RUF063",  # __annotations__ read from a class __dict__: misses lazily-built annotations
+    "RUF064",  # non-octal mode passed to os.chmod and friends: wrong permissions
+    "RUF068",  # duplicate entries in __all__
+    "RUF071",  # os.path.commonprefix(): character-wise, not path-wise
+    "RUF101",  # noqa naming a redirected rule code: use the current code
+    "RUF102",  # noqa naming a rule code that does not exist
+    "RUF103",  # malformed suppression comment: suppresses nothing
+    "RUF104",  # unmatched range suppression (`ruff: disable` with no `enable`): suppresses too much
+    "RUF200",  # invalid pyproject.toml metadata
     "DTZ",     # naive datetime: now()/fromtimestamp()/strptime() without a tz read host-local time (FND-5226)
     # flake8-bugbear (FND-4191). Covers B006 (mutable argument default: one
     # dict shared by every call that takes the default, FND-5249) and B017
@@ -712,13 +747,25 @@ extend-select = [
     "B",
     "PT011",   # `pytest.raises(ValueError)` etc. with no `match=`: passes on the wrong ValueError (FND-5483)
     "UP",      # pyupgrade: syntax older than requires-python (`Optional`, `typing.List`, `%`-format, ...) (FND-5249)
+    # flake8-async (FND-4192): blocking calls in an `async def` stall the event
+    # loop, and with it Temporal heartbeats. ASYNC240 (os.path / pathlib in an
+    # async function) stays on although most hits are one metadata syscall: it
+    # is also the only rule that catches pathlib content I/O (`read_text`,
+    # `write_bytes`, ...), which ASYNC230 does not. Each remaining metadata call
+    # carries a `# noqa: ASYNC240 — <reason>`; a new one needs its own in review.
+    "ASYNC",
 ]
 # UP042 (`class X(str, Enum)` -> `StrEnum`) changes what str() and format()
 # return for a member, and those strings reach the wire. Not a syntax upgrade.
 # B009 / B010 (`getattr` / `setattr` with a constant name): the repo uses them
 # on purpose to reach attributes pyright can't see; rewriting them to plain
 # attribute access trades the lint for reportAttributeAccessIssue errors.
-ignore = ["UP042", "B009", "B010"]
+# ASYNC109 (async function with a `timeout` parameter): every such param is
+# passed through to httpx, Temporal or a child process, or is a declared budget
+# (`holding_progress`, ADR-0018). Several are public API (clients/base.py,
+# holding_progress, the testing/harness clients), so renaming them would need a
+# deprecation cycle (docs/standards/symbols.md) for no behaviour change.
+ignore = ["UP042", "B009", "B010", "ASYNC109"]
 # ANN401 (`typing.Any` in a signature) is deliberately NOT selected here: ~490
 # existing sites would make every run red. .github/scripts/check_ann401_baseline.py
 # holds application_sdk/ to .github/scripts/ann401_baseline.json, per file, and
@@ -760,7 +807,12 @@ extend-immutable-calls = [
 # F841 is also exempted in tests because enabling `preview = true` (required
 # for PLC0415) made F841 stricter on tuple unpacking and codemod tests
 # routinely capture-and-discard return values for assertion staging.
-"tests/**" = ["G004", "PLC0415", "F841"]
+# ASYNC110 / ASYNC230 / ASYNC240 are exempted in tests too: a test polls for a
+# condition, or opens and stats tmp_path files in an async test, on purpose and
+# on small local data. Every other ASYNC code stays live there: a blocking
+# sleep, subprocess or sync HTTP call in an async test still stalls the
+# in-process worker it is testing.
+"tests/**" = ["G004", "PLC0415", "F841", "ASYNC110", "ASYNC230", "ASYNC240"]
 # canonical_type_str is tested against every spelling an app can write, the
 # `typing` aliases included; rewriting them would test the PEP 604/585 forms twice.
 "tests/unit/contracts/test_compat.py" = ["UP006", "UP007", "UP035", "UP045"]
@@ -1011,6 +1063,7 @@ constraint-dependencies = [
     # extra keeps `pytest<10` for consumer apps.
     "pytest<9.2",
     "httpx2>=2.18.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
+    "pyyaml>=6.0.5",  # CVE-2026-142207
 ]
 
 # packages/conformance is a workspace member, so this uv.lock is the only lock

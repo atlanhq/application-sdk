@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import quote
 
 import httpx
@@ -129,7 +129,7 @@ class TestSingleKeyMode:
         """
 
         class ProbeStore:
-            calls: list[str] = []
+            calls: ClassVar[list[str]] = []
 
             async def get_optional(self, name: str) -> str | None:
                 self.calls.append(name)

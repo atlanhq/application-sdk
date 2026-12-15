@@ -13,7 +13,9 @@ retry a non-final attempt hands an unreachable source.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import timedelta
+from typing import ClassVar
 from unittest import mock
 
 import pytest
@@ -129,7 +131,7 @@ class TestAHardVerdictBlocksOnItsCategory:
     _UNREACHABLE = SourceUnavailableError(message="warehouse paused")
     _BAD_PASSWORD = AuthError(message="bad password")
     _OVERRUN = AppTimeoutError(message="probe overran")
-    _CHECKS = [
+    _CHECKS: ClassVar[list[PreflightCheck]] = [
         PreflightCheck(name="reach", passed=False, error=_UNREACHABLE),
         PreflightCheck(name="login", passed=False, error=_BAD_PASSWORD),
     ]
@@ -232,7 +234,7 @@ class TestAnUnreachableSourceBlocksOnlyOnTheFinalAttempt:
     category blocks under its own reason.
     """
 
-    _HANDLERS = {
+    _HANDLERS: ClassVar[dict[str, Callable[[], object]]] = {
         "returned_unreachable": lambda: _ReturningHandler(_verdict_of(_unreachable())),
         "raised_unreachable": lambda: _RaisingHandler(_unreachable()),
         "returned_rate_limited": lambda: _ReturningHandler(
@@ -240,7 +242,7 @@ class TestAnUnreachableSourceBlocksOnlyOnTheFinalAttempt:
         ),
         "raised_rate_limited": lambda: _RaisingHandler(_rate_limited()),
     }
-    _CATEGORY = {
+    _CATEGORY: ClassVar[dict[str, FailureCategory]] = {
         "unreachable": FailureCategory.SOURCE_UNAVAILABLE,
         "rate_limited": FailureCategory.RATE_LIMITED,
     }

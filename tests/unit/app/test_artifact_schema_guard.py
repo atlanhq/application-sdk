@@ -18,6 +18,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Annotated
 
 import pytest
+from pydantic import Field
 
 from application_sdk.app._artifact_schema_guard import (
     ARTIFACT_SCHEMA_REMOVAL_VERSION,
@@ -632,14 +633,18 @@ class TestFileReferenceDetection:
 class ModelDeclaredOutput(Output, allow_unbounded_fields=True):
     """Boundary output whose artifact is declared by a model, not a field map."""
 
-    transformed_files: Annotated[list[FileReference], AssetArtifact()] = []
+    transformed_files: Annotated[list[FileReference], AssetArtifact()] = Field(
+        default_factory=list
+    )
     row_count: int = 0
 
 
 class MixedOutput(Output, allow_unbounded_fields=True):
     """One model-declared artifact and one the app really does have to declare."""
 
-    transformed_files: Annotated[list[FileReference], AssetArtifact()] = []
+    transformed_files: Annotated[list[FileReference], AssetArtifact()] = Field(
+        default_factory=list
+    )
     residual_failures: FileReference | None = None
 
 
