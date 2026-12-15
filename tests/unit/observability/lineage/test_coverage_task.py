@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -206,6 +207,35 @@ async def test_classify_run_works_in_a_child_process(output_dir, tmp_path):
     )
     assert summary is not None and summary["coverageStatus"] == "OK"
     assert len(read_rows(coverage_dir)) == 3
+
+
+async def test_a_running_classify_holds_no_shared_child(tmp_path, monkeypatch):
+    """On a 1-CPU pod the default pool is one child wide. A classify of up to
+    its whole timeout must not sit in it, or upload validation queues behind."""
+    from application_sdk._runtime import offload
+
+    monkeypatch.setattr(offload, "_default_process_pool_max_workers", lambda: 1)
+    monkeypatch.setattr(task_module, "classify_run", _coverage_app.slow_classify)
+    classifying = asyncio.ensure_future(
+        task_module._classify(
+            FakeApp(),  # type: ignore[arg-type]
+            str(tmp_path),
+            str(tmp_path),
+            {},
+            None,
+        )
+    )
+    try:
+        await asyncio.sleep(0.5)
+        other = await offload.run_best_effort(
+            _coverage_app.quick, 1, label="Other", logger=task_module.logger, timeout=60
+        )
+        assert other == 2
+        assert not classifying.done()
+    finally:
+        classifying.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await classifying
 
 
 # -- the task ---------------------------------------------------------------------

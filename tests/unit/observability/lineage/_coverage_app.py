@@ -61,3 +61,15 @@ class RefiningApp(FakeApp):
     @staticmethod
     def refine_lineage_coverage(asset: Any, recorded: Any, assessment: Any) -> Any:
         raise RuntimeError("an app's hook must not cost the run its rows")
+
+
+def slow_classify(*args: Any) -> dict[str, Any]:
+    """Stands in for ``classify_run`` in a child: holds its process a while."""
+    import time
+
+    time.sleep(8)
+    return {"coverageStatus": "OK"}
+
+
+def quick(value: int) -> int:
+    return value + 1

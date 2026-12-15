@@ -331,13 +331,17 @@ async def _classify(
     )
     summary: dict[str, Any] | None
     if _ISOLATE:
+        # A single-use child, not the shared width-1 pool: on a 1-CPU pod that
+        # pool is also the default one, and upload validation would queue
+        # behind a classify of up to its whole timeout. A timeout here then
+        # kills only this child, and its memory goes back when it ends.
         summary = await run_best_effort(
             classify_run,
             *args,
             label="Lineage coverage",
             logger=logger,
             timeout=CLASSIFY_TIMEOUT_SECONDS,
-            max_workers=1,
+            fresh_child=True,
         )
     else:
         summary = await run_in_thread(classify_run, *args)
