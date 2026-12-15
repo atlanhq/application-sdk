@@ -19,6 +19,7 @@ An activity that recorded nothing saves nothing, so an app that makes no
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from datetime import UTC, datetime
 
 import orjson
@@ -116,11 +117,13 @@ class _LineageCoverageActivityInboundInterceptor(ActivityInboundInterceptor):
                 else SAVE_PART_AFTER_ERROR_TIMEOUT_SECONDS,
             )
             if budget <= 0:
-                logger.warning(
-                    "No time left before activity %s's deadline to save its "
-                    "lineage coverage reasons; they are dropped",
-                    info.activity_type,
-                )
+                # A logger that raises must not fail the activity either.
+                with contextlib.suppress(Exception):
+                    logger.warning(
+                        "No time left before activity %s's deadline to save its "
+                        "lineage coverage reasons; they are dropped",
+                        info.activity_type,
+                    )
                 return
             await asyncio.wait_for(self._save(recorder, info), timeout=budget)
         # conformance: ignore[E004] coverage after the activity finished; raising
@@ -131,20 +134,22 @@ class _LineageCoverageActivityInboundInterceptor(ActivityInboundInterceptor):
             task = asyncio.current_task()
             if task is not None:
                 task.uncancel()
-            logger.warning(
-                "Saving lineage coverage reasons was cancelled after the "
-                "activity finished; they are dropped, the activity outcome kept",
-                exc_info=True,
-            )
+            with contextlib.suppress(Exception):
+                logger.warning(
+                    "Saving lineage coverage reasons was cancelled after the "
+                    "activity finished; they are dropped, the activity outcome kept",
+                    exc_info=True,
+                )
         # conformance: ignore[E004] coverage after the activity finished; raising
         # would turn a completed activity into a retry.
         except Exception:
-            logger.warning(
-                "Saving lineage coverage reasons failed for activity %s; they "
-                "are dropped, the activity outcome kept",
-                getattr(info, "activity_type", ""),
-                exc_info=True,
-            )
+            with contextlib.suppress(Exception):
+                logger.warning(
+                    "Saving lineage coverage reasons failed for activity %s; they "
+                    "are dropped, the activity outcome kept",
+                    getattr(info, "activity_type", ""),
+                    exc_info=True,
+                )
 
     async def _save(self, recorder: CoverageRecorder, info: activity.Info) -> None:
 

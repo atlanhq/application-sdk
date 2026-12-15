@@ -620,6 +620,33 @@ async def test_a_save_that_fails_never_fails_the_activity():
     assert await _run_activity(body, _info(), upload) == "kept"
 
 
+@pytest.mark.parametrize(
+    "upload, info",
+    [
+        (AsyncMock(side_effect=OSError("store down")), {}),
+        (
+            AsyncMock(),
+            {
+                "started_time": datetime.now(UTC) - timedelta(seconds=60),
+                "start_to_close_timeout": timedelta(seconds=60),
+            },
+        ),
+    ],
+    ids=["save-fails", "no-time-left"],
+)
+async def test_a_logger_that_raises_never_fails_the_activity(upload, info, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("logger down")
+
+    monkeypatch.setattr(interceptor_module.logger, "warning", broken)
+
+    async def body():
+        coverage.missing(CustomSqlParserFailure, asset="a")
+        return "kept"
+
+    assert await _run_activity(body, _info(**info), upload) == "kept"
+
+
 async def test_a_save_that_hangs_is_cut_off(monkeypatch):
     monkeypatch.setattr(interceptor_module, "SAVE_PART_TIMEOUT_SECONDS", 0.05)
 
