@@ -75,6 +75,10 @@ pkl project resolve contract
 pkl eval --project-dir contract -m . contract/app.pkl
 ```
 
+In an app repo, run these through the [`generate` poe task](#recommended-poe-task)
+instead: it uses the Pkl build the SDK pins and formats the generated Python
+the way the SDK's checks do.
+
 `--project-dir contract` is required: pkl looks for `PklProject` in the current
 directory, not next to the module, so without it the eval fails with "no project
 found" on the `@app-contract-toolkit` amend. Use the pkl version the SDK pins
@@ -789,26 +793,37 @@ dev = [
 ]
 
 [tool.poe.tasks]
-generate.shell = "pkl project resolve contract && pkl eval --project-dir contract -m . contract/app.pkl"
-generate-contract.ref = "generate"
+generate.shell = """
+  PKL="$(python -m application_sdk.dev.pkl path)"
+  "$PKL" eval --project-dir contract -m . contract/app.pkl
+  uvx ruff check --fix --quiet --force-exclude app/generated/*.py
+  uvx ruff format --force-exclude app/generated/*.py
+"""
 ```
 
-The SDK certify gate runs `uv sync --all-extras --frozen`, then `uv run poe
-generate`, then checks the regenerated output for drift. So:
+Use exactly this task. It is the one in the SDK's
+[Pkl contracts guide](https://github.com/atlanhq/application-sdk/blob/main/docs/guides/pkl-contracts.md#step-3--add-the-generate-task),
+and it does what every SDK check does when it regenerates a contract: the
+`Generated Artifact Freshness` gate, Renovate's toolkit bump and certify all
+run the SDK-pinned `pkl eval` and then ruff on the generated Python. None of
+them runs the app's own task, so a task that does anything else produces
+output those checks report as stale.
 
-- Name the task `generate`. Certify calls `poe generate`; `generate-contract` is
-  an optional alias.
-- Put `poethepoet` in an extra under `[project.optional-dependencies]`, not in a
-  `[dependency-groups]` group. `uv sync --all-extras` always installs every
-  extra. Of the dependency groups it installs only uv's default groups (just
-  `dev`, unless `[tool.uv] default-groups` changes that), so poe in any other
-  group is missing in CI and the drift check can't run. An extra doesn't depend
-  on that setting. Run `uv lock`
-  after adding it.
-- Commit everything `poe generate` writes, and check `git status --short` is
-  empty afterwards. The drift check may not cover every output (for example the
-  root `atlan.yaml` and `app.yaml`), so a stale file it doesn't check can still
-  ship.
+- **The pinned Pkl.** `python -m application_sdk.dev.pkl path` prints the Pkl
+  build the installed SDK pins (it downloads it on first use). A bare `pkl`
+  is whatever is on `PATH`, and Pkl syntax accepted by one release is
+  rejected by another.
+- **No resolve step.** The task evaluates against the committed
+  `contract/PklProject.deps.json`, as the checks do. Run
+  `pkl project resolve contract` only after you change `contract/PklProject`,
+  and commit the lock it rewrites.
+- **Name the task `generate`**, so `uv run poe generate` is the one command
+  every app repo documents.
+- **Commit everything it writes**, and check `git status --short` is empty
+  afterwards.
+- **Nothing after it.** Do not copy, move, patch or delete what the eval
+  wrote. A step the SDK's regeneration does not run is dropped from every
+  artifact CI builds and tests.
 
 Avoid the older per-app variant that evals into a subfolder and copies `*.json`
 up: outputs it doesn't copy (`_input.py`, `atlan.yaml`, nested entrypoint dirs)
@@ -817,13 +832,15 @@ go stale without a diff.
 **Generated Python is already ruff-clean.** Every `app/generated/*.py` file is
 written the way `ruff check --fix` and `ruff format` leave it under ruff's
 default settings (88 columns, default import sorting, `application_sdk` as a
-third-party package). So an app's pre-commit ruff hooks change nothing in them,
-and `poe generate` output matches what is committed. Don't add a formatting
-step to `generate`, and don't exclude `app/generated/` from ruff. If ruff does
-change a generated file, that is a toolkit bug: report it with the file and the
-diff. One limit: an app whose ruff config differs from the defaults
-(`line-length`, isort `known-first-party` / `known-third-party`, quote style)
-can still see ruff rewrite these files.
+third-party package). On an app with default ruff settings the two ruff lines
+change nothing. They are in the task because ruff reads the app's own
+configuration: an app whose config differs from the defaults (`line-length`,
+isort `known-first-party` / `known-third-party`, quote style) gets these files
+rewritten, and the SDK checks rewrite them the same way before comparing.
+`--force-exclude` keeps an app that excludes `app/generated/` from ruff on the
+raw toolkit output, again as the checks do. If ruff changes a generated file
+under default settings, that is a toolkit bug: report it with the file and
+the diff.
 
 ### App playground
 
