@@ -44,6 +44,7 @@ from application_sdk.observability.lineage.run import (
 )
 from application_sdk.observability.lineage.taxonomy import ReasonRegistry
 from application_sdk.observability.logger_adaptor import get_logger
+from application_sdk.storage.errors import ObjectStoreNotProvidedError
 
 if TYPE_CHECKING:
     from obstore.store import ObjectStore
@@ -201,9 +202,11 @@ def _local_dir(prefix: str) -> str | None:
     return None
 
 
-async def _fetch(prefix: str, local_dir: str, store: ObjectStore | None) -> int:
+async def _fetch(prefix: str, local_dir: str, store: ObjectStore | None) -> int | None:
     """Download everything under ``prefix`` into ``local_dir``. Never raises;
-    returns how many objects landed."""
+    returns how many objects landed, ``0`` with no object store at all (local
+    development), or ``None`` if the download failed (what landed before the
+    error is then not a whole copy)."""
 
     try:
         files = await storage.download_prefix(
@@ -213,13 +216,15 @@ async def _fetch(prefix: str, local_dir: str, store: ObjectStore | None) -> int:
             strip_prefix=True,
         )
         return len(files)
+    except ObjectStoreNotProvidedError:
+        return 0
     except Exception:
         logger.warning(
             "Lineage coverage could not download %s; lineage is unaffected",
             prefix,
             exc_info=True,
         )
-        return 0
+        return None
 
 
 async def _fits_on_disk(prefix: str, store: ObjectStore | None) -> bool:
@@ -335,6 +340,41 @@ async def _classify(
     return summary
 
 
+async def _fetch_output(
+    prefix: str, output_dir: str, store: ObjectStore | None
+) -> tuple[str | None, str]:
+    """The folder holding the run's whole output, or ``(None, why)``: the
+    error the run reports. Never raises."""
+    output_prefix = prefix.rstrip("/")
+    if not await _fits_on_disk(output_prefix, store):
+        return None, "InsufficientDisk"
+    # Always the whole prefix, into a fresh folder: a worker that holds part
+    # of the output from an earlier step must not read half a run.
+    fetched = await _fetch(output_prefix, output_dir, store)
+    if fetched is None:
+        # Never fall back to a local copy here: it may be part of the run.
+        return None, "OutputDownloadFailed"
+    if fetched:
+        return output_dir, ""
+    # No object store behind the run (local development): the prefix is then
+    # the local folder itself.
+    local = _local_dir(prefix)
+    return (local, "") if local is not None else (None, "OutputNotFound")
+
+
+async def _merged_parts(parts_dir: str, store: ObjectStore | None) -> CoverageRecorder:
+    """Every recorder part the run's activities saved, merged. Never raises."""
+    run_prefix = _run_prefix()
+    fetched: int | None = 0
+    if run_prefix:
+        fetched = await _fetch(f"{run_prefix}/{PARTS_DIR}", parts_dir, store)
+    merged = await run_in_thread(merge_parts, parts_dir)
+    if fetched is None:
+        # Some activities' reasons are missing: the run reads DEGRADED.
+        merged.error = merged.error or "PartsDownloadFailed"
+    return merged
+
+
 async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
 
     app_cls = type(app)
@@ -361,43 +401,21 @@ async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
         for path in (output_dir, coverage_dir, parts_dir):
             os.makedirs(path, exist_ok=True)
 
-        source = context.upstream_storage or deployment
-        if not await _fits_on_disk(output_prefix, source):
+        read_dir, missing = await _fetch_output(
+            input.output_prefix, output_dir, context.upstream_storage or deployment
+        )
+        if read_dir is None:
             summary = _failed_summary(
-                app_cls.lineage_coverage, coverage_dir, run, OSError()
+                app_cls.lineage_coverage, coverage_dir, run, FileNotFoundError()
             )
             log_coverage_event(summary)
             return LineageCoverageOutput(
-                coverage_status="FAILED",
-                error="InsufficientDisk",
-                coverage_prefix=coverage_prefix,
+                coverage_status="FAILED", error=missing, coverage_prefix=coverage_prefix
             )
-        # Always the whole prefix, into a fresh folder: a worker that holds
-        # part of the output from an earlier step must not read half a run.
-        fetched = await _fetch(output_prefix, output_dir, source)
-        if not fetched:
-            # No object store behind the run (local development): the prefix
-            # is then the local folder itself.
-            local = _local_dir(input.output_prefix)
-            if local is None:
-                summary = _failed_summary(
-                    app_cls.lineage_coverage, coverage_dir, run, FileNotFoundError()
-                )
-                log_coverage_event(summary)
-                return LineageCoverageOutput(
-                    coverage_status="FAILED",
-                    error="OutputNotFound",
-                    coverage_prefix=coverage_prefix,
-                )
-            output_dir = local
-
-        run_prefix = _run_prefix()
-        if run_prefix:
-            await _fetch(f"{run_prefix}/{PARTS_DIR}", parts_dir, deployment)
-        merged = await run_in_thread(merge_parts, parts_dir)
+        merged = await _merged_parts(parts_dir, deployment)
         await run_in_thread(merged.save, os.path.join(coverage_dir, RECORDED_FILE))
 
-        summary = await _classify(app, output_dir, coverage_dir, run)
+        summary = await _classify(app, read_dir, coverage_dir, run)
         log_coverage_event(summary)
 
         status = str(summary.get("coverageStatus") or "FAILED")

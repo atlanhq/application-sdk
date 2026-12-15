@@ -50,6 +50,8 @@ from tests.unit.observability.lineage._coverage_app import (
 
 CONN = "default/bi/1"
 APP = _coverage_app.__name__
+#: The real download wrapper; the ``local_task`` fixture replaces it.
+REAL_FETCH = task_module._fetch
 
 
 def entity(type_name: str, name: str) -> dict:
@@ -294,6 +296,62 @@ async def test_output_with_no_json_file_is_degraded_not_ok(local_task, tmp_path,
     assert result.coverage_status == "DEGRADED"
     assert "NO_JSON_OUTPUT" in result.warnings
     assert result.asset_rows == 0
+
+
+async def test_a_download_error_is_failed_even_with_a_local_copy(
+    local_task, output_dir, monkeypatch
+):
+    """A worker that holds part of the output from an earlier step must not
+    classify that part when the download fails: the run reads FAILED."""
+    monkeypatch.setattr(task_module, "_fetch", REAL_FETCH)
+    monkeypatch.setattr(
+        "application_sdk.storage.download_prefix",
+        AsyncMock(side_effect=OSError("connection reset")),
+    )
+    out = await run_lineage_coverage(
+        FakeApp(),  # type: ignore[arg-type]
+        LineageCoverageInput(output_prefix=str(output_dir)),
+    )
+    assert (out.coverage_status, out.error) == ("FAILED", "OutputDownloadFailed")
+    assert local_task.uploads == []
+
+
+async def test_no_object_store_reads_the_local_folder(
+    local_task, output_dir, monkeypatch
+):
+    """Local development has no object store: the prefix is the folder."""
+    from application_sdk.storage.errors import ObjectStoreNotProvidedError
+
+    monkeypatch.setattr(task_module, "_fetch", REAL_FETCH)
+    monkeypatch.setattr(
+        "application_sdk.storage.download_prefix",
+        AsyncMock(side_effect=ObjectStoreNotProvidedError()),
+    )
+    out = await run_lineage_coverage(
+        FakeApp(),  # type: ignore[arg-type]
+        LineageCoverageInput(output_prefix=str(output_dir)),
+    )
+    assert (out.coverage_status, out.asset_rows) == ("OK", 3)
+
+
+async def test_a_parts_download_error_is_degraded(local_task, output_dir, monkeypatch):
+    """Reasons the activities saved but the task could not fetch are missing,
+    so their assets would read uninstrumented: not a clean run."""
+
+    async def download(prefix, **kwargs):
+        if prefix.endswith("lineage-coverage/parts"):
+            raise OSError("connection reset")
+        return []
+
+    monkeypatch.setattr(task_module, "_fetch", REAL_FETCH)
+    monkeypatch.setattr(task_module, "_run_prefix", lambda: "artifacts/run")
+    monkeypatch.setattr("application_sdk.storage.download_prefix", download)
+    out = await run_lineage_coverage(
+        FakeApp(),  # type: ignore[arg-type]
+        LineageCoverageInput(output_prefix=str(output_dir)),
+    )
+    assert out.coverage_status == "DEGRADED"
+    assert out.error == "PartsDownloadFailed"
 
 
 async def test_output_too_big_for_the_disk_is_not_downloaded(
