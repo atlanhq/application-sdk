@@ -774,6 +774,26 @@ async def _remove_run_scratch_dir(run: tuple[str, str], app_name: object) -> Non
         )
 
 
+def _remove_tracked_paths(paths: list[str]) -> None:
+    """Delete each tracked local file or directory that exists; runs in a thread.
+
+    The checks run in the same thread as the deletes, so the event loop makes
+    one hop for the batch and touches the disk not at all. A path that cannot
+    be removed is logged and the rest are still removed.
+    """
+    for path in paths:
+        try:
+            if os.path.isdir(path):
+                shutil.rmtree(path)
+            elif os.path.lexists(path):
+                os.remove(path)
+        except OSError:
+            _task_logger.warning(
+                "Failed to delete a tracked local path of a closed run",
+                exc_info=True,
+            )
+
+
 async def _release_slot(
     run: tuple[str, str],
     slot: dict[str, Any],
@@ -794,21 +814,17 @@ async def _release_slot(
 
     tracked_refs = slot.get(TRACKED_FILE_REFS_KEY) or ()
     if tracked_refs and delete_tracked_files:
-        for ref in tracked_refs:
-            local_path: str | None = getattr(ref, "local_path", None)
-            if not local_path:
-                continue
-            for path in (local_path, local_path + ".sha256"):
-                try:
-                    if os.path.isdir(path):
-                        await run_in_thread(shutil.rmtree, path)
-                    elif os.path.lexists(path):
-                        await run_in_thread(os.remove, path)
-                except OSError:
-                    _task_logger.warning(
-                        "Failed to delete a tracked local path of a closed run",
-                        exc_info=True,
-                    )
+        paths = [
+            path
+            for ref in tracked_refs
+            if (local_path := getattr(ref, "local_path", None))
+            for path in (local_path, local_path + ".sha256")
+        ]
+        if paths:
+            # One thread call for the whole batch: a run can track thousands
+            # of refs, most already gone, and a hop per path would cost a
+            # pool round trip each.
+            await run_in_thread(_remove_tracked_paths, paths)
 
     if scratch_owner is not None:
         await _remove_run_scratch_dir(run, scratch_owner)

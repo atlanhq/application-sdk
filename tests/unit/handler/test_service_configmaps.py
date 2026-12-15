@@ -174,6 +174,51 @@ class TestConfigMapEndpoints:
         finally:
             svc_module.CONTRACT_GENERATED_DIR = original
 
+    def test_configmap_reads_files_off_the_event_loop(self, tmp_path: Path) -> None:
+        """The configmap route scans and reads the generated tree in a thread."""
+        import asyncio
+        import json as json_module
+
+        from application_sdk.handler import metadata_routes
+        from application_sdk.handler import service as svc_module
+
+        (tmp_path / "my-config.json").write_text(json.dumps({"config": {"k": "v"}}))
+        on_loop: list[bool] = []
+        real_rglob = Path.rglob
+        real_load = json_module.load
+
+        def _on_event_loop() -> bool:
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return False
+            return True
+
+        def _rglob(self: Path, pattern: str):
+            on_loop.append(_on_event_loop())
+            return real_rglob(self, pattern)
+
+        def _load(fp):
+            on_loop.append(_on_event_loop())
+            return real_load(fp)
+
+        original = svc_module.CONTRACT_GENERATED_DIR
+        svc_module.CONTRACT_GENERATED_DIR = tmp_path
+        try:
+            client = _make_client()
+            with (
+                patch.object(Path, "rglob", _rglob),
+                patch.object(metadata_routes.json, "load", _load),
+            ):
+                response = client.get("/workflows/v1/configmap/my-config")
+            assert response.status_code == 200
+            assert json.loads(response.json()["data"]["data"]["config"]) == {"k": "v"}
+            # One scan and one read happened, and neither on the event loop.
+            assert len(on_loop) == 2
+            assert not any(on_loop)
+        finally:
+            svc_module.CONTRACT_GENERATED_DIR = original
+
     def test_configmap_includes_default_connector_type_when_present(
         self, tmp_path: Path
     ) -> None:
@@ -989,6 +1034,41 @@ class TestConfigEndpointPersistence:
             response = client.get("/workflows/v1/config/abc-123")
         assert response.status_code == 404
         assert "abc-123" in response.json()["detail"]
+
+    def test_get_config_reads_the_download_off_the_event_loop(
+        self, tmp_path: Path
+    ) -> None:
+        """The object-store fallback reads and parses the download in a thread."""
+        import asyncio
+        from unittest.mock import MagicMock
+
+        from application_sdk.handler import service as svc_module
+
+        on_loop: list[bool] = []
+        real_read = svc_module._read_json_file
+
+        def _read(path: str):
+            try:
+                asyncio.get_running_loop()
+                on_loop.append(True)
+            except RuntimeError:
+                on_loop.append(False)
+            return real_read(path)
+
+        async def _download(key: str, *, local_path: str, store: object) -> None:
+            Path(local_path).write_text(json.dumps({"k": "v"}))
+
+        app = create_app_handler_service(
+            _TestHandler(), app_name="cfg-test", storage=MagicMock()
+        )
+        client = TestClient(app)
+        with (
+            patch("application_sdk.storage.ops.download_file", new=_download),
+            patch.object(svc_module, "_read_json_file", _read),
+        ):
+            response = client.get("/workflows/v1/config/abc-123")
+        assert response.status_code == 200
+        assert on_loop == [False]
 
     @pytest.mark.parametrize(
         ("error", "status"),

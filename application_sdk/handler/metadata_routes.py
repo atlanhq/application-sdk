@@ -41,6 +41,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ValidationError
 
 from application_sdk._logging import SdkLogger, get_logger
+from application_sdk._runtime.offload import run_in_thread
 from application_sdk.common._generated_tree import (
     MANIFEST_STEM,
     choose_form_configmap,
@@ -607,6 +608,51 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
     # ConfigMaps
     # ------------------------------------------------------------------
 
+    def _resolve_configmap(
+        log: SdkLogger, generated_dir: Path, config_map_id: str, entrypoint: str | None
+    ) -> tuple[list[str], str, dict[str, Any] | None]:
+        """Find the configmap the route serves and read it; runs in a thread.
+
+        Returns every stem seen, the name to serve it under, and the parsed
+        file, or ``None`` when no file matches. The directory scan and the
+        read both touch the disk, so the route runs all of it off the event
+        loop.
+        """
+        # 1. Direct match against a generated configmap file stem. The setup
+        #    form normally requests the form file by its stem.
+        available_configmaps, target = _direct_configmap(
+            generated_dir, config_map_id, entrypoint
+        )
+
+        # 2. The entry point the caller named: Heracles forwards the card's own,
+        #    whose id may not match its form stem (FND-5759).
+        served_name = config_map_id
+        if target is None and entrypoint:
+            for ep_name in tree_entrypoints(generated_dir):
+                if ep_name == entrypoint:
+                    target = _entrypoint_form_logged(log, generated_dir, ep_name)
+                    if target is not None:
+                        served_name = target.stem
+                    break
+
+        # 3. Default-entrypoint fallback. The marketplace UI sometimes builds
+        #    the configmap URL from the app/marketplace id (e.g.
+        #    "atlan-snowflake") rather than the form stem. Resolve to the app's
+        #    default entrypoint and serve its form. When there is none, or it
+        #    has no eligible form, target stays None and the route 404s.
+        if target is None:
+            ep_name = _default_entrypoint(
+                log, "No default entrypoint for app %s; serving configmap 404"
+            )
+            if ep_name is not None:
+                target = _entrypoint_form_logged(log, generated_dir, ep_name)
+
+        if target is None:
+            return available_configmaps, served_name, None
+        with open(target, encoding="utf-8") as f:
+            raw: dict[str, Any] = json.load(f)
+        return available_configmaps, served_name, raw
+
     @app.get("/workflows/v1/configmap/{config_map_id}")
     async def get_configmap(
         config_map_id: str, entrypoint: str | None = None
@@ -669,38 +715,10 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
                 ),
             )
 
-        # 1. Direct match against a generated configmap file stem. The setup
-        #    form normally requests the form file by its stem.
-        available_configmaps, target = _direct_configmap(
-            generated_dir, config_map_id, entrypoint
+        available_configmaps, served_name, raw = await run_in_thread(
+            _resolve_configmap, log, generated_dir, config_map_id, entrypoint
         )
-
-        # 2. The entry point the caller named: Heracles forwards the card's own,
-        #    whose id may not match its form stem (FND-5759).
-        served_name = config_map_id
-        if target is None and entrypoint:
-            for ep_name in tree_entrypoints(generated_dir):
-                if ep_name == entrypoint:
-                    target = _entrypoint_form_logged(log, generated_dir, ep_name)
-                    if target is not None:
-                        served_name = target.stem
-                    break
-
-        # 3. Default-entrypoint fallback. The marketplace UI sometimes builds
-        #    the configmap URL from the app/marketplace id (e.g.
-        #    "atlan-snowflake") rather than the form stem. Resolve to the app's
-        #    default entrypoint and serve its form. When there is none, or it
-        #    has no eligible form, target stays None and the route 404s.
-        if target is None:
-            ep_name = _default_entrypoint(
-                log, "No default entrypoint for app %s; serving configmap 404"
-            )
-            if ep_name is not None:
-                target = _entrypoint_form_logged(log, generated_dir, ep_name)
-
-        if target is not None:
-            with open(target, encoding="utf-8") as f:
-                raw = json.load(f)
+        if raw is not None:
             data: dict[str, Any] = {
                 "config": orjson.dumps(raw.get("config", raw)).decode()
             }
