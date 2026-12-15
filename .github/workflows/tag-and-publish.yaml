@@ -31,9 +31,9 @@ jobs:
           python-version: '3.14'
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.10"
+          version: "0.13.13"
 
       - name: Install dependencies
         shell: bash
@@ -124,7 +124,7 @@ jobs:
 
       - name: Create GitHub Release
         id: create_release
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           tag_name: "v${{ env.VERSION }}"
           name: "v${{ env.VERSION }}"
@@ -267,7 +267,7 @@ jobs:
         # each successful sync, which is what makes a failed sync self-healing
         # (see the soft-fail note above). Leaving base_ref pinned here would
         # defeat that and re-attach the same issues to every later release.
-        uses: linear/linear-release-action@cfd42077dccdc0c26a38589934e2aa11046f57b7 # v0.18.3
+        uses: linear/linear-release-action@7c338db3f9f3930c39ad7931e80ff25d4271ba92 # v0.18.4
         with:
           access_key: ${{ secrets.LINEAR_ACCESS_KEY }}
           version: ${{ steps.meta.outputs.version }}
