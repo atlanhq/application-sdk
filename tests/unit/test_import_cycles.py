@@ -96,7 +96,9 @@ _DEFERRED_CYCLE_EDGES: dict[tuple[str, str], str] = {
 
 #: Ceiling on in-function import statements in application_sdk (FND-4260).
 #: Lower it when you lift imports; raising it needs a reason in the PR.
-_MAX_IN_FUNCTION_IMPORTS = 650
+#: 651: lineage coverage is off by default, so app.base and the worker defer
+#: its two imports (test_an_app_without_lineage_coverage_does_not_load_it).
+_MAX_IN_FUNCTION_IMPORTS = 651
 
 
 @dataclass(frozen=True)
@@ -511,6 +513,27 @@ def test_importing_the_module_does_not_load_the_package(
     import subprocess
     import sys
 
+    code = (
+        "import sys, warnings\n"
+        "warnings.simplefilter('ignore')\n"
+        f"import {module}\n"
+        f"assert {package!r} not in sys.modules, '{module} loaded {package}'\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=120
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+
+
+@pytest.mark.parametrize(
+    "module",
+    ["application_sdk.app.base", "application_sdk.execution._temporal.worker"],
+)
+def test_an_app_without_lineage_coverage_does_not_load_it(module: str) -> None:
+    import subprocess
+    import sys
+
+    package = "application_sdk.observability.lineage"
     code = (
         "import sys, warnings\n"
         "warnings.simplefilter('ignore')\n"
