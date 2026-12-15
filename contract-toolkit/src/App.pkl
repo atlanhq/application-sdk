@@ -35,6 +35,8 @@ import "Inputs.pkl" as InputsPkg
 import "PyFormat.pkl" as PyFormatPkg
 import "SdkNames.pkl" as SdkNamesPkg
 import "Widgets.pkl"
+// `catchOrNull` only: whether a bundle tile's contract sets its own `name`.
+import "pkl:test"
 
 // ── CONNECTOR RE-EXPORT ───────────────────────────────────────────────────────
 // Re-export the Connectors module so amending contracts can reference connector
@@ -144,10 +146,11 @@ typealias KebabCase = String(matches(Regex("[a-z][a-z0-9]*(-[a-z0-9]+)*")))
 /// On a bundle entrypoint's `contract`, `name` is the tile's step name and form
 /// id, derived from the bundle: `{app}` for a one-tile app, `{app}-{tile}` for
 /// a multi-tile app (`{app}` for a tile named after the app). Leave it unset
-/// there. A hand-set value that equals the derived one still evaluates. One that
-/// differs is deprecated: it keeps every name it gave the tile before ADR-0026
-/// (step name, form id, and its workflow type, queue and configmap where those
-/// are unset), and generation warns with the `legacy` entry to declare instead.
+/// there. A hand-set value, even one equal to the derived step name, is
+/// deprecated: it keeps every name it gave the tile before ADR-0026 (step name,
+/// form id, and its workflow type, queue and configmap where those are unset),
+/// and generation warns with the `legacy` entries to declare instead. (On 1.1.0
+/// every tile set `name`; the toolkit tells a set `name` from an unset one.)
 name: KebabCase =
   if (bundleNames != null && bundleNames!!.isTile) bundleNames!!.stepName
   else if (bundleNames != null)
@@ -1041,16 +1044,20 @@ hidden bundleNames: ResolvedNames?
 /// and `legacy`.
 local baseNames: ResolvedNames = bundleNames ?? selfNames
 
-/// (Derived) Whether this bundle tile's contract hand-sets a `name` that differs
-/// from its derived step name. Deprecated: it keeps every name that `name` gave
-/// the tile before ADR-0026 (its step name, and its workflow type and configmap
+/// (Derived) Whether this bundle tile's contract hand-sets its `name`, even to
+/// the derived step name (`{app}-{tile}`). Deprecated: it keeps every name that
+/// `name` gave the tile before ADR-0026 (its step name, and its workflow type and configmap
 /// where those are unset), with a warning naming the `legacy` entry to use.
 local handSetTileName: Boolean =
-  bundleNames != null && bundleNames!!.isTile
-    && name != bundleNames!!.derivedStepName && name != bundleNames!!.pinned?.stepName
+  bundleNames != null && bundleNames!!.isTile && bundleNames!!.contractSetsName
+    && name != bundleNames!!.pinned?.stepName
     // A non-kebab derived step name throws when read: a tile that hand-sets its
     // `name` never reads it, and runs on that name, as on 1.1.0.
-    && (!bundleNames!!.derivedStepName.matches(kebabStepName) || name != bundleNames!!.stepName)
+    // A `name` equal to its `legacy` step name is that entry, not a hand-set
+    // name. (A non-kebab derived step name throws when read; a tile that
+    // hand-sets its `name` never reads it.)
+    && (!bundleNames!!.derivedStepName.matches(kebabStepName) || name == bundleNames!!.derivedStepName
+        || name != bundleNames!!.stepName)
 
 local kebabStepName: Regex = Regex("[a-z][a-z0-9]*(-[a-z0-9]+)*")
 
@@ -1251,6 +1258,9 @@ local function entrypointNamesFor(ep: Entrypoint, lb: LegacyNames?): ResolvedNam
     registeredAppName = _registered
     entrypoint = ep.name
     isTile = _tile
+    // The contract's own `name`, read before the bundle hands it `bundleNames`:
+    // unset, it throws (only a bundle-amended tile derives it).
+    contractSetsName = _tile && test.catchOrNull(() -> ep.contract!!.name) == null
     inSystemBundle = isSystemApp
     derivedStepName = _derivedStep
     stepName = l?.stepName ??
@@ -1314,10 +1324,16 @@ local function handSetNameMessage(field: String, value: String, resolved: String
   if (resolved != derived)
     "`\(field) = \"\(value)\"` differs from \"\(resolved)\", which `legacy` declares for it. A name is declared once: remove `\(field)`."
   else
-    "`\(field) = \"\(value)\"` differs from the derived \"\(derived)\" (ADR-0026). Remove `\(field)` to take the derived name. "
-      + "If the app runs on \"\(value)\" today, declare it once instead, as `\(legacyText)`"
+    "`\(field) = \"\(value)\"` differs from the derived \"\(derived)\" (ADR-0026). "
+      + "If the app runs on \"\(value)\" today, keep it: declare `\(legacyText)`"
       + (if (onRoot) " on the bundle's root contract" else "")
-      + ", which keeps it until the app's switch-over release (ADR-0026 rule 6)."
+      + " and remove `\(field)`. The generated output stays the same until the app's switch-over release (ADR-0026 rule 6)."
+      + renameCaveat(field)
+
+/// The second half of every deprecation: deleting a hand-set name without its
+/// `legacy` entry is a rename, not a cleanup.
+local function renameCaveat(field: String): String =
+  " Removing `\(field)` without the `legacy` entry renames what the app runs on: do that only in a switch-over release, or on an app that has never been deployed."
 
 local function derivedFormLegacyError(entry: String, value: String): String =
   "App.pkl: `\(entry) = \"\(value)\"` is of the derived form `{registered}:{entrypoint}`, so it declares nothing. Set it as the contract's `streamingWorkflowType` instead: `legacy` lists only the names that differ from the derived ones (ADR-0026)."
@@ -1469,13 +1485,16 @@ local nameDeprecations: List<NameDeprecation> =
       let (keepsType = workflowType == null && names.workflowType == name)
       let (keepsQueue = taskQueuePrefix == defaultTaskQueuePrefix && names.taskQueuePrefix != baseNames.taskQueuePrefix)
       let (keepsConfig = connectorConfigName == defaultConnectorConfigName && names.connectorConfigName != baseNames.connectorConfigName)
-      List(new NameDeprecation {
+      let (keepsStep = name != baseNames.derivedStepName)
+      if (!keepsStep && !keepsType && !keepsQueue && !keepsConfig) List()
+      else List(new NameDeprecation {
         entrypoint = ep
-        message = handSetNameMessage("name", name, baseNames.derivedStepName, baseNames.derivedStepName, legacySnippet(ep, "stepName", name), onRoot)
+        message = (if (keepsStep) handSetNameMessage("name", name, baseNames.derivedStepName, baseNames.derivedStepName, legacySnippet(ep, "stepName", name), onRoot)
+            else "`name = \"\(name)\"` is the tile's derived step name, but a hand-set tile `name` also keeps the names it gave the tile on 1.1.0 (ADR-0026). If the app runs on them today, keep them: declare the `legacy` entries below" + (if (onRoot) " on the bundle's root contract" else "") + " and remove `name`. The generated output stays the same until the app's switch-over release (ADR-0026 rule 6)." + renameCaveat("name"))
           + (if (keepsType) " Until then it also keeps the workflow type \"\(name)\" (`\(legacySnippet(ep, "workflowType", name))`)." else "")
           + (if (keepsQueue) " It also keeps the queue prefix \"\(names.taskQueuePrefix)\" (`\(legacySnippet(ep, "taskQueuePrefix", names.taskQueuePrefix))`)." else "")
           + (if (keepsConfig) " It also keeps the configmap \"\(names.connectorConfigName)\" (`\(legacySnippet(ep, "connectorConfigName", names.connectorConfigName))`)." else "")
-        entries = List(legacyEntry(legacyPath(ep, "stepName"), name))
+        entries = (if (keepsStep) List(legacyEntry(legacyPath(ep, "stepName"), name)) else List())
           + (if (keepsType) List(legacyEntry(legacyPath(ep, "workflowType"), name)) else List())
           + (if (keepsQueue) List(legacyEntry(legacyPath(ep, "taskQueuePrefix"), names.taskQueuePrefix)) else List())
           + (if (keepsConfig) List(legacyEntry(legacyPath(ep, "connectorConfigName"), names.connectorConfigName)) else List())
@@ -1502,7 +1521,7 @@ local nameDeprecations: List<NameDeprecation> =
     }) else List())
   + (if (handSetStreamingWorkflowType != null) List(new NameDeprecation {
       entrypoint = ep
-      message = "`streamingWorkflowType = \"\(handSetStreamingWorkflowType)\"` is not of the derived form \"\(baseNames.registeredAppName):<entrypoint>\" (ADR-0026): the streaming type is another `@entrypoint` of the registered App. Use that form, or, if the app runs on \"\(handSetStreamingWorkflowType)\" today, declare it once instead, as `\(legacySnippet(ep, "streamingWorkflowType", handSetStreamingWorkflowType!!))`" + (if (onRoot) " on the bundle's root contract" else "") + " (and remove `streamingWorkflowType`), which keeps it until the app's switch-over release (ADR-0026 rule 6)." + registeredAppHint(handSetStreamingWorkflowType!!, onRoot)
+      message = "`streamingWorkflowType = \"\(handSetStreamingWorkflowType)\"` is not of the derived form \"\(baseNames.registeredAppName):<entrypoint>\" (ADR-0026): the streaming type is another `@entrypoint` of the registered App. If the app runs on \"\(handSetStreamingWorkflowType)\" today, keep it: declare `\(legacySnippet(ep, "streamingWorkflowType", handSetStreamingWorkflowType!!))`" + (if (onRoot) " on the bundle's root contract" else "") + " and remove `streamingWorkflowType`. The generated output stays the same until the app's switch-over release (ADR-0026 rule 6). Changing it to the derived form renames the type the app dispatches: do that only in a switch-over release, or on an app that has never been deployed." + registeredAppHint(handSetStreamingWorkflowType!!, onRoot)
       entries = List(legacyEntry(legacyPath(ep, "streamingWorkflowType"), handSetStreamingWorkflowType!!))
       registeredAppName = registeredAppCandidate(handSetStreamingWorkflowType!!)
     }) else List())
@@ -1542,11 +1561,11 @@ local nameDeprecations: List<NameDeprecation> =
           entrypoint = ep
           message = "DAG node \"\(e.key)\"" + (if (ep == null) "" else " of entrypoint \"\(ep)\"")
             + ": `appName = \"\(appName)\"` differs from the derived \"\(derived)\" (ADR-0026). "
-            + "Set `appName = \"\(derived)\"` (on a bundle entrypoint's contract, `appName = module.name`), or remove it if the node sets `taskQueue`. "
-            + "If the node runs on \"\(appName)\" today, declare it once instead, as `"
+            + "If the node runs on \"\(appName)\" today, keep it: declare `"
             + (if (ep == null) "legacy { nodeAppNames { [\"\(e.key)\"] = \"\(appName)\" } }"
                else "legacy { entrypoints { [\"\(ep)\"] { nodeAppNames { [\"\(e.key)\"] = \"\(appName)\" } } } }")
-            + "`" + (if (onRoot) " on the bundle's root contract" else "") + ", which keeps it until the app's switch-over release (ADR-0026 rule 6)."
+            + "`" + (if (onRoot) " on the bundle's root contract" else "") + ". The generated output stays the same until the app's switch-over release (ADR-0026 rule 6). "
+            + "Setting `appName = \"\(derived)\"` (or removing it, if the node sets `taskQueue`) renames the node's log identity: do that only in a switch-over release, or on an app that has never been deployed."
           entries = List(legacyEntry((if (ep == null) List() else List("entrypoints", ep!!)) + List("nodeAppNames", e.key as String), appName))
         })
       .filterNonNull()
@@ -4508,6 +4527,10 @@ class ResolvedNames {
   registeredAppName: String
   entrypoint: String? = null
   isTile: Boolean
+  /// Whether the tile's contract sets its own `name` (on 1.1.0 it had to): an
+  /// explicit `name` keeps the names it gave the tile, even one equal to the
+  /// derived step name.
+  contractSetsName: Boolean = false
   /// Whether the bundle root is a system app (one queue serves every entrypoint).
   inSystemBundle: Boolean = false
   derivedStepName: String
@@ -4749,7 +4772,9 @@ local function nodeTaskQueue(node: DAGNode): String =
   else if (node.appName == null) "atlan-automation-engine-{deployment_name}"
   // A tile's own node named by its derived step name runs on the app's queue,
   // not on an `atlan-{app}-{tile}` queue no worker serves.
-  else if ((node.appName == names.derivedStepName || node.appName == names.stepName) && node.appName != names.app)
+  // So does its pinned step name in a switch-over release, which renames it.
+  else if ((node.appName == names.derivedStepName || node.appName == names.stepName
+      || (names.pinned != null && node.appName == names.pinned!!.stepName)) && node.appName != names.app)
     "\(names.taskQueuePrefix)-{deployment_name}"
   else
     // A system app's step name routes to its queue (`power-query-parser` →

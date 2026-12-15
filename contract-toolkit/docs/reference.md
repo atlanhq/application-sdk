@@ -4266,7 +4266,7 @@ Notes:
 
 **Deprecated, with a warning that names the `legacy` entry to use** (`pkl: TRACE: warning = "App.pkl: deprecated (ADR-0026): …"`). Each still applies; a later major version refuses it:
 
-- a bundle tile contract whose `name` differs from its derived step name (`name = "crawler"` under bundle `teradata` derives `teradata-crawler`). Delete the line, or declare `legacy { entrypoints { ["crawler"] { stepName = "crawler" } } }` on the root;
+- a bundle tile contract that sets `name` (`name = "crawler"` under bundle `teradata` derives `teradata-crawler`). On a deployed app, declare `legacy { entrypoints { ["crawler"] { stepName = "crawler" } } }` on the root (plus the workflow type, queue and configmap entries the warning names) and delete the line; deleting it alone renames the tile. Even a `name` equal to the derived step name warns, because it also keeps the workflow type, queue and configmap it gave the tile on 1.1.0;
 - a hand-set `streamingWorkflowType` not of the derived form `{registered}:<entrypoint>`. Declare it as `legacy { streamingWorkflowType = "…" }`, or on a bundle `legacy { entrypoints { ["<ep>"] { streamingWorkflowType = "…" } } }`;
 - a hand-set `workflowType`, `taskQueuePrefix` or `connectorConfigName` that differs from its derived value (on a bundle, a tile's `connectorConfigName = "atlan-connectors-<bundle>"` is now the derived value and can be deleted);
 - a `DAGNode.appName` on the app's own queue, or a system app's, that differs from the derived step name. Use `legacy`'s `nodeAppNames`;

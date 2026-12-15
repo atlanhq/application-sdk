@@ -490,10 +490,14 @@ registered App, so it is still set by hand, in the derived form
 `{registered}:{entrypoint}` (or `{registered}`).
 
 A hand-set `workflowType`, `streamingWorkflowType`, `taskQueuePrefix`,
-`connectorConfigName`, node `appName` or tile `name` that equals its derived value
+`connectorConfigName` or node `appName` that equals its derived value
 (or, for a streaming type, is of the derived form) still evaluates, and
-changes nothing. One that differs is deprecated: it still applies, and `pkl eval`
-prints a warning that names the `legacy` entry that would keep it (one exception: a
+changes nothing. A tile contract's hand-set `name` is the exception: even equal to
+its derived step name (`{app}-{tile}`), it keeps the workflow type, queue and
+configmap it gave the tile on 1.1.0 where those are unset, so it warns too. One that differs is deprecated: it still applies, and `pkl eval`
+prints a warning that leads with the `legacy` entry that keeps it, so the output
+stays the same; deleting the name without that entry renames what the app runs on,
+which belongs only in a switch-over release (one exception: a
 `taskQueuePrefix` on a system bundle's sub-contract is ignored, as on 1.1.0, and the
 warning says to remove it; every entrypoint runs on the bundle's queue). A later major
 version refuses it. One that differs from a `legacy` entry is refused now; one
