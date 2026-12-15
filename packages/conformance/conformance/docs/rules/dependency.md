@@ -131,15 +131,17 @@ dependency can be loaded dynamically, via an entry point/plugin, or run as a ser
   already see that mechanism itself, as it does for atlan-mysql-app's aiomysql or a
   dialect entry point a URL scheme in source selects. A generic transitive floor is not
   an exception: remove the app-local direct requirement or constraint and move any
-  generally required floor to the SDK. A separate justified exception is a dependency
-  retained to enforce a documented app-specific minimum version for an SDK-managed
-  transitive package when the SDK's declared range does not guarantee that minimum. Keep
-  the app requirement until the SDK range guarantees the floor, and make the D003 reason
-  name the app requirement and the SDK range gap; a currently resolved lockfile version
-  does not guarantee a future minimum. Outside these cases, a directive that only
-  asserts the dependency is needed is unremediated: if nothing loads it dynamically and
-  there is no documented app-specific floor, remove the dependency rather than
-  suppressing the finding.
+  generally required floor to the SDK. By contrast, a documented app-specific minimum
+  for an SDK-managed transitive package — whether declared as a direct requirement or a
+  constraint, and including an app-specific security/CVE floor — may be retained with a
+  reasoned D003 exception when the SDK's declared range does not guarantee that minimum.
+  A CVE label alone does not make an app-specific floor generic; a generally required
+  CVE floor remains generic and belongs upstream. Keep the app requirement until the SDK
+  range guarantees the floor, and make the D003 reason name the app requirement and the
+  SDK range gap; a currently resolved lockfile version does not guarantee a future
+  minimum. Outside these cases, a directive that only asserts the dependency is needed
+  is unremediated: if nothing loads it dynamically and there is no documented
+  app-specific floor, remove the dependency rather than suppressing the finding.
 
 Every package in the repo's core `[project.dependencies]` should be imported somewhere
 in the shipped source.  This rule maps each declared distribution to the import name(s)
@@ -171,11 +173,13 @@ dependencies or constraints; remove a generic app-local requirement or constrain
 move any generally required floor upstream rather than merely relocating it, since an
 app-local copy can go stale when the SDK's range moves. By contrast, retain a documented
 app-specific minimum when the SDK's declared range does not guarantee the required
-version, whether declared as a direct dependency or a constraint. Because the entry is
-still a D003 finding, retain it with a reasoned D003 exception naming the app floor and
-the SDK range gap. Remove the app-local requirement and exception only after the SDK
-range guarantees that floor; a currently resolved lockfile version alone is not enough.
-The SDK's own pyproject is exempt.
+version, whether declared as a direct dependency or a constraint. This includes a
+documented app-specific security/CVE minimum; being CVE-related does not make it a
+generic floor. A generally required CVE floor is still generic and belongs in the SDK.
+Because the entry is still a D003 finding, retain it with a reasoned D003 exception
+naming the app floor and the SDK range gap. Remove the app-local requirement and
+exception only after the SDK range guarantees that floor; a currently resolved lockfile
+version alone is not enough. The SDK's own pyproject is exempt.
 
 ---
 
