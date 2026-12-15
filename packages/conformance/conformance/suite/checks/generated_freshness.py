@@ -168,6 +168,10 @@ _UI_CONFIG_RE = re.compile(r"(?m)^\s*uiConfig\b(?!\s*=\s*null\b)")
 # value is then read back from the original text at the same offset.
 _RUNTIME_DECL_RE = re.compile(r"(?m)^\s*runtime\s*=")
 
+# K004 — whitespace and Pkl comments between ``runtime =`` and its value, e.g.
+# ``runtime = /* HTTP-only */ "handler"``.
+_PKL_GAP_RE = re.compile(r"(?:\s|//[^\n]*|/\*.*?\*/)*", re.S)
+
 # K004 — a top-level ``inputs`` declaration.  Matched against the skeleton with
 # strings blanked, whose offsets line up with the original text so the block's
 # body can be read back.
@@ -810,9 +814,10 @@ def _is_handler_app(text: str, entrypoints: tuple[str, ...] | None) -> bool:
     match = _RUNTIME_DECL_RE.search(_top_level_skeleton(text, keep_strings=False))
     if match is None:
         return False
-    # The blanked skeleton turns the value into spaces, so skip the whitespace
-    # in the original text before reading the literal.
-    return text[match.end() :].lstrip(" \t").startswith('"handler"')
+    # The blanked skeleton turns the value into spaces, so skip whitespace and
+    # comments in the original text before reading the literal.
+    gap = _PKL_GAP_RE.match(text, match.end())
+    return text.startswith('"handler"', gap.end() if gap else match.end())
 
 
 def _declares_inputs(text: str) -> bool:
@@ -846,7 +851,8 @@ def _declares_inputs(text: str) -> bool:
 _UNDECLARED_INPUTS_REMEDY = (
     "This system app declares no uiConfig and no inputs, so the contract "
     "generates no _input.py. If it runs workflows, declare their run arguments "
-    'in `inputs` and regenerate; if it is HTTP-only, set `runtime = "handler"`.'
+    'in `inputs` and regenerate; if it is HTTP-only, set `runtime = "handler"` '
+    "with a `deploy` block that sets `splitDeployment = false`, and regenerate."
 )
 
 

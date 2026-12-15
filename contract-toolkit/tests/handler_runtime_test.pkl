@@ -89,4 +89,29 @@ facts {
     evalError((handlerApp) { deploy { overrides { ["env"] { ["ATLAN_APP_MODE"] = "combined" } } } })
       .contains("`ATLAN_APP_MODE` is set by hand")
   }
+
+  ["A handler app refuses ATLAN_APP_MODE set through atlanYamlOverrides or metadata"] {
+    evalError((handlerApp) {
+      atlanYamlOverrides { ["deploy"] { ["env"] { ["ATLAN_APP_MODE"] = "combined" } } }
+    }).contains("under `deploy.env` in `metadata` or `atlanYamlOverrides`")
+      && evalError((handlerApp) {
+        metadata { ["deploy"] { ["env"] { ["ATLAN_APP_MODE"] = "combined" } } }
+      }).contains("under `deploy.env` in `metadata` or `atlanYamlOverrides`")
+  }
+
+  ["A handler app refuses a split deployment turned back on through atlanYamlOverrides"] {
+    evalError((handlerApp) {
+      atlanYamlOverrides { ["deploy"] { ["splitDeploymentEnabled"] = true } }
+    }).contains("needs `splitDeployment = false` in `deploy`")
+  }
+
+  ["A handler app refuses an overlay that replaces deploy.env"] {
+    evalError((handlerApp) { atlanYamlOverrides { ["deploy"] { ["env"] = "none" } } })
+      .contains("replaces the rendered `deploy.env`")
+  }
+
+  ["A handler app refuses worker pools added through atlanYamlOverrides"] {
+    evalError((handlerApp) { atlanYamlOverrides { ["pools"] { ["main"] { ["replicaCount"] = 1 } } } })
+      .contains("adds worker `pools`")
+  }
 }

@@ -590,6 +590,24 @@ def test_k004_handler_app_needs_no_input_py_or_manifest(tmp_path: Path) -> None:
     assert _k004_messages(tmp_path, _handler_app_files()) == []
 
 
+@pytest.mark.parametrize(
+    "runtime_decl",
+    [
+        'runtime = /* HTTP-only */ "handler"\n',
+        'runtime = // HTTP-only\n  "handler"\n',
+        'runtime =\n  "handler"\n',
+    ],
+    ids=["block-comment", "line-comment", "newline"],
+)
+def test_k004_handler_value_after_comment_or_newline_is_recognised(
+    tmp_path: Path, runtime_decl: str
+) -> None:
+    """Pkl allows comments and line breaks between ``=`` and the value."""
+    files = _handler_app_files()
+    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL + runtime_decl
+    assert _k004_messages(tmp_path, files) == []
+
+
 def test_k004_ungenerated_handler_app_still_fires_on_atlan_yaml(
     tmp_path: Path,
 ) -> None:
@@ -622,6 +640,7 @@ def test_k004_system_app_without_inputs_fires_and_says_to_declare_them(
     assert "'app/generated/_input.py'" in messages[0]
     assert "declare their run arguments in `inputs`" in messages[0]
     assert 'set `runtime = "handler"`' in messages[0]
+    assert "`splitDeployment = false`" in messages[0]
 
 
 def test_k004_system_app_with_inputs_keeps_the_regenerate_remedy(
