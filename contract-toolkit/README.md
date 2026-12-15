@@ -493,7 +493,9 @@ A hand-set `workflowType`, `streamingWorkflowType`, `taskQueuePrefix`,
 `connectorConfigName`, node `appName` or tile `name` that equals its derived value
 (or, for a streaming type, is of the derived form) still evaluates, and
 changes nothing. One that differs is deprecated: it still applies, and `pkl eval`
-prints a warning that names the `legacy` entry that would keep it. A later major
+prints a warning that names the `legacy` entry that would keep it (one exception: a
+`taskQueuePrefix` on a system bundle's sub-contract is ignored, as on 1.1.0, and the
+warning says to remove it; every entrypoint runs on the bundle's queue). A later major
 version refuses it. One that differs from a `legacy` entry is refused now; one
 equal to its `legacy` entry is accepted and redundant (delete it once the block is in).
 The deprecated top-level `argoPackageNames`, `argoTemplateName` (when not
@@ -555,8 +557,8 @@ legacy {
 Every generated `manifest.json` carries the resolved `names` (`app`, `registered_app_name`,
 `entrypoint` on a bundle, `step_name`, `workflow_type`, `task_queue_prefix`,
 `connector_config_name`, `persistent_name`, and `streaming_workflow_type` on a streaming
-entrypoint), the only names the SDK reads
-(FND-6319). `atlan.yaml` carries the app-level names, plus `by_entrypoint` on a bundle.
+entrypoint), the names the SDK is to read once FND-6319 ships
+(no SDK release reads them yet). `atlan.yaml` carries the app-level names, plus `by_entrypoint` on a bundle.
 
 Argo package and template names are legacy by definition: nothing derives them. Declare
 them as `legacy.argoPackageNames` / `legacy.argoTemplateName`; the output is byte-identical.
@@ -651,7 +653,7 @@ See [`examples/bundle/`](examples/bundle/) for a runnable example.
 
 - Its files go to `app/generated/<entrypoint_snake>/` (`usage-analysis` → `usage_analysis`), so `from app.generated.usage_analysis._input import UsageAnalysisAppInputContract` imports. A hyphen-free name is unchanged. The SDK already imports `app.generated.<entrypoint_snake>._input`. The SDK's artifact-schema readers (`validation.sources.artifact_schema_paths` and the registration-time guard) look for `artifact_schemas.json` under the wire-name dir, then the snake_case dir. Conformance K016 does not check these entrypoints: it only sees entrypoint dirs that hold a `manifest.json`.
 - Its caller node goes to `contract/generated/<entrypoint>/input.pkl` instead of `app/generated/<entrypoint>/contract/generated/input.pkl`. This also applies to a system sub-contract that has a `uiConfig`; that entrypoint otherwise keeps its wire-name dir, because the SDK reads its manifest and form under the wire name. Each sub-contract's `inputContractToolkitImport` default (`../App.pkl`) is written for its own planned toolkit home, `src/system/<contract name>.pkl`, as for a single-entrypoint system app.
-- Its caller node takes `appName` from the entrypoint's step name (the bundle's `name` for a UI-less entrypoint) and `taskQueue` from the root's `<taskQueuePrefix>-{deployment_name}` (default `atlan-<root name>-{deployment_name}`), not from the sub-contract. A system bundle is one App class, run by one worker on one queue for every entrypoint, so a node that names the sub-contract would route to an app and queue that nothing serves. `workflowType` is the entrypoint's derived `{app}:{entrypoint}`; declare a legacy one on the root, as `legacy { entrypoints { ["<ep>"] { workflowType = "…" } } }`. The file's header and planned toolkit home (`src/system/<contract name>.pkl`) still name the sub-contract.
+- Its caller node takes `appName` from the bundle's `{app}` (for every sub-contract, with or without a `uiConfig`; not the tile's `{app}-{ep}` step name) and `taskQueue` from the root's `<taskQueuePrefix>-{deployment_name}` (default `atlan-<root name>-{deployment_name}`), not from the sub-contract. A system bundle is one App class, run by one worker on one queue for every entrypoint, so a node that names the sub-contract would route to an app and queue that nothing serves. `workflowType` is the entrypoint's derived `{app}:{entrypoint}`; declare a legacy one on the root, as `legacy { entrypoints { ["<ep>"] { workflowType = "…" } } }`. The file's header and planned toolkit home (`src/system/<contract name>.pkl`) still name the sub-contract.
 - Any system entrypoint's `_e2e_base.py` (with or without a `uiConfig`) extends `SystemAppE2ETest` and names no `argo_*`, `app_service_url` or `connector_config_name`: `type` decides the base class, as for a single-entrypoint system app. A UI-less one also has no `manifest_path`, `required_dag_nodes` or `expect_*` lines (it has no manifest or extract/publish DAG), a comment telling the suite to set `manifest_path` and `required_dag_nodes`, and `entrypoint = "<entrypoint>"`.
 
 See [`examples/system-bundle/`](examples/system-bundle/).

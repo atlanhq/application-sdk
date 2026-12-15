@@ -1,5 +1,10 @@
 /// `digest` entrypoint of the system-bundle example: a second UI-less system
 /// sub-contract with its own `inputs`.
+///
+/// This is a toolkit example (an executable fixture), not a deployed app: it shows
+/// the derived names a new app gets. A deployed app that switches to them keeps its
+/// old names in the root `legacy` block, with `switchOver = true` in that release
+/// (ADR-0026 rule 6).
 amends "../../src/App.pkl"
 
 name = "digest"

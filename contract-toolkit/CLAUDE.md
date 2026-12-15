@@ -123,7 +123,8 @@ over a raw `DAGNode` in `extraNodes`.
 
 - Names derive from the marketplace `name` and tile names (ADR-0026). Never add a
   property that lets a contract hand-set a name the app runs on; a non-derived name goes
-  in the root contract's `legacy` block, the only place it may be declared. A hand-set
+  in the root contract's `legacy` block, the only place it may be declared (a system
+  bundle sub-contract's `taskQueuePrefix` has no entry: it is ignored, with a warning). A hand-set
   `workflowType` of the form `{registeredApp}:{entrypoint}` (an explicit `@entrypoint`)
   and the owner's exempt system workflow type are derived values, not exceptions; so is a
   `streamingWorkflowType` of that form. A hand-set name that differs is deprecated (it

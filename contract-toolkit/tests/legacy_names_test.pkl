@@ -717,6 +717,28 @@ facts {
     }).contains("Set `streamingWorkflowType = \"two-tile:<entrypoint>\"`")
   }
 
+  ["A streaming switch-over does not keep dispatching the hand-set type it replaces"] {
+    // The old type, still hand-set beside its pinned `legacy` entry, is accepted but
+    // not applied: the contract must name the derived streaming type.
+    err((streamingBundle(new Mixin { streamingWorkflowType = "OldStream" }, new Mixin {})) {
+      legacy { switchOver = true; entrypoints { ["crawler"] { streamingWorkflowType = "OldStream" } } }
+    }).contains("Set `streamingWorkflowType = \"two-tile:<entrypoint>\"`")
+    manifestOf(switchedStream, "app/generated/crawler/manifest.json")["dag"]["extract"]["inputs"]["workflow_type"] == "two-tile:cdc-stream"
+    manifestOf(switchedStream, "app/generated/crawler/manifest.json")["names"]["streaming_workflow_type"] == "two-tile:cdc-stream"
+    manifestOf(switchedStream, "app/generated/crawler/manifest.json")["previous_names"]["streaming_workflow_type"] == "OldStream"
+  }
+
+  ["A tile node named by its legacy step name runs on the bundle's queue"] {
+    manifestOf(legacyStepNode, "app/generated/crawler/manifest.json")["dag"]["own"]["inputs"]["task_queue"] == "atlan-two-tile-{deployment_name}"
+    manifestOf(legacyStepNode, "app/generated/crawler/manifest.json")["dag"]["own"]["app_name"] == "crawler"
+  }
+
+  ["A switch-over's previous_names carry a renamed persistent name"] {
+    manifestOf(switchedStore, "app/generated/manifest.json")["previous_names"]["persistent_name"] == "old-store"
+    manifestOf(switchedStore, "app/generated/manifest.json")["names"]["persistent_name"] == minimal.name
+    switchedStore.output.files["atlan.yaml"].text.contains("\nprevious_names:\n  persistent_name: old-store\n")
+  }
+
   ["A single-entrypoint streaming app's atlan.yaml names carry the streaming workflow type"] {
     (new yaml.Parser { useMapping = true }.parse((streamingApp) { streamingWorkflowType = "minimal:cdc-stream" }.output.files["atlan.yaml"].text) as Mapping)["names"]["streaming_workflow_type"] == "minimal:cdc-stream"
   }
@@ -780,3 +802,19 @@ local switchedYaml: Mapping = new yaml.Parser { useMapping = true }.parse((strea
 
 local sameNameApp = (minimal) { name = "full-featured" }
 local renamedApp = (minimal) { name = "ff"; legacy { marketplaceName = "full-featured" } }
+
+local switchedStream = (streamingBundle(new Mixin { streamingWorkflowType = "two-tile:cdc-stream" }, new Mixin {})) {
+  legacy { switchOver = true; entrypoints { ["crawler"] { streamingWorkflowType = "OldStream" } } }
+}
+
+local legacyStepNode = (twoTileBundle) {
+  entrypoints = new Listing {
+    new App.Entrypoint { name = "crawler"; contract = (tileContract) {
+      extraNodes { ["own"] = new App.DAGNode { displayName = "Own"; workflowType = "two-tile:own"; appName = "crawler"; dependsOn { "extract" } } }
+    } }
+    new App.Entrypoint { name = "miner"; contract = tileContract }
+  }
+  legacy { entrypoints { ["crawler"] { stepName = "crawler" } } }
+}
+
+local switchedStore = (minimal) { legacy { persistentName = "old-store"; switchOver = true } }

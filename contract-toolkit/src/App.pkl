@@ -392,6 +392,7 @@ streamingWorkflowType: String? = baseNames.streamingWorkflowType
 /// Mixing is not expressible: whichever type the node renders, the other kind of
 /// trigger starts a workflow with nothing to apply, and reports no error doing it.
 hidden _streamingEntrypointCheck: Any =
+  let (streamingWorkflowType = effectiveStreamingWorkflowType)
   let (_streaming = events.toList().filter((e) -> e.triggerConfig.streaming.enabled))
   let (_batch = events.toList().filter((e) -> !e.triggerConfig.streaming.enabled))
     // A bundle root renders no manifest of its own, so anything declared here is
@@ -447,7 +448,7 @@ local defaultTaskQueuePrefix: String =
 
 /// Deprecated: declare Argo package names as `legacy.argoPackageNames` on the
 /// root contract. Argo packages are legacy by definition (ADR-0026): nothing
-/// derives them, and the output is unchanged. Refused together with it.
+/// derives them, and the output is unchanged. Refused when both lists differ.
 @Deprecated { message = "Declare Argo package names as `legacy { argoPackageNames { ... } }` on the root contract (ADR-0026)." }
 argoPackageNames: Listing<String> = new Listing {}
 
@@ -781,7 +782,7 @@ events: Listing<EventTriggerSpec>(this.toList().map((e) -> e.name).isDistinct) =
 
 /// Deprecated: declare the aliases as `legacy.workflowTypeAliases` on the root
 /// contract, which renders the same `legacy_workflow_types` block into every
-/// entrypoint's `manifest.json`. Refused together with it.
+/// entrypoint's `manifest.json`. Refused when both lists differ.
 ///
 /// Inbound-only legacy Temporal workflow type aliases (CONNECT-1081). When non-empty,
 /// the toolkit renders a `legacy_workflow_types` block into this contract's
@@ -1087,7 +1088,7 @@ local names: ResolvedNames =
   let (step = if (handSetTileName) name else baseNames.stepName)
   let (tqp = handSetTaskQueuePrefix ?? baseNames.taskQueuePrefix)
   let (ccn = handSetConnectorConfigName ?? baseNames.connectorConfigName)
-  let (swt = if (isStreamingEntrypoint) module.streamingWorkflowType else null)
+  let (swt = if (isStreamingEntrypoint) effectiveStreamingWorkflowType else null)
   (baseNames) {
     workflowType = wt
     stepName = step
@@ -1095,6 +1096,15 @@ local names: ResolvedNames =
     connectorConfigName = ccn
     streamingWorkflowType = swt
   }
+
+/// (Derived) The streaming workflow type this contract dispatches. A switch-over
+/// release still accepts the hand-set type it replaces (equal to the pinned
+/// `legacy` entry), but renames it like every other name: it does not apply, so
+/// the contract must name the derived `{registered}:<entrypoint>` type.
+local effectiveStreamingWorkflowType: String? =
+  if (streamingWorkflowType != null && baseNames.pinned?.streamingWorkflowType != null
+      && streamingWorkflowType == baseNames.pinned!!.streamingWorkflowType) null
+  else streamingWorkflowType
 
 /// (Derived) Whether an event trigger of this entrypoint streams, so its extract
 /// node dispatches `streamingWorkflowType`.
@@ -4739,7 +4749,7 @@ local function nodeTaskQueue(node: DAGNode): String =
   else if (node.appName == null) "atlan-automation-engine-{deployment_name}"
   // A tile's own node named by its derived step name runs on the app's queue,
   // not on an `atlan-{app}-{tile}` queue no worker serves.
-  else if (node.appName == names.derivedStepName && names.derivedStepName != names.app)
+  else if ((node.appName == names.derivedStepName || node.appName == names.stepName) && node.appName != names.app)
     "\(names.taskQueuePrefix)-{deployment_name}"
   else
     // A system app's step name routes to its queue (`power-query-parser` →
@@ -5003,7 +5013,7 @@ local function generateExtractNode(): Mapping<String, Any> =
     // not be the runtime App class name, or failure logs won't surface (HYP-1678).
     ["app_name"] = names.stepName
     ["inputs"] = new Mapping {
-      ["workflow_type"] = if (_isStreaming) streamingWorkflowType!! else names.workflowType
+      ["workflow_type"] = if (_isStreaming) names.streamingWorkflowType!! else names.workflowType
       ["app_name"] = names.stepName
       ["app_id"] = ""
       ["argo_workflow_slug"] = ""
@@ -6928,7 +6938,7 @@ local function isCredentialFile(entrypoint: Entrypoint, rawFileName: String): Bo
   normalized != "" &&
   entrypoint.contract != null &&
   ((entrypoint.contract!!.hasCredentialConfig &&
-    normalized == "\(entrypoint.contract!!.connectorConfigName).json") ||
+    normalized == "\((entrypoint.contract!!.getProperty("resolvedNames") as ResolvedNames).connectorConfigName).json") ||
    entrypoint.contract!!.additionalCredentialConfigs.toList()
      .any((c) -> normalized == "\(c.name).json"))
 
