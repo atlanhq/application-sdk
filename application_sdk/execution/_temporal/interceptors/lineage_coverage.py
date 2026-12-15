@@ -40,6 +40,9 @@ logger = get_logger(__name__)
 
 #: Most time saving a part may take. Never more than the attempt has left.
 SAVE_PART_TIMEOUT_SECONDS = 10.0
+#: The same, after the activity raised: its error waits on the save, so keep
+#: the wait short.
+SAVE_PART_AFTER_ERROR_TIMEOUT_SECONDS = 1.0
 _DEADLINE_MARGIN_SECONDS = 1.0
 
 
@@ -47,10 +50,13 @@ def _utc(moment: datetime) -> datetime:
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
 
 
-def _save_budget_seconds(info: activity.Info, now: datetime) -> float:
-    """Seconds the save may take: running past the attempt's deadline would
-    let Temporal time out, and retry, work that already completed."""
-    budget = SAVE_PART_TIMEOUT_SECONDS
+def _save_budget_seconds(
+    info: activity.Info, now: datetime, ceiling: float = SAVE_PART_TIMEOUT_SECONDS
+) -> float:
+    """Seconds the save may take, at most ``ceiling``: running past the
+    attempt's deadline would let Temporal time out, and retry, work that
+    already completed."""
+    budget = ceiling
     now = _utc(now)
     for started, limit in (
         (info.started_time, info.start_to_close_timeout),
@@ -102,7 +108,13 @@ class _LineageCoverageActivityInboundInterceptor(ActivityInboundInterceptor):
             if not recorder.has_records():
                 return
             info = activity.info()
-            budget = _save_budget_seconds(info, datetime.now(UTC))
+            budget = _save_budget_seconds(
+                info,
+                datetime.now(UTC),
+                SAVE_PART_TIMEOUT_SECONDS
+                if keep_result
+                else SAVE_PART_AFTER_ERROR_TIMEOUT_SECONDS,
+            )
             if budget <= 0:
                 logger.warning(
                     "No time left before activity %s's deadline to save its "

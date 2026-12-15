@@ -633,6 +633,25 @@ async def test_a_save_that_hangs_is_cut_off(monkeypatch):
     assert await _run_activity(body, _info(), AsyncMock(side_effect=hang)) == "kept"
 
 
+async def test_a_hung_save_delays_the_activity_s_error_by_about_a_second():
+    """The full save budget is for a completed activity. A failed one's error
+    must not wait on a hung store for that long."""
+    assert interceptor_module.SAVE_PART_TIMEOUT_SECONDS >= 10
+
+    async def hang(*args, **kwargs):
+        await asyncio.sleep(30)
+
+    async def body():
+        coverage.missing(CustomSqlParserFailure, asset="a")
+        raise ValueError("the activity failed")
+
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    with pytest.raises(ValueError, match="the activity failed"):
+        await _run_activity(body, _info(), AsyncMock(side_effect=hang))
+    assert loop.time() - started < 1.5
+
+
 async def test_a_cancel_during_the_save_after_a_failure_is_not_swallowed():
     """The activity failed and its outcome is still in flight: a cancel aimed
     at it while the part saves must reach the caller, not be undone."""
