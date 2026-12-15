@@ -110,6 +110,22 @@ facts {
       .contains("replaces the rendered `deploy.env`")
   }
 
+  ["A handler app refuses ATLAN_APP_MODE in a per-channel or per-tenant env override"] {
+    evalError((handlerApp) {
+      atlanYamlOverrides { ["deploy"] { ["env_overrides"] { ["beta"] { ["ATLAN_APP_MODE"] = "combined" } } } }
+    }).contains("`deploy.env_overrides` sets `ATLAN_APP_MODE`")
+      && evalError((handlerApp) {
+        deploy { overrides { ["env_overrides"] { ["tenant-a"] { ["ATLAN_APP_MODE"] = "combined" } } } }
+      }).contains("`deploy.env_overrides` sets `ATLAN_APP_MODE`")
+  }
+
+  ["A handler app keeps other per-channel env overrides"] {
+    let (yaml = (handlerApp) {
+      atlanYamlOverrides { ["deploy"] { ["env_overrides"] { ["beta"] { ["LOG_LEVEL"] = "DEBUG" } } } }
+    }.output.files["atlan.yaml"].text)
+    yaml.contains("LOG_LEVEL: DEBUG") && yaml.contains("ATLAN_APP_MODE: handler")
+  }
+
   ["A handler app refuses worker pools added through atlanYamlOverrides"] {
     evalError((handlerApp) { atlanYamlOverrides { ["pools"] { ["main"] { ["replicaCount"] = 1 } } } })
       .contains("adds worker `pools`")

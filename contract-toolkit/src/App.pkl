@@ -223,10 +223,11 @@ local isSystemApp: Boolean = type == "system"
 ///     (the default `true` renders a worker Deployment);
 ///   - a `uiConfig`, non-empty `inputs`, an `entrypoints` block, worker
 ///     `deploy.pools`, and an `ATLAN_APP_MODE` set by hand in
-///     `deploy.overrides["env"]`, `metadata` or `atlanYamlOverrides` are
-///     refused: each describes workflow runs, or a second source for the run
-///     mode. The split, run-mode and pools checks read the final `atlan.yaml`,
-///     so no overlay can undo them;
+///     `deploy.overrides["env"]`, `metadata`, `atlanYamlOverrides` or a
+///     per-channel or per-tenant `deploy.env_overrides` are refused: each
+///     describes workflow runs, or a second source for the run mode. The
+///     split, run-mode and pools checks read the final `atlan.yaml`, so no
+///     overlay can undo them;
 ///   - conformance K004 stops requiring `app/generated/_input.py` and
 ///     `manifest.json`, which such a contract never generates.
 ///
@@ -264,6 +265,8 @@ local _runtimeCheck: Any =
       throw("App.pkl: `runtime = \"handler\"` needs `splitDeployment = false` in `deploy`, and no `deploy.overrides`, `metadata` or `atlanYamlOverrides` entry that turns it back on. A split deployment renders a Temporal worker Deployment, which a handler app has no use for.")
     else if (asMapping(finalDeploy?.getOrNull("env"))?.getOrNull("ATLAN_APP_MODE") != "handler")
       throw("App.pkl: `metadata` or `atlanYamlOverrides` replaces the rendered `deploy.env`, dropping the `ATLAN_APP_MODE: handler` that `runtime = \"handler\"` writes. Remove that override.")
+    else if (setsEnvOverridesAppMode(finalDeploy))
+      throw("App.pkl: `deploy.env_overrides` sets `ATLAN_APP_MODE` for a channel or tenant. `runtime = \"handler\"` sets the run mode for every tenant; remove the override.")
     else if (atlanYamlData.containsKey("pools"))
       throw("App.pkl: `runtime = \"handler\"` declares an app with no workflows, but `metadata` or `atlanYamlOverrides` adds worker `pools`. Remove them.")
     else null
@@ -272,6 +275,14 @@ local _runtimeCheck: Any =
 /// `deploy.env.ATLAN_APP_MODE`.
 local function setsDeployEnvAppMode(overlay: Mapping<String, Any>): Boolean =
   asMapping(asMapping(overlay.getOrNull("deploy"))?.getOrNull("env"))?.containsKey("ATLAN_APP_MODE") ?? false
+
+/// Whether a rendered `deploy` block sets `ATLAN_APP_MODE` in a per-channel or
+/// per-tenant env override (`env_overrides`, GM's resolver; or `envOverrides`).
+local function setsEnvOverridesAppMode(deployYaml: Mapping<String, Any>?): Boolean =
+  List("env_overrides", "envOverrides").any((key) ->
+    let (byTarget = asMapping(deployYaml?.getOrNull(key)))
+    if (byTarget == null) false
+    else byTarget!!.toMap().values.any((env) -> asMapping(env)?.containsKey("ATLAN_APP_MODE") ?? false))
 
 /// Marketplace icon URL. Defaults to the app `icon` when not set.
 iconUrl: String? = icon
