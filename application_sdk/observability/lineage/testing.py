@@ -135,7 +135,7 @@ def check_run(
             raise ValueError(f"{app.__name__} declares no lineage_coverage spec")
         spec = declared
         registry = ReasonRegistry.for_package(app.__module__)
-        refine = refine or getattr(app, "refine_lineage_coverage", None)
+        refine = refine or app.refine_lineage_coverage
     if not spec.app_name:
         spec = replace(spec, app_name="test")
     held = recorder.recorder if isinstance(recorder, Captured) else recorder

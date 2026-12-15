@@ -133,6 +133,7 @@ from application_sdk.version import __version__ as _SDK_VERSION
 
 if TYPE_CHECKING:
     from application_sdk.observability.lineage.reader import CoverageSpec
+    from application_sdk.observability.lineage.run import Refine
     from application_sdk.validation.asset_rules import AssetCreationRules
 
 _task_logger = get_logger(__name__)
@@ -1149,11 +1150,18 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     Define the spec in (or import it from) the module that imports the app's
     own reason classes: the coverage task finds them by the app's package.
 
-    An app may also define ``refine_lineage_coverage`` (a ``staticmethod``
+    An app may also set :attr:`refine_lineage_coverage` for a rule only it
+    knows. Prefer recording a reason at the call site; the hook is for a rule
+    that reads the asset's own attributes."""
+
+    refine_lineage_coverage: ClassVar["Refine | None"] = None
+    """The app's own rule for :attr:`lineage_coverage` verdicts (ADR-0024).
+
+    ``None`` (default): the SDK's verdict stands. Otherwise a ``staticmethod``
     taking the asset, what was recorded for it and the SDK's assessment, and
-    returning an assessment or ``None``) for a rule only it knows. Prefer
-    recording a reason at the call site; the hook is for a rule that reads
-    the asset's own attributes."""
+    returning an assessment or ``None``. It runs in the coverage task's child
+    process, so it must be importable with the app's module. An error it
+    raises keeps the SDK's verdict and counts toward ``REFINE_ERRORS``."""
 
     legacy_workflow_types: ClassVar[Mapping[str, str]] = types.MappingProxyType({})
     """Inbound-only Temporal workflow type aliases: ``{alias: entry-point name}``.

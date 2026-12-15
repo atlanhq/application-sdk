@@ -37,6 +37,7 @@ class FakeApp:
     """What the coverage task reads from an App, and nothing else."""
 
     lineage_coverage: ClassVar[CoverageSpec | None] = SPEC
+    refine_lineage_coverage: ClassVar[Any] = None
     version: ClassVar[str] = "1.2.3"
     _app_build_id: ClassVar[str] = ""
     _app_name = "bi"

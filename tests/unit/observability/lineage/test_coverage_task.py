@@ -42,12 +42,12 @@ from application_sdk.observability.lineage.run import (
     SUMMARY_FILE,
 )
 from tests.unit._doubles import ActivityInfo, ExecuteInput
-from tests.unit.private_stdlib import private_stdlib
 from tests.unit.observability.lineage import _coverage_app
 from tests.unit.observability.lineage._coverage_app import (
     FakeApp,
     NoSpecApp,
 )
+from tests.unit.private_stdlib import private_stdlib
 
 CONN = "default/bi/1"
 APP = _coverage_app.__name__
@@ -430,9 +430,7 @@ async def test_output_that_fits_or_cannot_be_sized_is_downloaded(
             lambda path: SimpleNamespace(total=10**12, used=0, free=10**12),
         )
         for listing in listings:
-            monkeypatch.setattr(
-                "application_sdk.storage.list_keys_with_meta", listing
-            )
+            monkeypatch.setattr("application_sdk.storage.list_keys_with_meta", listing)
             fetch = AsyncMock(return_value=0)
             monkeypatch.setattr(task_module, "_fetch", fetch)
             out = await run_lineage_coverage(
@@ -867,6 +865,15 @@ async def test_run_lineage_coverage_never_raises_into_the_workflow(error):
         LineageCoverageInput(output_prefix="x"),
     )
     assert (out.coverage_status, out.error) == ("FAILED", type(error).__name__)
+
+
+def test_the_refine_hook_is_declared_on_app():
+    """The coverage task reads ``refine_lineage_coverage`` from the app class:
+    declared, so a misspelt override is a type error, not a silent no-op."""
+    from application_sdk.app.base import App
+
+    assert "refine_lineage_coverage" in App.__annotations__
+    assert App.refine_lineage_coverage is None
 
 
 async def test_the_default_store_hook_stores_nothing():

@@ -167,7 +167,7 @@ def classify_run(
         if not spec.app_name:
             spec = replace(spec, app_name=app_name)
         registry = ReasonRegistry.for_package(app_module)
-        refine: Any = getattr(app_cls, "refine_lineage_coverage", None)
+        refine: Any = app_cls.refine_lineage_coverage
         recorder = CoverageRecorder.load(os.path.join(coverage_dir, RECORDED_FILE))
         paths = sorted(
             glob.glob(os.path.join(output_dir, "**", "*.json"), recursive=True)
