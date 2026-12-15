@@ -35,6 +35,8 @@ Statuses:
   - ``RECORDER_PARTS_UNREADABLE``: a recorder file another activity saved could
     not be read, so its reasons are missing. ``recorderUnreadableParts``
     counts them.
+  - ``NO_JSON_OUTPUT``: no output file was read (none ends in ``.json``), so
+    there are no rows; the output may be in a form the step does not read.
 - ``FAILED``: the step itself failed; ``coverageError`` names the exception type.
 
 The step logs the run's count row (:data:`LINEAGE_COVERAGE_EVENT`) itself, with
@@ -416,6 +418,7 @@ def write_coverage(
                 stats.process_outputs_without_an_entity,
             ),
             ("UNREADABLE_LINES", stats.unreadable_lines),
+            ("NO_JSON_OUTPUT", stats.files == 0),
             ("RECORDER_SKIPPED_CALLS", skipped_calls),
             ("RECORDER_PARTS_UNREADABLE", unreadable_parts),
             ("REFINE_ERRORS", refine_errors),

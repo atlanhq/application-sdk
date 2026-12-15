@@ -280,6 +280,22 @@ async def test_output_that_is_not_there_is_failed_not_raised(local_task, tmp_pat
     assert FakeApp.stored == []
 
 
+@pytest.mark.parametrize("name", ["result-0.parquet", "result-0.jsonl", "a.json.gz"])
+async def test_output_with_no_json_file_is_degraded_not_ok(local_task, tmp_path, name):
+    """The task reads ``*.json`` only. Output in any other form gives zero
+    rows, which must not read as a clean run."""
+    out = tmp_path / "run" / "transformed"
+    out.mkdir(parents=True)
+    (out / name).write_bytes(b"not read")
+    result = await run_lineage_coverage(
+        FakeApp(),  # type: ignore[arg-type]
+        LineageCoverageInput(output_prefix=str(out)),
+    )
+    assert result.coverage_status == "DEGRADED"
+    assert "NO_JSON_OUTPUT" in result.warnings
+    assert result.asset_rows == 0
+
+
 async def test_output_too_big_for_the_disk_is_not_downloaded(
     local_task, output_dir, monkeypatch
 ):
