@@ -8,6 +8,14 @@ icon_url: https://assets.atlan.com/assets/ph-gear-light.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: system-handler
+  registered_app_name: system-handler
+  step_name: system-handler
+  workflow_type: system-handler
+  task_queue_prefix: atlan-system-handler
+  connector_config_name: atlan-connectors-system-handler
+  persistent_name: system-handler
 deploy:
   execution_mode: native
   splitDeploymentEnabled: false
