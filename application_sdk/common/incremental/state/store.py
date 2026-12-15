@@ -374,7 +374,7 @@ class CurrentStateStore:
             objects = [listing[k] for k in snapshot.keys]
 
         async with _MATERIALIZE_LOCKS.guard(str(dest)):
-            dest.mkdir(parents=True, exist_ok=True)
+            dest.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 — one mkdir of the materialize dest before an async download
             await _download_listed(
                 objects,
                 self._key_prefix,

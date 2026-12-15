@@ -223,7 +223,7 @@ async def _upload_from_store(
     from application_sdk.constants import TEMPORARY_PATH  # noqa: PLC0415
 
     staging_dir = Path(TEMPORARY_PATH)
-    staging_dir.mkdir(parents=True, exist_ok=True)
+    staging_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 — one mkdir of the local staging dir before an async cross-store copy
     fd, tmp_path_str = tempfile.mkstemp(dir=staging_dir)
     os.close(fd)
     tmp = Path(tmp_path_str)
@@ -250,7 +250,7 @@ async def _upload_from_store(
         # `finally` runs after a copy that may have already succeeded, so an
         # undeletable temp must not turn `(True, "uploaded")` into an OSError.
         with contextlib.suppress(OSError):
-            tmp.unlink(missing_ok=True)
+            tmp.unlink(missing_ok=True)  # noqa: ASYNC240 — one unlink of the staging temp in a finally; an await here would be skipped on cancellation
         # Belt-and-braces: never strand either staging file for a temp
         # destination. `_discard_transfer_state` is the writer's own cleanup —
         # what it runs on a 412/404 — so this site cannot drift from the
@@ -292,7 +292,7 @@ async def _download_one(
     )
 
     remote_digest: str | None = None
-    if skip_if_exists and local_file.exists():
+    if skip_if_exists and local_file.exists():  # noqa: ASYNC240 — one exists() on the local file to decide whether to compare digests
         remote_digest = await read_expected_digest(
             store, store_key, sidecar_present=sidecar_present
         )
@@ -660,7 +660,7 @@ async def upload(
     if storage_subdir:
         storage_subdir = _validated_storage_subdir(storage_subdir)
 
-    if local_path and src.is_file():
+    if local_path and src.is_file():  # noqa: ASYNC240 — one is_file() stat to pick the single-file branch
         # ── Single file (local exists) ────────────────────────────────────
         key = _derive_target_key(
             storage_path, _app_prefix, storage_subdir, src.name, normalize_key
@@ -669,7 +669,7 @@ async def upload(
         reason = "uploaded" if transferred else "skipped:hash_match"
         return _make_upload_output(str(src), key, 1, _tier, int(transferred), reason)
 
-    elif local_path and src.is_dir():
+    elif local_path and src.is_dir():  # noqa: ASYNC240 — one is_dir() stat to pick the directory branch
         # ── Directory (local exists) ──────────────────────────────────────
         # A locally-present directory may be *incomplete* (BLDX-1554): when the
         # parallel transform activities that populated this tree were scheduled

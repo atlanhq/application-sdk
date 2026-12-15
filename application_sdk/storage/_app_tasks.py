@@ -908,7 +908,7 @@ async def upload_refs(
     not_local: list[str] = []
     for declared in input.files:
         path = declared.ref.local_path
-        if path and Path(path).exists():
+        if path and Path(path).exists():  # noqa: ASYNC240 — one exists() per declared file to split local from store-only
             local.append(path)
         else:
             not_local.append(declared.ref.storage_path or "")

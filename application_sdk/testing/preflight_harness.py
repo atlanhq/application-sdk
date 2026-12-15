@@ -271,7 +271,8 @@ class _ProbeTrace:
     started: asyncio.Event = field(default_factory=asyncio.Event)
     finished: asyncio.Event = field(default_factory=asyncio.Event)
     release: asyncio.Event = field(default_factory=asyncio.Event)
-    cancel_requests: int = 0
+    #: Set when the runner first asks the probe to stop.
+    cancel_requested: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 class _InjectedProbe:
@@ -297,7 +298,7 @@ class _InjectedProbe:
             try:
                 await asyncio.Event().wait()
             except asyncio.CancelledError:
-                trace.cancel_requests += 1
+                trace.cancel_requested.set()
                 raise
             raise AssertionError("unreachable: the event is never set")
         finally:
@@ -310,7 +311,7 @@ class _InjectedProbe:
             try:
                 await asyncio.sleep(0.05)
             except asyncio.CancelledError:  # conformance: ignore[E002] deliberately uncooperative: this is the fault under test
-                trace.cancel_requests += 1
+                trace.cancel_requested.set()
         # A late "ready" the surface must not have waited for.
         return PreflightOutput(status=PreflightStatus.READY)
 
@@ -483,7 +484,7 @@ _GATE_LOCK = threading.Lock()
 @asynccontextmanager
 async def _gate_turn() -> AsyncIterator[None]:
     """Wait for, then hold, this process's one gate-run slot."""
-    while not _GATE_LOCK.acquire(blocking=False):
+    while not _GATE_LOCK.acquire(blocking=False):  # noqa: ASYNC110 — polls a threading.Lock on purpose: it must hold across event loops and threads, which an asyncio primitive cannot
         await asyncio.sleep(0.01)
     try:
         yield
@@ -767,10 +768,11 @@ async def _cancel_requested(probe: _InjectedProbe, tolerance: float) -> bool:
     The runner cancels without awaiting, so the request reaches the probe at
     the loop's next turn, which can come after the surface has answered.
     """
-    deadline = time.monotonic() + tolerance
-    while probe.trace.cancel_requests == 0 and time.monotonic() < deadline:
-        await asyncio.sleep(0.01)
-    return probe.trace.cancel_requests > 0
+    try:
+        await asyncio.wait_for(probe.trace.cancel_requested.wait(), timeout=tolerance)
+    except TimeoutError:
+        return False
+    return True
 
 
 def _cancellation_problems(observed: _Observed, gate: bool) -> list[str]:

@@ -38,6 +38,7 @@ from pathlib import Path
 
 from typing_extensions import deprecated
 
+from application_sdk._runtime.offload import run_in_thread
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.testing.harness.cluster import PodState
 from application_sdk.testing.harness.cluster._portforward import kubectl_argv
@@ -59,7 +60,7 @@ async def _run_to_file(args: Sequence[str], output_path: Path) -> None:
             stderr=asyncio.subprocess.PIPE,
         )
         stdout_bytes, _ = await proc.communicate()
-        output_path.write_bytes(stdout_bytes)
+        await run_in_thread(output_path.write_bytes, stdout_bytes)
     except Exception as exc:
         logger.warning(
             "Log collection command failed (%s) error_type=%s",
@@ -256,7 +257,9 @@ class LogCollector:
             # which is cp1252 on Windows and cannot represent most of what a
             # container logs. `errors="replace"` because this is evidence — one
             # undecodable character must not cost the whole file.
-            output_path.write_text(text, encoding="utf-8", errors="replace")
+            await run_in_thread(
+                output_path.write_text, text, encoding="utf-8", errors="replace"
+            )
         except Exception as exc:
             logger.warning(
                 "Failed to collect %slogs for %s/%s/%s error_type=%s",
