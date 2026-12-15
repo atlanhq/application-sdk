@@ -1,0 +1,21 @@
+# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
+# To regenerate: pkl eval -m . contract/app.pkl
+name: hyphenated-entrypoint
+display_name: Hyphenated Entrypoint Example
+type: connector
+execution_mode: native
+icon_url: https://assets.atlan.com/assets/fullscreen-open.svg
+visibility: public
+build_tag: v1
+self_deployed_runtime: true
+entrypoints:
+- name: usage-stats
+  display_name: Usage Stats
+  icon_url: https://assets.atlan.com/assets/fullscreen-open.svg
+  type: connector
+  marketplace_card: true
+- name: lineage
+  display_name: Lineage
+  icon_url: https://assets.atlan.com/assets/fullscreen-open.svg
+  type: connector
+  marketplace_card: true

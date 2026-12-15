@@ -2659,6 +2659,10 @@ open class Entrypoint {
   /// Optional imported contract for this entrypoint.
   /// When set and `emitGeneratedArtifacts` is true, all files from
   /// `contract.output.files` are re-exported under `app/generated/{name}/`.
+  /// The input package (`_input.py` and its `__init__.py`) is the exception: it
+  /// goes to `app/generated/{name_snake}/` (`usage-stats` → `usage_stats`), so
+  /// `from app.generated.usage_stats._input import ...` imports. For a name
+  /// with no hyphen the two directories are the same one.
   /// Credential configmaps are hoisted to `app/generated/` root and deduped.
   /// A UI-less system contract (`type = "system"`, no `uiConfig`) instead gets
   /// `app/generated/{name_snake}/`, so its Python imports. Any system
@@ -5862,12 +5866,31 @@ local function systemBundleManifest(ep: Entrypoint): FileOutput =
 
 local systemBundleManifestKey: String = "app/generated/manifest.json"
 
+// Directory under `app/generated/` that holds an entrypoint's input package
+// (`_input.py` and its `__init__.py`): always snake_case, so
+// `app.generated.<ep_snake>._input` imports for every entrypoint (the module
+// path `handler/service.py` tries first). A kebab-case directory is not a
+// Python package, so an app with a hyphenated entrypoint used to copy the file
+// to `app/<ep_snake>/_input.py` from a post-generate step. For a hyphen-free
+// name this is `bundleEntrypointDir`, so the output is unchanged.
+local function bundleInputDir(ep: Entrypoint): String =
+  ep.name.replaceAll("-", "_")
+
+// The files of an entrypoint's input package. A contract emits `__init__.py`
+// only together with `_input.py`, so the two move as one.
+local bundleInputPackageFiles: Set<String> = Set("_input.py", "__init__.py")
+
 // Where a bundle re-exports one entrypoint contract's file. A system
 // sub-contract's caller node (`inputContractPath`), with or without a uiConfig,
 // goes to `contract/generated/<ep>/` instead of under `app/generated/<ep>/`.
+// The input package goes to the importable `bundleInputDir`; every other file
+// stays under `bundleEntrypointDir`, the wire name the SDK reads the manifest
+// and form under.
 local function bundleEntrypointFilePath(ep: Entrypoint, fileName: String): String =
   if (isSystemSubContract(ep) && fileName == ep.contract!!.inputContractPath)
     "contract/generated/\(ep.name)/\(fileName.split("/").last)"
+  else if (bundleInputPackageFiles.contains(normalizeContractFileName(fileName)))
+    "app/generated/\(bundleInputDir(ep))/\(normalizeContractFileName(fileName))"
   else "app/generated/\(bundleEntrypointDir(ep))/\(normalizeContractFileName(fileName))"
 
 // FND-3140: a bundle gives each entrypoint's input class a unique name and keeps

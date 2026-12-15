@@ -1,0 +1,25 @@
+/// `lineage` entrypoint contract for the hyphenated-entrypoint example.
+amends "../../src/App.pkl"
+
+name = "lineage"
+displayName = "Lineage"
+icon = "https://assets.atlan.com/assets/fullscreen-open.svg"
+hasCredentialConfig = false
+
+pipeline {
+  publish = null
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Settings"] {
+      inputs {
+        ["target"] = new TextInput {
+          title = "Target"
+          placeholderText = "my-target"
+          helpText = "What to trace lineage for."
+        }
+      }
+    }
+  }
+}

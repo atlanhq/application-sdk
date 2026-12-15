@@ -1,0 +1,31 @@
+{
+  "id": "usage-stats",
+  "name": "Usage Stats",
+  "logo": "https://assets.atlan.com/assets/fullscreen-open.svg",
+  "config": {
+    "properties": {
+      "lookback-days": {
+        "type": "number",
+        "required": false,
+        "ui": {
+          "widget": "inputNumber",
+          "label": "Lookback (days)",
+          "hidden": false,
+          "help": "Number of days of usage to read.",
+          "grid": 4
+        },
+        "default": 30
+      }
+    },
+    "steps": [
+      {
+        "title": "Settings",
+        "description": "",
+        "id": "settings",
+        "properties": [
+          "lookback-days"
+        ]
+      }
+    ]
+  }
+}

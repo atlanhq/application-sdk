@@ -7,6 +7,7 @@ amends "pkl:test"
 
 import "../examples/bundle/app.pkl" as bundleApp
 import "../examples/minimal/app.pkl" as minimalApp
+import "../examples/hyphenated-entrypoint/app.pkl" as hyphenatedApp
 import "../src/App.pkl" as App
 import "fixtures/app_bundle_entrypoint_names.pkl" as namesBundle
 import "../examples/bundle/miner.pkl" as Miner
@@ -38,8 +39,57 @@ facts {
   ["Entrypoint names with dashes and underscores are PascalCased"] {
     namesBundle.output.files["app/generated/query_miner/_input.py"].text
       .contains("\nclass QueryMinerAppInputContract(ExtractionInput):\n")
-    namesBundle.output.files["app/generated/usage-stats/_input.py"].text
+    namesBundle.output.files["app/generated/usage_stats/_input.py"].text
       .contains("\nclass UsageStatsAppInputContract(ExtractionInput):\n")
+  }
+
+  // FND-6454: a kebab-case directory is not a Python package, so apps copied
+  // `_input.py` to `app/<ep_snake>/` from a post-generate step. It is emitted
+  // to the snake_case directory instead; every other file keeps the wire name.
+  ["A hyphenated entrypoint's input package goes to the importable snake_case directory"] {
+    namesBundle.output.files.keys
+      .filter((k) -> k.startsWith("app/generated/usage_stats/"))
+      == Set(
+        "app/generated/usage_stats/__init__.py",
+        "app/generated/usage_stats/_input.py"
+      )
+    !namesBundle.output.files.containsKey("app/generated/usage-stats/_input.py")
+    !namesBundle.output.files.containsKey("app/generated/usage-stats/__init__.py")
+  }
+
+  ["The hyphenated-entrypoint example splits only the hyphenated entrypoint"] {
+    hyphenatedApp.output.files.keys == Set(
+      "atlan.yaml", "app.yaml",
+      "app/generated/usage-stats/usage-stats.json",
+      "app/generated/usage-stats/manifest.json",
+      "app/generated/usage-stats/_e2e_base.py",
+      "app/generated/usage-stats/_e2e_substitutions.py",
+      "app/generated/usage_stats/__init__.py",
+      "app/generated/usage_stats/_input.py",
+      "app/generated/lineage/lineage.json",
+      "app/generated/lineage/manifest.json",
+      "app/generated/lineage/_e2e_base.py",
+      "app/generated/lineage/_e2e_substitutions.py",
+      "app/generated/lineage/__init__.py",
+      "app/generated/lineage/_input.py"
+    )
+    hyphenatedApp.output.files["app/generated/usage_stats/_input.py"].text
+      .contains("\nclass UsageStatsAppInputContract(")
+    // The e2e base still names the manifest by its wire-name path.
+    hyphenatedApp.output.files["app/generated/usage-stats/_e2e_base.py"].text
+      .contains("app/generated/usage-stats/manifest.json")
+  }
+
+  ["A hyphenated entrypoint's other files stay under its wire name"] {
+    namesBundle.output.files.containsKey("app/generated/usage-stats/manifest.json")
+    namesBundle.output.files.containsKey("app/generated/usage-stats/_e2e_base.py")
+  }
+
+  ["A hyphen-free entrypoint keeps every file in one directory"] {
+    namesBundle.output.files.containsKey("app/generated/query_miner/_input.py")
+    namesBundle.output.files.containsKey("app/generated/query_miner/manifest.json")
+    bundleApp.output.files.containsKey("app/generated/crawler/_input.py")
+    bundleApp.output.files.containsKey("app/generated/crawler/manifest.json")
   }
 
   ["Single-entrypoint input output is unchanged"] {

@@ -2058,3 +2058,39 @@ def test_p030_remediation_prose_covers_working_bridges() -> None:
         "resolvable/",
     ):
         assert needle in section, needle
+
+
+# ── P039: a hyphenated entrypoint's input package dir (FND-6454) ─────────────
+
+
+def test_p039_reads_hyphenated_entrypoints_own_contract_only(tmp_path: Path) -> None:
+    """A hyphenated bundle entrypoint's ``_input.py`` is in the snake_case
+    package dir beside its wire-name dir.  P039 must read that file, and must
+    not fall back to every ``_input.py`` in the app: the closed contract here
+    belongs to a different module and is not this manifest's."""
+    _write(
+        tmp_path,
+        {
+            "atlan.yaml": _SDR_ATLAN_YAML,
+            "app/generated/usage-stats/manifest.json": _MANIFEST_AGENT_TOPLEVEL,
+            "app/generated/usage_stats/_input.py": _INPUT_EXTRACTION_FAMILY,
+            "app/other/_input.py": _INPUT_BARE_CLOSED,
+            "app/connector.py": "class C:\n    async def run(self):\n        await self.upload('o')\n",
+        },
+    )
+    assert not any(f.rule_id == "P039" for f in _run(tmp_path))
+
+
+def test_p039_fires_on_hyphenated_entrypoints_closed_contract(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        {
+            "atlan.yaml": _SDR_ATLAN_YAML,
+            "app/generated/usage-stats/manifest.json": _MANIFEST_AGENT_TOPLEVEL,
+            "app/generated/usage_stats/_input.py": _INPUT_BARE_CLOSED,
+            "app/connector.py": "class C:\n    async def run(self):\n        await self.upload('o')\n",
+        },
+    )
+    p039 = [f for f in _run(tmp_path) if f.rule_id == "P039"]
+    assert len(p039) == 1
+    assert p039[0].file == "app/generated/usage_stats/_input.py"

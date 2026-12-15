@@ -158,7 +158,14 @@ facts {
     connectorUiBundle.output.files["app/generated/digest-ui/_e2e_base.py"].text.contains("connector_config_name")
     systemUiBundle.output.files.containsKey("app/generated/digest-ui/manifest.json")
     systemUiBundle.output.files.containsKey("contract/generated/digest-ui/input.pkl")
-    !systemUiBundle.output.files.keys.any((k) -> k.startsWith("app/generated/digest_ui/"))
+    // FND-6454: only the input package goes to the importable snake_case dir.
+    systemUiBundle.output.files.keys
+      .filter((k) -> k.startsWith("app/generated/digest_ui/"))
+      == Set(
+        "app/generated/digest_ui/__init__.py",
+        "app/generated/digest_ui/_input.py"
+      )
+    !systemUiBundle.output.files.containsKey("app/generated/digest-ui/_input.py")
     !systemUiBundle.output.files.keys.any((k) -> k.contains("app/generated/") && k.contains("contract/generated"))
   }
 

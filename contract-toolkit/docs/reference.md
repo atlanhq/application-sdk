@@ -1301,9 +1301,17 @@ app/generated/
 │   ├── {name}.json
 │   ├── manifest.json
 │   └── _input.py
-└── {entrypoint2}/
-    └── ...
+├── {entrypoint2}/
+│   └── ...
+├── {hyphenated-entrypoint}/            # a name with a hyphen: wire-name dir
+│   ├── {name}.json
+│   └── manifest.json
+└── {hyphenated_entrypoint}/            # and its importable input package
+    ├── __init__.py
+    └── _input.py
 ```
+
+**Importable input package:** an entrypoint's `_input.py` and its `__init__.py` are written to `app/generated/<entrypoint_snake>/` (`usage-stats` → `usage_stats`), so `from app.generated.usage_stats._input import UsageStatsAppInputContract` imports. Every other file (`manifest.json`, the setup form, `_e2e_base.py`) stays under `app/generated/<entrypoint>/`, the wire name the SDK reads them under. For a name with no hyphen the two directories are the same one, so nothing changes. Do not copy or move `_input.py` to another package: the SDK serves the published input contract from `app.generated.<entrypoint_snake>._input`.
 
 Credential files are hoisted by matching `connectorConfigName`. If two entrypoints produce the same filename with different content, generation fails — use unique `connectorConfigName` values for genuinely different credentials.
 

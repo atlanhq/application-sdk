@@ -84,6 +84,7 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
   `extraNodes`; AE activity nodes mixed with a `DAGNode`, no `extract` step.
 - `artifact-schemas`: `artifactSchemas` data hand-off declarations — parquet + NDJSON, nested paths, arrays of structs (`[]` element step), an input artifact.
 - `card-split`: two entrypoints where only one is a visible tile (`marketplaceCard = false` on the other).
+- `hyphenated-entrypoint`: a bundle entrypoint whose name has a hyphen (`usage-stats`); its input package is written to the importable `app/generated/usage_stats/`, its manifest and form stay under `app/generated/usage-stats/`.
 - `behind-the-scenes`: single entrypoint with `marketplaceCard = false`; routable, hidden tile, keeps `package_id`; root `e2eOverrides` naming the e2e connection type.
 - `agent-e2e`: agent/SDR e2e codegen — direct and agent credential bodies, an
   `extraction-method` ConditionalInput.

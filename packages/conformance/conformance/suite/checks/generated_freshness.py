@@ -90,10 +90,25 @@ _EXPECTED_ROOT_OUTPUTS: tuple[str, ...] = ("atlan.yaml",)
 # stored bare and resolved against the layout the contract declares (see
 # ``_missing_generated_outputs``) rather than hard-coded to the single-entrypoint
 # prefix — hard-coding made K004 unsatisfiable on every bundle.
+_INPUT_FILENAME = "_input.py"
+
 _EXPECTED_GENERATED_OUTPUTS: tuple[str, ...] = (
     "manifest.json",
-    "_input.py",
+    _INPUT_FILENAME,
 )
+
+
+def _input_package_dir(entrypoint: str) -> str:
+    """The directory under ``app/generated/`` holding a bundle entrypoint's
+    ``_input.py``: the entrypoint name in snake_case.
+
+    A kebab-case directory is not a Python package, so the toolkit writes the
+    input package to ``app/generated/<entrypoint_snake>/`` and everything else
+    (``manifest.json``, the setup form) to the wire-name directory.  For a name
+    with no hyphen the two are the same directory.
+    """
+    return entrypoint.replace("-", "_")
+
 
 # The provenance banner the contract toolkit stamps into every text artifact it
 # writes.  Two variants exist in the fleet — "AUTO-GENERATED from contract/app.pkl
@@ -737,6 +752,12 @@ def _missing_generated_outputs(
     A bundle requires ``app/generated/<entrypoint>/<filename>`` for every
     declared entrypoint.  One generated copy does not cover the rest.
 
+    ``_input.py`` is looked for in the entrypoint's input package dir too
+    (``_input_package_dir``): the toolkit writes it there so that it imports, and
+    wrote it under the wire-name dir before that.  Either location satisfies the
+    rule, so a repo on the older toolkit stays green; a missing one is reported at
+    the path the current toolkit writes.
+
     Checking the declared layout rather than exempting bundles outright (K010's
     approach) keeps the rule's coverage: a bundle that was genuinely never
     generated has no per-entrypoint copy either, so it still fires.
@@ -745,11 +766,17 @@ def _missing_generated_outputs(
     if not entrypoints:
         expected = f"app/generated/{filename}"
         return [] if (generated / filename).is_file() else [expected]
-    return [
-        f"app/generated/{key}/{filename}"
-        for key in entrypoints
-        if not (generated / key / filename).is_file()
-    ]
+    missing: list[str] = []
+    for key in entrypoints:
+        if (generated / key / filename).is_file():
+            continue
+        folder = key
+        if filename == _INPUT_FILENAME:
+            folder = _input_package_dir(key)
+            if (generated / folder / filename).is_file():
+                continue
+        missing.append(f"app/generated/{folder}/{filename}")
+    return missing
 
 
 def _emits_no_manifest(text: str, entrypoints: tuple[str, ...] | None) -> bool:
