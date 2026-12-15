@@ -9305,7 +9305,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 
 - **Import:** `from application_sdk.observability.lineage import write_coverage`
 - **Also importable from:** `application_sdk.observability.lineage.run`
-- **Signature:** `write_coverage(paths: Iterable[str], ...)`
+- **Signature:** `write_coverage(paths: Iterable[str], *, ...)`
 - **Summary:** Write the asset rows, the ref rows and the summary. Raises on failure;
 - **Defined in:** `application_sdk/observability/lineage/run.py`
 

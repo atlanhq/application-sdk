@@ -148,6 +148,7 @@ def classify_run(
     output_dir: str,
     coverage_dir: str,
     run: dict[str, Any],
+    recorder_parts: int | None = None,
 ) -> dict[str, Any]:
     """Classify one run. Module-level and picklable by reference: this is what
     the child process runs. Never raises; returns the summary.
@@ -179,6 +180,7 @@ def classify_run(
             run,
             cast("Refine", refine) if callable(refine) else None,
             log_event=False,
+            recorder_parts=recorder_parts,
         )
     except Exception as exc:  # noqa: BLE001 - reported as FAILED, never raised
         return _failed_summary(spec, coverage_dir, run, exc)
@@ -307,7 +309,11 @@ def _run_metadata(
 
 
 async def _classify(
-    app: App, output_dir: str, coverage_dir: str, run: dict[str, Any]
+    app: App,
+    output_dir: str,
+    coverage_dir: str,
+    run: dict[str, Any],
+    recorder_parts: int | None,
 ) -> dict[str, Any]:
     """Classify in a child process with a timeout; a FAILED summary if the
     child died, timed out or could not start. Never raises."""
@@ -320,6 +326,7 @@ async def _classify(
         output_dir,
         coverage_dir,
         run,
+        recorder_parts,
     )
     summary: dict[str, Any] | None
     if _ISOLATE:
@@ -362,17 +369,21 @@ async def _fetch_output(
     return (local, "") if local is not None else (None, "OutputNotFound")
 
 
-async def _merged_parts(parts_dir: str, store: ObjectStore | None) -> CoverageRecorder:
-    """Every recorder part the run's activities saved, merged. Never raises."""
+async def _merged_parts(
+    parts_dir: str, store: ObjectStore | None
+) -> tuple[CoverageRecorder, int | None]:
+    """Every recorder part the run's activities saved, merged, and how many
+    there were: ``None`` when that is unknown (no run prefix, or the download
+    failed). Never raises."""
     run_prefix = _run_prefix()
-    fetched: int | None = 0
+    fetched: int | None = None
     if run_prefix:
         fetched = await _fetch(f"{run_prefix}/{PARTS_DIR}", parts_dir, store)
     merged = await run_in_thread(merge_parts, parts_dir)
-    if fetched is None:
+    if run_prefix and fetched is None:
         # Some activities' reasons are missing: the run reads DEGRADED.
         merged.error = merged.error or "PartsDownloadFailed"
-    return merged
+    return merged, fetched
 
 
 async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
@@ -412,10 +423,10 @@ async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
             return LineageCoverageOutput(
                 coverage_status="FAILED", error=missing, coverage_prefix=coverage_prefix
             )
-        merged = await _merged_parts(parts_dir, deployment)
+        merged, parts = await _merged_parts(parts_dir, deployment)
         await run_in_thread(merged.save, os.path.join(coverage_dir, RECORDED_FILE))
 
-        summary = await _classify(app, read_dir, coverage_dir, run)
+        summary = await _classify(app, read_dir, coverage_dir, run, parts)
         log_coverage_event(summary)
 
         status = str(summary.get("coverageStatus") or "FAILED")

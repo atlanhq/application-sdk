@@ -496,6 +496,48 @@ async def test_the_task_reads_the_parts_the_activities_saved(
     assert rows["bare"]["reasonCode"] == "CUSTOM_SQL_PARSER_FAILURE"
 
 
+async def test_no_parts_with_unexplained_assets_is_degraded(
+    local_task, output_dir, monkeypatch
+):
+    """With no recorder part at all, every asset without lineage reads
+    uninstrumented: say so rather than report a clean run."""
+    monkeypatch.setattr(task_module, "_run_prefix", lambda: "artifacts/run")
+    out = await run_lineage_coverage(
+        FakeApp(),  # type: ignore[arg-type]
+        LineageCoverageInput(output_prefix=str(output_dir)),
+    )
+    assert out.coverage_status == "DEGRADED"
+    assert "NO_RECORDER_PARTS" in out.warnings
+
+
+async def test_no_parts_when_every_asset_has_lineage_is_ok(
+    local_task, tmp_path, monkeypatch
+):
+    """An app records nothing when nothing is missing, so no parts is normal."""
+    out_dir = tmp_path / "run" / "transformed"
+    (out_dir / "assets").mkdir(parents=True)
+    records = [
+        entity("BiDataset", "built"),
+        {
+            "typeName": "Process",
+            "attributes": {
+                "qualifiedName": f"{CONN}/p1",
+                "inputs": [link("upstream")],
+                "outputs": [link("built")],
+            },
+        },
+    ]
+    (out_dir / "assets" / "result-0.json").write_text(
+        "".join(json.dumps(r) + "\n" for r in records)
+    )
+    monkeypatch.setattr(task_module, "_run_prefix", lambda: "artifacts/run")
+    out = await run_lineage_coverage(
+        FakeApp(),  # type: ignore[arg-type]
+        LineageCoverageInput(output_prefix=str(out_dir)),
+    )
+    assert (out.coverage_status, out.warnings) == ("OK", [])
+
+
 # -- the interceptor --------------------------------------------------------------
 
 
