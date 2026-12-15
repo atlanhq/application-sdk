@@ -633,6 +633,45 @@ async def test_a_save_that_hangs_is_cut_off(monkeypatch):
     assert await _run_activity(body, _info(), AsyncMock(side_effect=hang)) == "kept"
 
 
+async def test_a_cancel_during_the_save_after_a_failure_is_not_swallowed():
+    """The activity failed and its outcome is still in flight: a cancel aimed
+    at it while the part saves must reach the caller, not be undone."""
+
+    async def hang(*args, **kwargs):
+        await asyncio.sleep(30)
+
+    async def body():
+        coverage.missing(CustomSqlParserFailure, asset="a")
+        raise ValueError("the activity failed")
+
+    running = asyncio.ensure_future(
+        _run_activity(body, _info(), AsyncMock(side_effect=hang))
+    )
+    await asyncio.sleep(0.1)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    assert running.cancelled()
+
+
+async def test_a_cancel_during_the_save_after_a_result_keeps_the_result():
+    """The activity completed: a late cancel must not turn it into a retry."""
+
+    async def hang(*args, **kwargs):
+        await asyncio.sleep(30)
+
+    async def body():
+        coverage.missing(CustomSqlParserFailure, asset="a")
+        return "kept"
+
+    running = asyncio.ensure_future(
+        _run_activity(body, _info(), AsyncMock(side_effect=hang))
+    )
+    await asyncio.sleep(0.1)
+    running.cancel()
+    assert await running == "kept"
+
+
 async def test_no_time_left_before_the_deadline_drops_the_part():
     upload = AsyncMock()
     info = _info(

@@ -7,9 +7,10 @@ interceptor collects it when the activity ends. Registered only when
 
 It must never fail or change the activity it wraps. Opening the recorder cannot
 raise. Saving runs after the activity has finished, is bounded by what the
-attempt has left, and swallows every error, including a cancel that lands
-after the activity's own outcome is known: the activity's result (or its real
-error) is always what Temporal sees.
+attempt has left, and swallows every error. A cancel that lands during the
+save is swallowed only after the activity returned, so its result stands;
+after the activity raised, the cancel propagates, as it would have without
+coverage.
 
 An activity that recorded nothing saves nothing, so an app that makes no
 ``coverage.*`` call pays one context-variable set and reset per activity.
@@ -79,14 +80,23 @@ class _LineageCoverageActivityInboundInterceptor(ActivityInboundInterceptor):
         recorder = CoverageRecorder()
         opened = _collector.open_recorder(recorder)
         try:
-            return await self.next.execute_activity(input)
-        finally:
+            result = await self.next.execute_activity(input)
+        except BaseException:
             _collector.close(opened)
             if opened is not None:
-                await self._save_safely(recorder)
+                await self._save_safely(recorder, keep_result=False)
+            raise
+        _collector.close(opened)
+        if opened is not None:
+            await self._save_safely(recorder, keep_result=True)
+        return result
 
-    async def _save_safely(self, recorder: CoverageRecorder) -> None:
-        """Save the part. Never raises, including on cancel."""
+    async def _save_safely(
+        self, recorder: CoverageRecorder, *, keep_result: bool
+    ) -> None:
+        """Save the part. Never raises an error. A cancel is swallowed only
+        when ``keep_result`` (the activity returned); otherwise it propagates
+        with the cancel count untouched."""
         info = None
         try:
             if not recorder.has_records():
@@ -104,6 +114,8 @@ class _LineageCoverageActivityInboundInterceptor(ActivityInboundInterceptor):
         # conformance: ignore[E004] coverage after the activity finished; raising
         # would turn a completed activity into a retry.
         except asyncio.CancelledError:
+            if not keep_result:
+                raise
             task = asyncio.current_task()
             if task is not None:
                 task.uncancel()
