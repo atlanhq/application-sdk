@@ -22,7 +22,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 251 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
-| `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 85 |
+| `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 99 |
 | `application_sdk.dev` | Local-iteration helpers — embedded Dapr and Temporal daemons managed by the SDK, no host install needed | 11 |
 | `application_sdk.discovery` | Dynamic App and Handler loading from "module.path:ClassName" strings at container startup | 5 |
 | `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 86 |
@@ -4614,6 +4614,13 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** Typed envelope for an agent-shape credential payload.
 - **Defined in:** `application_sdk/credentials/spec.py`
 
+#### `AgentKeyPair`
+
+- **Import:** `from application_sdk.credentials.envelope import AgentKeyPair`
+- **Signature:** `class AgentKeyPair(private_raw: bytes, public_raw: bytes, kid: str) -> None`
+- **Summary:** A worker's X25519 key pair. ``private_raw`` never leaves the worker.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
 #### `ApiKeyCredential`
 
 - **Import:** `from application_sdk.credentials import ApiKeyCredential`
@@ -4962,6 +4969,13 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** The spec class *model_cls* declares for its ``agent_json`` field.
 - **Defined in:** `application_sdk/credentials/ingress.py`
 
+#### `derive_key_pair`
+
+- **Import:** `from application_sdk.credentials.envelope import derive_key_pair`
+- **Signature:** `derive_key_pair(secret: str, *, client_id: str = '') -> AgentKeyPair`
+- **Summary:** Derive the worker key pair from *secret*, bound to *client_id*.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
 #### `expand_dotted_keys`
 
 - **Import:** `from application_sdk.credentials import expand_dotted_keys`
@@ -5009,12 +5023,26 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** Create a CredentialRef for a Git token (PAT/deploy token) credential.
 - **Defined in:** `application_sdk/credentials/ref.py`
 
+#### `is_sealed`
+
+- **Import:** `from application_sdk.credentials.envelope import is_sealed`
+- **Signature:** `is_sealed(value: object) -> bool`
+- **Summary:** True for an ``agent_json`` dict that carries :data:`ENVELOPE_KEY`.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
 #### `kebab_to_camel`
 
 - **Import:** `from application_sdk.credentials import kebab_to_camel`
 - **Signature:** `kebab_to_camel(key: str)`
 - **Summary:** Convert a kebab-case key to camelCase.
 - **Defined in:** `application_sdk/common/transforms.py`
+
+#### `key_id`
+
+- **Import:** `from application_sdk.credentials.envelope import key_id`
+- **Signature:** `key_id(public_raw: bytes) -> str`
+- **Summary:** The key id of a raw X25519 public key: a prefix of its SHA-256.
+- **Defined in:** `application_sdk/credentials/envelope.py`
 
 #### `lift_agent_json`
 
@@ -5062,6 +5090,20 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** Create a CredentialRef for an OAuth client credential.
 - **Defined in:** `application_sdk/credentials/ref.py`
 
+#### `open_agent_spec`
+
+- **Import:** `from application_sdk.credentials.envelope import open_agent_spec`
+- **Signature:** `open_agent_spec(spec: _S) -> _S`
+- **Summary:** *spec* with its envelope opened, or *spec* itself when not sealed.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
+#### `open_envelope`
+
+- **Import:** `from application_sdk.credentials.envelope import open_envelope`
+- **Signature:** `open_envelope(envelope: Mapping[str, Any], *, agent_name: str, key_pair: AgentKeyPair) -> bytes`
+- **Summary:** Open *envelope* with *key_pair*. Activity code only.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
 #### `parse_credentials_extra`
 
 - **Import:** `from application_sdk.credentials import parse_credentials_extra`
@@ -5107,6 +5149,13 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** Route an input's credential channels into one :class:`ResolvedCredentials`.
 - **Defined in:** `application_sdk/credentials/routing.py`
 
+#### `seal`
+
+- **Import:** `from application_sdk.credentials.envelope import seal`
+- **Signature:** `seal(plaintext: str | bytes, *, ...)`
+- **Summary:** Seal *plaintext* (the ``agent_json`` object as JSON) for a worker.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
 #### `selected_auth_type`
 
 - **Import:** `from application_sdk.credentials.requirements import selected_auth_type`
@@ -5120,6 +5169,20 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Signature:** `transform_agent_credentials(agent_json: dict[str, Any])`
 - **Summary:** Transform raw agent JSON into the format connectors expect.
 - **Defined in:** `application_sdk/common/transforms.py`
+
+#### `worker_key_pair`
+
+- **Import:** `from application_sdk.credentials.envelope import worker_key_pair`
+- **Signature:** `worker_key_pair() -> AgentKeyPair | None`
+- **Summary:** This worker's key pair, or ``None`` when it holds no secret to derive it.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
+#### `worker_public_key_advert`
+
+- **Import:** `from application_sdk.credentials.envelope import worker_public_key_advert`
+- **Signature:** `worker_public_key_advert() -> dict[str, Any] | None`
+- **Summary:** :meth:`AgentKeyPair.advert` for this worker, or ``None`` without a key.
+- **Defined in:** `application_sdk/credentials/envelope.py`
 
 #### `legacy_credential_ref` (deprecated)
 
@@ -5191,6 +5254,27 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/credentials/spec.py`
 
+#### `ENVELOPE_ALG`
+
+- **Import:** `from application_sdk.credentials.envelope import ENVELOPE_ALG`
+- **Signature:** `ENVELOPE_ALG`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
+#### `ENVELOPE_KEY`
+
+- **Import:** `from application_sdk.credentials.envelope import ENVELOPE_KEY`
+- **Signature:** `ENVELOPE_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
+#### `ENVELOPE_VERSION`
+
+- **Import:** `from application_sdk.credentials.envelope import ENVELOPE_VERSION`
+- **Signature:** `ENVELOPE_VERSION`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
 #### `GUID_ROUTED_EXTRACTION_METHODS`
 
 - **Import:** `from application_sdk.credentials.ref import GUID_ROUTED_EXTRACTION_METHODS`
@@ -5206,12 +5290,26 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** The ``credentials`` field of an entry-point input: v3 ``[{key, value}]`` pairs or a dict.
 - **Defined in:** `application_sdk/credentials/routing.py`
 
+#### `KEY_SEED_ENV`
+
+- **Import:** `from application_sdk.credentials.envelope import KEY_SEED_ENV`
+- **Signature:** `KEY_SEED_ENV`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
 #### `OBJECT_STORE_PREFIX`
 
 - **Import:** `from application_sdk.credentials.utils import OBJECT_STORE_PREFIX`
 - **Signature:** `OBJECT_STORE_PREFIX`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/credentials/utils.py`
+
+#### `PUBLIC_KEY_FIELD`
+
+- **Import:** `from application_sdk.credentials.envelope import PUBLIC_KEY_FIELD`
+- **Signature:** `PUBLIC_KEY_FIELD`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/credentials/envelope.py`
 
 #### `RUN_CREDENTIAL_FIELD_ATTR`
 
@@ -17199,6 +17297,7 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `aws_auth_method: str` `= Field(default='', alias='aws-auth-method')` — AWS auth method: ``iam``, ``iam-assume-role``, ``access-key``.
   - `azure_auth_method: str` `= Field(default='', alias='azure-auth-method')` — Azure auth method: ``managed_identity``, ``service_principal``.
   - `value_sources: Annotated[dict[str, Annotated[dict[str, str], MaxItems(16)]], MaxItems(_VALUE_SOURCES_MAX)] | None` `= Field(default=None, alias=VALUE_SOURCES_KEY)` — Declared ``secretKeyRef`` sources, ``{field: {"name", "key"}}``, of a
+  - `sealed: dict[str, Any] | None` — The sealed configuration (``agent-json-envelope``), or ``None``.
 - **Defined in:** `application_sdk/credentials/spec.py`
 
 ### `application_sdk.templates.contracts`

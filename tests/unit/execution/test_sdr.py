@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from unittest import mock
 
 import pytest
@@ -636,6 +637,61 @@ class TestSdrAgentJsonResolution:
             captured = handler.context_during_call
             assert captured is not None
             assert captured.get_credential("username") == "u"  # type: ignore[attr-defined]
+
+    async def test_sealed_agent_json_opens_in_the_activity(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The input stays ciphertext; the probe and the resolver get the opened
+        # config, inside the activity.
+        from application_sdk.credentials.envelope import (
+            ENVELOPE_KEY,
+            KEY_SEED_ENV,
+            derive_key_pair,
+            seal,
+        )
+
+        monkeypatch.delenv(KEY_SEED_ENV, raising=False)
+        monkeypatch.setenv("ATLAN_AUTH_CLIENT_ID", "oauth-client-test")
+        monkeypatch.setenv("ATLAN_AUTH_CLIENT_SECRET", "test-secret")
+        pair = derive_key_pair("test-secret", client_id="oauth-client-test")
+        sealed = {
+            "agent-name": "acme",
+            ENVELOPE_KEY: seal(
+                json.dumps({"agent-name": "acme", "secret-path": "p"}),
+                public_key=pair.advert()["pub"],
+                kid=pair.kid,
+                agent_name="acme",
+            ),
+        }
+
+        resolver = mock.MagicMock()
+        resolver.resolve_raw = mock.AsyncMock(return_value={"username": "u"})
+        fake_infra = mock.MagicMock()
+        fake_infra.secret_store = mock.MagicMock(name="SecretStore")
+        probe = mock.AsyncMock(return_value=_PASS_SECRET_STORE)
+        handler = _StubHandler()
+        preflight = self._by_name(handler)[SDR_PREFLIGHT_ACTIVITY]
+        with (
+            mock.patch(
+                "application_sdk.execution._temporal.sdr.get_infrastructure",
+                return_value=fake_infra,
+            ),
+            mock.patch(
+                "application_sdk.execution._temporal.sdr.CredentialResolver",
+                return_value=resolver,
+            ),
+            mock.patch(
+                "application_sdk.execution._temporal.sdr.check_secret_store_access",
+                new=probe,
+            ),
+        ):
+            result = await preflight(PreflightInput(agent_json=sealed))
+
+        assert result.status == PreflightStatus.READY
+        probed = probe.await_args.args[0]
+        assert probed.secret_path == "p" and probed.sealed is None
+        resolved_ref = resolver.resolve_raw.await_args.args[0]
+        assert resolved_ref.agent_spec.secret_path == "p"
 
     async def test_no_agent_json_skips_resolution(self) -> None:
         from application_sdk.handler.contracts import HandlerCredential

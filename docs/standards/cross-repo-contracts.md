@@ -620,6 +620,37 @@ separately:
   no key. Legacy probing, and the FND-4407 single-key fallback that keeps a
   value the store rejects, are removed only once no legacy payload remains.
 
+## The sealed `agent_json` (`agent-json-envelope`) and the worker's public key
+
+| | |
+|---|---|
+| **Produced by** | The worker: `agent_json_public_key` on `worker_start` (`WorkerStartEventData`, from `application_sdk/credentials/envelope.py`). Heracles (interactive `sdr:*` dispatch) and the Automation Engine (`resolve_agent_json`): the envelope |
+| **Read by** | event-ingress, which copies `agent_json_public_key` into the agent's Heracles `specs`; Heracles and the Automation Engine, which seal for that key; `AgentCredentialSpec.sealed` and `open_agent_spec` here |
+| **Key** | `agent_json` = `{"agent-name", "agent-type", "agent-json-envelope": {"v": 1, "alg": "X25519-HKDF-SHA256-A256GCM", "kid", "epk", "iv", "ct"}}`; public key = `{"v", "alg", "kid", "pub"}`. Byte-level format in the `envelope.py` module docstring |
+| **Pinned by** | `tests/unit/credentials/test_envelope.py`, including the cross-language vectors in `tests/unit/credentials/data/agent_json_envelope_vectors.json`, which Heracles and the Automation Engine test against too |
+
+Every SDR worker of a deployment derives the same X25519 key pair from its
+OAuth client secret (or `ATLAN_SDR_AGENT_JSON_KEY_SEED`), and only the public
+half leaves it, so sealing needs no stored key and no new route to Atlan.
+Rollout rules, because the producers and the reader ship separately:
+
+- **Seal only for a worker that reported a key.** No `agent_json_public_key`
+  in the agent's `specs` means an SDK without this reader, and that worker
+  gets the plaintext `agent_json`, as before. Heracles replaces `specs` on
+  every registration, so a downgraded worker drops back to plaintext by
+  itself.
+- **The routing keys stay in the clear.** Heracles routes on `agent-name`,
+  and the Automation Engine's preflight checks `agent-type`; workflow code here
+  routes on `is_populated()`, which counts a sealed spec as populated.
+- **Open only in activity code.** The workflow input, every activity input the
+  SDK copies it into (`credential_ref`), and the preflight snapshot carry
+  ciphertext; the opened spec stays in the activity's memory.
+- **A changed key fails, it does not fall back.** A run sealed for a `kid` the
+  worker no longer has (rotated client secret or seed) fails with a
+  non-retryable `CredentialParseError` asking to run it again.
+- **Changing the format means a new `v`.** Keep accepting the previous one
+  until no producer emits it.
+
 ## The worker's activity-slot limit gauge (`temporal_worker_activity_slots_limit`)
 
 | | |

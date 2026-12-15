@@ -7,7 +7,7 @@ from abc import ABC
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 from typing_extensions import deprecated
 
 from application_sdk.constants import (
@@ -208,6 +208,14 @@ class Event(BaseModel, ABC):
     model_config = {"extra": "allow"}
 
 
+def _omit_absent_public_key(data: dict[str, Any]) -> dict[str, Any]:
+    """Drop an absent ``agent_json_public_key``, so a worker without a key
+    sends exactly the payload it sent before the field existed."""
+    if data.get("agent_json_public_key") is None:
+        data.pop("agent_json_public_key", None)
+    return data
+
+
 class WorkerStartEventData(BaseModel):
     """Model for worker creation event data.
 
@@ -246,6 +254,12 @@ class WorkerStartEventData(BaseModel):
         secretstore_binding_type: Dapr component type of the secret store (e.g.
             "secretstores.hashicorp.vault", "secretstores.kubernetes"),
             discovered at runtime from the Dapr sidecar metadata.
+        agent_json_public_key: The public half of the worker's agent-config
+            key pair (``{v, alg, kid, pub}``,
+            :meth:`application_sdk.credentials.envelope.AgentKeyPair.advert`).
+            Atlan seals the SDR ``agent_json`` for this worker with it instead
+            of sending it in the clear. ``None`` when the worker holds no
+            secret to derive the pair from.
     """
 
     version: str = WORKER_START_EVENT_VERSION
@@ -272,6 +286,13 @@ class WorkerStartEventData(BaseModel):
     objectstore_binding_type: str = ""
     upstream_objectstore_binding_type: str = ""
     secretstore_binding_type: str = ""
+    agent_json_public_key: dict[str, Any] | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_key(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        return _omit_absent_public_key(handler(self))
 
 
 class WorkerTokenRefreshEventData(BaseModel):

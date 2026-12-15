@@ -50,6 +50,10 @@ VALUE_SOURCES_KEY = "value-sources"
 
 _FORMAT_KEY = "format"
 
+#: Key of a sealed configuration inside ``agent_json`` (the
+#: ``agent-json-envelope``; see :mod:`application_sdk.credentials.envelope`).
+SEALED_KEY = "agent-json-envelope"
+
 #: Keys whose presence means a payload opted into declared sources: the wire
 #: ``format`` or the normalized round-trip ``value-sources`` (either spelling).
 #: Bound on the declared sources of one credential: one per credential field.
@@ -379,9 +383,23 @@ class AgentCredentialSpec(BaseModel):
         # original keys — no extra work needed.
         return d
 
+    @property
+    def sealed(self) -> dict[str, Any] | None:
+        """The sealed configuration (``agent-json-envelope``), or ``None``.
+
+        A sealed spec carries only the routing keys in the clear; everything
+        else is inside the envelope, which only activity code opens
+        (:func:`application_sdk.credentials.envelope.open_agent_spec`). Read
+        from the extra keys rather than declared as a field, so the input
+        contract every app publishes stays unchanged.
+        """
+        value = (self.model_extra or {}).get(SEALED_KEY)
+        return value if isinstance(value, dict) else None
+
     def is_populated(self) -> bool:
         """True if this spec can resolve: a name plus a fetch anchor
-        (secret_path, key_type "single-key", or declared value sources).
+        (secret_path, key_type "single-key", or declared value sources), or a
+        sealed configuration, whose anchor is inside the envelope.
         Rejects the name-only AE placeholder that would otherwise resolve to
         empty credentials.
         """
@@ -389,6 +407,7 @@ class AgentCredentialSpec(BaseModel):
             bool(self.secret_path)
             or self.key_type == "single-key"
             or self.value_sources is not None
+            or self.sealed is not None
         )
 
     def declares_sources(self) -> bool:

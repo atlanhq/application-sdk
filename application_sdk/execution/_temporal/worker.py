@@ -53,6 +53,7 @@ from application_sdk.contracts.events import (
     EventTypes,
     WorkerStartEventData,
 )
+from application_sdk.credentials.envelope import worker_public_key_advert
 from application_sdk.errors.categories import FailureCategory
 from application_sdk.execution._temporal._activity_errors import (
     WorkerActivityNameCollisionError,
@@ -610,6 +611,7 @@ async def _emit_worker_start_event(
         sdk_version=APP_SDK_VERSION,
         app_type=APP_TYPE,
         published_at=PUBLISHED_AT,
+        agent_json_public_key=worker_public_key_advert(),
         objectstore_binding_type=component_types.get(DEPLOYMENT_OBJECT_STORE_NAME, ""),
         upstream_objectstore_binding_type=component_types.get(
             UPSTREAM_OBJECT_STORE_NAME, ""

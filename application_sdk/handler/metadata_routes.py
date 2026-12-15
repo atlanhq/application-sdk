@@ -500,6 +500,10 @@ def credential_gaps(
         if spec is None or not spec.is_populated():
             gaps.append(("agent_json",))
             return gaps
+        if spec.sealed is not None:
+            # Its fields are inside the envelope, which only the activity that
+            # connects opens; nothing here can check them.
+            return gaps
         raw = spec.to_raw_dict()
         schema = agent_schema(workflow_form, primary.credential_type)
         if schema is None or any(key in raw for key in DECLARED_SOURCE_KEYS):

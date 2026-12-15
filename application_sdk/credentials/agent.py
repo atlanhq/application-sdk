@@ -48,6 +48,7 @@ from typing import TYPE_CHECKING, Any
 import orjson
 
 from application_sdk.common.transforms import transform_agent_credentials
+from application_sdk.credentials.envelope import open_agent_spec
 from application_sdk.credentials.errors import (
     CredentialError,
     CredentialNotFoundError,
@@ -186,7 +187,11 @@ async def resolve_agent_credential(
           returns False without a fetch anchor (``secret-path`` or
           ``key-type: single-key``) and routing falls through to
           ``credential_guid`` instead.
+
+        A sealed spec (``agent-json-envelope``) is opened first, here in the
+        activity, so the configuration exists in the clear only in memory.
     """
+    spec = open_agent_spec(spec)
     raw = spec.to_raw_dict()
 
     if spec.value_sources is not None:

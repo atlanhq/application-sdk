@@ -31,6 +31,7 @@ with workflow.unsafe.imports_passed_through():
         SecretStoreCheckResult,
         check_secret_store_access,
     )
+    from application_sdk.credentials.envelope import open_agent_spec
     from application_sdk.credentials.ref import CredentialRef
     from application_sdk.credentials.resolver import CredentialResolver
     from application_sdk.credentials.spec import AgentCredentialSpec
@@ -468,6 +469,9 @@ class SdrCredentialSource:
     async def resolve(self) -> ResolvedCredentials:
         if self._agent_json is None:
             return ResolvedCredentials(credentials=list(self._credentials))
+        # Open a sealed config here, in the activity: the probe below reads its
+        # fields, and the workflow input that carried it stays ciphertext.
+        agent_json = open_agent_spec(self._agent_json)
         infra = get_infrastructure()
         secret_store = infra.secret_store if infra is not None else None
         if self._probe:
@@ -478,7 +482,7 @@ class SdrCredentialSource:
             # as a failed row, but the run goes on: every field falls back to
             # its literal value (see _substitute), so a customer who put raw
             # secrets directly in the workflow config can still connect.
-            result = await check_secret_store_access(self._agent_json, secret_store)
+            result = await check_secret_store_access(agent_json, secret_store)
             self.secret_store_row = _secret_store_check_row(result)
             if result.fatal:
                 raise _SecretStoreUnusable(result, self.secret_store_row)
@@ -491,7 +495,7 @@ class SdrCredentialSource:
                 message="No secret store available to resolve SDR agent credentials",
                 service="secret_store",
             )
-        ref = CredentialRef(agent_spec=self._agent_json)
+        ref = CredentialRef(agent_spec=agent_json)
         raw = await CredentialResolver(secret_store).resolve_raw(ref) or {}
         return ResolvedCredentials(credentials=HandlerCredential.list_from_raw(raw))
 

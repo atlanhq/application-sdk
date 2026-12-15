@@ -235,6 +235,14 @@ Set these when `ATLAN_AUTH_ENABLED=true` to authenticate the worker and handler 
 | `ATLAN_AUTH_CLIENT_SECRET_KEY` | `ATLAN_AUTH_CLIENT_SECRET` | Key name for the client secret within the deployment secret. |
 | `ATLAN_INTERNAL_HERACLES_URL` | _(empty)_ | **Deprecated, removed in v4.0.0.** In-cluster base URL used by the deprecated `AtlanOAuthClient.effective_token_url()` (as `<url>/oauth/token`). No SDK path exchanges a token against it. |
 
+### Sealed SDR agent configuration
+
+An SDR worker derives an X25519 key pair from its OAuth client secret (`ATLAN_AUTH_CLIENT_SECRET`, bound to `ATLAN_AUTH_CLIENT_ID`) and reports the public key on `worker_start` (`agent_json_public_key`). Atlan then seals the worker's `agent_json` with it, so the configuration never enters Temporal history in the clear; the worker opens it only inside the activity that connects. A worker that holds no secret reports no key and keeps receiving the configuration in the clear. Every container and replica of a deployment shares the secret, so they all derive the same pair, with nothing to store. See `application_sdk/credentials/envelope.py`.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `ATLAN_SDR_AGENT_JSON_KEY_SEED` | _(empty)_ | Optional. When set, replaces the OAuth client secret as the source of the worker's key pair, so not even the copy of that secret in Atlan's identity provider can open history. Set the same value on every container of the deployment. Changing it (or the client secret) makes runs already dispatched under the old key fail with an error asking to run them again. |
+
 When `ATLAN_AUTH_ENABLED` is on, lifecycle events read the client credentials for their bearer token once and reuse them. If the credentials are missing or the token endpoint refuses them (a 4xx other than 408/429, or no `access_token`), events go out without auth and the lookup is not repeated for 60 s. If the secret store does not answer (not ready yet, throttled), the lookup is repeated after 5 s. A refusal discards the cached credentials, so a rotated credential is picked up within 60 s, without a restart. A transient exchange failure (5xx, 408/429, timeout) keeps the credentials, and the next event retries the exchange.
 
 ---
