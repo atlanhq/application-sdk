@@ -23,5 +23,15 @@
         "start_to_close_timeout_seconds": 86400
       }
     }
+  },
+  "names": {
+    "app": "bigquery",
+    "registered_app_name": "bigquery",
+    "entrypoint": "crawler",
+    "step_name": "crawler",
+    "workflow_type": "crawler",
+    "task_queue_prefix": "atlan-crawler",
+    "connector_config_name": "atlan-connectors-bigquery",
+    "persistent_name": "bigquery"
   }
 }
