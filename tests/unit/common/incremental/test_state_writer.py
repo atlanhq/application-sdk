@@ -11,7 +11,6 @@ Tests cover public functions with real business logic:
 - create_current_state_snapshot: First-run + incremental orchestration
 """
 
-import shutil
 import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -24,6 +23,7 @@ from application_sdk.common.incremental.state.state_writer import (
     CurrentStateResult,
     _copy_columns_from_transformed,
     _reset_directory,
+    _rmtree_if_exists,
     cleanup_previous_state,
     copy_non_column_entities,
     create_current_state_snapshot,
@@ -667,6 +667,6 @@ class TestCreateCurrentStateSnapshot:
         diff_clears = [
             args
             for func, args in offloaded
-            if func is shutil.rmtree and args and Path(args[0]).name == "diff"
+            if func is _rmtree_if_exists and args and Path(args[0]).name == "diff"
         ]
         assert diff_clears, "stale incremental-diff clear was not offloaded"

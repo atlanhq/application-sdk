@@ -973,7 +973,7 @@ def _legacy_row_anchor(
             continue
         aliases = file_aliases.get(path, {})
 
-        def uses(node: ast.expr | None) -> bool:
+        def uses(node: ast.expr | None, aliases: dict[str, str] = aliases) -> bool:
             name = _terminal_name(node)
             return name is not None and aliases.get(name, name) in names
 

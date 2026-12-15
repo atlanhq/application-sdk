@@ -307,7 +307,7 @@ def _deprecated_members(class_node: ast.ClassDef) -> list[tuple[str, str, int]]:
             continue
         if not isinstance(value, ast.Dict):
             continue
-        for key, message_node in zip(value.keys, value.values):
+        for key, message_node in zip(value.keys, value.values, strict=True):
             if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
                 continue
             message = _static_str(message_node)
@@ -428,7 +428,7 @@ def _deprecated_constants(tree: ast.Module) -> list[tuple[str, str, int]]:
             continue
         if not isinstance(value, ast.Dict):
             continue
-        for key, message_node in zip(value.keys, value.values):
+        for key, message_node in zip(value.keys, value.values, strict=True):
             if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
                 continue
             name = key.value

@@ -604,17 +604,21 @@ RULES: tuple[RuleDefinition, ...] = (
             "        result = extract_users(client)\n"
             "        assert result.record_count == 3\n"
             "\n"
-            "A test whose sole purpose is confirming the call doesn't raise (a\n"
-            "best-effort or swallow-errors path) marks the call instead of\n"
-            "suppressing::\n"
+            "When successful completion itself is the substantive behavior under\n"
+            "test and the call has no meaningful return value or separate observable\n"
+            "outcome to assert (for example, a successful TLS handshake), mark the\n"
+            "call with `# should not raise` / `# must not raise`. The marker is a\n"
+            "recognized assertion, not a reason to leave the finding in residue or\n"
+            "invent a constant assertion::\n"
             "\n"
             "    async def test_close_is_idempotent():\n"
             "        await client.close()\n"
             "        await client.close()  # should not raise\n"
             "\n"
-            "Prefer folding the no-raise expectation into a test that also asserts on\n"
-            "the outcome (the resource is released, the state is reset) when there is\n"
-            "one to assert.\n"
+            "Prefer asserting on a meaningful return value or observable state\n"
+            "change when the test has one to verify. If the intended outcome is\n"
+            "unclear after inspecting the test and callee, route it to residue\n"
+            "with that assessment.\n"
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.PRESCRIPTION,
@@ -1308,6 +1312,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "Suppress with ``# conformance: ignore[T016] <reason>`` on the assignment\n"
             "line only when the overlay is intentionally single-queue (never fans out\n"
             "across matrix legs) and the hard-coded name is deliberate.\n"
+            "\n\n"
+            "**Naming.** The queue both sides must meet on is the derived task queue `atlan-{app}-{deployment}`, where `{app}` is the marketplace name ([ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/0026-app-names-derive-from-the-marketplace-name.md), rule 2). P074 checks the app's own names against the same table."
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.PRESCRIPTION,
@@ -1394,6 +1400,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "``def agent_spec`` line only when the hard-coded queue is deliberate\n"
             "(e.g. a single-leg suite that never fans out and whose overlay also\n"
             "hard-codes the same un-suffixed value).\n"
+            "\n\n"
+            "**Naming.** `agent_name` must resolve to `{app}-{deployment}` so the harness queue is the derived task queue `atlan-{app}-{deployment}`, where `{app}` is the marketplace name ([ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/0026-app-names-derive-from-the-marketplace-name.md), rule 2). P074 checks the app's own names against the same table."
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.PRESCRIPTION,
@@ -2018,6 +2026,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "Suppress with ``# conformance: ignore[T024] <reason>`` on the ``class``\n"
             "line when the mode is set dynamically (e.g. parametrised from an env\n"
             "var) rather than as a class attribute.\n"
+            "\n\n"
+            "**Naming.** The per-leg queue AGENT mode routes to is the derived task queue `atlan-{app}-{deployment}`, where `{app}` is the marketplace name ([ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/0026-app-names-derive-from-the-marketplace-name.md), rule 2)."
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.PRESCRIPTION,
@@ -2153,6 +2163,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "``ignore[T025]`` suppresses every entrypoint's finding at once. Each\n"
             "finding carries its entrypoint as a fingerprint discriminator, so\n"
             "per-entrypoint findings never share a SARIF fingerprint.\n"
+            "\n\n"
+            "**Naming.** In a bundle each tile is its `@entrypoint` (workflow type `{app}:{entrypoint}`, step name `{app}-{tile}`), so the tiles this rule lists are the derived names in [ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/0026-app-names-derive-from-the-marketplace-name.md), rules 2 and 4. P016 and P074 enforce those names."
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,

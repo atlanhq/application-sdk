@@ -693,7 +693,7 @@ def test_existing_unlabelled_bump_pr_still_needs_a_human(repo):
 def test_run_refuses_a_scan_missing_a_results_file(repo):
     (repo / "scan" / scan.IMAGE_FILE).unlink()
     r = FakeRunner(repo)
-    with pytest.raises(SystemExit, match="missing trivy-image-results.json"):
+    with pytest.raises(SystemExit, match=r"missing trivy-image-results\.json"):
         _run(repo, r)
     assert not r.cmds("gh", "pr", "create")
 

@@ -89,7 +89,7 @@ class TestFlattenDottedKeys:
         assert expand_dotted_keys(flatten_dotted_keys(nested)) == nested
 
     def test_two_paths_to_one_key_raise(self) -> None:
-        with pytest.raises(ValueError, match="'extra.a' is given twice"):
+        with pytest.raises(ValueError, match=r"'extra\.a' is given twice"):
             flatten_dotted_keys({"extra.a": 1, "extra": {"a": 2}})
 
     def test_a_key_that_is_another_keys_parent_raises(self) -> None:

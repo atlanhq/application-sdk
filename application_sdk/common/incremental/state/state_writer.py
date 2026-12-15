@@ -142,7 +142,7 @@ async def download_transformed_data(output_path: str) -> Path:
 
     # Ensure local directory exists before download
     transformed_dir = Path(transformed_local_path)
-    transformed_dir.mkdir(parents=True, exist_ok=True)
+    transformed_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 — one mkdir of the transformed dir before an async download
 
     # strip_prefix: transformed_dir already *is* the run's transformed directory,
     # so the store prefix must not be repeated inside it — downstream readers
@@ -407,6 +407,12 @@ def prepare_current_state_directory(current_state_dir: Path) -> None:
     _reset_directory(current_state_dir)
 
 
+def _rmtree_if_exists(directory: Path) -> None:
+    """Remove *directory* if it exists; runs in a thread."""
+    if directory.exists():
+        shutil.rmtree(directory)
+
+
 def _interruptible(
     func: Callable[..., _T], conn: "DuckDBPyConnection"
 ) -> Callable[..., _T]:
@@ -596,7 +602,7 @@ async def create_current_state_snapshot(
             )
 
             # Step 5: Create incremental-diff (only changed assets from this run)
-            if previous_state_dir and previous_state_dir.exists():
+            if previous_state_dir and previous_state_dir.exists():  # noqa: ASYNC240 — one exists() on the previous state dir to decide whether to build a diff
                 incremental_diff_subpath = INCREMENTAL_DIFF_SUBPATH_TEMPLATE.format(
                     run_id=run_id
                 )
@@ -608,8 +614,7 @@ async def create_current_state_snapshot(
                 incremental_diff_s3_prefix = f"{s3_prefix}/{incremental_diff_subpath}"
 
                 # Clear the diff directory: a same-run retry reuses it.
-                if diff_dir.exists():
-                    await _run_drained(run_in_thread(shutil.rmtree, diff_dir))
+                await _run_drained(run_in_thread(_rmtree_if_exists, diff_dir))
 
                 diff_result = await _run_drained(
                     run_in_thread(

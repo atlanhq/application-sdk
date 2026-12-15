@@ -98,6 +98,24 @@ class TestRuffPinParity:
             lint = tomllib.loads(path.read_text())["tool"]["ruff"]["lint"]
             assert "I" in lint.get("select", []), path
 
+    def test_both_configs_select_the_same_ruf_rules(self) -> None:
+        # Same nearest-config reason as `I` (FND-4194): a RUF rule the root
+        # enforces would silently not reach packages/conformance. Codes are
+        # named one by one, never the `RUF` family, so a ruff bump cannot
+        # change what is enforced.
+        selected = {}
+        for path in _PYPROJECTS:
+            lint = tomllib.loads(path.read_text())["tool"]["ruff"]["lint"]
+            rules = [*lint.get("select", []), *lint.get("extend-select", [])]
+            assert "RUF" not in rules, f"{path}: select RUF codes by name"
+            selected[path] = {rule for rule in rules if rule.startswith("RUF")}
+        root, conformance = selected.values()
+        assert root, "the root selects no RUF rules"
+        assert root == conformance, (
+            f"only the root: {sorted(root - conformance)}; "
+            f"only conformance: {sorted(conformance - root)}"
+        )
+
     def test_renovate_groups_the_ruff_pins(self) -> None:
         rules = yaml.safe_load(_RENOVATE.read_text())["packageRules"]
         grouped = [

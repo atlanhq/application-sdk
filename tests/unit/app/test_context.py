@@ -216,7 +216,7 @@ class TestAppContextIdentity:
 
         with patch("temporalio.workflow.in_workflow", return_value=True):
             with pytest.raises(SingleStoreUnknownInWorkflowError) as exc_info:
-                ctx.single_store
+                _ = ctx.single_store
 
         # The message must send the reader to the fix, not just name the rule.
         assert "@task" in (exc_info.value.suggested_action or "")

@@ -525,7 +525,8 @@ class TestFlatFanOut:
             started.set()
             await asyncio.sleep(_TIMEOUT)
 
-        task = asyncio.ensure_future(_run_bounded([_slow() for _ in range(5)], 2))
+        slow = [_slow() for _ in range(5)]
+        task = asyncio.create_task(_run_bounded(slow, 2))
         await asyncio.wait_for(started.wait(), _TIMEOUT)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):

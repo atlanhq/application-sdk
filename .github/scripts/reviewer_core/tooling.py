@@ -124,7 +124,7 @@ def workspace_files(root: Path, head_text: dict[str, str]) -> list[str]:
     for p in root.rglob("*"):
         rel = p.relative_to(root)
         if any(
-            part in SKIP_DIRS or part.startswith(".") and part not in (".github",)
+            part in SKIP_DIRS or (part.startswith(".") and part not in (".github",))
             for part in rel.parts[:-1]
         ):
             continue

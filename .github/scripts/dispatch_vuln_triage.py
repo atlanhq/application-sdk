@@ -39,7 +39,7 @@ def parse_issues(raw: str | None) -> list[dict[str, Any]]:
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as e:
-        raise SystemExit(f"::error::NEW_ISSUES is not valid JSON: {e}")
+        raise SystemExit(f"::error::NEW_ISSUES is not valid JSON: {e}") from e
     if not isinstance(data, list):
         raise SystemExit("::error::NEW_ISSUES must be a JSON array")
     return data

@@ -661,7 +661,7 @@ def _is_failure_result(
             isinstance(key, ast.Constant)
             and isinstance(key.value, str)
             and _is_failure_keyword(key.value, item)
-            for key, item in zip(value.keys, value.values)
+            for key, item in zip(value.keys, value.values, strict=True)
         )
     if isinstance(value, ast.Tuple):
         return any(_is_failure_result(item, helpers) for item in value.elts)

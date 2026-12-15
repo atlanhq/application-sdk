@@ -511,7 +511,18 @@ RULES: tuple[RuleDefinition, ...] = (
             "does not require one there.  ``atlan.yaml`` and ``_input.py`` stay "
             "required, so a system app that was never generated still fires.  A "
             "system app that *does* declare a ``uiConfig`` emits a manifest and is "
-            "checked like any other single-entrypoint app.\n"
+            "checked like any other single-entrypoint app.  A system app with no "
+            "``uiConfig`` generates ``_input.py`` only from a non-empty ``inputs`` "
+            "block, so when it declares none the finding says to declare them "
+            "rather than to regenerate.\n"
+            "\n"
+            '**HTTP-only apps.**  A contract declaring ``runtime = "handler"`` '
+            "runs no workflows: App.pkl refuses ``uiConfig``, ``inputs`` and "
+            "``entrypoints`` on it, so it emits neither ``manifest.json`` nor "
+            "``_input.py``, and the rule requires only ``atlan.yaml``.  The "
+            "exemption rests on that explicit declaration, never on what a "
+            "contract leaves out: omitting ``inputs`` can't tell an app that has "
+            "none from one that never declared them.\n"
             "\n"
             "Unlike K010, which exempts bundles outright, this rule checks the "
             "declared layout so its coverage is preserved: a bundle that was never "
@@ -821,6 +832,7 @@ RULES: tuple[RuleDefinition, ...] = (
         category="contract-toolkit",
         autofixable=False,
         since="0.12.0",
+        superseded_by="P074",
         orthogonal_gate="pkl-eval",
         rationale=(
             "A committed generated artifact that still contains a single-brace "
@@ -840,10 +852,12 @@ RULES: tuple[RuleDefinition, ...] = (
             "fails on identity plumbing they can neither see nor fix."
         ),
         short_description=(
-            "Generated artifact contains an unresolved single-brace scaffold "
+            "Superseded by P074: Generated artifact contains an unresolved single-brace scaffold "
             "placeholder ({app_name}, {name}, …) — upgrade the toolkit and regenerate"
         ),
         full_description=(
+            "**Superseded by P074 AppNameNotDerived.** A placeholder left unrendered in a generated artifact is a name that is not the derived value. P074 reports it now, blocking; K009 no longer reports findings and the ID is kept so existing links resolve. Suppress P074, not K009.\n"
+            "\n"
             "A committed generated artifact (``atlan.yaml``, ``app.yaml``, or a file "
             "under ``app/generated/``) contains a single-brace scaffold placeholder "
             "token — ``{app_name}``, ``{name}``, ``{app-name}``, "
@@ -870,7 +884,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "base (see K001), and regenerate with ``pkl eval -m . contract/app.pkl``. "
             "Never hand-edit the artifact to delete the token.\n"
             "\n"
-            "**Suppress** with ``# conformance: ignore[K009] <reason>`` on the "
+            "**Suppress** with ``# conformance: ignore[P074] <reason>`` (P074 "
+            "reports this now; ``ignore[K009]`` suppresses nothing) on the "
             "placeholder's line (or the comment-only line directly above it) — "
             "available for text artifacts; a placeholder in a ``.json`` output has "
             "no comment syntax to suppress and must be regenerated.\n"
@@ -1107,6 +1122,7 @@ RULES: tuple[RuleDefinition, ...] = (
         category="contract-toolkit",
         autofixable=False,
         since="0.18.0",
+        superseded_by="P074",
         orthogonal_gate="pkl-eval",
         rationale=(
             "A DAG node's app_name is the identity its logs, metrics and "
@@ -1129,10 +1145,12 @@ RULES: tuple[RuleDefinition, ...] = (
             "exact-match checks against closed sets, so neither guesses."
         ),
         short_description=(
-            "Generated manifest DAG node declares an app_name that disagrees "
+            "Superseded by P074: Generated manifest DAG node declares an app_name that disagrees "
             "with the app its workflow type or task queue says runs it"
         ),
         full_description=(
+            "**Superseded by P074 AppNameNotDerived.** A node filed under a step name other than the app that runs it is now one of the manifest checks inside P074. P074 reports it now, blocking; K013 no longer reports findings and the ID is kept so existing links resolve. Suppress P074, not K013.\n"
+            "\n"
             "A node in a committed generated ``manifest.json`` declares an "
             "``app_name`` that disagrees with the app actually running it. Two "
             "independent signals are checked, each against a closed set:\n"

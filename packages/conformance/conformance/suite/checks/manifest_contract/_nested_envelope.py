@@ -77,7 +77,7 @@ def _flat_flag(source: str) -> tuple[str | None, int]:
     return m.group("value"), source.count("\n", 0, m.start()) + 1
 
 
-def scan_all(paths: list[Path], root: Path) -> list[Finding]:  # noqa: ARG001
+def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     """Report each entrypoint whose committed manifest still nests args.
 
     No-ops when ``contract/app.pkl`` is absent, the P016 contract scan finds no

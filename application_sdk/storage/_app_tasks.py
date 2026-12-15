@@ -908,7 +908,7 @@ async def upload_refs(
     not_local: list[str] = []
     for declared in input.files:
         path = declared.ref.local_path
-        if path and Path(path).exists():
+        if path and Path(path).exists():  # noqa: ASYNC240 — one exists() per declared file to split local from store-only
             local.append(path)
         else:
             not_local.append(declared.ref.storage_path or "")
@@ -976,28 +976,38 @@ async def upload_refs(
     return UploadRefsOutput(prefix=prefix, refs=delivered, file_count=file_count)
 
 
-async def _remove_path(path: str) -> None:
-    """Delete ``path`` (file or directory) off the event loop.
+def _remove_path_if_exists(path: str) -> None:
+    """Delete ``path`` (file or directory) if it exists; runs in a thread.
 
-    Offloaded because ``rmtree``/``remove`` over a large tracked
-    directory is syscall-bound and can run long enough to starve the
-    auto-heartbeat if it ran directly on the event loop.
+    The existence and directory checks run in the same thread as the delete,
+    so the caller makes one thread hop and touches the disk only there.
+    ``rmtree``/``remove`` over a large tracked directory is syscall-bound and
+    could starve the auto-heartbeat if it ran on the event loop.
     """
+    if not os.path.exists(path):
+        return
     if os.path.isdir(path):
-        await run_in_thread(shutil.rmtree, path)
+        shutil.rmtree(path)
     else:
-        await run_in_thread(os.remove, path)
+        os.remove(path)
 
 
-async def _remove_local(path: str, path_results: dict[str, bool], what: str) -> None:
-    """Remove *path* if it exists and record the outcome; never raises."""
-    try:
-        if os.path.exists(path):
-            await _remove_path(path)
-        path_results[path] = True
-    except Exception:
-        logger.warning("Failed to delete %s during cleanup", what, exc_info=True)
-        path_results[path] = False
+def _remove_local_paths(paths: list[str], what: str) -> dict[str, bool]:
+    """Remove each of *paths* that exists and return the outcomes; never raises.
+
+    Runs in a thread, one call for the whole batch: a run can track thousands
+    of paths, most already gone, and a hop per path would cost a pool round
+    trip each.
+    """
+    results: dict[str, bool] = {}
+    for path in paths:
+        try:
+            _remove_path_if_exists(path)
+            results[path] = True
+        except Exception:
+            logger.warning("Failed to delete %s during cleanup", what, exc_info=True)
+            results[path] = False
+    return results
 
 
 def _cleanup_dir_paths(input: CleanupInput) -> list[str]:
@@ -1032,10 +1042,16 @@ async def cleanup_files(
     path_results: dict[str, bool] = {}
 
     # 1. Delete tracked FileReference local paths (+ .sha256 sidecars).
-    for ref in state.get(TRACKED_FILE_REFS_KEY) or ():
-        if ref.local_path:
-            for p in (ref.local_path, ref.local_path + ".sha256"):
-                await _remove_local(p, path_results, "local path")
+    tracked_paths = [
+        p
+        for ref in state.get(TRACKED_FILE_REFS_KEY) or ()
+        if ref.local_path
+        for p in (ref.local_path, ref.local_path + ".sha256")
+    ]
+    if tracked_paths:
+        path_results.update(
+            await run_in_thread(_remove_local_paths, tracked_paths, "local path")
+        )
 
     # 2. Delete this run's credential file directories on this worker.
     #    Tracked separately because they hold secrets and live outside
@@ -1045,8 +1061,11 @@ async def cleanup_files(
     path_results.update(await _remove_run_credential_dirs(_current_run_key()))
 
     # 3. Delete convention-based temp directories.
-    for base_path in _cleanup_dir_paths(input):
-        await _remove_local(base_path, path_results, "temp directory")
+    dir_paths = _cleanup_dir_paths(input)
+    if dir_paths:
+        path_results.update(
+            await run_in_thread(_remove_local_paths, dir_paths, "temp directory")
+        )
 
     return CleanupOutput(path_results=path_results)
 

@@ -255,6 +255,7 @@ jobs:
               # (test_generated_freshness.py, test_manifest_contract_legacy_aliases.py).
               - 'contract-toolkit/examples/bundle/**'
               - 'contract-toolkit/examples/system-app/**'
+              - 'contract-toolkit/examples/system-handler/**'
             # The api DISTRIBUTION (packages/api: its file list, build hook and
             # pyproject.toml) and its checks. A change to a listed application_sdk/
             # file also runs them: api-suite-tests triggers on `sdk` too.

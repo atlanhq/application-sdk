@@ -57,6 +57,7 @@ Evolution:
 """
 
 import hashlib
+import inspect
 import posixpath
 import re
 import sys
@@ -1002,7 +1003,7 @@ def _raw_annotations(klass: type) -> dict[str, object]:
         return dict(
             annotationlib.get_annotations(klass, format=annotationlib.Format.FORWARDREF)
         )
-    return dict(klass.__dict__.get("__annotations__", {}))
+    return dict(inspect.get_annotations(klass))
 
 
 def _field_type_hints(cls: type) -> dict[str, object]:

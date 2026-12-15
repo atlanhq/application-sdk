@@ -171,7 +171,7 @@ class TestParse:
         ],
     )
     def test_field_must_declare_exactly_one_source(self, field: Any) -> None:
-        with pytest.raises(CredentialParseError, match="basic.username"):
+        with pytest.raises(CredentialParseError, match=r"basic\.username"):
             AgentCredentialSpec.model_validate(_v2(**{"basic.username": field}))
 
     @pytest.mark.parametrize("key", ["key-type", "secret-path"])
@@ -404,7 +404,7 @@ class TestRoundTrip:
     def test_malformed_value_sources_is_rejected(self) -> None:
         raw = self._spec().to_raw_dict()
         raw["value-sources"] = {"basic.password": {"name": "n"}}
-        with pytest.raises(CredentialParseError, match="basic.password"):
+        with pytest.raises(CredentialParseError, match=r"basic\.password"):
             AgentCredentialSpec.model_validate(raw)
 
     @pytest.mark.parametrize("key", ["value-sources", "value_sources"])
@@ -433,7 +433,7 @@ class TestRoundTrip:
     def test_value_sources_naming_a_missing_field_is_rejected(self) -> None:
         raw = self._spec().to_raw_dict()
         raw["value-sources"]["basic.token"] = {"name": "n", "key": "k"}
-        with pytest.raises(CredentialParseError, match="basic.token"):
+        with pytest.raises(CredentialParseError, match=r"basic\.token"):
             AgentCredentialSpec.model_validate(raw)
 
 
@@ -482,7 +482,7 @@ class TestIngress:
         from application_sdk.credentials import normalize_agent_json
 
         broken = _v2(**{"basic.password": "not-a-source-object"})
-        with pytest.raises(CredentialParseError, match="basic.password"):
+        with pytest.raises(CredentialParseError, match=r"basic\.password"):
             normalize_agent_json(broken)
         with pytest.raises(CredentialParseError):
             normalize_agent_json(json.dumps(broken))

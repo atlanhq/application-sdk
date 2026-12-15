@@ -75,6 +75,10 @@ pkl project resolve contract
 pkl eval --project-dir contract -m . contract/app.pkl
 ```
 
+In an app repo, run these through the [`generate` poe task](#recommended-poe-task)
+instead: it uses the Pkl build the SDK pins and formats the generated Python
+the way the SDK's checks do.
+
 `--project-dir contract` is required: pkl looks for `PklProject` in the current
 directory, not next to the module, so without it the eval fails with "no project
 found" on the `@app-contract-toolkit` amend. Use the pkl version the SDK pins
@@ -110,6 +114,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/system-app/`](examples/system-app/) — `type = "system"`: an in-tenant app started by other apps' DAG nodes. No `entrypoints` block, no card, no credential config, no manifest. Typed `inputs` (string, number, enum, bounded list/map, nested object) render `_input.py` without a `uiConfig`. They also render `contract/generated/input.pkl`, the typed DAG node for callers. Its planned toolkit home, `src/system/<name>.pkl`, does not exist yet, so callers cannot import it through the toolkit today.
 - [`examples/system-bundle/`](examples/system-bundle/) — `type = "system"` with two entrypoints, each a UI-less system sub-contract with its own `inputs`. Each renders `app/generated/<entrypoint_snake>/` (importable), `contract/generated/<entrypoint>/input.pkl`, and an `_e2e_base.py` extending `SystemAppE2ETest`.
 - [`examples/system-triggers/`](examples/system-triggers/) — `type = "system"` bundle whose entrypoints declare `schedules` and streaming `events`. `atlan.yaml` renders an `entrypoints` block listing those entrypoints (`type: utility`, `marketplace_card: false`), so Local Marketplace reconciles the triggers and no card appears.
+- [`examples/system-handler/`](examples/system-handler/) — `runtime = "handler"`: an HTTP-only system app with no workflows. `atlan.yaml` carries `ATLAN_APP_MODE: handler` in `deploy.env`; no `_input.py` or `manifest.json` is generated.
 - [`examples/deploy/`](examples/deploy/) — single-pool deployment: KEDA, resources, env, and per-pool `overrides` under `deploy.pools["default"]`.
 - [`examples/pools/`](examples/pools/) — `pools` map (preferred): named hot/cold worker pools with per-pool KEDA `cooldownPeriod` and resources.
 - [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget, `pipeline.publish = null`.
@@ -571,6 +576,29 @@ new Entrypoint {
 
 Every name must be a node of that entrypoint's generated DAG (a key of its `manifest.json` `dag`), listed once, and the listing may not be empty; otherwise eval fails. It replaces the derived value, so it can also narrow or change a crawler's `("extract", "publish")`. Refused on a contract with no `uiConfig`, which generates no manifest. The harness reads it only when `expect_lineage` is False (with lineage it requires every node), and refuses `()` only from the SDK release that ships FND-6185. See [`examples/dag-required-nodes/`](examples/dag-required-nodes/).
 
+## HTTP-Only Apps
+
+Set `runtime = "handler"` for an app that runs no Temporal workflows: an HTTP-only service, such as an ingress endpoint other systems call. Its input is the request body its handler parses, so it has no workflow input model to generate. The default, `"workflow"`, changes nothing.
+
+```pkl
+type = "system"
+runtime = "handler"
+
+deploy = new DeployConfig {
+  splitDeployment = false
+}
+```
+
+What changes with `"handler"`:
+
+- `atlan.yaml` carries `ATLAN_APP_MODE: handler` in `deploy.env`, deep-merged with any env in `deploy.overrides["env"]`. The platform chart renders a non-split app as one pod and sets no run mode itself, so without it the SDK falls back to `combined`: it also starts a Temporal worker and serves the unauthenticated `POST /workflows/v1/start` route.
+- `pkl eval` fails on anything that describes workflow runs, or a second source for the run mode: a `uiConfig`, non-empty `inputs`, an `entrypoints` block, no `deploy` block, a split deployment (`splitDeployment` defaults to `true`, so set it to `false`), worker `deploy.pools`, or `ATLAN_APP_MODE` set by hand in `deploy.overrides["env"]`, `metadata`, `atlanYamlOverrides` or a per-channel or per-tenant `deploy.env_overrides`. The split, run-mode and pools checks read the final `atlan.yaml`, so an overlay can't turn a split deployment or worker pools back on, or drop the run mode.
+- No `_input.py`, `manifest.json` or workflow configmap is generated, and conformance K004 stops requiring them. The exemption rests on this declaration: a system app that just omits `inputs` still needs `_input.py`.
+
+What does not change: `type`, the marketplace card, and the e2e scaffolding (`_e2e_base.py` is still generated). Don't bake `ATLAN_APP_MODE` into the Dockerfile either (conformance I004): the deployment supplies it.
+
+See [`examples/system-handler/`](examples/system-handler/).
+
 ## E2E Harness Overrides
 
 `app/generated/_e2e_base.py` derives the e2e harness identity from the contract. When an app enriches a connection of a source it does not declare as its `connector` (a query-history miner whose user picks any database connection), name that connection in `e2eOverrides` instead of pinning it in the test module:
@@ -789,26 +817,48 @@ dev = [
 ]
 
 [tool.poe.tasks]
-generate.shell = "pkl project resolve contract && pkl eval --project-dir contract -m . contract/app.pkl"
-generate-contract.ref = "generate"
+generate.shell = """
+  set -e
+  PKL="$(python -m application_sdk.dev.pkl path)"
+  "$PKL" eval --project-dir contract -m . contract/app.pkl
+  uvx ruff==0.17.7 check --fix --quiet --force-exclude app/generated
+  uvx ruff==0.17.7 format --force-exclude app/generated
+"""
 ```
 
-The SDK certify gate runs `uv sync --all-extras --frozen`, then `uv run poe
-generate`, then checks the regenerated output for drift. So:
+Use exactly this task. It is the one in the SDK's
+[Pkl contracts guide](https://github.com/atlanhq/application-sdk/blob/main/docs/guides/pkl-contracts.md#step-3--add-the-generate-task),
+and it does what every SDK check does when it regenerates a contract: the
+`Generated Artifact Freshness` gate, Renovate's toolkit bump and certify all
+run the SDK-pinned `pkl eval` and then ruff on the generated Python. None of
+them runs the app's own task, so a task that does anything else produces
+output those checks report as stale.
 
-- Name the task `generate`. Certify calls `poe generate`; `generate-contract` is
-  an optional alias.
-- Put `poethepoet` in an extra under `[project.optional-dependencies]`, not in a
-  `[dependency-groups]` group. `uv sync --all-extras` always installs every
-  extra. Of the dependency groups it installs only uv's default groups (just
-  `dev`, unless `[tool.uv] default-groups` changes that), so poe in any other
-  group is missing in CI and the drift check can't run. An extra doesn't depend
-  on that setting. Run `uv lock`
-  after adding it.
-- Commit everything `poe generate` writes, and check `git status --short` is
-  empty afterwards. The drift check may not cover every output (for example the
-  root `atlan.yaml` and `app.yaml`), so a stale file it doesn't check can still
-  ship.
+- **The pinned Pkl.** `python -m application_sdk.dev.pkl path` prints the Pkl
+  build the installed SDK pins (it downloads it on first use). A bare `pkl`
+  is whatever is on `PATH`, and Pkl syntax accepted by one release is
+  rejected by another.
+- **No resolve step.** The task evaluates against the committed
+  `contract/PklProject.deps.json`, as the checks do. Run
+  `pkl project resolve contract` only after you change `contract/PklProject`,
+  and commit the lock it rewrites.
+- **Name the task `generate`**, so `uv run poe generate` is the one command
+  every app repo documents.
+- **Commit everything it writes**, and check `git status --short` is empty
+  afterwards.
+- **`set -e`, pinned ruff, the whole folder.** `set -e` makes a failed eval
+  fail the task instead of being hidden by the ruff commands after it. Ruff is
+  pinned to the version the SDK's regeneration uses (`GENERATED_RUFF_VERSION`
+  in `.github/scripts/pkl_contract_layout.py`). It is given `app/generated`,
+  not `app/generated/*.py`, because a bundle writes its Python in
+  per-entrypoint subfolders.
+- **Nothing after it.** Do not copy, move, patch or delete what the eval
+  wrote. A step the SDK's regeneration does not run is dropped from every
+  artifact CI builds and tests. The one step it does run is
+  `contract/post-generate.sh`, after the eval and before ruff: an app that
+  still has one adds `sh contract/post-generate.sh` after the eval line until
+  the hook is removed. Do not add one to a new app; hooks are being removed
+  from the fleet and their steps moved into the contract.
 
 Avoid the older per-app variant that evals into a subfolder and copies `*.json`
 up: outputs it doesn't copy (`_input.py`, `atlan.yaml`, nested entrypoint dirs)
@@ -817,13 +867,15 @@ go stale without a diff.
 **Generated Python is already ruff-clean.** Every `app/generated/*.py` file is
 written the way `ruff check --fix` and `ruff format` leave it under ruff's
 default settings (88 columns, default import sorting, `application_sdk` as a
-third-party package). So an app's pre-commit ruff hooks change nothing in them,
-and `poe generate` output matches what is committed. Don't add a formatting
-step to `generate`, and don't exclude `app/generated/` from ruff. If ruff does
-change a generated file, that is a toolkit bug: report it with the file and the
-diff. One limit: an app whose ruff config differs from the defaults
-(`line-length`, isort `known-first-party` / `known-third-party`, quote style)
-can still see ruff rewrite these files.
+third-party package). On an app with default ruff settings the two ruff lines
+change nothing. They are in the task because ruff reads the app's own
+configuration: an app whose config differs from the defaults (`line-length`,
+isort `known-first-party` / `known-third-party`, quote style) gets these files
+rewritten, and the SDK checks rewrite them the same way before comparing.
+`--force-exclude` keeps an app that excludes `app/generated/` from ruff on the
+raw toolkit output, again as the checks do. If ruff changes a generated file
+under default settings, that is a toolkit bug: report it with the file and
+the diff.
 
 ### App playground
 

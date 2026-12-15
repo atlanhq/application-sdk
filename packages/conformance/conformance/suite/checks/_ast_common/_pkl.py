@@ -67,13 +67,19 @@ def _literal_end(text: str, i: int) -> int | None:
     return _string_end(text, i)
 
 
+#: Every character ``str.splitlines`` breaks a line on.
+_LINE_BREAKS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+
+
 def pkl_code_lines(text: str) -> list[str]:
     r'''``text``'s lines with Pkl comments and string literals blanked out.
 
     Covers ``//`` and ``/* */`` comments and every Pkl string form: ``"..."``,
     ``"""..."""`` and their custom-delimiter variants ``#"..."#`` and
-    ``#"""..."""#``. Blanked characters become spaces (newlines are kept), so
-    line and column numbers still match the source. A ``\(...)`` interpolation
+    ``#"""..."""#``. Blanked characters become spaces (line breaks are kept,
+    every one ``str.splitlines`` splits on), so the result has one line per
+    line of ``text.splitlines()`` and line and column numbers still match the
+    source. A ``\(...)`` interpolation
     is blanked with the string it sits in.
     '''
     out: list[str] = []
@@ -84,7 +90,7 @@ def pkl_code_lines(text: str) -> list[str]:
             out.append(text[i])
             i += 1
             continue
-        out.append("".join("\n" if c == "\n" else " " for c in text[i:end]))
+        out.append("".join(c if c in _LINE_BREAKS else " " for c in text[i:end]))
         i = end
     return "".join(out).splitlines()
 

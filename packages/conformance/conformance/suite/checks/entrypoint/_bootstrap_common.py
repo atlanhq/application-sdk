@@ -42,4 +42,7 @@ def is_integration_test_harness(file: str) -> bool:
     ``create_worker`` instead of a mock, is still caught.
     """
     parts = file.replace("\\", "/").split("/")
-    return any(a == "tests" and b == "integration" for a, b in zip(parts, parts[1:]))
+    return any(
+        a == "tests" and b == "integration"
+        for a, b in zip(parts, parts[1:], strict=False)
+    )

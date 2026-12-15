@@ -18,7 +18,7 @@ and must never be the same answer here.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -28,6 +28,7 @@ from application_sdk.testing.harness.expectations import (
     AssetAttributes,
     AssetRef,
     AtLeast,
+    AttributeExpectationValue,
     Exactly,
     Present,
     Unreadable,
@@ -49,8 +50,10 @@ class _Trino(BaseE2ETest):
     argo_template_name = "atlan-trino"
     expect_lineage = False
     required_dag_nodes = ("extract",)
-    expected_min_asset_counts = {"Database": 1, "Schema": 1}
-    expected_asset_attributes = {
+    expected_min_asset_counts: ClassVar[dict[str, int]] = {"Database": 1, "Schema": 1}
+    expected_asset_attributes: ClassVar[
+        dict[str, dict[str, AttributeExpectationValue]]
+    ] = {
         "Schema": {"tableCount": 8, "viewsCount": 0},
         "Database": {"schemaCount": 1},
     }
@@ -62,7 +65,7 @@ class _NoAttributeCheck(BaseE2ETest):
     argo_template_name = "atlan-trino"
     expect_lineage = False
     required_dag_nodes = ("extract",)
-    expected_min_asset_counts = {"Schema": 1}
+    expected_min_asset_counts: ClassVar[dict[str, int]] = {"Schema": 1}
 
 
 def _suite(cls: type[BaseE2ETest] = _Trino) -> BaseE2ETest:
@@ -345,9 +348,13 @@ class _FiveSchemas(BaseE2ETest):
     argo_template_name = "atlan-trino"
     expect_lineage = False
     required_dag_nodes = ("extract",)
-    expected_min_asset_counts = {"Schema": 2}
-    expected_asset_attributes = {"Schema": {"viewsCount": Present()}}
-    expected_asset_attributes_at = {
+    expected_min_asset_counts: ClassVar[dict[str, int]] = {"Schema": 2}
+    expected_asset_attributes: ClassVar[
+        dict[str, dict[str, AttributeExpectationValue]]
+    ] = {"Schema": {"viewsCount": Present()}}
+    expected_asset_attributes_at: ClassVar[
+        dict[str, dict[str, dict[str, AttributeExpectationValue]]]
+    ] = {
         "Schema": {
             "sch_empty": {"viewsCount": 0, "tableCount": 3},
             "sch_busy": {"viewsCount": 10, "tableCount": 8},

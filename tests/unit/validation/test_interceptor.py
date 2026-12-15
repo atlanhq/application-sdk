@@ -21,6 +21,7 @@ from unittest.mock import AsyncMock, patch
 import orjson
 import pytest
 from pyatlan_v9.model.assets import Asset, Database, Table
+from pydantic import Field
 
 from application_sdk.contracts.base import Input, Output
 from application_sdk.contracts.types import AssetArtifact, FileReference
@@ -70,7 +71,7 @@ class _Nested(Output, allow_unbounded_fields=True):
 
 class _ParentOut(Output, allow_unbounded_fields=True):
     child: _Nested | None = None
-    parts: list[FileReference] = []
+    parts: list[FileReference] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

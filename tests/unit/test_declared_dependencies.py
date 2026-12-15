@@ -24,6 +24,7 @@ from pathlib import Path
 
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
+from packaging.version import Version
 
 ROOT = Path(__file__).resolve().parents[2]
 SDK_DIR = ROOT / "application_sdk"
@@ -43,7 +44,7 @@ IMPORT_DIST: dict[str, str] = {
     "opentelemetry": "opentelemetry-api",
     "opentelemetry.trace": "opentelemetry-api",
     "opentelemetry.metrics": "opentelemetry-api",
-    "opentelemetry._logs": "opentelemetry-api",
+    "opentelemetry.logs": "opentelemetry-api",
     "opentelemetry.context": "opentelemetry-api",
     "opentelemetry.exporter.otlp.proto.grpc": "opentelemetry-exporter-otlp-proto-grpc",
     "opentelemetry.exporter.prometheus": "opentelemetry-exporter-prometheus",
@@ -85,6 +86,15 @@ NO_IMPORT_SITE: dict[str, str] = {
     "pyjwt": "published CVE floor on an azure-identity dependency",
     "python-multipart": "fastapi imports it for File/Form parsing; carries a CVE floor",
     "urllib3": "published CVE floor on a requests (pyatlan) dependency",
+}
+
+#: CVE floors the SDK publishes, by distribution. Every core, constraint and
+#: api-wheel requirement for each must hold this floor, so a downgrade that moves
+#: all three together still fails (the parity tests only check they agree).
+PUBLISHED_CVE_FLOORS: dict[str, str] = {
+    "anyio": "4.14.2",
+    "python-multipart": "0.0.31",
+    "urllib3": "2.8.0",
 }
 
 #: Extra requirements with no import site, and why the extra carries them.
@@ -240,6 +250,46 @@ def test_every_uv_constraint_names_a_locked_package() -> None:
     constraints = _pyproject()["tool"]["uv"].get("constraint-dependencies", [])
     dead = sorted(_names(constraints) - locked)
     assert not dead, f"[tool.uv].constraint-dependencies not in uv.lock: {dead}"
+
+
+def _floor_violations(reqs: list[str], floors: dict[str, str]) -> list[str]:
+    """Requirements for a floored distribution that admit a version below it."""
+    problems = []
+    for req in reqs:
+        parsed = Requirement(req)
+        floor = floors.get(canonicalize_name(parsed.name))
+        if floor is None:
+            continue
+        lows = [Version(s.version) for s in parsed.specifier if s.operator == ">="]
+        if not lows or max(lows) < Version(floor):
+            problems.append(f"{req!r} admits a version below {floor}")
+    return problems
+
+
+def test_published_cve_floors_hold_in_the_sdk_constraints_and_api_wheel() -> None:
+    root = _pyproject()
+    api = tomllib.loads(
+        (ROOT / "packages/api/pyproject.toml").read_text(encoding="utf-8")
+    )
+    core = root["project"]["dependencies"]
+    assert sorted(set(PUBLISHED_CVE_FLOORS) - _names(core)) == [], (
+        "a published CVE floor is not an SDK core dependency"
+    )
+    reqs = (
+        core
+        + root["tool"]["uv"].get("constraint-dependencies", [])
+        + api["project"]["dependencies"]
+    )
+    assert _floor_violations(reqs, PUBLISHED_CVE_FLOORS) == []
+
+
+def test_floor_violations_flags_a_lowered_or_missing_floor() -> None:
+    floors = {"anyio": "4.14.2"}
+    assert _floor_violations(["anyio>=4.14.2", "anyio>=5", "httpx>=0.1"], floors) == []
+    assert _floor_violations(["anyio>=4.14.1", "anyio<5"], floors) == [
+        "'anyio>=4.14.1' admits a version below 4.14.2",
+        "'anyio<5' admits a version below 4.14.2",
+    ]
 
 
 def test_module_imports_skip_type_checking_and_relative_imports() -> None:

@@ -235,7 +235,7 @@ surface.
 
 **Tier:** `warn` · **Scope:** `both` · **Category:** `dag-write-path` · **Autofixable:** yes · **Since:** 0.18.0
 
-> Hardcoded '{app_name}' left unsubstituted in a plain string literal
+> Superseded by P074: Hardcoded '{app_name}' left unsubstituted in a plain string literal
 
 **Rationale:** A plain string literal carrying an unsubstituted '{app_name}' token freezes the literal
 token into whatever it's assigned to instead of the real app name — the exact shape that
@@ -258,6 +258,10 @@ automatic fail.
   `extract_metadata` spells the name out. The name is resolved once, at declaration; a
   `{app_name}` left in a plain string is a substitution nothing will ever perform.
 - **Fix by:** [`programs/areas/optimizations.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/optimizations.prose.md)
+
+**Superseded by P074 AppNameNotDerived.** A frozen `{app_name}` literal is a name that
+is not the derived value. P074 reports it now, blocking; O005 no longer reports findings
+and the ID is kept so existing links resolve. Suppress P074, not O005.
 
 Flags a string `ast.Constant` containing the literal substring `{app_name}` when the
 token can actually **reach a value** — including the pieces of an escaped-brace
@@ -297,8 +301,9 @@ canonical target once available.
 
 Not a mechanical rewrite: the correct fix depends on where `app_name` is actually
 available in scope — sometimes an f-string is right, sometimes the value needs threading
-in from a caller first. Suppress with `# conformance: ignore[O005] <reason>` for a
-template resolved by a caller in a different file than the one being scanned.
+in from a caller first. Suppress with `# conformance: ignore[P074] <reason>` (P074
+reports this now; `ignore[O005]` suppresses nothing) for a template resolved by a caller
+in a different file than the one being scanned.
 
 ---
 

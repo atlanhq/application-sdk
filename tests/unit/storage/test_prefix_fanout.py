@@ -339,7 +339,7 @@ class TestDrainGivesUpWithoutProgress:
                 now[0] += budget * 0.6
                 releases[i].set()
                 await asyncio.wait_for(
-                    _until(lambda: len(recorded) > i), _START_TIMEOUT
+                    _until(lambda i=i: len(recorded) > i), _START_TIMEOUT
                 )
                 assert not drain.done() or i == count - 1, f"gave up after {i + 1}"
             await asyncio.wait_for(drain, _SAFETY_RELEASE)

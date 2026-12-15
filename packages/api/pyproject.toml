@@ -20,7 +20,7 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    "fastapi>=0.165.0,<0.166.0",
+    "fastapi>=0.167.0,<0.168.0",
     "pydantic>=2.10.6,<3.0.0",
     # application_sdk/contracts/{base,types}.py import it; same pin as the SDK.
     "typing-extensions>=4.12.2,<5",
@@ -28,16 +28,19 @@ dependencies = [
     # Form parsing for the file-upload route. The SDK declares it directly with
     # the same pin; the floor is the SDK's CVE constraint.
     "python-multipart>=0.0.31",
+    # Not imported here: FastAPI / Starlette and httpx pull it in. The host
+    # installs this wheel without the SDK, so it needs the SDK's CVE floor too.
+    "anyio>=4.14.2",  # CVE-2026-63349, CVE-2026-63374, CVE-2026-64847
     # application_sdk.errors maps httpx failures onto the error leaves
     # (errors/http.py); same pin as the SDK's core dependency.
     "httpx>=0.29.0,<1",
     # application_sdk/common/ssl_utils.py imports certifi; the host installs
     # this wheel without the SDK, so it needs the SDK's published floor too.
     "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2
-    # Not imported here: FastAPI pulls it in. Capped below 1.46, whose
-    # get_logger() breaks FastAPI 0.165's native telemetry, so every request
-    # answers 500 (FND-5913). Same cap as the SDK.
-    "opentelemetry-api>=1.45.0,<1.46.0",
+    # Not imported here: FastAPI pulls it in. Floor 1.46.1: 1.46.0's
+    # get_logger() broke FastAPI 0.165.1's native telemetry, so every request
+    # answered 500 (FND-5913). Same pin as the SDK.
+    "opentelemetry-api>=1.46.1,<1.47.0",
 ]
 
 # Same extras, same pins, as atlan-application-sdk: a handler that uses the SQL

@@ -6,6 +6,8 @@ the evaluator directly with a fake Atlas asset-count dict.
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from application_sdk.testing.e2e import BaseE2ETest
 
 
@@ -13,7 +15,7 @@ class _Floors(BaseE2ETest):
     connector_short_name = "x"
     argo_package_name = "@atlan/x"
     argo_template_name = "t"
-    expected_min_asset_counts = {"Database": 1, "Table": 5}
+    expected_min_asset_counts: ClassVar[dict[str, int]] = {"Database": 1, "Table": 5}
     expect_lineage = False
 
 
@@ -21,7 +23,7 @@ class _Exact(BaseE2ETest):
     connector_short_name = "x"
     argo_package_name = "@atlan/x"
     argo_template_name = "t"
-    expected_exact_counts = {"Database": 1, "Schema": 3}
+    expected_exact_counts: ClassVar[dict[str, int]] = {"Database": 1, "Schema": 3}
     expect_lineage = False
 
 
@@ -29,7 +31,7 @@ class _NonEmpty(BaseE2ETest):
     connector_short_name = "x"
     argo_package_name = "@atlan/x"
     argo_template_name = "t"
-    expected_min_asset_counts = {"Database": 1}
+    expected_min_asset_counts: ClassVar[dict[str, int]] = {"Database": 1}
     expect_lineage = False
 
 
@@ -46,8 +48,8 @@ class _Both(BaseE2ETest):
     connector_short_name = "x"
     argo_package_name = "@atlan/x"
     argo_template_name = "t"
-    expected_min_asset_counts = {"Database": 1, "Table": 5}
-    expected_exact_counts = {"Schema": 3}
+    expected_min_asset_counts: ClassVar[dict[str, int]] = {"Database": 1, "Table": 5}
+    expected_exact_counts: ClassVar[dict[str, int]] = {"Schema": 3}
     expect_lineage = False
 
 
@@ -57,7 +59,7 @@ class _NonEmptyOptOut(BaseE2ETest):
     connector_short_name = "x"
     argo_package_name = "@atlan/x"
     argo_template_name = "t"
-    expected_min_asset_counts = {"Database": 1}
+    expected_min_asset_counts: ClassVar[dict[str, int]] = {"Database": 1}
     require_nonempty_assets = False
     expect_lineage = False
 
@@ -68,7 +70,7 @@ class _ExactZero(BaseE2ETest):
     connector_short_name = "x"
     argo_package_name = "@atlan/x"
     argo_template_name = "t"
-    expected_exact_counts = {"PlaceholderType": 0}
+    expected_exact_counts: ClassVar[dict[str, int]] = {"PlaceholderType": 0}
     expect_lineage = False
 
 

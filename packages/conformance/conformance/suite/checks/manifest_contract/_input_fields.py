@@ -235,7 +235,7 @@ def _is_extra_allow_mapping(node: ast.expr) -> bool:
         and k.value == "extra"
         and isinstance(v, ast.Constant)
         and v.value == "allow"
-        for k, v in zip(node.keys, node.values)
+        for k, v in zip(node.keys, node.values, strict=True)
         if k is not None
     )
 

@@ -83,7 +83,7 @@ def _entity_type_name(node: ast.expr) -> str | None:
     if isinstance(node, ast.Dict):
         items = {
             k.value: v
-            for k, v in zip(node.keys, node.values)
+            for k, v in zip(node.keys, node.values, strict=True)
             if isinstance(k, ast.Constant) and isinstance(k.value, str)
         }
     elif (

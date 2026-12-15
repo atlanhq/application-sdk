@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import warnings
+from collections.abc import Mapping
+from typing import ClassVar
 from unittest.mock import patch
 
 import pytest
@@ -418,7 +420,9 @@ class TestStartWorkflowRouting:
 
         class _AliasApp(App):
             name = "routing-test"
-            legacy_workflow_types = {"LegacyRoutingWorkflow": "legacy"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                "LegacyRoutingWorkflow": "legacy"
+            }
 
             @entrypoint(name="legacy")
             async def legacy(self, input: _RoutingInput) -> _RoutingOutput:
@@ -462,7 +466,9 @@ class TestStartWorkflowRouting:
 
         class _AliasedExtractApp(App):
             name = "routing-test"
-            legacy_workflow_types = {"LegacyExtractWorkflow": "extract"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                "LegacyExtractWorkflow": "extract"
+            }
 
             @entrypoint
             async def extract(self, input: _RoutingInput) -> _RoutingOutput:
@@ -564,7 +570,9 @@ class TestStartWorkflowRouting:
 
         class _QueryStrictApp(App):
             name = "routing-test"
-            legacy_workflow_types = {"LegacyStrictWorkflow": "extract"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                "LegacyStrictWorkflow": "extract"
+            }
 
             @entrypoint
             async def extract(self, input: _RoutingInput) -> _RoutingOutput:
@@ -611,7 +619,9 @@ class TestStartWorkflowRouting:
 
             class _CollisionApp(App):
                 name = "selector-collision"
-                legacy_workflow_types = {"keifu": "extract"}
+                legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                    "keifu": "extract"
+                }
 
                 @entrypoint(name="keifu")
                 async def keifu(self, input: _RoutingInput) -> _RoutingOutput:

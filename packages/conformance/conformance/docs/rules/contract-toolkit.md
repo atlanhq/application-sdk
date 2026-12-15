@@ -338,7 +338,15 @@ emits no `manifest.json` — App.pkl writes it only when `uiConfig` is set, and 
 app's callers declare its DAG node instead.  The rule does not require one there.
 `atlan.yaml` and `_input.py` stay required, so a system app that was never generated
 still fires.  A system app that *does* declare a `uiConfig` emits a manifest and is
-checked like any other single-entrypoint app.
+checked like any other single-entrypoint app.  A system app with no `uiConfig` generates
+`_input.py` only from a non-empty `inputs` block, so when it declares none the finding
+says to declare them rather than to regenerate.
+
+**HTTP-only apps.**  A contract declaring `runtime = "handler"` runs no workflows:
+App.pkl refuses `uiConfig`, `inputs` and `entrypoints` on it, so it emits neither
+`manifest.json` nor `_input.py`, and the rule requires only `atlan.yaml`.  The exemption
+rests on that explicit declaration, never on what a contract leaves out: omitting
+`inputs` can't tell an app that has none from one that never declared them.
 
 Unlike K010, which exempts bundles outright, this rule checks the declared layout so its
 coverage is preserved: a bundle that was never generated has no per-entrypoint copy
@@ -546,7 +554,7 @@ comment-only line directly above it).
 
 **Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.12.0
 
-> Generated artifact contains an unresolved single-brace scaffold placeholder ({app_name}, {name}, …) — upgrade the toolkit and regenerate
+> Superseded by P074: Generated artifact contains an unresolved single-brace scaffold placeholder ({app_name}, {name}, …) — upgrade the toolkit and regenerate
 
 **Rationale:** A committed generated artifact that still contains a single-brace scaffold token such as
 {app_name} is shipping template text where a rendered value belongs — the current
@@ -576,6 +584,11 @@ customer's install or crawl fails on identity plumbing they can neither see nor 
   the post-processing step and rewrites unrelated generated files. Diff atlan.yaml
   afterwards, which regeneration can silently strip hand-written comments from.
 
+**Superseded by P074 AppNameNotDerived.** A placeholder left unrendered in a generated
+artifact is a name that is not the derived value. P074 reports it now, blocking; K009 no
+longer reports findings and the ID is kept so existing links resolve. Suppress P074, not
+K009.
+
 A committed generated artifact (`atlan.yaml`, `app.yaml`, or a file under
 `app/generated/`) contains a single-brace scaffold placeholder token — `{app_name}`,
 `{name}`, `{app-name}`, `{entrypoint_name}`, `{connection_name}`, and related scaffold
@@ -597,9 +610,10 @@ is prose, not a leftover, and is likewise never flagged.
 K007), migrate off any legacy `NativeApp.pkl` base (see K001), and regenerate with `pkl
 eval -m . contract/app.pkl`. Never hand-edit the artifact to delete the token.
 
-**Suppress** with `# conformance: ignore[K009] <reason>` on the placeholder's line (or
-the comment-only line directly above it) — available for text artifacts; a placeholder
-in a `.json` output has no comment syntax to suppress and must be regenerated.
+**Suppress** with `# conformance: ignore[P074] <reason>` (P074 reports this now;
+`ignore[K009]` suppresses nothing) on the placeholder's line (or the comment-only line
+directly above it) — available for text artifacts; a placeholder in a `.json` output has
+no comment syntax to suppress and must be regenerated.
 
 ---
 
@@ -752,7 +766,7 @@ published through the marketplace pipeline.
 
 **Tier:** `warn` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.18.0
 
-> Generated manifest DAG node declares an app_name that disagrees with the app its workflow type or task queue says runs it
+> Superseded by P074: Generated manifest DAG node declares an app_name that disagrees with the app its workflow type or task queue says runs it
 
 **Rationale:** A DAG node's app_name is the identity its logs, metrics and failures are filed under:
 the SDK tags log records with it and the tenant's Workflow Center reads them back by it,
@@ -778,6 +792,11 @@ neither guesses.
   grades only such system-app and toolkit-owned nodes, not the connector's own extract
   node.
 - **Migrate with:** [`programs/areas/contract-toolkit.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/contract-toolkit.prose.md)
+
+**Superseded by P074 AppNameNotDerived.** A node filed under a step name other than the
+app that runs it is now one of the manifest checks inside P074. P074 reports it now,
+blocking; K013 no longer reports findings and the ID is kept so existing links resolve.
+Suppress P074, not K013.
 
 A node in a committed generated `manifest.json` declares an `app_name` that disagrees
 with the app actually running it. Two independent signals are checked, each against a

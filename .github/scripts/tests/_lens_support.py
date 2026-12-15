@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from lens import agent as agent_mod
 from lens import event as event_mod
@@ -369,9 +369,9 @@ _GET_X_DEF = _file_diff("x_def.py", ["def get_x(i):"], ["def fetch_x(i):"])
 class _CliGitHub:
     """Records what the CLI tells the author; the review itself is stubbed out."""
 
-    reactions: list[str] = []
-    comments: list[str] = []  # every comment ever posted, in order
-    live: dict[int, str] = {}  # comments still on the PR, by id
+    reactions: ClassVar[list[str]] = []
+    comments: ClassVar[list[str]] = []  # every comment ever posted, in order
+    live: ClassVar[dict[int, str]] = {}  # comments still on the PR, by id
 
     def __init__(self, repo):
         pass

@@ -1177,7 +1177,7 @@ def _class_allows_extra_fields(node: ast.ClassDef) -> bool:
                         ):
                             return True
                 if isinstance(value, ast.Dict):
-                    for key, val in zip(value.keys, value.values):
+                    for key, val in zip(value.keys, value.values, strict=True):
                         if (
                             isinstance(key, ast.Constant)
                             and key.value == "extra"

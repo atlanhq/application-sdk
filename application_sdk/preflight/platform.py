@@ -109,5 +109,5 @@ class StoragePlatformCheck(ABC):
     async def _append(self, result: PreflightOutput, budget: RunBudget) -> bool:
         """Probe and append this surface's rows; may raise."""
 
-    def _could_not_check(self, result: PreflightOutput, exc: Exception) -> None:
+    def _could_not_check(self, result: PreflightOutput, exc: Exception) -> None:  # noqa: B027 — optional hook, no-op by default
         """Record on *result* that the checker itself failed. Nothing by default."""

@@ -1,7 +1,7 @@
 """Unit tests for application_sdk.contracts.types."""
 
 from pathlib import Path
-from typing import Annotated, Any, get_args
+from typing import Annotated, Any, ClassVar, get_args
 
 import pytest
 from pydantic import BaseModel, Field, ValidationError
@@ -509,7 +509,9 @@ class _TreeModel(BaseModel):
 class TestTreeSelection:
     # The widget's nested shape, arbitrarily deep; {} = a node with nothing
     # chosen beneath it.
-    WIRE = {"SAP": {"MM": {"MM-SRV": {"MM-SRV-PO": {}}}, "FI": {}}}
+    WIRE: ClassVar[dict[str, Any]] = {
+        "SAP": {"MM": {"MM-SRV": {"MM-SRV-PO": {}}}, "FI": {}}
+    }
 
     def test_value_is_the_plain_nested_dict(self) -> None:
         value = _TreeModel(selection=self.WIRE).selection

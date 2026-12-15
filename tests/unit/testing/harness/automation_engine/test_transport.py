@@ -20,7 +20,7 @@ any suite that gives each test its own.
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, ClassVar
 
 import httpx
 import pytest
@@ -37,7 +37,7 @@ from application_sdk.testing.harness.automation_engine.client import AEClient
 class _CountingClient(httpx.AsyncClient):
     """A real ``AsyncClient`` that records how many of itself were built."""
 
-    built: list[_CountingClient] = []
+    built: ClassVar[list[_CountingClient]] = []
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)

@@ -106,9 +106,47 @@ extend-select = [
     "S110",    # try-except-pass detected
     "S112",    # try-except-continue detected
     "LOG009",  # logger.warn() is deprecated — use .warning()
-    "B017",    # `pytest.raises(Exception)`: passes whatever went wrong
+    "B",       # flake8-bugbear, as the root (FND-4191); covers B017
     "PT011",   # broad `pytest.raises` with no `match=`
+    "RUF100",  # unused `noqa` — keeps every suppression live (FND-4294)
+    # ruff-specific correctness rules chosen in FND-4181, named one by one so a
+    # ruff bump cannot change what is enforced (FND-4194). The root's list,
+    # mirrored; .github/scripts/tests/test_lint_guards.py holds the two equal.
+    "RUF006",  # un-referenced asyncio.create_task(): the task can be garbage-collected mid-run
+    "RUF008",  # mutable default in a dataclass field: one object shared by every instance
+    "RUF009",  # function call as a dataclass default: evaluated once, at class definition
+    "RUF012",  # mutable class attribute default without ClassVar: shared by every instance
+    "RUF013",  # implicit Optional: `x: int = None` hides that None is accepted
+    "RUF016",  # index of an invalid type (str/float on a list): a TypeError at runtime
+    "RUF017",  # sum() over lists: quadratic list concatenation
+    "RUF018",  # walrus inside assert: the assignment vanishes under python -O
+    "RUF020",  # `Never | T`: the Never member is meaningless
+    "RUF021",  # `and` inside `or` without parentheses: precedence is easy to misread
+    "RUF024",  # dict.fromkeys() with a mutable value: every key shares one object
+    "RUF026",  # defaultdict(default_factory=...): becomes a key, not the factory
+    "RUF028",  # formatter suppression comment that has no effect
+    "RUF030",  # print() inside assert: the message prints and the assert gets None
+    "RUF032",  # Decimal(float literal): the float's binary error is kept
+    "RUF033",  # __post_init__ with defaults: InitVar defaults are ignored there
+    "RUF034",  # if-expression whose branches are identical
+    "RUF040",  # non-string literal as an assert message: likely meant to be a string
+    "RUF043",  # pytest.raises(match=) with unescaped regex metacharacters
+    "RUF048",  # map(int, __version__.split(".")): breaks on pre-release tags
+    "RUF049",  # @dataclass on an Enum: unsupported, changes member semantics
+    "RUF053",  # Generic[...] combined with PEP 695 type parameters
+    "RUF060",  # membership test on an empty collection: always False
+    "RUF063",  # __annotations__ read from a class __dict__: misses lazily-built annotations
+    "RUF064",  # non-octal mode passed to os.chmod and friends: wrong permissions
+    "RUF068",  # duplicate entries in __all__
+    "RUF071",  # os.path.commonprefix(): character-wise, not path-wise
+    "RUF101",  # noqa naming a redirected rule code: use the current code
+    "RUF102",  # noqa naming a rule code that does not exist
+    "RUF103",  # malformed suppression comment: suppresses nothing
+    "RUF104",  # unmatched range suppression (`ruff: disable` with no `enable`): suppresses too much
+    "RUF200",  # invalid pyproject.toml metadata
 ]
+# Same reason as the root: getattr / setattr with a constant name is deliberate.
+ignore = ["B009", "B010"]
 
 # Function size and complexity (FND-4668). The thresholds are ruff's defaults,
 # spelled out because tests/test_complexity_baseline.py measures C901 and

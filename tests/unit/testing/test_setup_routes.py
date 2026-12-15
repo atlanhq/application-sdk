@@ -937,7 +937,7 @@ class TestServedForm:
         response = _configmap_response({"properties": {}})
         response["data"] = {"config": {"properties": {}}}
 
-        with pytest.raises(SetupRouteError, match="no string data.config"):
+        with pytest.raises(SetupRouteError, match=r"no string data\.config"):
             served_form(response)
 
     def test_rejects_a_response_with_no_data(self) -> None:

@@ -288,7 +288,7 @@ def test_warn_justifying_phrases_do_not_over_match() -> None:
         "tier is warn (new-rule tier policy)",
         "tier is warn (per the new-rule tier policy)",
     )
-    for phrase, prose in zip(_WARN_JUSTIFYING_PHRASES, canonical):
+    for phrase, prose in zip(_WARN_JUSTIFYING_PHRASES, canonical, strict=True):
         assert phrase.search(prose), f"{phrase.pattern!r} stopped matching {prose!r}"
 
 
@@ -548,6 +548,7 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
         "P071",
         "P072",
         "P073",
+        "P074",
         "C002",
         "D001",
         "D002",
@@ -945,6 +946,7 @@ def test_catalog_p_series_present() -> None:
         "P071",
         "P072",
         "P073",
+        "P074",
     }
     missing = expected - p_ids
     assert not missing, f"Missing P-series rules: {missing}"
