@@ -201,8 +201,8 @@ async def _fetch(prefix: str, local_dir: str, store: ObjectStore | None) -> int:
     try:
         files = await storage.download_prefix(
             storage.normalize_key(prefix),
-            local_dir,
-            store,
+            local_dir=local_dir,
+            store=store,
             strip_prefix=True,
         )
         return len(files)
@@ -366,7 +366,9 @@ async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
         store_status, store_error = await _store_rows(app, coverage_dir, summary)
         try:
             await storage.upload_prefix(
-                coverage_dir, storage.normalize_key(coverage_prefix), deployment
+                coverage_dir,
+                prefix=storage.normalize_key(coverage_prefix),
+                store=deployment,
             )
         except Exception as exc:
             logger.warning(
