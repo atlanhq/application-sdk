@@ -13,6 +13,7 @@ import "pkl:yaml"
 
 import "../examples/minimal/app.pkl" as minimal
 import "../examples/bundle/app.pkl" as bundle
+import "../examples/bundle/crawler.pkl" as bundleCrawler
 import "../src/App.pkl" as App
 
 local parser = new json.Parser { useMapping = true }
@@ -773,6 +774,19 @@ facts {
     manifestOf(switchedStepNode, "app/generated/crawler/manifest.json")["previous_names"]["step_name"] == "crawler"
   }
 
+  ["A switch-over tile that keeps its old connectorConfigName still joins the bundle's credential conflict check"] {
+    // The tile writes its credential file under the resolved (derived) name; the
+    // bundle must group it by that name, not the hand-set one it replaces.
+    err(credentialSwitchOver).contains("credential config filename(s) generated with different content: atlan-connectors-two-tile.json")
+    // Control: with the same credentials the switch-over generates.
+    !render((credentialSwitchOver) {
+      entrypoints = new Listing {
+        new App.Entrypoint { name = "crawler"; contract = (bundleCrawler) { connectorConfigName = "atlan-connectors-old" } }
+        new App.Entrypoint { name = "miner"; contract = bundleCrawler }
+      }
+    }).isEmpty
+  }
+
   ["A single-entrypoint streaming app's atlan.yaml names carry the streaming workflow type"] {
     (new yaml.Parser { useMapping = true }.parse((streamingApp) { streamingWorkflowType = "minimal:cdc-stream" }.output.files["atlan.yaml"].text) as Mapping)["names"]["streaming_workflow_type"] == "minimal:cdc-stream"
   }
@@ -862,4 +876,12 @@ local derivedNameTile = (twoTileBundle) {
 
 local switchedStepNode = (legacyStepNode) {
   legacy { switchOver = true }
+}
+
+local credentialSwitchOver = (twoTileBundle) {
+  entrypoints = new Listing {
+    new App.Entrypoint { name = "crawler"; contract = (bundleCrawler) { connectorConfigName = "atlan-connectors-old" } }
+    new App.Entrypoint { name = "miner"; contract = (bundleCrawler) { credentialConnectorType = "rest" } }
+  }
+  legacy { switchOver = true; entrypoints { ["crawler"] { connectorConfigName = "atlan-connectors-old" } } }
 }
