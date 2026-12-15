@@ -22,7 +22,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 251 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
-| `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 99 |
+| `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 100 |
 | `application_sdk.dev` | Local-iteration helpers — embedded Dapr and Temporal daemons managed by the SDK, no host install needed | 11 |
 | `application_sdk.discovery` | Dynamic App and Handler loading from "module.path:ClassName" strings at container startup | 5 |
 | `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 86 |
@@ -5162,6 +5162,13 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Signature:** `selected_auth_type(credential: Mapping[str, Any], properties: Mapping[str, Any]) -> str`
 - **Summary:** The credential's auth type, else the form's declared default, else ``""``.
 - **Defined in:** `application_sdk/credentials/requirements.py`
+
+#### `token_refresh_key_fields`
+
+- **Import:** `from application_sdk.credentials.envelope import token_refresh_key_fields`
+- **Signature:** `token_refresh_key_fields() -> dict[str, str]`
+- **Summary:** This worker's key as the flat strings ``token_refresh`` carries.
+- **Defined in:** `application_sdk/credentials/envelope.py`
 
 #### `transform_agent_credentials`
 

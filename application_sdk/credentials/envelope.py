@@ -82,6 +82,7 @@ __all__ = [
     "open_agent_spec",
     "open_envelope",
     "seal",
+    "token_refresh_key_fields",
     "worker_key_pair",
     "worker_public_key_advert",
 ]
@@ -90,7 +91,9 @@ __all__ = [
 ENVELOPE_KEY = SEALED_KEY
 
 #: Field of ``worker_start`` carrying :meth:`AgentKeyPair.advert`; event-ingress
-#: copies it into the agent's Heracles ``specs`` under the same name.
+#: copies it into the agent's Heracles ``specs`` as ``agent_json_key_alg`` /
+#: ``_kid`` / ``_pub``. ``token_refresh`` repeats the key in those three flat
+#: fields (:func:`token_refresh_key_fields`).
 PUBLIC_KEY_FIELD = "agent_json_public_key"
 
 ENVELOPE_VERSION = 1
@@ -202,6 +205,22 @@ def worker_public_key_advert() -> dict[str, Any] | None:
     """:meth:`AgentKeyPair.advert` for this worker, or ``None`` without a key."""
     pair = worker_key_pair()
     return pair.advert() if pair is not None else None
+
+
+def token_refresh_key_fields() -> dict[str, str]:
+    """This worker's key as the flat strings ``token_refresh`` carries.
+
+    ``worker_start`` is sent once per boot and never retried; repeating the key
+    on every ``token_refresh`` lets event-ingress heal a lost one (or a rotated
+    secret, or a downgrade) within a refresh. All empty without a key, which
+    tells event-ingress to drop any key it holds for this worker.
+    """
+    pair = worker_key_pair()
+    return {
+        "agent_json_key_alg": ENVELOPE_ALG if pair is not None else "",
+        "agent_json_key_kid": pair.kid if pair is not None else "",
+        "agent_json_key_pub": _b64e(pair.public_raw) if pair is not None else "",
+    }
 
 
 def _aad(kid: str, agent_name: str) -> bytes:

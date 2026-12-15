@@ -340,6 +340,9 @@ class TemporalAuthManager:
                 EventTypes,
                 WorkerTokenRefreshEventData,
             )
+            from application_sdk.credentials.envelope import (  # noqa: PLC0415 — imported with the events contract below, where the event is built
+                token_refresh_key_fields,
+            )
             from application_sdk.execution._temporal.interceptors.events import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
                 _publish_event_via_binding,
             )
@@ -361,6 +364,8 @@ class TemporalAuthManager:
                 # registry converges even if worker_start was missed.
                 app_version=APPLICATION_VERSION,
                 commit_sha=COMMIT_SHA,
+                # The agent-config key, repeated so a lost worker_start heals.
+                **token_refresh_key_fields(),
             )
             event = Event(
                 event_type=EventTypes.APPLICATION_EVENT.value,

@@ -319,6 +319,14 @@ class WorkerTokenRefreshEventData(BaseModel):
         app_version: Version of the running app image (see WorkerStartEventData).
             Repeated here so a fleet registry can heal a missed worker_start.
         commit_sha: Git commit of the running app image (see WorkerStartEventData).
+        agent_json_key_alg: The worker's agent-config key (see
+            ``WorkerStartEventData.agent_json_public_key``) as three flat
+            strings, like the Heracles specs event-ingress keeps them in, so
+            the payload stays all strings. Repeated on every refresh so a lost
+            worker_start, a rotated secret or a downgrade heals without a
+            restart. Empty when the worker has no key.
+        agent_json_key_kid: See ``agent_json_key_alg``.
+        agent_json_key_pub: See ``agent_json_key_alg``.
     """
 
     application_name: str
@@ -329,3 +337,6 @@ class WorkerTokenRefreshEventData(BaseModel):
     refresh_timestamp: str
     app_version: str = ""
     commit_sha: str = ""
+    agent_json_key_alg: str = ""
+    agent_json_key_kid: str = ""
+    agent_json_key_pub: str = ""

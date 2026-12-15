@@ -624,7 +624,7 @@ separately:
 
 | | |
 |---|---|
-| **Produced by** | The worker: `agent_json_public_key` on `worker_start` (`WorkerStartEventData`, from `application_sdk/credentials/envelope.py`). Heracles (interactive `sdr:*` dispatch) and the Automation Engine (`resolve_agent_json`): the envelope |
+| **Produced by** | The worker: `agent_json_public_key` on `worker_start` (`WorkerStartEventData`) and the same key as flat strings `agent_json_key_alg` / `_kid` / `_pub` on every `token_refresh` (`WorkerTokenRefreshEventData`), both from `application_sdk/credentials/envelope.py`. Heracles (interactive `sdr:*` dispatch) and the Automation Engine (`resolve_agent_json`): the envelope |
 | **Read by** | event-ingress, which copies a valid `agent_json_public_key` into the agent's Heracles `specs` as flat strings `agent_json_key_alg` / `agent_json_key_kid` / `agent_json_key_pub`; Heracles and the Automation Engine, which seal for that key; `AgentCredentialSpec.sealed` and `open_agent_spec` here |
 | **Key** | `agent_json` = `{"agent-name", "agent-type", "agent-json-envelope": {"v": 1, "alg": "X25519-HKDF-SHA256-A256GCM", "kid", "epk", "iv", "ct"}}`; public key = `{"v", "alg", "kid", "pub"}`. Byte-level format in the `envelope.py` module docstring |
 | **Pinned by** | `tests/unit/credentials/test_envelope.py`, including the cross-language vectors in `tests/unit/credentials/data/agent_json_envelope_vectors.json`, which Heracles and the Automation Engine test against too |
@@ -645,6 +645,12 @@ Rollout rules, because the producers and the reader ship separately:
 - **Open only in activity code.** The workflow input, every activity input the
   SDK copies it into (`credential_ref`), and the preflight snapshot carry
   ciphertext; the opened spec stays in the activity's memory.
+- **`token_refresh` keeps the key current.** `worker_start` is sent once per
+  boot and never retried, so event-ingress syncs the agent's key `specs` to
+  what each `token_refresh` reports: a lost `worker_start`, a rotated client
+  secret or a downgrade (no key reported) heals within one refresh. The three
+  fields are empty strings, never absent, on an SDK that has them, so the
+  payload stays all strings.
 - **A changed key fails, it does not fall back.** A run sealed for a `kid` the
   worker no longer has (rotated client secret or seed) fails with a
   non-retryable `CredentialParseError` asking to run it again.

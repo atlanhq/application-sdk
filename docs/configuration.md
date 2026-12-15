@@ -237,7 +237,7 @@ Set these when `ATLAN_AUTH_ENABLED=true` to authenticate the worker and handler 
 
 ### Sealed SDR agent configuration
 
-An SDR worker derives an X25519 key pair from its OAuth client secret (`ATLAN_AUTH_CLIENT_SECRET`, bound to `ATLAN_AUTH_CLIENT_ID`) and reports the public key on `worker_start` (`agent_json_public_key`). Atlan then seals the worker's `agent_json` with it, so the configuration never enters Temporal history in the clear; the worker opens it only inside the activity that connects. A worker that holds no secret reports no key and keeps receiving the configuration in the clear. Every container and replica of a deployment shares the secret, so they all derive the same pair, with nothing to store. See `application_sdk/credentials/envelope.py`.
+An SDR worker derives an X25519 key pair from its OAuth client secret (`ATLAN_AUTH_CLIENT_SECRET`, bound to `ATLAN_AUTH_CLIENT_ID`) and reports the public key on `worker_start` (`agent_json_public_key`), and repeats it on every `token_refresh` (`agent_json_key_alg` / `agent_json_key_kid` / `agent_json_key_pub`) so a lost `worker_start` heals without a restart. Atlan then seals the worker's `agent_json` with it, so the configuration never enters Temporal history in the clear; the worker opens it only inside the activity that connects. A worker that holds no secret reports no key and keeps receiving the configuration in the clear. Every container and replica of a deployment shares the secret, so they all derive the same pair, with nothing to store. See `application_sdk/credentials/envelope.py`.
 
 | Variable | Default | Description |
 |----------|---------|-------------|

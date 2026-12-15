@@ -217,6 +217,29 @@ class TestEmitTokenRefreshEvent:
             assert event.event_type == "application_events"
             assert event.event_name == "token_refresh"
 
+    async def test_payload_repeats_the_agent_json_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every refresh carries the worker's key, so a lost worker_start heals."""
+        from application_sdk.credentials.envelope import KEY_SEED_ENV, derive_key_pair
+
+        monkeypatch.delenv(KEY_SEED_ENV, raising=False)
+        monkeypatch.setenv("ATLAN_AUTH_CLIENT_ID", "oauth-client-test")
+        monkeypatch.setenv("ATLAN_AUTH_CLIENT_SECRET", "test-secret")
+        pair = derive_key_pair("test-secret", client_id="oauth-client-test")
+        manager = _make_manager()
+        expires_at = datetime(2026, 6, 15, 10, 30, 0, tzinfo=UTC)
+
+        with mock.patch(_PUBLISH_TARGET) as mock_publish:
+            mock_publish.return_value = None
+            await manager._emit_token_refresh_event(expires_at)
+            data = mock_publish.call_args[0][0].data
+
+        assert data["agent_json_key_alg"] == "X25519-HKDF-SHA256-A256GCM"
+        assert data["agent_json_key_kid"] == pair.kid
+        assert data["agent_json_key_pub"] == pair.advert()["pub"]
+        assert all(isinstance(v, str) for v in data.values())
+
     async def test_payload_is_the_contract_model_with_string_values(self) -> None:
         """The wire payload is exactly WorkerTokenRefreshEventData, all strings.
 

@@ -19,6 +19,7 @@ from application_sdk.credentials.envelope import (
     open_agent_spec,
     open_envelope,
     seal,
+    token_refresh_key_fields,
     worker_key_pair,
     worker_public_key_advert,
 )
@@ -190,6 +191,26 @@ class TestWorkerKey:
         pair = worker_key_pair()
         assert pair == derive_key_pair("customer-seed", client_id=_CLIENT_ID)
         assert pair != worker_env
+
+
+class TestTokenRefreshKeyFields:
+    """token_refresh repeats the key so event-ingress can heal a lost worker_start."""
+
+    def test_flat_strings_of_this_workers_key(self, worker_env: AgentKeyPair) -> None:
+        assert token_refresh_key_fields() == {
+            "agent_json_key_alg": ENVELOPE_ALG,
+            "agent_json_key_kid": worker_env.kid,
+            "agent_json_key_pub": worker_env.advert()["pub"],
+        }
+
+    def test_all_empty_without_a_key(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        for name in (KEY_SEED_ENV, "ATLAN_AUTH_CLIENT_SECRET"):
+            monkeypatch.delenv(name, raising=False)
+        assert token_refresh_key_fields() == {
+            "agent_json_key_alg": "",
+            "agent_json_key_kid": "",
+            "agent_json_key_pub": "",
+        }
 
 
 class TestSpec:

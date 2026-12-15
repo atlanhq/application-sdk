@@ -16,6 +16,9 @@ _WIRE = {
     "refresh_timestamp": "1781519310.0",
     "app_version": "1.2.3",
     "commit_sha": "abc1234",
+    "agent_json_key_alg": "X25519-HKDF-SHA256-A256GCM",
+    "agent_json_key_kid": "qBg1ckevJ1MnPs1G",
+    "agent_json_key_pub": "kXuPKNutzLP5iWrubeNk4BszRjYYsA5doTxd6wQFt2g",
 }
 
 
