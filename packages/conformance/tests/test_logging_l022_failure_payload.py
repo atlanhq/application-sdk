@@ -1,7 +1,7 @@
-"""L022 HandledFailureLoggedAtError: failure payloads and returned tuples.
+"""L022 HandledFailureLoggedAtError: typed failure results and returned tuples.
 
-A handler that logs at ERROR and hands the caller a typed failure payload,
-such as ``to_failure_details()``, alone or inside a returned tuple, reports
+A handler that logs at ERROR and hands the caller a typed failure result,
+such as ``to_failure_details()`` or an explicit failed outcome state, reports
 the failure rather than absorbing it, so L022 stays silent. A tuple with no
 failure marker in it is still an absorbed failure.
 """
@@ -73,6 +73,63 @@ def test_l022_silent_when_a_helper_returns_failure_details_in_a_tuple() -> None:
     ],
 )
 def test_l022_still_fires_for_a_tuple_without_failure_details(result: str) -> None:
+    handler = (
+        "    except Exception as exc:\n"
+        "        logger.error('operation failed', exc_info=True)\n"
+        f"        return {result}\n"
+    )
+    assert _l022(handler) == ["L022"]
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        pytest.param("OperationOutcome('failed', 'reason')", id="positional-state"),
+        pytest.param(
+            "OperationOutcome(state='failed', message='reason')",
+            id="keyword-state",
+        ),
+        pytest.param("{'state': 'failed'}", id="dict-state"),
+    ],
+)
+def test_l022_silent_when_an_explicit_failed_state_is_returned(result: str) -> None:
+    handler = (
+        "    except Exception as exc:\n"
+        "        logger.error('operation failed', exc_info=True)\n"
+        f"        return {result}\n"
+    )
+    assert _l022(handler) == []
+
+
+def test_l022_silent_when_not_ready_preflight_status_is_returned() -> None:
+    handler = (
+        "    except Exception as exc:\n"
+        "        logger.error('preflight failed', exc_info=True)\n"
+        "        return ReadinessResult(status=PreflightStatus.NOT_READY)\n"
+    )
+    assert _l022(handler) == []
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        pytest.param("OperationOutcome('disabled', 'not requested')", id="disabled"),
+        pytest.param(
+            "OperationOutcome(state='disabled', message='not requested')",
+            id="keyword-disabled",
+        ),
+        pytest.param("perform('failed', 'reason')", id="non-outcome-positional"),
+        pytest.param(
+            "ReadinessResult(status=PreflightStatus.READY)", id="preflight-ready"
+        ),
+        pytest.param(
+            "ReadinessResult(status=OtherStatus.NOT_READY)", id="other-not-ready"
+        ),
+    ],
+)
+def test_l022_still_fires_for_non_failure_outcome_and_status_near_misses(
+    result: str,
+) -> None:
     handler = (
         "    except Exception as exc:\n"
         "        logger.error('operation failed', exc_info=True)\n"
