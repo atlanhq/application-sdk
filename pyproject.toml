@@ -747,13 +747,25 @@ extend-select = [
     "B",
     "PT011",   # `pytest.raises(ValueError)` etc. with no `match=`: passes on the wrong ValueError (FND-5483)
     "UP",      # pyupgrade: syntax older than requires-python (`Optional`, `typing.List`, `%`-format, ...) (FND-5249)
+    # flake8-async (FND-4192): blocking calls in an `async def` stall the event
+    # loop, and with it Temporal heartbeats. ASYNC240 (os.path / pathlib in an
+    # async function) stays on although most hits are one metadata syscall: it
+    # is also the only rule that catches pathlib content I/O (`read_text`,
+    # `write_bytes`, ...), which ASYNC230 does not. Each remaining metadata call
+    # carries a `# noqa: ASYNC240 — <reason>`; a new one needs its own in review.
+    "ASYNC",
 ]
 # UP042 (`class X(str, Enum)` -> `StrEnum`) changes what str() and format()
 # return for a member, and those strings reach the wire. Not a syntax upgrade.
 # B009 / B010 (`getattr` / `setattr` with a constant name): the repo uses them
 # on purpose to reach attributes pyright can't see; rewriting them to plain
 # attribute access trades the lint for reportAttributeAccessIssue errors.
-ignore = ["UP042", "B009", "B010"]
+# ASYNC109 (async function with a `timeout` parameter): every such param is
+# passed through to httpx, Temporal or a child process, or is a declared budget
+# (`holding_progress`, ADR-0018). Several are public API (clients/base.py,
+# holding_progress, the testing/harness clients), so renaming them would need a
+# deprecation cycle (docs/standards/symbols.md) for no behaviour change.
+ignore = ["UP042", "B009", "B010", "ASYNC109"]
 # ANN401 (`typing.Any` in a signature) is deliberately NOT selected here: ~490
 # existing sites would make every run red. .github/scripts/check_ann401_baseline.py
 # holds application_sdk/ to .github/scripts/ann401_baseline.json, per file, and
@@ -795,7 +807,12 @@ extend-immutable-calls = [
 # F841 is also exempted in tests because enabling `preview = true` (required
 # for PLC0415) made F841 stricter on tuple unpacking and codemod tests
 # routinely capture-and-discard return values for assertion staging.
-"tests/**" = ["G004", "PLC0415", "F841"]
+# ASYNC110 / ASYNC230 / ASYNC240 are exempted in tests too: a test polls for a
+# condition, or opens and stats tmp_path files in an async test, on purpose and
+# on small local data. Every other ASYNC code stays live there: a blocking
+# sleep, subprocess or sync HTTP call in an async test still stalls the
+# in-process worker it is testing.
+"tests/**" = ["G004", "PLC0415", "F841", "ASYNC110", "ASYNC230", "ASYNC240"]
 # canonical_type_str is tested against every spelling an app can write, the
 # `typing` aliases included; rewriting them would test the PEP 604/585 forms twice.
 "tests/unit/contracts/test_compat.py" = ["UP006", "UP007", "UP035", "UP045"]

@@ -125,7 +125,7 @@ async def test_gcs_binding_write_read(tmp_path, _redirect_gcs_to_emulator):
         # Keep a long-lived local testbench clean across reruns (CI is fresh).
         import httpx
 
-        with httpx.Client(timeout=3.0) as client:
-            client.delete(
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            await client.delete(
                 f"{GCS_EMULATOR_ENDPOINT}/storage/v1/b/{_BUCKET}/o/{key.replace('/', '%2F')}"
             )

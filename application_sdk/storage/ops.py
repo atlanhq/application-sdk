@@ -604,7 +604,7 @@ async def upload_file(
         key = normalize_key(key)
 
     path = Path(local_path)
-    file_size = path.stat().st_size
+    file_size = path.stat().st_size  # noqa: ASYNC240 — one stat for the upload size; the bytes stream through _stream_upload
     digest, bytes_sent = await _stream_upload(
         key,
         path,
@@ -628,8 +628,8 @@ async def upload_file(
     )
 
     if not retain_local_copy:
-        resolved_path = path.resolve()
-        staging_root = Path(_env.temporary_path()).resolve()
+        resolved_path = path.resolve()  # noqa: ASYNC240 — one resolve() of the uploaded path for the staging-root containment check
+        staging_root = Path(_env.temporary_path()).resolve()  # noqa: ASYNC240 — one resolve() of the staging root for the containment check
         # Only delete files within the staging directory to prevent path traversal
         if resolved_path.is_relative_to(staging_root):
             try:

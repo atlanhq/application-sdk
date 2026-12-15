@@ -589,7 +589,7 @@ class IncrementalSqlMetadataExtractor(SqlMetadataExtractor):
         import pathlib  # noqa: PLC0415 — stdlib pathlib; lazy use only
 
         transformed_dir = pathlib.Path(transformed_local_path)
-        transformed_dir.mkdir(parents=True, exist_ok=True)
+        transformed_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 — one mkdir of the transformed dir before an async download
 
         logger.info("Downloading transformed files from S3: %s", transformed_s3_prefix)
         # strip_prefix: transformed_dir already *is* the run's transformed

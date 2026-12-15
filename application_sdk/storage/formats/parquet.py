@@ -953,7 +953,7 @@ class ParquetFileWriter(Writer):
                 self._write_root,
                 path_gen(self.chunk_count, chunk_part, extension=self.extension),
             )
-            if os.path.exists(output_file_name):
+            if os.path.exists(output_file_name):  # noqa: ASYNC240 — one exists() per chunk before its async upload
                 try:
                     await self._upload_file(output_file_name)
                 except ObjectStoreNotProvidedError:

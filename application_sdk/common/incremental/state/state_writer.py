@@ -142,7 +142,7 @@ async def download_transformed_data(output_path: str) -> Path:
 
     # Ensure local directory exists before download
     transformed_dir = Path(transformed_local_path)
-    transformed_dir.mkdir(parents=True, exist_ok=True)
+    transformed_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 — one mkdir of the transformed dir before an async download
 
     # strip_prefix: transformed_dir already *is* the run's transformed directory,
     # so the store prefix must not be repeated inside it — downstream readers
@@ -602,7 +602,7 @@ async def create_current_state_snapshot(
             )
 
             # Step 5: Create incremental-diff (only changed assets from this run)
-            if previous_state_dir and previous_state_dir.exists():
+            if previous_state_dir and previous_state_dir.exists():  # noqa: ASYNC240 — one exists() on the previous state dir to decide whether to build a diff
                 incremental_diff_subpath = INCREMENTAL_DIFF_SUBPATH_TEMPLATE.format(
                     run_id=run_id
                 )

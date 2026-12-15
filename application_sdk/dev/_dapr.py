@@ -401,11 +401,11 @@ async def embedded_dapr(
         # daprd against the working directory. An unchecked bad path would
         # otherwise surface ~30s later as a readiness timeout with no hint that
         # the path was the cause.
-        not components_dir.strip() or not Path(components_dir).is_dir()
+        not components_dir.strip() or not Path(components_dir).is_dir()  # noqa: ASYNC240 — dev-only daprd startup: one is_dir() check of the components dir
     ):
         raise DaprComponentsDirNotFoundError(value_summary=repr(components_dir))
     if config_file is not None and (
-        not config_file.strip() or not Path(config_file).is_file()
+        not config_file.strip() or not Path(config_file).is_file()  # noqa: ASYNC240 — dev-only daprd startup: one is_file() check of the config file
     ):
         raise DaprConfigFileNotFoundError(value_summary=repr(config_file))
 
@@ -475,7 +475,7 @@ async def embedded_dapr(
             # reached. Close before unlinking: Windows refuses to delete a file
             # that is still open.
             os.close(log_fd)
-            log_path.unlink(missing_ok=True)
+            log_path.unlink(missing_ok=True)  # noqa: ASYNC240 — dev-only daprd startup: one unlink of the log file when spawn fails
             raise
         # The child holds its own copy of the descriptor.
         os.close(log_fd)
@@ -501,7 +501,7 @@ async def embedded_dapr(
                     proc.kill()
                     await proc.wait()
             if not keep_log:
-                log_path.unlink(missing_ok=True)
+                log_path.unlink(missing_ok=True)  # noqa: ASYNC240 — dev-only daprd teardown: one unlink of the log file
     finally:
         if generated_components_path is not None:
             # conformance: ignore[P023] local-dev teardown of a self-generated temp dir holding a few component YAMLs — not a data-scaled tree, and an await here would be skipped on the cancellation path this finally exists to serve
