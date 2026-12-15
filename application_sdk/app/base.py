@@ -2281,10 +2281,17 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         lost worker): coverage must never fail the run whose lineage it reads.
         The result's ``coverage_status`` says what happened. An app that declares no
         ``lineage_coverage`` gets ``SKIPPED`` and no activity is scheduled.
+
+        **Replay.** ``workflow.patched("lineage-coverage-step")`` guards the
+        activity: a run whose history predates the call (in flight when the
+        build that adds it deploys) replays with ``SKIPPED`` and schedules
+        nothing.
         """
         if type(self).lineage_coverage is None:
             return LineageCoverageOutput(coverage_status="SKIPPED")
         try:
+            if workflow.in_workflow() and not workflow.patched("lineage-coverage-step"):
+                return LineageCoverageOutput(coverage_status="SKIPPED")
             return await self.lineage_coverage_step(input)
         # conformance: ignore[E004] coverage is observe-only; its failure is
         # reported in the result and never fails the run.
