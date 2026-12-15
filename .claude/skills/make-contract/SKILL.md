@@ -191,17 +191,19 @@ dev = [
 
 [tool.poe.tasks]
 generate.shell = """
+  set -e
   PKL="$(python -m application_sdk.dev.pkl path)"
   "$PKL" eval --project-dir contract -m . contract/app.pkl
-  uvx ruff check --fix --quiet --force-exclude app/generated/*.py
-  uvx ruff format --force-exclude app/generated/*.py
+  uvx ruff==0.17.7 check --fix --quiet --force-exclude app/generated
+  uvx ruff==0.17.7 format --force-exclude app/generated
 """
 ```
 
 Then `uv run poe generate` regenerates in one step, with the Pkl build the SDK
 pins and the same ruff pass the SDK's checks apply. Replace any other variant
 with it: a task that calls a bare `pkl`, one that evals into a subfolder and
-copies the output up, or one that runs a script after the eval. A copying
+copies the output up, or one that runs any script after the eval other than
+the app's existing `contract/post-generate.sh`. A copying
 variant only refreshes the files it copies, so outputs it skips (`_input.py`,
 `atlan.yaml`, nested entrypoint dirs) go stale without a diff.
 
@@ -210,9 +212,17 @@ variant only refreshes the files it copies, so outputs it skips (`_input.py`,
   function: the pinned `pkl eval`, then ruff on the generated Python. The task
   exists so a developer's local output is what those checks produce. A task
   that does anything else yields output they report as stale.
+- **`set -e`, pinned ruff, the whole folder.** `set -e` makes a failed eval
+  fail the task instead of being hidden by the ruff commands after it. Ruff is
+  pinned to the SDK's `GENERATED_RUFF_VERSION`. It is given `app/generated`,
+  not `app/generated/*.py`, because a bundle writes its Python in
+  per-entrypoint subfolders and an unmatched pattern makes ruff fail.
 - **Nothing after the eval.** Do not copy, move, patch or delete what the eval
   wrote. A step the SDK's regeneration does not run is dropped from every
-  artifact CI builds and tests.
+  artifact CI builds and tests. The one step it does run is
+  `contract/post-generate.sh`, after the eval and before ruff: an app that
+  still has one adds `sh contract/post-generate.sh` after the eval line until
+  the hook is removed. Never add one; move the step into the contract instead.
 - **The task is named `generate`.** Keep a `generate-contract` alias only if
   existing scripts call it.
 - **No resolve step in the task.** It evaluates against the committed

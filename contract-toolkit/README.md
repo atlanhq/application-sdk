@@ -794,10 +794,11 @@ dev = [
 
 [tool.poe.tasks]
 generate.shell = """
+  set -e
   PKL="$(python -m application_sdk.dev.pkl path)"
   "$PKL" eval --project-dir contract -m . contract/app.pkl
-  uvx ruff check --fix --quiet --force-exclude app/generated/*.py
-  uvx ruff format --force-exclude app/generated/*.py
+  uvx ruff==0.17.7 check --fix --quiet --force-exclude app/generated
+  uvx ruff==0.17.7 format --force-exclude app/generated
 """
 ```
 
@@ -821,9 +822,19 @@ output those checks report as stale.
   every app repo documents.
 - **Commit everything it writes**, and check `git status --short` is empty
   afterwards.
+- **`set -e`, pinned ruff, the whole folder.** `set -e` makes a failed eval
+  fail the task instead of being hidden by the ruff commands after it. Ruff is
+  pinned to the version the SDK's regeneration uses (`GENERATED_RUFF_VERSION`
+  in `.github/scripts/pkl_contract_layout.py`). It is given `app/generated`,
+  not `app/generated/*.py`, because a bundle writes its Python in
+  per-entrypoint subfolders.
 - **Nothing after it.** Do not copy, move, patch or delete what the eval
   wrote. A step the SDK's regeneration does not run is dropped from every
-  artifact CI builds and tests.
+  artifact CI builds and tests. The one step it does run is
+  `contract/post-generate.sh`, after the eval and before ruff: an app that
+  still has one adds `sh contract/post-generate.sh` after the eval line until
+  the hook is removed. Do not add one to a new app; hooks are being removed
+  from the fleet and their steps moved into the contract.
 
 Avoid the older per-app variant that evals into a subfolder and copies `*.json`
 up: outputs it doesn't copy (`_input.py`, `atlan.yaml`, nested entrypoint dirs)
