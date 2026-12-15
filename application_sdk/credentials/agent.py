@@ -777,7 +777,17 @@ async def check_secret_store_access(
 
     On any non-fatal outcome ``resolved`` carries the substituted credential dict
     so the caller can build credentials without a second store fetch.
+
+    A sealed spec is opened here, whether or not the caller already did (an
+    opened spec is not opened twice). That is the one way this raises: an
+    envelope that does not open is not a verdict on the store.
+
+    Raises:
+        AgentJsonKeyMismatchError: *spec* is sealed for a key this worker does
+            not hold (retryable).
+        CredentialParseError: *spec* is sealed and the envelope does not open.
     """
+    spec = open_agent_spec(spec)
     if spec.value_sources is not None and (
         secret_store is not None or not spec.value_sources
     ):

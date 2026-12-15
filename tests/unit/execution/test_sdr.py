@@ -693,6 +693,101 @@ class TestSdrAgentJsonResolution:
         resolved_ref = resolver.resolve_raw.await_args.args[0]
         assert resolved_ref.agent_spec.secret_path == "p"
 
+    @staticmethod
+    def _sealed_for(
+        monkeypatch: pytest.MonkeyPatch, spec: dict[str, object], *, secret: str
+    ) -> dict[str, object]:
+        """``agent_json`` sealed (v2) for the key derived from *secret*, on a
+        worker holding ``test-secret``."""
+        from application_sdk.credentials.envelope import (
+            ENVELOPE_KEY,
+            KEY_SEED_ENV,
+            PREVIOUS_KEY_SEED_ENV,
+            derive_key_pair,
+            seal_v2,
+        )
+
+        monkeypatch.delenv(KEY_SEED_ENV, raising=False)
+        monkeypatch.delenv(PREVIOUS_KEY_SEED_ENV, raising=False)
+        monkeypatch.setenv("ATLAN_AUTH_CLIENT_ID", "oauth-client-test")
+        monkeypatch.setenv("ATLAN_AUTH_CLIENT_SECRET", "test-secret")
+        advert = derive_key_pair(secret, client_id="oauth-client-test").advert()
+        return {
+            "agent-name": "acme",
+            ENVELOPE_KEY: seal_v2(
+                json.dumps(spec),
+                public_key=advert["pub"],
+                kem_public_key=advert["kem_pub"],
+                kem_kid=advert["kem_kid"],
+                agent_name="acme",
+            ),
+        }
+
+    async def test_sealed_placeholder_passes_the_input_credentials_through(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A sealed name-only placeholder is decided once opened: like a
+        # plaintext one, it never resolves to an empty bundle.
+        from application_sdk.handler.contracts import HandlerCredential
+
+        sealed = self._sealed_for(
+            monkeypatch, {"agent-name": "acme"}, secret="test-secret"
+        )
+        handler = _StubHandler()
+        preflight = self._by_name(handler)[SDR_PREFLIGHT_ACTIVITY]
+        creds = [HandlerCredential(key="api_key", value="secret123")]
+        with mock.patch(
+            "application_sdk.execution._temporal.sdr.CredentialResolver",
+        ) as resolver_cls:
+            await preflight(PreflightInput(credentials=creds, agent_json=sealed))
+
+        resolver_cls.assert_not_called()
+        assert handler.preflight_input is not None
+        assert handler.preflight_input.credentials == creds
+
+    async def test_key_mismatch_fails_the_activity_as_retryable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Sealed for a key this worker does not hold (mid rotation): the
+        # activity fails retryable, so a retry can reach a replica that holds it.
+        from temporalio.exceptions import ApplicationError
+
+        sealed = self._sealed_for(
+            monkeypatch,
+            {"agent-name": "acme", "secret-path": "p"},
+            secret="rotated-secret",
+        )
+        handler = _StubHandler()
+        preflight = self._by_name(handler)[SDR_PREFLIGHT_ACTIVITY]
+        with pytest.raises(ApplicationError) as excinfo:
+            await preflight(PreflightInput(agent_json=sealed))
+        assert excinfo.value.type == "AgentJsonKeyMismatchError"
+        assert excinfo.value.non_retryable is False
+
+    async def test_tampered_envelope_fails_the_activity_as_non_retryable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from temporalio.exceptions import ApplicationError
+
+        from application_sdk.credentials.envelope import ENVELOPE_KEY
+
+        sealed = self._sealed_for(
+            monkeypatch,
+            {"agent-name": "acme", "secret-path": "p"},
+            secret="test-secret",
+        )
+        envelope = dict(sealed[ENVELOPE_KEY])  # type: ignore[arg-type]
+        ct = envelope["ct"]
+        envelope["ct"] = ("A" if ct[0] != "A" else "B") + ct[1:]
+        handler = _StubHandler()
+        preflight = self._by_name(handler)[SDR_PREFLIGHT_ACTIVITY]
+        with pytest.raises(ApplicationError) as excinfo:
+            await preflight(
+                PreflightInput(agent_json={**sealed, ENVELOPE_KEY: envelope})
+            )
+        assert excinfo.value.type == "CredentialParseError"
+        assert excinfo.value.non_retryable is True
+
     async def test_no_agent_json_skips_resolution(self) -> None:
         from application_sdk.handler.contracts import HandlerCredential
 

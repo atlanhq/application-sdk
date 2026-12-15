@@ -22,6 +22,7 @@ from application_sdk.errors.categories import Audience, FailureCategory
 from application_sdk.errors.leaves import AuthError, InvalidInputError, NotFoundError
 
 __all__ = [
+    "AgentJsonKeyMismatchError",
     "AtlanCredentialTypeError",
     "CredentialError",
     "CredentialNotFoundError",
@@ -139,6 +140,39 @@ class CredentialParseError(InvalidInputError, CredentialError):
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER
     _CATEGORICAL_BASE: ClassVar[type[AppError]] = InvalidInputError
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        credential_name: str | None = None,
+        cause: Exception | None = None,
+        error_code: ErrorCode | None = None,
+    ) -> None:
+        CredentialError.__init__(
+            self,
+            message,
+            credential_name=credential_name,
+            cause=cause,
+            error_code=error_code,
+        )
+
+
+@dataclass(kw_only=True)
+class AgentJsonKeyMismatchError(CredentialError):
+    """A sealed SDR ``agent_json`` names a worker key this worker does not hold.
+
+    The envelope's ``kid`` matches none of the worker's keys (current, or the
+    previous ones during a rotation). Retryable, unlike a damaged envelope
+    (:class:`CredentialParseError`): during a rolling rotation another replica
+    may already hold the key, so a retry can open it. Category ``AUTH`` and
+    audience ``USER``: when it persists, the agent's secret changed without
+    ``ATLAN_SDR_AGENT_JSON_PREVIOUS_KEY_SEED``, and the run must be dispatched
+    again. A :class:`CredentialError`, so credential ``except`` blocks catch it.
+    """
+
+    code: ClassVar[str] = "AUTH_AGENT_JSON_KEY_MISMATCH"
+    default_retryable: ClassVar[bool] = True
 
     def __init__(
         self,

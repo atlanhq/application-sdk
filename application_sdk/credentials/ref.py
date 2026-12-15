@@ -178,7 +178,10 @@ class CredentialRef(BaseModel, frozen=True):
         method = (source.extraction_method or "direct").strip().lower()
         agent = source.agent_json
 
-        agent_populated = agent is not None and agent.is_populated()
+        # A sealed spec routes to the agent here, unopened: workflow code never
+        # opens it. The resolver opens it in the activity and refuses a sealed
+        # name-only placeholder there, as this refuses a plaintext one.
+        agent_populated = agent is not None and agent.may_be_populated()
 
         if method == "agent" and agent_populated:
             return cls(agent_spec=agent)
@@ -280,7 +283,10 @@ class CredentialRef(BaseModel, frozen=True):
 
         Returns:
             A :class:`CredentialRef` with exactly one routing field
-            populated (``agent_spec`` or ``credential_guid``).
+            populated (``agent_spec`` or ``credential_guid``), except for a
+            sealed ``agent_json``, which carries the GUID too: the resolver
+            opens the spec and falls back to the GUID when it holds only a
+            name, as a plaintext name-only spec does here.
 
         Raises:
             ValueError: If no routable credential source is present.
@@ -294,12 +300,14 @@ class CredentialRef(BaseModel, frozen=True):
         # Raw workflow args, so agent_json may still be a JSON string, a dict, a
         # spec, or a placeholder. One ingress normaliser owns all of that.
         spec = normalize_agent_json(workflow_args.get("agent_json"))
-        agent_populated = spec is not None and spec.is_populated()
-
-        if method == "agent" and agent_populated:
-            return cls(agent_spec=spec)
-
         guid = workflow_args.get("credential_guid") or ""
+        if method == "agent" and spec is not None and spec.is_populated():
+            return cls(agent_spec=spec)
+        if method == "agent" and spec is not None and spec.may_be_populated():
+            # Sealed: decided once the resolver opens it, which falls back to
+            # the GUID carried here if it turns out to be a placeholder.
+            return cls(agent_spec=spec, credential_guid=guid)
+
         if guid:
             return cls(
                 name=guid,
@@ -394,7 +402,9 @@ def _names_a_credential(source: object) -> bool:
     Agent mode counts on its own: an ``extraction_method="agent"`` run with an
     empty spec is a misroute, and must reach the strict resolver to be refused
     rather than be read as naming no credential. An unpopulated spec (the AE's
-    name-only placeholder) does not count: AE replays it onto direct runs.
+    name-only placeholder) does not count: AE replays it onto direct runs. A
+    sealed spec does not count either: outside agent mode it is never routed,
+    and in agent mode the mode already counts.
     """
     if getattr(source, "credential_guid", ""):
         return True

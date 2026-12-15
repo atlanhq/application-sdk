@@ -398,16 +398,28 @@ class AgentCredentialSpec(BaseModel):
 
     def is_populated(self) -> bool:
         """True if this spec can resolve: a name plus a fetch anchor
-        (secret_path, key_type "single-key", or declared value sources), or a
-        sealed configuration, whose anchor is inside the envelope.
+        (secret_path, key_type "single-key", or declared value sources).
         Rejects the name-only AE placeholder that would otherwise resolve to
         empty credentials.
+
+        A sealed spec is not populated: its anchor, if any, is inside the
+        envelope, and a sealed name-only placeholder must still fall through
+        to ``credential_guid``. Routing that cannot open it (workflow code)
+        uses :meth:`may_be_populated`; resolution opens it first
+        (:func:`application_sdk.credentials.envelope.open_agent_spec`) and
+        asks the opened spec.
         """
         return bool(self.agent_name) and (
             bool(self.secret_path)
             or self.key_type == "single-key"
             or self.value_sources is not None
-            or self.sealed is not None
+        )
+
+    def may_be_populated(self) -> bool:
+        """:meth:`is_populated`, or a sealed spec with a name, which can only
+        be decided once an activity opens it."""
+        return self.is_populated() or (
+            bool(self.agent_name) and self.sealed is not None
         )
 
     def declares_sources(self) -> bool:

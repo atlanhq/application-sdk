@@ -497,12 +497,12 @@ def credential_gaps(
     method = (getattr(input_data, "extraction_method", "") or "direct").strip().lower()
     if method == "agent":
         spec = getattr(input_data, "agent_json", None)
-        if spec is None or not spec.is_populated():
-            gaps.append(("agent_json",))
-            return gaps
-        if spec.sealed is not None:
+        if spec is not None and spec.sealed is not None and spec.agent_name:
             # Its fields are inside the envelope, which only the activity that
             # connects opens; nothing here can check them.
+            return gaps
+        if spec is None or not spec.is_populated():
+            gaps.append(("agent_json",))
             return gaps
         raw = spec.to_raw_dict()
         schema = agent_schema(workflow_form, primary.credential_type)

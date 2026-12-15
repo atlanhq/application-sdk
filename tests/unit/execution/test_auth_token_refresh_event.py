@@ -238,6 +238,9 @@ class TestEmitTokenRefreshEvent:
         assert data["agent_json_key_alg"] == "X25519-HKDF-SHA256-A256GCM"
         assert data["agent_json_key_kid"] == pair.kid
         assert data["agent_json_key_pub"] == pair.advert()["pub"]
+        assert data["agent_json_key_kem_kid"] == pair.kem_kid
+        assert data["agent_json_key_kem_pub"] == pair.advert()["kem_pub"]
+        assert data["agent_json_key_since"].isdigit()
         assert all(isinstance(v, str) for v in data.values())
 
     async def test_payload_is_the_contract_model_with_string_values(self) -> None:

@@ -429,7 +429,8 @@ class SdrCredentialSource:
     *reference*: the real secret lives in the customer's Dapr / K8s secret
     store and only the worker can dereference it (``secret-path``). A
     populated spec (``is_populated()``, the same population gate as
-    :meth:`CredentialRef.resolve`) is resolved against the worker's secret
+    :meth:`CredentialRef.resolve`; a sealed one is opened first and gated on
+    what it holds) is resolved against the worker's secret
     store before the handler runs, into the same v3 ``[{key, value}]``
     :class:`HandlerCredential` list the handler gets over HTTP, so
     ``input.credentials`` round-trips identically however the credential
@@ -459,8 +460,12 @@ class SdrCredentialSource:
         *,
         probe_secret_store: bool = False,
     ) -> None:
+        # A sealed spec is kept unopened: whether it is populated is decided
+        # in resolve(), on the opened spec.
         self._agent_json = (
-            agent_json if agent_json is not None and agent_json.is_populated() else None
+            agent_json
+            if agent_json is not None and agent_json.may_be_populated()
+            else None
         )
         self._credentials = credentials
         self._probe = probe_secret_store
@@ -472,6 +477,10 @@ class SdrCredentialSource:
         # Open a sealed config here, in the activity: the probe below reads its
         # fields, and the workflow input that carried it stays ciphertext.
         agent_json = open_agent_spec(self._agent_json)
+        if not agent_json.is_populated():
+            # A sealed name-only placeholder: the input's own credentials, as
+            # for a plaintext one.
+            return ResolvedCredentials(credentials=list(self._credentials))
         infra = get_infrastructure()
         secret_store = infra.secret_store if infra is not None else None
         if self._probe:
