@@ -79,6 +79,9 @@ STORE_TIMEOUT_SECONDS = 600.0
 #: ``App.lineage_coverage_step``'s timeout, so an inner bound always fires first
 #: and the run gets a summary, not a bare activity timeout.
 TRANSFER_MARGIN_SECONDS = 200.0
+#: Free space the download must leave on the worker's disk, for the app's
+#: other activities on the same pod.
+DISK_RESERVE_BYTES = 512 * 1024 * 1024
 
 #: Tests switch this off to classify in-process.
 _ISOLATE = True
@@ -219,6 +222,30 @@ async def _fetch(prefix: str, local_dir: str, store: ObjectStore | None) -> int:
         return 0
 
 
+async def _fits_on_disk(prefix: str, store: ObjectStore | None) -> bool:
+    """Whether everything under ``prefix`` fits under ``TEMPORARY_PATH`` with
+    :data:`DISK_RESERVE_BYTES` to spare. ``True`` when either size can't be
+    read: the download then goes ahead, as it would without this check.
+    Never raises."""
+    try:
+        objects = await storage.list_keys_with_meta(
+            storage.normalize_key(prefix), store=store
+        )
+        needed = sum(int(item.size) for item in objects)
+        usage = await run_in_thread(shutil.disk_usage, constants.TEMPORARY_PATH)
+    except Exception:  # noqa: BLE001 - unknown size: the download decides
+        return True
+    if needed + DISK_RESERVE_BYTES <= usage.free:
+        return True
+    logger.warning(
+        "Lineage coverage skipped: the output is %d bytes and %d are free; "
+        "lineage is unaffected",
+        needed,
+        usage.free,
+    )
+    return False
+
+
 async def _store_rows(
     app: App, coverage_dir: str, summary: dict[str, Any]
 ) -> tuple[str, str]:
@@ -334,11 +361,20 @@ async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
         for path in (output_dir, coverage_dir, parts_dir):
             os.makedirs(path, exist_ok=True)
 
+        source = context.upstream_storage or deployment
+        if not await _fits_on_disk(output_prefix, source):
+            summary = _failed_summary(
+                app_cls.lineage_coverage, coverage_dir, run, OSError()
+            )
+            log_coverage_event(summary)
+            return LineageCoverageOutput(
+                coverage_status="FAILED",
+                error="InsufficientDisk",
+                coverage_prefix=coverage_prefix,
+            )
         # Always the whole prefix, into a fresh folder: a worker that holds
         # part of the output from an earlier step must not read half a run.
-        fetched = await _fetch(
-            output_prefix, output_dir, context.upstream_storage or deployment
-        )
+        fetched = await _fetch(output_prefix, output_dir, source)
         if not fetched:
             # No object store behind the run (local development): the prefix
             # is then the local folder itself.

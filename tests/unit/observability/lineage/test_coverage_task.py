@@ -41,6 +41,7 @@ from application_sdk.observability.lineage.run import (
     SUMMARY_FILE,
 )
 from tests.unit._doubles import ActivityInfo, ExecuteInput
+from tests.unit.private_stdlib import private_stdlib
 from tests.unit.observability.lineage import _coverage_app
 from tests.unit.observability.lineage._coverage_app import (
     FakeApp,
@@ -277,6 +278,65 @@ async def test_output_that_is_not_there_is_failed_not_raised(local_task, tmp_pat
     )
     assert (out.coverage_status, out.error) == ("FAILED", "OutputNotFound")
     assert FakeApp.stored == []
+
+
+async def test_output_too_big_for_the_disk_is_not_downloaded(
+    local_task, output_dir, monkeypatch
+):
+    """A second copy of the output must not fill the pod's disk under the
+    app's other activities: no room, no download."""
+    from types import SimpleNamespace
+
+    listing = AsyncMock(return_value=[SimpleNamespace(key="a.json", size=10**9)])
+    download = AsyncMock(return_value=[])
+    monkeypatch.setattr("application_sdk.storage.list_keys_with_meta", listing)
+    monkeypatch.setattr("application_sdk.storage.download_prefix", download)
+    fetch = AsyncMock(return_value=1)
+    monkeypatch.setattr(task_module, "_fetch", fetch)
+    with private_stdlib(task_module, "shutil") as local_shutil:
+        monkeypatch.setattr(
+            local_shutil,
+            "disk_usage",
+            lambda path: SimpleNamespace(total=2 * 10**9, used=0, free=10**9),
+        )
+        out = await run_lineage_coverage(
+            FakeApp(),  # type: ignore[arg-type]
+            LineageCoverageInput(output_prefix=str(output_dir)),
+        )
+    assert (out.coverage_status, out.error) == ("FAILED", "InsufficientDisk")
+    listing.assert_awaited_once()
+    fetch.assert_not_awaited()
+    download.assert_not_awaited()
+    assert local_task.uploads == []
+
+
+async def test_output_that_fits_or_cannot_be_sized_is_downloaded(
+    local_task, output_dir, monkeypatch
+):
+    from types import SimpleNamespace
+
+    listings = (
+        AsyncMock(return_value=[SimpleNamespace(key="a.json", size=10**6)]),
+        AsyncMock(side_effect=OSError("no store")),
+    )
+    with private_stdlib(task_module, "shutil") as local_shutil:
+        monkeypatch.setattr(
+            local_shutil,
+            "disk_usage",
+            lambda path: SimpleNamespace(total=10**12, used=0, free=10**12),
+        )
+        for listing in listings:
+            monkeypatch.setattr(
+                "application_sdk.storage.list_keys_with_meta", listing
+            )
+            fetch = AsyncMock(return_value=0)
+            monkeypatch.setattr(task_module, "_fetch", fetch)
+            out = await run_lineage_coverage(
+                FakeApp(),  # type: ignore[arg-type]
+                LineageCoverageInput(output_prefix=str(output_dir)),
+            )
+            assert out.coverage_status == "OK"
+            fetch.assert_awaited()
 
 
 @pytest.mark.parametrize(
