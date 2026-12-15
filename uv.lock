@@ -31,7 +31,7 @@ constraints = [
     { name = "pyjwt", specifier = ">=2.12.0" },
     { name = "pytest", specifier = "<9.2" },
     { name = "python-dotenv", specifier = ">=1.2.2" },
-    { name = "python-multipart", specifier = ">=0.0.26" },
+    { name = "python-multipart", specifier = ">=0.0.31" },
     { name = "pyyaml", specifier = ">=6.0.5" },
 ]
 
@@ -255,6 +255,7 @@ version = "3.65.0"
 source = { editable = "." }
 default-groups = ["dev", "test"]
 dependencies = [
+    { name = "anyio" },
     { name = "atlan-application-sdk-api" },
     { name = "authlib" },
     { name = "azure-identity" },
@@ -284,6 +285,7 @@ dependencies = [
     { name = "rocksdict" },
     { name = "temporalio" },
     { name = "typing-extensions" },
+    { name = "urllib3" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -385,6 +387,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = ">=4.14.2" },
     { name = "atlan-application-sdk", extras = ["sql"], marker = "extra == 'daft'" },
     { name = "atlan-application-sdk", extras = ["sql"], marker = "extra == 'incremental'" },
     { name = "atlan-application-sdk-api", editable = "packages/api" },
@@ -429,7 +432,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'tests'", specifier = ">=8.3.3,<10.0.0" },
     { name = "pytest-asyncio", marker = "extra == 'tests'", specifier = ">=1.4.0,<2.0.0" },
     { name = "python-dotenv", specifier = ">=1.2.2,<2.0.0" },
-    { name = "python-multipart", specifier = ">=0.0.26" },
+    { name = "python-multipart", specifier = ">=0.0.31" },
     { name = "pyyaml", specifier = ">=6.0.5,<7.0.0" },
     { name = "redis", extras = ["hiredis"], marker = "extra == 'distributed-lock'", specifier = ">=5.2.0,<9.0.0" },
     { name = "rocksdict", specifier = ">=0.3.0,<0.4.0" },
@@ -439,6 +442,7 @@ requires-dist = [
     { name = "temporalio", specifier = ">=1.38.0,<2.0.0" },
     { name = "temporalio", marker = "extra == 'workflows'", specifier = ">=1.38.0,<2.0.0" },
     { name = "typing-extensions", specifier = ">=4.12.2,<5" },
+    { name = "urllib3", specifier = ">=2.8.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30.0,<1.0.0" },
 ]
 provides-extras = ["workflows", "sql", "daft", "storage", "incremental", "iam-auth", "azure", "distributed-lock", "mcp", "tests", "harness", "scale-data-generator", "sqlalchemy", "pandas"]
@@ -483,6 +487,7 @@ name = "atlan-application-sdk-api"
 version = "3.65.0"
 source = { editable = "packages/api" }
 dependencies = [
+    { name = "anyio" },
     { name = "certifi" },
     { name = "fastapi" },
     { name = "httpx" },
@@ -495,6 +500,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = ">=4.14.2" },
     { name = "authlib", marker = "extra == 'pyatlan'", specifier = ">=1.9.11,<2" },
     { name = "boto3", marker = "extra == 'aws'", specifier = ">=1.38.6,<2.0.0" },
     { name = "certifi", specifier = ">=2026.10.19" },
@@ -510,7 +516,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.10.6,<3.0.0" },
     { name = "python-dotenv", marker = "extra == 'aws'", specifier = ">=1.2.2,<2.0.0" },
     { name = "python-dotenv", marker = "extra == 'sql'", specifier = ">=1.2.2,<2.0.0" },
-    { name = "python-multipart", specifier = ">=0.0.26" },
+    { name = "python-multipart", specifier = ">=0.0.31" },
     { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'sql'", specifier = ">=2.0.42,<3.0.0" },
     { name = "typing-extensions", specifier = ">=4.12.2,<5" },
 ]

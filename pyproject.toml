@@ -57,10 +57,13 @@ dependencies = [
     # azure-identity -> msal.
     "protobuf>=6.33.5,<8",  # CVE-2026-0994
     "pyjwt>=2.12.0,<3",  # CVE-2026-32597
+    # anyio arrives via httpx / starlette, urllib3 via requests (pyatlan).
+    "anyio>=4.14.2",  # CVE-2026-63349, CVE-2026-63374, CVE-2026-64847
+    "urllib3>=2.8.0",  # CVE-2026-97687, CVE-2026-97688, CVE-2026-97689
     # fastapi's File/Form parsing (handler/object_routes.py); fastapi imports
     # it, so it has no import site here. The floor is a CVE floor, and the api
     # wheel ships it with this exact pin (parity test).
-    "python-multipart>=0.0.26",  # CVE-2026-24486, CVE-2026-40347
+    "python-multipart>=0.0.31",  # CVE-2026-24486, CVE-2026-40347, CVE-2026-42561, CVE-2026-53537, CVE-2026-53538, CVE-2026-53539, CVE-2026-53540
     "pydantic>=2.10.6,<3.0.0",
     # `deprecated` (PEP 702) and `TypeAliasType`; arrives via pydantic today,
     # but it is imported directly, so it is declared directly.
@@ -1046,7 +1049,7 @@ extend-immutable-calls = [
 [tool.uv]
 default-groups = ["dev", "test"]
 constraint-dependencies = [
-    "python-multipart>=0.0.26",  # CVE-2026-24486, CVE-2026-40347
+    "python-multipart>=0.0.31",  # CVE-2026-24486, CVE-2026-40347, CVE-2026-42561, CVE-2026-53537, CVE-2026-53538, CVE-2026-53539, CVE-2026-53540
     "protobuf>=6.33.5",          # CVE-2026-0994
     "authlib>=1.9.11",  # CVE-2026-96760 (signature bypass), CVE-2026-28802, GHSA-jj8c-mmj3-mmgv, GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3, GHSA-f7j6-p4qx-gq99, GHSA-cg3f-7pqx-v33v, GHSA-2c3j-qwxw-7hg9, GHSA-7j7q-pr24-2r3f, GHSA-j9px-qhmf-w8c3, GHSA-vg67-6p2g-mfhc
     "pyjwt>=2.12.0",             # CVE-2026-32597
