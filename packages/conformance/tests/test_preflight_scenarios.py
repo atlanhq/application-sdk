@@ -742,7 +742,7 @@ def _assert_collectable(module: dict[str, str]) -> None:
     with warnings.catch_warnings():
         # The marker is registered by the consumer's conftest, not here.
         warnings.simplefilter("ignore", pytest.PytestUnknownMarkWarning)
-        exec(compile(source, "test_preflight.py", "exec"), namespace)  # noqa: S102
+        exec(compile(source, "test_preflight.py", "exec"), namespace)
     assert all(
         callable(namespace[name]) for name in namespace if name.startswith("test_")
     )

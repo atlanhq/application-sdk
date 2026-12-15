@@ -1312,6 +1312,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "Suppress with ``# conformance: ignore[T016] <reason>`` on the assignment\n"
             "line only when the overlay is intentionally single-queue (never fans out\n"
             "across matrix legs) and the hard-coded name is deliberate.\n"
+            "\n\n"
+            "**Naming.** The queue both sides must meet on is the derived task queue `atlan-{app}-{deployment}`, where `{app}` is the marketplace name ([ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/0026-app-names-derive-from-the-marketplace-name.md), rule 2). P074 checks the app's own names against the same table."
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.PRESCRIPTION,
@@ -1398,6 +1400,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "``def agent_spec`` line only when the hard-coded queue is deliberate\n"
             "(e.g. a single-leg suite that never fans out and whose overlay also\n"
             "hard-codes the same un-suffixed value).\n"
+            "\n\n"
+            "**Naming.** `agent_name` must resolve to `{app}-{deployment}` so the harness queue is the derived task queue `atlan-{app}-{deployment}`, where `{app}` is the marketplace name ([ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/0026-app-names-derive-from-the-marketplace-name.md), rule 2). P074 checks the app's own names against the same table."
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.PRESCRIPTION,
@@ -2022,6 +2026,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "Suppress with ``# conformance: ignore[T024] <reason>`` on the ``class``\n"
             "line when the mode is set dynamically (e.g. parametrised from an env\n"
             "var) rather than as a class attribute.\n"
+            "\n\n"
+            "**Naming.** The per-leg queue AGENT mode routes to is the derived task queue `atlan-{app}-{deployment}`, where `{app}` is the marketplace name ([ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/0026-app-names-derive-from-the-marketplace-name.md), rule 2)."
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.PRESCRIPTION,
@@ -2157,6 +2163,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "``ignore[T025]`` suppresses every entrypoint's finding at once. Each\n"
             "finding carries its entrypoint as a fingerprint discriminator, so\n"
             "per-entrypoint findings never share a SARIF fingerprint.\n"
+            "\n\n"
+            "**Naming.** In a bundle each tile is its `@entrypoint` (workflow type `{app}:{entrypoint}`, step name `{app}-{tile}`), so the tiles this rule lists are the derived names in [ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/0026-app-names-derive-from-the-marketplace-name.md), rules 2 and 4. P016 and P074 enforce those names."
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,

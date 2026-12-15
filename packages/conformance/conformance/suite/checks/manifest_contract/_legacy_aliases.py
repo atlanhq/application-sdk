@@ -144,7 +144,7 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
                 + "; ".join(
                     f"{path.relative_to(root)} declares "
                     f"[{_format_pairs(d.aliases) or 'none'}]"
-                    for (path, _), d in zip(documents, declared)
+                    for (path, _), d in zip(documents, declared, strict=True)
                 )
                 + ". The block is app-level, so every entry point's manifest must "
                 "carry the same copy — re-run the contract generation.",

@@ -92,7 +92,7 @@ def find_sleep_before_interaction(source: str) -> list[tuple[int, str]]:
         for block in blocks:
             if not isinstance(block, list):
                 continue
-            for current, following in zip(block, block[1:]):
+            for current, following in zip(block, block[1:], strict=False):
                 if not _is_asyncio_sleep(current):
                     continue
                 method = _calls_interaction(following)

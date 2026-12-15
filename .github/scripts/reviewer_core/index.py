@@ -323,7 +323,7 @@ class Index:
             imports=raw.get("imports", {}),
             aliases=raw.get("aliases", {}),
         )
-        for q, s in raw["symbols"].items():
+        for s in raw["symbols"].values():
             idx._add(Symbol(**s))
         idx._link()
         return idx

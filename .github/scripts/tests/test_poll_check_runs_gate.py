@@ -182,7 +182,7 @@ def test_gh_api_conditional_requires_a_token(monkeypatch):
 
     try:
         mod.gh_api_conditional("some/path")
-        assert False, "expected SystemExit"
+        raise AssertionError("expected SystemExit")
     except SystemExit as e:
         assert "GH_TOKEN" in str(e)
 
@@ -197,7 +197,7 @@ def test_gh_api_conditional_raises_on_transport_failure(monkeypatch):
 
     try:
         mod.gh_api_conditional("some/path")
-        assert False, "expected SystemExit"
+        raise AssertionError("expected SystemExit")
     except SystemExit as e:
         assert "Operation timed out" in str(e)
 
@@ -210,7 +210,7 @@ def test_gh_api_conditional_raises_on_http_error_status(monkeypatch):
 
     try:
         mod.gh_api_conditional("some/path")
-        assert False, "expected SystemExit"
+        raise AssertionError("expected SystemExit")
     except SystemExit as e:
         assert "403" in str(e)
         assert "API rate limit exceeded" in str(e)
@@ -296,7 +296,7 @@ def test_list_all_check_runs_raises_on_failure(monkeypatch):
 
     try:
         mod.list_all_check_runs(REPO, SHA)
-        assert False, "expected SystemExit"
+        raise AssertionError("expected SystemExit")
     except SystemExit as e:
         assert "rate limited" in str(e)
 
@@ -523,7 +523,7 @@ def test_main_accepts_names_json(monkeypatch):
 def test_main_rejects_invalid_names_json(monkeypatch):
     try:
         mod.main(["--repo", REPO, "--sha", SHA, "--names-json", "not json"])
-        assert False, "expected SystemExit"
+        raise AssertionError("expected SystemExit")
     except SystemExit as e:
         assert "not valid JSON" in str(e)
 
@@ -531,7 +531,7 @@ def test_main_rejects_invalid_names_json(monkeypatch):
 def test_main_rejects_non_list_names_json(monkeypatch):
     try:
         mod.main(["--repo", REPO, "--sha", SHA, "--names-json", '{"a": 1}'])
-        assert False, "expected SystemExit"
+        raise AssertionError("expected SystemExit")
     except SystemExit as e:
         assert "must be a JSON array" in str(e)
 
@@ -541,7 +541,7 @@ def test_main_rejects_both_name_and_names_json(monkeypatch):
         mod.main(
             ["--repo", REPO, "--sha", SHA, "--name", NAMES[0], "--names-json", "[]"]
         )
-        assert False, "expected SystemExit (argparse mutually exclusive)"
+        raise AssertionError("expected SystemExit (argparse mutually exclusive)")
     except SystemExit:
         pass
 

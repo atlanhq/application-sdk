@@ -146,6 +146,7 @@ def _otel_messages(tmp_path: Path, base_py: str) -> list[str]:
         "from opentelemetry.metrics import Observation\n",
         "import opentelemetry.trace\n",
         "from opentelemetry._logs import get_logger\n",
+        "from opentelemetry.logs import get_logger\n",
     ],
 )
 def test_opentelemetry_api_subpackages_are_provided(tmp_path: Path, src: str) -> None:

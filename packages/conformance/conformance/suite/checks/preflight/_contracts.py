@@ -506,10 +506,8 @@ class _Checker:
                 )
             if (
                 value is None
-                or isinstance(value, str)
-                and not value.strip()
-                or details
-                and field not in values
+                or (isinstance(value, str) and not value.strip())
+                or (details and field not in values)
             ):
                 missing.append(field)
         if missing:
@@ -652,11 +650,8 @@ class _Checker:
                 "F008",
                 "A transient is returned as the only evidence of a NOT_READY verdict. The source could not be asked, so there is no verdict to return: raise the retryable SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf instead. The gate records the raise as an unverifiable source and never blocks on a TIMEOUT; a hard gate retries SOURCE_UNAVAILABLE and RATE_LIMITED, and blocks on them only at its final attempt.",
             )
-        if (
-            status_name == "READY"
-            and any(p is False for p in passed)
-            or status_name == "NOT_READY"
-            and all(p is True for p in passed)
+        if (status_name == "READY" and any(p is False for p in passed)) or (
+            status_name == "NOT_READY" and all(p is True for p in passed)
         ):
             self.emit(
                 src,
@@ -843,10 +838,10 @@ class _Checker:
                     and self.typed_error(src, expr.func)
                     and not self.error_names(src, expr.func).intersection(caught)
                     and not self.raisable_transient(src, expr)
-                    or (
+                ) or (
+                    (
                         expr is None
-                        or isinstance(expr, ast.Name)
-                        and expr.id == error_name
+                        or (isinstance(expr, ast.Name) and expr.id == error_name)
                     )
                     and expected
                     and not caught.intersection({"Exception", "BaseException"})
@@ -889,8 +884,10 @@ class _Checker:
         for node in _nodes(func):
             if isinstance(node, ast.Return) and (
                 isinstance(node.value, ast.Dict)
-                or isinstance(node.value, ast.Constant)
-                and isinstance(node.value.value, bool)
+                or (
+                    isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, bool)
+                )
             ):
                 self.emit(
                     src,
@@ -922,10 +919,8 @@ class _Checker:
                         continue
                     kwargs = _kwargs(node)
                     entrypoint = _literal(kwargs.get("entrypoint"))
-                    if (
-                        "entrypoint" not in kwargs
-                        or isinstance(entrypoint, str)
-                        and entrypoint != name
+                    if "entrypoint" not in kwargs or (
+                        isinstance(entrypoint, str) and entrypoint != name
                     ):
                         self.emit(
                             src,

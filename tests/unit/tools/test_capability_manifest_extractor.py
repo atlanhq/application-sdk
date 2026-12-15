@@ -26,7 +26,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict  # noqa: UP035 — the rendered `Dict[...]` form is under test
+from typing import Any, ClassVar, Dict  # noqa: UP035 — the rendered `Dict[...]` form is under test
 
 import pytest
 
@@ -672,7 +672,7 @@ def test_contract_members_override_keeps_the_base_position() -> None:
 
 def test_contract_members_fall_back_to_own_members_without_an_mro() -> None:
     class _NoMro:
-        members = {"own": "member"}
+        members: ClassVar[dict[str, str]] = {"own": "member"}
 
         def mro(self) -> list[Any]:
             raise ValueError("cannot compute the MRO")

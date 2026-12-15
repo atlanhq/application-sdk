@@ -1044,8 +1044,8 @@ def parse_pr(value: str) -> int | None:
         return None
     try:
         number = int(value.lstrip("#"))
-    except ValueError:
-        raise SystemExit(f"::error::--pr must be a PR number, got {value!r}")
+    except ValueError as e:
+        raise SystemExit(f"::error::--pr must be a PR number, got {value!r}") from e
     if number < 1:
         raise SystemExit(f"::error::--pr must be a PR number, got {value!r}")
     return number

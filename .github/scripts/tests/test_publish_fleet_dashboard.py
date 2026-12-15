@@ -221,7 +221,7 @@ def test_empty_scan_is_refused(tmp_path):
 
 
 def test_missing_fleet_aggregate_on_a_full_run_is_refused(tmp_path):
-    with pytest.raises(RuntimeError, match="fleet.json"):
+    with pytest.raises(RuntimeError, match=r"fleet\.json"):
         publish(
             _scan_dir(tmp_path, with_fleet=False),
             PREFIX,

@@ -73,8 +73,10 @@ class ErrorFlow:
             for p in [*function.args.posonlyargs, *function.args.args]
             if p.arg not in {"self", "cls"}
         ]
+        # Not strict: a call may pass fewer positionals than the function takes.
         arguments = {
-            p.arg: Reference(arg, context) for p, arg in zip(params, call.args)
+            p.arg: Reference(arg, context)
+            for p, arg in zip(params, call.args, strict=False)
         }
         arguments.update(
             {

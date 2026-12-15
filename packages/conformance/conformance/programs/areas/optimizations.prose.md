@@ -311,7 +311,9 @@ two auto-fixable rules:
   serialize/deserialize helpers.  Classification is `"judgment"` (the
   key-type / `Options` / merge-semantics call requires reading the call site),
   so the edit is routed to residue for human confirmation.
-- **O005 UnresolvedAppNamePlaceholder** (dag-write-path, CONNECT-183) — a plain
+- **O005 UnresolvedAppNamePlaceholder** (superseded by P074 AppNameNotDerived,
+  FND-6324: findings now arrive as P074, blocking and not auto-fixed; the fix
+  below is unchanged) (dag-write-path, CONNECT-183) — a plain
   string literal (or an escaped-brace f-string, `f"atlan-{{app_name}}-prod"`,
   whose braces are *not* interpolated) still carries an unsubstituted
   `{app_name}` token, so the literal token freezes into whatever it is assigned
@@ -338,7 +340,8 @@ two auto-fixable rules:
   - **Legitimate cross-file resolution:** if the template is deliberately
     resolved by a caller in a *different* file than the one scanned (the
     rule's known blind spot), propose an inline
-    `# conformance: ignore[O005] <reason naming the resolving caller>` instead
+    `# conformance: ignore[P074] <reason naming the resolving caller>` (P074
+    reports it now; `ignore[O005]` suppresses nothing) instead
     of an edit, and route it to residue for human audit — an escaped-brace
     f-string (`f"{{app_name}}"`) is almost never legitimate, since nothing
     downstream can interpolate it either.

@@ -24,7 +24,7 @@ from tests.unit.conftest import UnmockedDaprSidecarCallError, intercept_dapr_sid
 
 async def test_unmocked_client_call_is_refused() -> None:
     async with AsyncDaprClient(base_url="http://localhost:3500") as client:
-        with pytest.raises(UnmockedDaprSidecarCallError, match="/v1.0/state/"):
+        with pytest.raises(UnmockedDaprSidecarCallError, match=r"/v1\.0/state/"):
             await client.get_state("statestore", "key")
 
 

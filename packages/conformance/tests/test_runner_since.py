@@ -43,8 +43,8 @@ _WARN_ONLY = (
 
 
 def _git(repo: Path, *args: str) -> None:
-    subprocess.run(  # noqa: S603
-        ["git", "-C", str(repo), *args],  # noqa: S607
+    subprocess.run(
+        ["git", "-C", str(repo), *args],
         check=True,
         capture_output=True,
         env={
@@ -191,8 +191,8 @@ def test_the_environment_supplies_the_default(
 def test_the_base_worktree_is_removed(repo: Path) -> None:
     (repo / "app" / "new.py").write_text(_SWALLOW.format(name="new"))
     _run(repo, "--since", "main")
-    listed = subprocess.run(  # noqa: S603
-        ["git", "-C", str(repo), "worktree", "list"],  # noqa: S607
+    listed = subprocess.run(
+        ["git", "-C", str(repo), "worktree", "list"],
         check=True,
         capture_output=True,
         text=True,
@@ -207,15 +207,15 @@ def test_a_plain_mv_is_followed_and_the_index_is_left_alone(repo: Path) -> None:
     has (or has not) staged may change.
     """
     (repo / "app" / "old.py").rename(repo / "app" / "moved.py")
-    before = subprocess.run(  # noqa: S603
-        ["git", "-C", str(repo), "status", "--porcelain"],  # noqa: S607
+    before = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain"],
         check=True,
         capture_output=True,
         text=True,
     ).stdout
     assert _run(repo, "--since", "main") == 0
-    after = subprocess.run(  # noqa: S603
-        ["git", "-C", str(repo), "status", "--porcelain"],  # noqa: S607
+    after = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain"],
         check=True,
         capture_output=True,
         text=True,

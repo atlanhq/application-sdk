@@ -34,7 +34,11 @@ import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 
-from conformance.suite.rules import _ALL_SERIES, assert_registry_consistent
+from conformance.suite.rules import (
+    _ALL_SERIES,
+    assert_registry_consistent,
+    get_rule,
+)
 from conformance.suite.schema.catalog import RemediationKind, RuleDefinition
 from conformance.suite.schema.disposition import EnforcementTier
 
@@ -167,7 +171,7 @@ _SERIES_META: list[SeriesMeta] = [
             "`suite.checks.httpx_proxy` (P066), "
             "`suite.checks.error_seam` (P043/P045, scans test files too), "
             "`suite.checks.determinism` (P020–P024, P031, P036, P054, P069), "
-            "`suite.checks.app_name_alignment` (P025), "
+            "`suite.checks.app_identity` (P074, folding in P025, K009, K013 and O005), "
             "`suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), "
             "`suite.checks.transform_templates` (P040, scans template YAML), "
             "`suite.checks.text_io_encoding` (P046), "
@@ -605,6 +609,19 @@ def _rule_suppression_example(meta: SeriesMeta, rule: RuleDefinition) -> str:
     return f"{prefix}{rule.id}] intentional: <why this is deliberate here>"
 
 
+def _successor(rule: RuleDefinition) -> tuple[RuleDefinition, SeriesMeta] | None:
+    """The rule that took *rule* over, with its series, or ``None``.
+
+    Only a rule-ID ``superseded_by`` counts; an ``sdk>=`` marker leaves the rule
+    reporting on apps pinned below that version.
+    """
+    target = rule.superseded_by
+    if target is None or target.startswith("sdk>="):
+        return None
+    meta = next(m for m in _SERIES_META if m.prefix == target[0])
+    return get_rule(target), meta
+
+
 def _render_rule_file(meta: SeriesMeta, rule: RuleDefinition) -> str:
     """A standalone single-rule document (``by-id/<RULE>.md``).
 
@@ -622,11 +639,28 @@ def _render_rule_file(meta: SeriesMeta, rule: RuleDefinition) -> str:
         f"[`{meta.output_filename}`](../{meta.output_filename}#{_rule_anchor(rule)})."
     )
     lines.append("")
-    lines.append(
-        "Suppress a finding on the violating line or the line directly above it:"
-    )
-    lines.append("")
-    lines.append(f"```python\n{_rule_suppression_example(meta, rule)}\n```")
+    successor = _successor(rule)
+    if successor is None:
+        lines.append(
+            "Suppress a finding on the violating line or the line directly above it:"
+        )
+        lines.append("")
+        lines.append(f"```python\n{_rule_suppression_example(meta, rule)}\n```")
+    else:
+        # A rule another rule took over reports nothing, so a directive naming
+        # it suppresses nothing. Print the successor's directive instead.
+        successor_rule, successor_meta = successor
+        lines.append(
+            f"Superseded by [{successor_rule.id}]({successor_rule.id}.md): "
+            f"{rule.id} reports nothing, and `ignore[{rule.id}]` suppresses "
+            f"nothing. Suppress the {successor_rule.id} finding instead, on the "
+            "line its message names or the line directly above it:"
+        )
+        lines.append("")
+        lines.append(
+            "```python\n"
+            f"{_rule_suppression_example(successor_meta, successor_rule)}\n```"
+        )
     lines.append("")
     lines.extend(_render_rule_block(rule))
     while lines and lines[-1] == "":

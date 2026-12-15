@@ -13,11 +13,11 @@ from typing import Any, ClassVar
 
 from loguru import logger
 from opentelemetry import trace as otel_trace
-from opentelemetry._logs import LogRecord, SeverityNumber
 from opentelemetry.context import Context
+from opentelemetry.logs import LogRecord, SeverityNumber
 from opentelemetry.metrics import Counter
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
 from typing_extensions import deprecated
 
 from application_sdk import _deprecation, _env
@@ -674,7 +674,7 @@ def _otlp_log_processor(endpoint: str) -> BatchLogRecordProcessor:
     otherwise pay for — including the handler on an API-only pod, which exports
     nothing over OTLP (FND-4257).
     """
-    from opentelemetry.exporter.otlp.proto.grpc._log_exporter import (  # noqa: PLC0415 — cold path: only when OTLP log export is enabled
+    from opentelemetry.exporter.otlp.proto.grpc.log_exporter import (  # noqa: PLC0415 — cold path: only when OTLP log export is enabled
         OTLPLogExporter,
     )
 
@@ -1111,6 +1111,23 @@ SEVERITY_MAPPING = {
     ],  # Using DEBUG severity for tracing level
 }
 
+#: OTel severity for each loguru level name. ``SEVERITY_MAPPING`` holds stdlib
+#: level numbers (INFO is 20), which are loguru's level numbers, not OTel's:
+#: on OTel's 1-24 scale 20 is ERROR4, and WARNING/ERROR/CRITICAL fall outside
+#: it. opentelemetry-sdk below 1.46 dropped a plain int on the wire (every
+#: record went out as UNSPECIFIED); 1.46 sends it as is, so the OTLP record is
+#: built from this table instead. An unknown level stays UNSPECIFIED.
+_OTEL_SEVERITY: dict[str, SeverityNumber] = {
+    "DEBUG": SeverityNumber.DEBUG,
+    "INFO": SeverityNumber.INFO,
+    "WARNING": SeverityNumber.WARN,
+    "ERROR": SeverityNumber.ERROR,
+    "CRITICAL": SeverityNumber.FATAL,
+    "ACTIVITY": SeverityNumber.INFO,
+    "METRIC": SeverityNumber.DEBUG,
+    "TRACING": SeverityNumber.DEBUG,
+}
+
 
 def _stdlib_level_method(level: int) -> str:
     """Name of the level method that serves stdlib integer *level*.
@@ -1466,7 +1483,7 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         Returns:
             LogRecord: OpenTelemetry LogRecord object with mapped severity and attributes.
         """
-        severity_number = SEVERITY_MAPPING.get(
+        severity_number = _OTEL_SEVERITY.get(
             record["level"], SeverityNumber.UNSPECIFIED
         )
 

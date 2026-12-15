@@ -1,8 +1,18 @@
 # ADR-0025: A Log Record's `app_name` Is the Run's Read Identity
 
+> **Status: Superseded by [ADR-0026](0026-app-names-derive-from-the-marketplace-name.md).**
+>
+> ADR-0026 writes down every name an app has, derived from its marketplace name. It
+> keeps rule 1 below (the framework stamps `app_name`, and no caller can override it)
+> and the tests in Enforcement. It drops rule 3 (another app's name under its own
+> key): every record now carries the framework-stamped `app`, so a caller never names
+> an app. Rule 4 is no longer needed for the same reason. The content below is kept
+> for its context.
+
 ## Status
-**Accepted.** Writes down a rule set by application-sdk #2951 (CNCT-129), which
-#5266 (FND-5241) broke and FND-6315 restored. See also the `app_name` note in
+**Superseded** by [ADR-0026](0026-app-names-derive-from-the-marketplace-name.md).
+Originally accepted to write down a rule set by application-sdk #2951 (CNCT-129),
+which #5266 (FND-5241) broke and FND-6315 restored. See also the `app_name` note in
 [Monitoring](../concepts/monitoring.md).
 
 ## Context

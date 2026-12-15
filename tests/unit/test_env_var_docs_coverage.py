@@ -264,7 +264,8 @@ class _Bindings:
             if isinstance(target, ast.Name):
                 self._bind(target, row)
             elif isinstance(target, ast.Tuple) and isinstance(row, ast.Tuple):
-                for name, item in zip(target.elts, row.elts):
+                # Not strict: a starred target binds a different number of items.
+                for name, item in zip(target.elts, row.elts, strict=False):
                     self._bind(name, item)
 
     def _literal_rows(self, iterable: ast.expr) -> list[ast.expr]:

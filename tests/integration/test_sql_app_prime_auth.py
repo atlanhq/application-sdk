@@ -218,8 +218,8 @@ async def test_extracts_still_run_concurrently_after_prime(tmp_path) -> None:
     # Compute pairwise overlap. With ``asyncio.gather`` + 50ms sleeps,
     # extract connections must have at least one overlapping pair.
     overlapping_pairs = 0
-    for i, (a_label, a_start, a_end) in enumerate(extract_windows):
-        for b_label, b_start, b_end in extract_windows[i + 1 :]:
+    for i, (_a_label, a_start, a_end) in enumerate(extract_windows):
+        for _b_label, b_start, b_end in extract_windows[i + 1 :]:
             if a_start < b_end and b_start < a_end:
                 overlapping_pairs += 1
 

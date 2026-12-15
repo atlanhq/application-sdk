@@ -119,7 +119,7 @@ def _declared_form_keys(source: str) -> dict[str, int]:
     return keys
 
 
-def _manifest_placeholders(root: Path, contract) -> set[str] | None:  # noqa: ANN001
+def _manifest_placeholders(root: Path, contract) -> set[str] | None:
     """Union of every ``{{...}}`` placeholder across the app's manifests.
 
     Scans the raw manifest text rather than only the ``extract`` node's args: a
@@ -142,7 +142,7 @@ def _manifest_placeholders(root: Path, contract) -> set[str] | None:  # noqa: AN
     return found if read_any else None
 
 
-def scan_all(paths: list[Path], root: Path) -> list[Finding]:  # noqa: ARG001
+def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     """Report ``uiConfig`` form keys with no placeholder in any manifest.
 
     No-ops when ``contract/app.pkl`` is absent or declares no ``uiConfig``, when

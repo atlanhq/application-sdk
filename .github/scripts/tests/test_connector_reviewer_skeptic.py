@@ -97,7 +97,9 @@ def test_an_upheld_finding_still_blocks(repo: Path):
     assert req.get("prompt_cache_key") == "connector-reviewer-skeptic"
     offered = cast(list[dict[str, Any]], req["tools"])
     fns = [cast(dict[str, Any], t.get("function") or {}) for t in offered]
-    tools = {t.get("name") or fn.get("name") for t, fn in zip(offered, fns)}
+    tools = {
+        t.get("name") or fn.get("name") for t, fn in zip(offered, fns, strict=True)
+    }
     assert tools == {
         "find_symbol",
         "search_code",

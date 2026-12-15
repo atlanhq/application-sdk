@@ -258,7 +258,7 @@ class TestTaskContractValidation:
         class DcInput(Input):
             value: str = ""
 
-        with pytest.raises(TaskDeclarationError, match="DcInput.*@dataclass"):
+        with pytest.raises(TaskDeclarationError, match=r"DcInput.*@dataclass"):
 
             class MyApp:
                 @task
@@ -272,7 +272,7 @@ class TestTaskContractValidation:
         class DcOutput(Output):
             result: str = ""
 
-        with pytest.raises(TaskDeclarationError, match="DcOutput.*@dataclass"):
+        with pytest.raises(TaskDeclarationError, match=r"DcOutput.*@dataclass"):
 
             class MyApp:
                 @task
@@ -289,7 +289,7 @@ class TestTaskContractValidation:
         class Child(DcBase):
             other: str = ""
 
-        with pytest.raises(TaskDeclarationError, match="Child.*@dataclass"):
+        with pytest.raises(TaskDeclarationError, match=r"Child.*@dataclass"):
 
             class MyApp:
                 @task

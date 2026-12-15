@@ -24,23 +24,24 @@ dependencies = [
     "atlan-application-sdk-api==3.65.0",
     # The OTLP gRPC exporters only, not the opentelemetry-exporter-otlp meta
     # package: that also pulls the HTTP exporter, which nothing imports.
-    "opentelemetry-exporter-otlp-proto-grpc>=1.45.0,<2.0.0",
+    "opentelemetry-exporter-otlp-proto-grpc>=1.46.1,<2.0.0",
     # Imported directly (opentelemetry.sdk / .trace / .metrics / ._logs), so
     # declared directly rather than left to arrive through the exporter.
-    # Capped below 1.46: its get_logger() breaks FastAPI 0.165's native
-    # telemetry, so every request answers 500 (FND-5913). Lift with a
-    # compatible FastAPI or opentelemetry release.
-    "opentelemetry-api>=1.45.0,<1.46.0",
-    "opentelemetry-sdk>=1.45.0,<2.0.0",
-    "opentelemetry-exporter-prometheus>=0.66b0,<0.67",
-    "opentelemetry-instrumentation-fastapi>=0.66b0,<0.67",
+    # Floor 1.46.1: 1.46.0's get_logger() broke FastAPI 0.165.1's native
+    # telemetry, so every request answered 500 (FND-5913); 1.46.1 fixes it.
+    # The contrib packages below pin opentelemetry-api to their own release,
+    # so all four move together.
+    "opentelemetry-api>=1.46.1,<1.47.0",
+    "opentelemetry-sdk>=1.46.1,<2.0.0",
+    "opentelemetry-exporter-prometheus>=0.67b1,<0.68",
+    "opentelemetry-instrumentation-fastapi>=0.67b1,<0.68",
     "prometheus-client>=0.20.0,<1.0",
     # Plain fastapi plus the two packages of its [standard] extra the SDK uses:
     # uvicorn serves the handler and the worker's health/metrics app, and
     # python-multipart parses the object-store upload route's form. The rest of
     # [standard] (fastapi-cli, jinja2, email-validator, pydantic-settings, ...)
     # was never imported and shipped in every connector image.
-    "fastapi>=0.165.0,<0.166.0",
+    "fastapi>=0.167.0,<0.168.0",
     "uvicorn[standard]>=0.30.0,<1.0.0",
     "pyatlan>=11.10.0,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
     "httpx>=0.29.0,<1",
@@ -71,7 +72,7 @@ dependencies = [
     # Before widening it, check the new minor still has _core.min_level.
     "loguru>=0.8.0,<0.9.0",
     "python-dotenv>=1.2.2,<2.0.0",  # CVE-2026-28684 (symlink file overwrite)
-    "pyyaml>=6.0.2,<7.0.0",
+    "pyyaml>=6.0.5,<7.0.0",  # CVE-2026-142207
     "obstore>=0.12.0,<0.13.0",
     # Cloud credential libraries — required at runtime for any storage auth mode;
     # connectors don't know which auth mechanism a deployment will choose, so
@@ -704,15 +705,55 @@ extend-select = [
     "LOG009",  # logger.warn() is deprecated — use .warning()
     "BLE001",  # blind `except Exception` / `except BaseException` (FND-4294)
     "RUF100",  # unused `noqa` — keeps every suppression live (FND-4294)
+    # ruff-specific correctness rules chosen in FND-4181, named one by one so a
+    # ruff bump cannot change what is enforced (FND-4194). Mirrored in
+    # packages/conformance/pyproject.toml; test_lint_guards.py holds the two equal.
+    "RUF006",  # un-referenced asyncio.create_task(): the task can be garbage-collected mid-run
+    "RUF008",  # mutable default in a dataclass field: one object shared by every instance
+    "RUF009",  # function call as a dataclass default: evaluated once, at class definition
+    "RUF012",  # mutable class attribute default without ClassVar: shared by every instance
+    "RUF013",  # implicit Optional: `x: int = None` hides that None is accepted
+    "RUF016",  # index of an invalid type (str/float on a list): a TypeError at runtime
+    "RUF017",  # sum() over lists: quadratic list concatenation
+    "RUF018",  # walrus inside assert: the assignment vanishes under python -O
+    "RUF020",  # `Never | T`: the Never member is meaningless
+    "RUF021",  # `and` inside `or` without parentheses: precedence is easy to misread
+    "RUF024",  # dict.fromkeys() with a mutable value: every key shares one object
+    "RUF026",  # defaultdict(default_factory=...): becomes a key, not the factory
+    "RUF028",  # formatter suppression comment that has no effect
+    "RUF030",  # print() inside assert: the message prints and the assert gets None
+    "RUF032",  # Decimal(float literal): the float's binary error is kept
+    "RUF033",  # __post_init__ with defaults: InitVar defaults are ignored there
+    "RUF034",  # if-expression whose branches are identical
+    "RUF040",  # non-string literal as an assert message: likely meant to be a string
+    "RUF043",  # pytest.raises(match=) with unescaped regex metacharacters
+    "RUF048",  # map(int, __version__.split(".")): breaks on pre-release tags
+    "RUF049",  # @dataclass on an Enum: unsupported, changes member semantics
+    "RUF053",  # Generic[...] combined with PEP 695 type parameters
+    "RUF060",  # membership test on an empty collection: always False
+    "RUF063",  # __annotations__ read from a class __dict__: misses lazily-built annotations
+    "RUF064",  # non-octal mode passed to os.chmod and friends: wrong permissions
+    "RUF068",  # duplicate entries in __all__
+    "RUF071",  # os.path.commonprefix(): character-wise, not path-wise
+    "RUF101",  # noqa naming a redirected rule code: use the current code
+    "RUF102",  # noqa naming a rule code that does not exist
+    "RUF103",  # malformed suppression comment: suppresses nothing
+    "RUF104",  # unmatched range suppression (`ruff: disable` with no `enable`): suppresses too much
+    "RUF200",  # invalid pyproject.toml metadata
     "DTZ",     # naive datetime: now()/fromtimestamp()/strptime() without a tz read host-local time (FND-5226)
-    "B017",    # `pytest.raises(Exception)`: passes whatever went wrong (FND-5483)
+    # flake8-bugbear (FND-4191). Covers B006 (mutable argument default: one
+    # dict shared by every call that takes the default, FND-5249) and B017
+    # (`pytest.raises(Exception)`: passes whatever went wrong, FND-5483).
+    "B",
     "PT011",   # `pytest.raises(ValueError)` etc. with no `match=`: passes on the wrong ValueError (FND-5483)
     "UP",      # pyupgrade: syntax older than requires-python (`Optional`, `typing.List`, `%`-format, ...) (FND-5249)
-    "B006",    # mutable argument default: one dict shared by every call that takes the default (FND-5249)
 ]
 # UP042 (`class X(str, Enum)` -> `StrEnum`) changes what str() and format()
 # return for a member, and those strings reach the wire. Not a syntax upgrade.
-ignore = ["UP042"]
+# B009 / B010 (`getattr` / `setattr` with a constant name): the repo uses them
+# on purpose to reach attributes pyright can't see; rewriting them to plain
+# attribute access trades the lint for reportAttributeAccessIssue errors.
+ignore = ["UP042", "B009", "B010"]
 # ANN401 (`typing.Any` in a signature) is deliberately NOT selected here: ~490
 # existing sites would make every run red. .github/scripts/check_ann401_baseline.py
 # holds application_sdk/ to .github/scripts/ann401_baseline.json, per file, and
@@ -725,6 +766,16 @@ ignore = ["UP042"]
 # .github/scripts/complexity_baseline.json, which only shrinks. It also runs
 # ruff --isolated, so a select, ignore, per-file-ignores entry or raised
 # max-complexity / max-statements here would have no effect (FND-4266).
+
+[tool.ruff.lint.flake8-bugbear]
+# Calls B008 (call in an argument default) and B039 (mutable ContextVar
+# default) treat as immutable. `fastapi.File(...)` is FastAPI's parameter
+# marker, not a shared value. `ExecutionContext` is a frozen dataclass of
+# str / int fields.
+extend-immutable-calls = [
+    "fastapi.File",
+    "application_sdk.observability.context.ExecutionContext",
+]
 
 [tool.ruff.lint.per-file-ignores]
 "application_sdk/main.py" = ["T201"]
@@ -995,6 +1046,7 @@ constraint-dependencies = [
     # extra keeps `pytest<10` for consumer apps.
     "pytest<9.2",
     "httpx2>=2.18.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
+    "pyyaml>=6.0.5",  # CVE-2026-142207
 ]
 
 # packages/conformance is a workspace member, so this uv.lock is the only lock

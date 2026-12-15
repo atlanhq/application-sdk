@@ -276,7 +276,7 @@ async def test_expired_token_is_rejected(private_key: bytes) -> None:
     await asyncio.sleep(5)
 
     # Any authenticated call must now be rejected.
-    with pytest.raises(RPCError, match="[Rr]equest unauthorized"):
+    with pytest.raises(RPCError, match=r"[Rr]equest unauthorized"):
         await client.service_client.workflow_service.describe_namespace(
             DescribeNamespaceRequest(namespace=_NAMESPACE)
         )

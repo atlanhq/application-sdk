@@ -597,7 +597,7 @@ class BaseFullDAGE2ETest:
         # we do them in-process so the published seed has concrete
         # values the worker can act on).
         mustache_subs = self._mustache_substitutions()
-        for name, node in dag.items():
+        for node in dag.values():
             inputs = node.get("inputs")
             if not isinstance(inputs, dict):
                 continue

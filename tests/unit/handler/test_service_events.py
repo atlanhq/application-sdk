@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import ClassVar
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -246,7 +248,9 @@ class TestEventTriggerEndpoint:
 
         class _EvEpApp(App):
             name = "ev-ep"
-            legacy_workflow_types = {"LegacyEventWorkflow": "ingest"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                "LegacyEventWorkflow": "ingest"
+            }
 
             @entrypoint(default=True)
             async def ingest(self, input: _RoutingInput) -> _RoutingOutput:

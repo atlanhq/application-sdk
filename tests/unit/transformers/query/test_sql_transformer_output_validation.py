@@ -77,7 +77,7 @@ def test_transform_metadata_output_validation(
 
         # validate each record in the transformed output with the expected output
         for idx, (expected, actual) in enumerate(
-            zip(expected_transformed_output, transformed_result_ouput)
+            zip(expected_transformed_output, transformed_result_ouput, strict=True)
         ):
             logger.info("Validating record %d of %s", idx + 1, file_name)
             remove_run_time_sensitive_fields(expected)

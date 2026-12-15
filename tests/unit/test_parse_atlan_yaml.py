@@ -340,7 +340,7 @@ def test_env_overrides_not_a_mapping_rejected(tmp_path, monkeypatch):
 def test_env_overrides_channel_value_not_a_mapping_rejected(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     _write(tmp_path, _with_overrides({"beta": "not-a-mapping"}))
-    with pytest.raises(AtlanYamlError, match="env_overrides.beta must be a mapping"):
+    with pytest.raises(AtlanYamlError, match=r"env_overrides\.beta must be a mapping"):
         parse_atlan_yaml.parse()
 
 
@@ -348,7 +348,7 @@ def test_env_overrides_tenant_value_not_a_mapping_rejected(tmp_path, monkeypatch
     monkeypatch.chdir(tmp_path)
     _write(tmp_path, _with_overrides({"tenant-xyz": ["not", "a", "mapping"]}))
     with pytest.raises(
-        AtlanYamlError, match="env_overrides.tenant-xyz must be a mapping"
+        AtlanYamlError, match=r"env_overrides\.tenant-xyz must be a mapping"
     ):
         parse_atlan_yaml.parse()
 

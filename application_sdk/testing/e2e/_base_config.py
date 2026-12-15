@@ -8,6 +8,8 @@ Each layer calls only methods on itself or a layer below it. Subclass
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar
 
 from application_sdk.testing.e2e._manifest_identity import (
@@ -78,23 +80,23 @@ class _E2EConfig:
     # degrades to "queue unknown" when it is empty (a suite reusing a
     # pre-existing ae_workflow_slug never builds a seed DAG). Plain instance
     # field, same reason as source_available above; always replaced wholesale,
-    # never mutated in place, so the class-level empty default is not shared
-    # state.
-    _node_dispatch: dict[str, NodeDispatch] = {}
+    # never mutated in place. The class-level default is a read-only empty
+    # mapping, so an in-place write raises instead of leaking across suites.
+    _node_dispatch: Mapping[str, NodeDispatch] = MappingProxyType({})
     # Task queue -> what Temporal said was polling it when the poll stopped
     # early. Populated by _capture_stop_point_pollers, which is a no-op unless
     # a Temporal address is configured, and read only by _claim_clause. Empty
     # therefore means "not observed", never "no pollers" — the observed
     # no-pollers answer is a recorded reading whose tuple is empty. Plain
     # instance field, same reason as source_available above.
-    _queue_pollers: dict[str, QueuePollerReading] = {}
+    _queue_pollers: Mapping[str, QueuePollerReading] = MappingProxyType({})
     # Node name -> the identity the app under test declares for that node,
     # captured from the manifest-derived seed DAG in _bootstrap_workflow and
     # read only by _assert_deployed_manifest_matches. Empty means there is
     # nothing to compare against (a hand-crafted legacy seed DAG, or a suite
     # reusing a pre-existing ae_workflow_slug), and the check self-skips. Plain
     # instance field, same reason as source_available above.
-    _expected_node_identities: dict[str, DagNodeIdentity] = {}
+    _expected_node_identities: Mapping[str, DagNodeIdentity] = MappingProxyType({})
     # The deprecated sync AE/Atlas client, built on first access rather than in
     # setup_method — see the `client` property for why lazily. Plain instance
     # field with a class-level default, same reason as source_available above,

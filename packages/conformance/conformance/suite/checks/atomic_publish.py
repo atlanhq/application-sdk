@@ -360,7 +360,9 @@ class _AtomicPublishChecker(ast.NodeVisitor):
         """Outer-to-inner taint with shadowing: a scope's clean re-binding of a
         name sheds outer taint; its own taint (applied after) always wins."""
         effective: set[str] = set()
-        for tainted, shadowed in zip(self._tainted_stack, self._shadow_stack):
+        for tainted, shadowed in zip(
+            self._tainted_stack, self._shadow_stack, strict=True
+        ):
             effective -= shadowed
             effective |= tainted
         return frozenset(effective)

@@ -15,7 +15,7 @@ from typing import Annotated
 from unittest import mock
 
 import pytest
-from pydantic import ConfigDict
+from pydantic import ConfigDict, Field
 
 from application_sdk.app.base import (
     App,
@@ -54,7 +54,7 @@ class _StartInput(Input):
     """A workflow start payload that carries refs, nested and in a list."""
 
     records: FileReference
-    extra: Annotated[list[FileReference], MaxItems(4)] = []
+    extra: Annotated[list[FileReference], MaxItems(4)] = Field(default_factory=list)
 
 
 class _StatefulInput(Input):

@@ -203,7 +203,7 @@ class RolloverPolicy(ABC):
     def should_roll(self, state: BufferState) -> bool:
         """Return True to trigger a rollover after the current ``append``."""
 
-    def on_flush(self) -> None:
+    def on_flush(self) -> None:  # noqa: B027 — optional hook, no-op by default
         """Hook fired after every successful flush.
 
         Override to reset any policy-internal state (e.g. a counter that
