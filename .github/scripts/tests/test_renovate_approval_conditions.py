@@ -1571,7 +1571,7 @@ class TestExtractionParity:
     regression.
     """
 
-    CASES = [
+    CASES = (
         (
             "clean renovate PR",
             {},
@@ -1693,7 +1693,7 @@ class TestExtractionParity:
             False,
             [f"No open PRs found for SHA {SHA} — nothing to do."],
         ),
-    ]
+    )
 
     @pytest.mark.parametrize(
         "name,kwargs,approves,expected_lines",

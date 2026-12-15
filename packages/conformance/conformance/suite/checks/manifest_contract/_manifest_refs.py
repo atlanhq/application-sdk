@@ -31,7 +31,7 @@ from typing import Any
 from conformance.suite.checks._ast_common import iter_strings
 
 
-def manifest_paths_for_contract(root: Path, contract) -> list[Path]:  # noqa: ANN001
+def manifest_paths_for_contract(root: Path, contract) -> list[Path]:
     """Return the ``manifest.json`` paths implied by the P016 contract-scan mode."""
     generated = root / "app" / "generated"
     if contract.mode == "single":

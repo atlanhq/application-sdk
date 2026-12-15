@@ -3949,7 +3949,7 @@ lowercase-hyphenated, no `atlan-` prefix, no `-app` suffix | `contract/app.pkl`,
 `atlan.yaml` | | `atlan.yaml` `name` | the contract's name, when there is a contract |
 `atlan.yaml` (it is generated from the contract) | | Registered App name | `{app}` |
 every leaf App class (`name`, or the kebab-cased class name when unset) | | Workflow
-type | `{app}` or `{app}:{entrypoint}`, or one of the six system types | the app's own
+type | `{app}` or `{app}:{entrypoint}`, or one of the seven system types | the app's own
 nodes in `app/generated/**/manifest.json` | | Step name (`app_name`) | `{app}` in a
 one-tile app; `{app}-{tile}` in a multi-tile app, or `{app}` for a tile named after the
 app | the app's own nodes | | Task queue | `atlan-{app}-{deployment}` | the app's own
@@ -3958,13 +3958,14 @@ nodes | | `ATLAN_APPLICATION_NAME` | unset, or `{app}` | `.env.example`, `Docker
 `.github/workflows/tests.yaml` |
 
 A node is another app's when it runs on a system app's queue (`atlan-publish-…`,
-`atlan-query-intelligence-…`, …), runs a toolkit-owned workflow, or is an Automation
-Engine node. Its names are that app's, so only its step name is checked: it must be the
-app that runs it (formerly K013).
+`atlan-query-intelligence-…`, `atlan-bridge-…`, …), runs a toolkit-owned workflow, or is
+an Automation Engine node. Its names are that app's, so only its step name is checked:
+it must be the app that runs it (formerly K013).
 
 The system workflow types `PublishWorkflow`, `QueryIntelligenceWorkflow`,
-`LineageWorkflow`, `KeifuWorkflow`, `NotificationWorkflow` and `PowerQueryParserApp` are
-the only fixed exemptions (ADR-0026 rule 5).
+`LineageWorkflow`, `KeifuWorkflow`, `NotificationWorkflow`, `PowerQueryParserApp` and
+`PopularityWorkflow` are the only fixed exemptions (ADR-0026 rule 5), each for the
+system app that owns it.
 
 It also fails:
 

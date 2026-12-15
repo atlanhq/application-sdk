@@ -2091,5 +2091,5 @@ def test_a_wrong_typed_run_event_raises_rather_than_being_ignored(ctx, match):
 def test_a_wrong_typed_merge_commit_oid_raises():
     node = _merged(1, _run_contexts([]))
     node["mergeCommit"]["oid"] = 12345
-    with pytest.raises(GhError, match="mergeCommit.oid"):
+    with pytest.raises(GhError, match=r"mergeCommit\.oid"):
         parse_arrival_nodes(json.loads(_arrival_nodes(node)), GATE)

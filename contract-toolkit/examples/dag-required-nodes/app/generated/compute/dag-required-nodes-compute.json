@@ -1,6 +1,6 @@
 {
-  "id": "report",
-  "name": "Report",
+  "id": "dag-required-nodes-compute",
+  "name": "Compute",
   "logo": "https://assets.atlan.com/assets/ph-gear-light.svg",
   "config": {
     "properties": {

@@ -1,5 +1,5 @@
 {
-  "id": "crawler",
+  "id": "bundle-crawler",
   "name": "Crawler",
   "logo": "https://assets.atlan.com/assets/snowflake.svg",
   "config": {

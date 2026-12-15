@@ -8,6 +8,25 @@ icon_url: https://assets.atlan.com/assets/ph-gear-light.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: dag-required-nodes
+  registered_app_name: dag-required-nodes
+  task_queue_prefix: atlan-dag-required-nodes
+  connector_config_name: atlan-connectors-dag-required-nodes
+  persistent_name: dag-required-nodes
+  by_entrypoint:
+    compute:
+      registered_app_name: dag-required-nodes
+      step_name: dag-required-nodes-compute
+      workflow_type: dag-required-nodes:compute
+    export:
+      registered_app_name: dag-required-nodes
+      step_name: dag-required-nodes-export
+      workflow_type: dag-required-nodes:export
+    report:
+      registered_app_name: dag-required-nodes
+      step_name: dag-required-nodes-report
+      workflow_type: dag-required-nodes:report
 entrypoints:
 - name: compute
   display_name: Compute

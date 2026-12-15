@@ -17,7 +17,12 @@ What each rule catches — all **deterministic, no pkl toolchain required**:
   against the layout the contract declares: top-level for a single-entrypoint app,
   and under every declared entrypoint for a bundle.  A system app
   (``type = "system"``) with no ``uiConfig`` emits no ``manifest.json``, so only
-  ``atlan.yaml`` and ``_input.py`` are required of it.
+  ``atlan.yaml`` and ``_input.py`` are required of it.  A contract declaring
+  ``runtime = "handler"`` (an HTTP-only app: no workflows, no ``uiConfig``, no
+  ``inputs``) emits neither ``manifest.json`` nor ``_input.py``, so only
+  ``atlan.yaml`` is required of it.  The exemption is keyed on that explicit
+  declaration, never on an omission: a system app that simply declares no
+  ``inputs`` still needs ``_input.py``, and its finding says to declare them.
 * **K005 GeneratedArtifactBannerStripped** — a generated text artifact is missing
   its ``… DO NOT EDIT …`` provenance banner — a heuristic hand-edit signal.
 * **K007 ToolkitVersionOutdated** — the app's ``app-contract-toolkit`` dependency
@@ -158,16 +163,40 @@ _SYSTEM_TYPE_RE = re.compile(r'(?m)^\s*type\s*=\s*"system"')
 # Also matched against the skeleton.
 _UI_CONFIG_RE = re.compile(r"(?m)^\s*uiConfig\b(?!\s*=\s*null\b)")
 
+# K004 — a top-level ``runtime = …`` assignment.  Matched against the skeleton
+# with strings blanked, so an example inside a string can't pass for it; the
+# value is then read back from the original text at the same offset.
+_RUNTIME_DECL_RE = re.compile(r"(?m)^\s*runtime\s*=")
 
-def _top_level_skeleton(text: str) -> str:
+# K004 — whitespace and Pkl comments between ``runtime =`` and its value, e.g.
+# ``runtime = /* HTTP-only */ "handler"``.
+_PKL_GAP_RE = re.compile(r"(?:\s|//[^\n]*|/\*.*?\*/)*", re.S)
+
+# K004 — a top-level ``inputs`` declaration.  Matched against the skeleton with
+# strings blanked, whose offsets line up with the original text so the block's
+# body can be read back.
+_INPUTS_RE = re.compile(r"(?m)^\s*inputs\b")
+
+# K004 — what may sit between ``inputs`` and the ``{`` of a literal block:
+# nothing (amend syntax, ``inputs { … }``) or ``= new`` / ``= new Mapping<…>``.
+# Anything else binds ``inputs`` to an expression the rule can't read.
+_INPUTS_LITERAL_OPENER_RE = re.compile(
+    r"\s*(?:=\s*new\s*(?:Mapping\s*(?:<[^>{]*>)?)?\s*)?"
+)
+
+
+def _top_level_skeleton(text: str, *, keep_strings: bool = True) -> str:
     r"""*text* with comments and every ``{ … }`` body blanked out.
 
     Pkl allows a top-level property at any indentation, so column position
     cannot tell ``type = "system"`` at module level from one nested in an
     object.  Brace depth can.  Blanked characters become spaces (newlines are
     kept), so ``(?m)^\s*`` patterns run against the result only see module-level
-    declarations.  String literals at depth 0 are kept verbatim (their value
-    matters); braces inside any string or comment are ignored.
+    declarations.  String literals at depth 0 are kept verbatim by default
+    (their value matters, as in ``type = "system"``); pass
+    ``keep_strings=False`` to blank them too when matching a declaration's
+    *name*, so example text inside a string can't pass for one.  Braces inside
+    any string or comment are ignored.
     """
     out: list[str] = []
     depth = 0
@@ -195,7 +224,9 @@ def _top_level_skeleton(text: str) -> str:
             end = min(n, j + len(delim))
             chunk = text[i:end]
             out.append(
-                chunk if depth == 0 else "".join(c if c == "\n" else " " for c in chunk)
+                chunk
+                if depth == 0 and keep_strings
+                else "".join(c if c == "\n" else " " for c in chunk)
             )
             i = end
             continue
@@ -770,6 +801,85 @@ def _emits_no_manifest(text: str, entrypoints: tuple[str, ...] | None) -> bool:
     )
 
 
+def _is_handler_app(text: str, entrypoints: tuple[str, ...] | None) -> bool:
+    """True for a single-entrypoint contract declaring ``runtime = "handler"``.
+
+    App.pkl refuses ``uiConfig``, ``inputs`` and ``entrypoints`` on such a
+    contract, so it never emits ``manifest.json`` or ``_input.py``.  The
+    exemption rests on that explicit declaration, not on what the contract
+    leaves out.
+    """
+    if entrypoints:
+        return False
+    match = _RUNTIME_DECL_RE.search(_top_level_skeleton(text, keep_strings=False))
+    if match is None:
+        return False
+    # The blanked skeleton turns the value into spaces, so skip whitespace and
+    # comments in the original text before reading the literal.
+    gap = _PKL_GAP_RE.match(text, match.end())
+    return text.startswith('"handler"', gap.end() if gap else match.end())
+
+
+def _declares_inputs(text: str) -> bool:
+    """True when the contract's top-level ``inputs`` block has at least one entry.
+
+    The search runs on the skeleton with strings blanked, so an ``inputs``
+    example inside a string literal is not taken for the declaration.  The
+    skeleton keeps offsets, so the match position is used to read the block back
+    from *text*.  Comments inside the body do not count as entries.  ``inputs``
+    bound to anything but a literal block (``inputs = sharedInputs``) can't be
+    read statically, so it counts as declaring inputs.
+    """
+    match = _INPUTS_RE.search(_top_level_skeleton(text, keep_strings=False))
+    if match is None:
+        return False
+    open_at = text.find("{", match.end())
+    if open_at < 0 or not _INPUTS_LITERAL_OPENER_RE.fullmatch(
+        text, match.end(), open_at
+    ):
+        return True
+    close_at = _matching_brace_end(text, open_at)
+    if close_at is None:
+        return True
+    body = re.sub(r"/\*.*?\*/", "", text[open_at + 1 : close_at], flags=re.S)
+    body = re.sub(r"//[^\n]*", "", body)
+    return bool(body.strip())
+
+
+# K004 — the remedy for a missing `_input.py` on a system app with no uiConfig
+# and no inputs: regenerating can't produce it.
+_UNDECLARED_INPUTS_REMEDY = (
+    "This system app declares no uiConfig and no inputs, so the contract "
+    "generates no _input.py. If it runs workflows, declare their run arguments "
+    'in `inputs` and regenerate; if it is HTTP-only, set `runtime = "handler"` '
+    "with a `deploy` block that sets `splitDeployment = false`, and regenerate."
+)
+
+
+def _required_generated_outputs(
+    text: str, entrypoints: tuple[str, ...] | None
+) -> dict[str, str | None]:
+    """The ``app/generated/`` outputs K004 requires of this contract, each mapped
+    to the remedy its finding names (``None``: regenerate and commit).
+
+    A ``runtime = "handler"`` contract is required neither file.  A system app
+    with no ``uiConfig`` is not required ``manifest.json``; it is still required
+    ``_input.py``, and when it declares no ``inputs`` the remedy is to declare
+    them (or the handler runtime), because regenerating can't produce the file.
+    """
+    handler_app = _is_handler_app(text, entrypoints)
+    no_ui_system_app = _emits_no_manifest(text, entrypoints)
+    required: dict[str, str | None] = {}
+    for filename in _EXPECTED_GENERATED_OUTPUTS:
+        if handler_app or (filename == "manifest.json" and no_ui_system_app):
+            continue
+        undeclared = (
+            filename == "_input.py" and no_ui_system_app and not _declares_inputs(text)
+        )
+        required[filename] = _UNDECLARED_INPUTS_REMEDY if undeclared else None
+    return required
+
+
 def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
     """K004 — flag expected generated outputs that are absent while the contract
     exists."""
@@ -787,9 +897,12 @@ def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
     entrypoints = _declared_entrypoints(text)
     findings: list[Finding] = []
 
-    def _missing(expected: str) -> None:
+    def _missing(expected: str, remedy: str | None = None) -> None:
         suppressed, justification = _make_pkl_finding_suppressed(
             rule_id="K004", line=anchor, directives=directives
+        )
+        remedy = remedy or (
+            "Regenerate with 'pkl eval -m . contract/app.pkl' and commit the result."
         )
         findings.append(
             Finding(
@@ -799,8 +912,7 @@ def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
                 column=1,
                 message=(
                     f"contract/app.pkl exists but the expected generated artifact "
-                    f"'{expected}' is missing. Regenerate with "
-                    f"'pkl eval -m . contract/app.pkl' and commit the result. "
+                    f"'{expected}' is missing. {remedy} "
                     f"Suppress with: // conformance: ignore[K004] <reason>"
                 ),
                 snippet=None,
@@ -813,15 +925,12 @@ def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
         if not (root / expected).is_file():
             _missing(expected)
 
-    no_manifest = _emits_no_manifest(text, entrypoints)
-    for filename in _EXPECTED_GENERATED_OUTPUTS:
-        if filename == "manifest.json" and no_manifest:
-            continue
+    for filename, remedy in _required_generated_outputs(text, entrypoints).items():
         # Name the path the app is actually expected to carry, so the remedy is
         # actionable for whichever layout the contract declares — and, for a
         # bundle, names the entrypoint that is actually missing.
         for path in _missing_generated_outputs(root, filename, entrypoints):
-            _missing(path)
+            _missing(path, remedy)
 
     return findings
 

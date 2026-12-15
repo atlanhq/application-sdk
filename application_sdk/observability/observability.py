@@ -424,7 +424,7 @@ async def _upload_to_observability_stores(
 
         logging.debug("Exported records → %s", remote_key)
     finally:
-        if os.path.exists(local_path):
+        if os.path.exists(local_path):  # noqa: ASYNC240 — one exists() before unlinking the exported temp file in a finally
             os.unlink(local_path)
 
 
@@ -1168,7 +1168,7 @@ class AtlanObservability(Generic[T], ABC):
                     current_writer.file.close()
                 except Exception:
                     logging.warning("Error closing orphaned gzip file", exc_info=True)
-                if os.path.exists(current_writer.local_path):
+                if os.path.exists(current_writer.local_path):  # noqa: ASYNC240 — one exists() before unlinking an orphaned temp file at shutdown
                     os.unlink(current_writer.local_path)
 
     def add_record(self, record: T):

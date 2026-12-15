@@ -7,7 +7,7 @@ import io
 import subprocess
 import sys
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 
 import obstore
 import orjson
@@ -307,7 +307,7 @@ async def test_an_object_that_grew_after_listing_is_not_read(
     monkeypatch.setattr(store_assert, cap, value)
 
     class _Grown:
-        meta = {"size": value + 1}
+        meta: ClassVar[dict[str, int]] = {"size": value + 1}
 
         async def bytes_async(self) -> bytes:
             raise AssertionError("read a body past a cap")

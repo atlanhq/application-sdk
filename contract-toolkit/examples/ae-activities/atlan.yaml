@@ -8,6 +8,14 @@ icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: ae-activities
+  registered_app_name: ae-activities
+  step_name: ae-activities
+  workflow_type: ae-activities
+  task_queue_prefix: atlan-ae-activities
+  connector_config_name: atlan-connectors-ae-activities
+  persistent_name: ae-activities
 entrypoints:
 - name: ae-activities
   display_name: AE Activities Example

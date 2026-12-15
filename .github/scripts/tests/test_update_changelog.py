@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 import update_changelog
@@ -424,7 +425,7 @@ _TEMPLATES = _REPO_ROOT / "packages/conformance/conformance/bootstrap/templates"
 
 @pytest.mark.usefixtures("fixed_repo")
 class TestLegacySections:
-    SUBJECTS = [
+    SUBJECTS: ClassVar[list[str]] = [
         "feat: add thing",
         "chore(deps): update pyarrow",
         "docs: explain thing",
@@ -564,7 +565,7 @@ class TestUpdateChangelogFile:
 
 
 class TestArchiveOlderMajors:
-    SECTIONS = [
+    SECTIONS: ClassVar[list[str]] = [
         _section("4.0.0", "four"),
         _section("3.1.0", "three-one"),
         _section("3.0.0", "three-dup"),

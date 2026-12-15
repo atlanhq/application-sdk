@@ -1,5 +1,5 @@
 {
-  "id": "feed",
+  "id": "system-triggers-feed",
   "name": "Feed",
   "logo": "https://assets.atlan.com/assets/ph-gear-light.svg",
   "config": {

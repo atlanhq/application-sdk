@@ -2,7 +2,6 @@
 /// node and no extract or publish step.
 amends "../../src/App.pkl"
 
-name = "compute"
 displayName = "Compute"
 icon = "https://assets.atlan.com/assets/ph-gear-light.svg"
 hasCredentialConfig = false
@@ -28,7 +27,7 @@ uiConfig = new UIConfig {
 extraNodes {
   ["compute"] = new DAGNode {
     displayName = "Compute"
-    appName = "dag-required-nodes"
+    appName = module.name
     workflowType = "dag-required-nodes:compute"
     args {
       ["metadata"] = new Mapping { ["target"] = "{{target}}" }

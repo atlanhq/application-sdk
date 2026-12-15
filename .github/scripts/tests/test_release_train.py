@@ -855,7 +855,7 @@ class TestPublishMeta:
         (git_repo / CONFORMANCE.version_file).write_text(
             '[project]\nversion = "0.11.0-someone.1"\n'
         )
-        with pytest.raises(SystemExit, match="X.Y.Z"):
+        with pytest.raises(SystemExit, match=r"X\.Y\.Z"):
             release_train.main(["publish-meta", "conformance"])
         assert outputs == {}
 

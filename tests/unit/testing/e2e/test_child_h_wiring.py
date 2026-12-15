@@ -23,7 +23,7 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -51,7 +51,7 @@ class _Suite(BaseE2ETest):
     connector_short_name = "openapi"
     argo_package_name = "@atlan/openapi"
     argo_template_name = "atlan-openapi"
-    expected_min_asset_counts = {"APISpec": 1}
+    expected_min_asset_counts: ClassVar[dict[str, int]] = {"APISpec": 1}
     expect_lineage = False
     required_dag_nodes = ("extract",)
 
@@ -117,7 +117,7 @@ class TestUnreadableAtlasIsNotAFailure:
         """
 
         class _Depths(_Suite):
-            expected_asset_qn_depth = {"APISpec": 1}
+            expected_asset_qn_depth: ClassVar[dict[str, int]] = {"APISpec": 1}
 
         suite = _Depths()
         suite.connection_qualified_name = _QN
@@ -137,7 +137,7 @@ class TestUnreadableAtlasIsNotAFailure:
         """The control for the case above: nothing landed is the COUNT's job."""
 
         class _Depths(_Suite):
-            expected_asset_qn_depth = {"APISpec": 1}
+            expected_asset_qn_depth: ClassVar[dict[str, int]] = {"APISpec": 1}
 
         suite = _Depths()
         suite.connection_qualified_name = _QN

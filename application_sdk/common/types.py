@@ -11,7 +11,7 @@ The convention is a ``__deprecated_members__`` mapping in the enum's class body,
 from member name to the deprecation notice::
 
     class Codec(Enum):
-        __deprecated_members__ = {
+        __deprecated_members__: ClassVar[dict[str, str]] = {
             "legacy": "Codec.legacy is deprecated; use Codec.modern — "
             "will be removed in v5.0.0.",
         }
@@ -35,6 +35,7 @@ Every entry point that accepts a ``DataframeType`` already emits a
 """
 
 from enum import Enum
+from typing import ClassVar
 
 __all__ = [
     "DataframeType",
@@ -44,7 +45,7 @@ __all__ = [
 class DataframeType(Enum):
     """Enumeration of dataframe types."""
 
-    __deprecated_members__ = {
+    __deprecated_members__: ClassVar[dict[str, str]] = {
         "daft": (
             "DataframeType.daft is deprecated; use DataframeType.pandas instead — "
             "will be removed in v4.0.0. It routes to the pandas/pyarrow path."

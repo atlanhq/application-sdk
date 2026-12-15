@@ -20,14 +20,17 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    "fastapi>=0.167.0,<0.168.0",
+    "fastapi>=0.168.0,<0.169.0",
     "pydantic>=2.10.6,<3.0.0",
     # application_sdk/contracts/{base,types}.py import it; same pin as the SDK.
     "typing-extensions>=4.12.2,<5",
     "orjson>=3.11.6,<4.0.0",
     # Form parsing for the file-upload route. The SDK declares it directly with
     # the same pin; the floor is the SDK's CVE constraint.
-    "python-multipart>=0.0.26",
+    "python-multipart>=0.0.31",
+    # Not imported here: FastAPI / Starlette and httpx pull it in. The host
+    # installs this wheel without the SDK, so it needs the SDK's CVE floor too.
+    "anyio>=4.14.2",  # CVE-2026-63349, CVE-2026-63374, CVE-2026-64847
     # application_sdk.errors maps httpx failures onto the error leaves
     # (errors/http.py); same pin as the SDK's core dependency.
     "httpx>=0.29.0,<1",

@@ -7,6 +7,8 @@ sample of qualifiedNames.
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 from application_sdk.testing.e2e import BaseE2ETest
 
 
@@ -16,7 +18,7 @@ class _SQLHierarchy(BaseE2ETest):
     argo_template_name = "t"
     expect_lineage = False
     # Below the connection: db=1, schema=2, table/view=3, column=4.
-    expected_asset_qn_depth = {
+    expected_asset_qn_depth: ClassVar[dict[str, int]] = {
         "Database": 1,
         "Schema": 2,
         "Table": 3,

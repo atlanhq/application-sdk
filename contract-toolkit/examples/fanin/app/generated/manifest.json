@@ -196,5 +196,14 @@
         "start_to_close_timeout_seconds": 86400
       }
     }
+  },
+  "names": {
+    "app": "fanin",
+    "registered_app_name": "fanin",
+    "step_name": "fanin",
+    "workflow_type": "fanin",
+    "task_queue_prefix": "atlan-fanin",
+    "connector_config_name": "atlan-connectors-fanin",
+    "persistent_name": "fanin"
   }
 }
