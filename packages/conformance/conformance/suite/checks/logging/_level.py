@@ -588,7 +588,7 @@ def _function_returns(function: _L022Function) -> list[ast.Return]:
 
 
 def _is_failure_status(value: ast.Attribute) -> bool:
-    """``X.FAILURE|FAILED|ERROR``, or any ``AuthStatus`` member but ``SUCCESS``."""
+    """Recognize generic failure names and typed SDK failure verdicts."""
     if value.attr in _FAILURE_STATUS_NAMES:
         return True
     enum = value.value
@@ -599,13 +599,26 @@ def _is_failure_status(value: ast.Attribute) -> bool:
         if isinstance(enum, ast.Attribute)
         else None
     )
-    return enum_name == _AUTH_STATUS_ENUM and value.attr != _AUTH_STATUS_SUCCESS
+    return (enum_name == _AUTH_STATUS_ENUM and value.attr != _AUTH_STATUS_SUCCESS) or (
+        enum_name == "PreflightStatus" and value.attr == "NOT_READY"
+    )
+
+
+def _is_failed_state(value: ast.expr | None) -> bool:
+    """True for the explicit lower-case failure state used by outcome results."""
+    return (
+        isinstance(value, ast.Constant)
+        and isinstance(value.value, str)
+        and value.value == "failed"
+    )
 
 
 def _is_failure_keyword(name: str | None, value: ast.expr | None) -> bool:
-    """``success=False``, ``status=X.FAILURE`` or ``status_code=<5xx>``."""
+    """``success=False``, ``state='failed'``, failure status or ``status_code=<5xx>``."""
     if name == "success":
         return isinstance(value, ast.Constant) and value.value is False
+    if name == "state":
+        return _is_failed_state(value)
     if name == "status":
         return isinstance(value, ast.Attribute) and _is_failure_status(value)
     if name == "status_code":
@@ -637,13 +650,15 @@ def _is_failure_result(
 ) -> bool:
     """True if *value* reports a failure to the caller.
 
-    Direct call/dict markers retain the original allowlist. A conventional
-    ``to_failure_details()`` call is itself a typed failure payload, including
-    when a returned tuple carries it beside an ordinary value. A call to a
-    unique local helper is included only when its sole normal return is itself
-    a recognised failure result; names, annotations, and arbitrary call results
-    are not evidence of failure. *helpers* maps each such helper's name to
-    whether it is ``async``.
+    Direct call/dict markers retain the original allowlist. An explicit
+    ``state='failed'`` keyword and ``PreflightStatus.NOT_READY`` are typed
+    failure results; a positional ``'failed'`` is not, since only the keyword
+    names the field. A conventional ``to_failure_details()`` call is itself a typed
+    failure payload, including when a returned tuple carries it beside an
+    ordinary value. A call to a unique local helper is included only when its
+    sole normal return is itself a recognised failure result; names,
+    annotations, and arbitrary call results are not evidence of failure.
+    *helpers* maps each such helper's name to whether it is ``async``.
     """
     if isinstance(value, ast.Await):
         return _is_helper_call(value.value, helpers, awaited=True)
