@@ -625,7 +625,7 @@ separately:
 | | |
 |---|---|
 | **Produced by** | The worker: `agent_json_public_key` on `worker_start` (`WorkerStartEventData`, from `application_sdk/credentials/envelope.py`). Heracles (interactive `sdr:*` dispatch) and the Automation Engine (`resolve_agent_json`): the envelope |
-| **Read by** | event-ingress, which copies `agent_json_public_key` into the agent's Heracles `specs`; Heracles and the Automation Engine, which seal for that key; `AgentCredentialSpec.sealed` and `open_agent_spec` here |
+| **Read by** | event-ingress, which copies a valid `agent_json_public_key` into the agent's Heracles `specs` as flat strings `agent_json_key_alg` / `agent_json_key_kid` / `agent_json_key_pub`; Heracles and the Automation Engine, which seal for that key; `AgentCredentialSpec.sealed` and `open_agent_spec` here |
 | **Key** | `agent_json` = `{"agent-name", "agent-type", "agent-json-envelope": {"v": 1, "alg": "X25519-HKDF-SHA256-A256GCM", "kid", "epk", "iv", "ct"}}`; public key = `{"v", "alg", "kid", "pub"}`. Byte-level format in the `envelope.py` module docstring |
 | **Pinned by** | `tests/unit/credentials/test_envelope.py`, including the cross-language vectors in `tests/unit/credentials/data/agent_json_envelope_vectors.json`, which Heracles and the Automation Engine test against too |
 
@@ -634,7 +634,7 @@ OAuth client secret (or `ATLAN_SDR_AGENT_JSON_KEY_SEED`), and only the public
 half leaves it, so sealing needs no stored key and no new route to Atlan.
 Rollout rules, because the producers and the reader ship separately:
 
-- **Seal only for a worker that reported a key.** No `agent_json_public_key`
+- **Seal only for a worker that reported a key.** No `agent_json_key_*`
   in the agent's `specs` means an SDK without this reader, and that worker
   gets the plaintext `agent_json`, as before. Heracles replaces `specs` on
   every registration, so a downgraded worker drops back to plaintext by
