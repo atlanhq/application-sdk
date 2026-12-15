@@ -596,6 +596,42 @@ async def test_an_activity_that_recorded_nothing_saves_nothing():
     upload.assert_not_awaited()
 
 
+async def test_a_retry_that_records_nothing_replaces_the_earlier_part(tmp_path):
+    """Attempt 1's reasons belong to an attempt that did not stand. A retry
+    that records nothing must not leave them to be merged."""
+    store: dict[str, bytes] = {}
+
+    async def upload(key, data, **kwargs):
+        store[key] = data
+
+    async def records():
+        coverage.missing(CustomSqlParserFailure, asset="a")
+
+    async def records_nothing():
+        return None
+
+    await _run_activity(records, _info(attempt=1), AsyncMock(side_effect=upload))
+    await _run_activity(
+        records_nothing, _info(attempt=2), AsyncMock(side_effect=upload)
+    )
+    assert len(store) == 1
+    for key, data in store.items():
+        (tmp_path / Path(key).name).write_bytes(data)
+    merged = merge_parts(str(tmp_path))
+    assert merged.get("a") is None
+    assert merged.recorded_keys == 0
+
+
+async def test_a_first_attempt_that_records_nothing_saves_nothing():
+    upload = AsyncMock()
+
+    async def body():
+        return 1
+
+    assert await _run_activity(body, _info(attempt=1), upload) == 1
+    upload.assert_not_awaited()
+
+
 async def test_the_activity_s_own_error_passes_through_and_its_part_is_saved():
     upload = AsyncMock()
     boom = ValueError("the activity failed")

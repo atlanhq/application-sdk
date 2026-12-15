@@ -13,7 +13,9 @@ after the activity raised, the cancel propagates, as it would have without
 coverage.
 
 An activity that recorded nothing saves nothing, so an app that makes no
-``coverage.*`` call pays one context-variable set and reset per activity.
+``coverage.*`` call pays one context-variable set and reset per activity. The
+exception is a retry: it always saves, so an empty part replaces whatever an
+earlier attempt of the same activity saved.
 """
 
 from __future__ import annotations
@@ -107,8 +109,10 @@ class _LineageCoverageActivityInboundInterceptor(ActivityInboundInterceptor):
         info = None
         try:
             if not recorder.has_records():
-                return
-            info = activity.info()
+                info = activity.info()
+                if info.attempt <= 1:
+                    return
+            info = info or activity.info()
             budget = _save_budget_seconds(
                 info,
                 datetime.now(UTC),

@@ -7,7 +7,8 @@ result's ``coverage_status`` says so and the lineage the app already wrote is un
 
 Recorder parts: the coverage interceptor saves what each activity recorded as
 ``<run prefix>/lineage-coverage/parts/<activity id>.json``. A retried activity
-overwrites its own part, so nothing is recorded twice. Parts are merged in the
+overwrites its own part, even when the retry recorded nothing, so nothing is
+recorded twice and nothing from an earlier attempt is kept. Parts are merged in the
 order their activities started, so "the first reason recorded stands" holds
 across activities.
 """
