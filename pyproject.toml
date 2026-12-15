@@ -72,7 +72,7 @@ dependencies = [
     # Before widening it, check the new minor still has _core.min_level.
     "loguru>=0.8.0,<0.9.0",
     "python-dotenv>=1.2.2,<2.0.0",  # CVE-2026-28684 (symlink file overwrite)
-    "pyyaml>=6.0.2,<7.0.0",
+    "pyyaml>=6.0.5,<7.0.0",  # CVE-2026-142207
     "obstore>=0.12.0,<0.13.0",
     # Cloud credential libraries — required at runtime for any storage auth mode;
     # connectors don't know which auth mechanism a deployment will choose, so
@@ -1046,6 +1046,7 @@ constraint-dependencies = [
     # extra keeps `pytest<10` for consumer apps.
     "pytest<9.2",
     "httpx2>=2.18.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
+    "pyyaml>=6.0.5",  # CVE-2026-142207
 ]
 
 # packages/conformance is a workspace member, so this uv.lock is the only lock
