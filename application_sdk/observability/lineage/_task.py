@@ -72,9 +72,13 @@ PARTS_DIR = f"{COVERAGE_DIR}/parts"
 RECORDED_FILE = "recorded.json"
 
 #: Kill the classifier's child process after this long; the run reads FAILED.
-CLASSIFY_TIMEOUT_SECONDS = 1500.0
+CLASSIFY_TIMEOUT_SECONDS = 1000.0
 #: The app's store hook (its MDLH write) gets this long; then it reads FAILED.
 STORE_TIMEOUT_SECONDS = 600.0
+#: Left for downloading the output and uploading the files. The three add up to
+#: ``App.lineage_coverage_step``'s timeout, so an inner bound always fires first
+#: and the run gets a summary, not a bare activity timeout.
+TRANSFER_MARGIN_SECONDS = 200.0
 
 #: Tests switch this off to classify in-process.
 _ISOLATE = True
