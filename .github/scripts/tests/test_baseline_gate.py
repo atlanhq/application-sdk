@@ -120,7 +120,7 @@ class TestReadBaseBaseline:
                 "show": _result(stdout="not a number"),
             }
         )
-        with pytest.raises(bg.BaseRevisionError, match="b.json at abc is not a"):
+        with pytest.raises(bg.BaseRevisionError, match=r"b\.json at abc is not a"):
             bg.read_base_baseline("abc", "b.json", _parse, git)
 
     def test_full_clone_fetches_without_depth(self) -> None:

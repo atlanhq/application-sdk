@@ -57,6 +57,47 @@ class TestFrontendHomeEndpoint:
         assert response.status_code == 200
         assert "HELLO" in response.text
 
+    def test_frontend_home_reads_index_html_per_request_off_the_event_loop(
+        self, tmp_path: Path
+    ) -> None:
+        """``GET /`` reads the current file each time, and never on the event loop.
+
+        Nothing is read when the service is built either: in combined mode the
+        factory runs on the worker's event loop.
+        """
+        import asyncio
+
+        from application_sdk.handler import service as svc_module
+
+        assets = tmp_path / "static"
+        assets.mkdir()
+        index_html = assets / "index.html"
+        index_html.write_text("<html><body>FIRST</body></html>")
+        on_loop: list[bool] = []
+        real_read = svc_module._read_frontend_html
+
+        def _read(path: str) -> str | None:
+            try:
+                asyncio.get_running_loop()
+                on_loop.append(True)
+            except RuntimeError:
+                on_loop.append(False)
+            return real_read(path)
+
+        with patch.object(svc_module, "_read_frontend_html", _read):
+            app = create_app_handler_service(
+                _TestHandler(),
+                app_name="ui-test-per-request",
+                frontend_assets_path=str(assets),
+            )
+            assert on_loop == []
+            client = TestClient(app)
+            assert "FIRST" in client.get("/").text
+            # A replaced asset is served without rebuilding the service.
+            index_html.write_text("<html><body>SECOND</body></html>")
+            assert "SECOND" in client.get("/").text
+        assert on_loop == [False, False]
+
 
 class TestMetricsEndpoint:
     """Tests for GET /metrics Temporal-core proxy behavior."""

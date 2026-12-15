@@ -42,7 +42,7 @@ class TestMessage:
         self, version: str
     ) -> None:
         # "4.0" and "4.0.0" name one release; allowing both made the SDK use both.
-        with pytest.raises(ValueError, match="major.minor.patch"):
+        with pytest.raises(ValueError, match=r"major\.minor\.patch"):
             deprecation_message("OLD", "NEW", version)
 
 
@@ -162,7 +162,7 @@ class TestModuleGetattr:
             assert module.OTHER == "lazy OTHER"
 
     def test_rejects_a_short_removal_version_at_definition(self) -> None:
-        with pytest.raises(ValueError, match="major.minor.patch"):
+        with pytest.raises(ValueError, match=r"major\.minor\.patch"):
             deprecated_module_getattr("example_mod", {}, remove_in="4.0")
 
     def test_a_missing_dependency_of_the_replacement_is_not_hidden(

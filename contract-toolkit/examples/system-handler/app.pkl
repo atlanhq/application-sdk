@@ -1,0 +1,33 @@
+/// HTTP-only system app example: `runtime = "handler"`.
+///
+/// The app runs no Temporal workflows and no worker. Other systems call its
+/// HTTP route, and its input is the request body its handler parses, so the
+/// contract has no `uiConfig` and no `inputs`: nothing renders `_input.py`,
+/// `manifest.json` or a workflow configmap.
+///
+/// `runtime = "handler"` puts `ATLAN_APP_MODE: handler` into `atlan.yaml`'s
+/// `deploy.env`. The platform chart renders this non-split app as one pod and
+/// sets no run mode itself, so the declaration is what keeps the pod
+/// HTTP-only. `splitDeployment = false` is required: the default `true`
+/// renders a worker Deployment.
+amends "../../src/App.pkl"
+
+name = "system-handler"
+displayName = "System Handler Example"
+icon = "https://assets.atlan.com/assets/ph-gear-light.svg"
+type = "system"
+runtime = "handler"
+
+deploy = new DeployConfig {
+  splitDeployment = false
+  overrides {
+    ["containerPort"] = 8000
+    ["env"] = new Mapping {
+      ["ATLAN_TENANT_ID"] = "default"
+    }
+    ["ingress"] = new Mapping {
+      ["enabled"] = true
+      ["path"] = "/api/system-handler/"
+    }
+  }
+}

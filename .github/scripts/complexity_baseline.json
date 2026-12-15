@@ -11,7 +11,6 @@
   },
   "application_sdk/app/base.py": {
     "C901": [
-      "_release_slot",
       "_run_preflight_gate"
     ],
     "PLR0915": [
@@ -137,8 +136,7 @@
   "application_sdk/handler/metadata_routes.py": {
     "C901": [
       "credential_gaps",
-      "register_metadata_routes",
-      "register_metadata_routes.get_configmap"
+      "register_metadata_routes"
     ],
     "PLR0915": [
       "register_metadata_routes"

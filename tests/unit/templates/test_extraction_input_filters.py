@@ -614,7 +614,7 @@ class TestTreeSelectionExtractionInput:
 
     def test_redeclared_filter_field_gets_no_tree_coercion(self):
         class Sub(TreeSelectionExtractionInput):
-            include_filter: dict = {}  # pyright: ignore[reportIncompatibleVariableOverride]
+            include_filter: dict = Field(default_factory=dict)  # pyright: ignore[reportIncompatibleVariableOverride]
 
         with pytest.raises(ValidationError):
             Sub.model_validate({"include_filter": '{"cat": {}}'})

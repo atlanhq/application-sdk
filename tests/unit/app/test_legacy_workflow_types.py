@@ -10,6 +10,9 @@ convention-derived type. The alias is accepted, never produced.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import ClassVar
+
 import pytest
 
 from application_sdk.app.base import App
@@ -288,7 +291,7 @@ class TestAppRegistration:
         class QueryIntelligenceApp(App):
             name = "query-intelligence"
             version = "1.0.0"
-            legacy_workflow_types = {
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {
                 "QueryIntelligenceWorkflow": "query-intelligence",
                 "KeifuWorkflow": "keifu",
             }
@@ -332,7 +335,9 @@ class TestAppRegistration:
 
             class CollidingApp(App):
                 name = "qi"
-                legacy_workflow_types = {"qi:miner": "keifu"}
+                legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                    "qi:miner": "keifu"
+                }
 
                 @entrypoint(name="keifu")
                 async def keifu(
@@ -352,7 +357,9 @@ class TestAppRegistration:
 
         class AliasedApp(App):
             name = "aliased"
-            legacy_workflow_types = {"LegacyAliased": "work"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                "LegacyAliased": "work"
+            }
 
             @entrypoint
             async def work(
@@ -374,7 +381,9 @@ class TestAppRegistration:
 
         class ParentAliasedApp(App):
             name = "parent-aliased"
-            legacy_workflow_types = {"SharedLegacy": "work"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                "SharedLegacy": "work"
+            }
 
             @entrypoint
             async def work(
@@ -394,7 +403,7 @@ class TestAppRegistration:
 
             class FalsyDeclarationApp(App):
                 name = "falsy-decl"
-                legacy_workflow_types = []  # type: ignore[assignment]
+                legacy_workflow_types: ClassVar[Mapping[str, str]] = []  # type: ignore[assignment]
 
                 @entrypoint
                 async def work(
@@ -409,7 +418,9 @@ class TestAppRegistration:
 
             class ExpiredAliasApp(App):
                 name = "expired-alias"
-                legacy_workflow_types = {"OldWorkflow": "work"}
+                legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                    "OldWorkflow": "work"
+                }
                 legacy_workflow_types_removal_version = "0.0.1"
 
                 @entrypoint
@@ -421,7 +432,7 @@ class TestAppRegistration:
     def test_future_removal_version_registers_normally(self) -> None:
         class UnexpiredAliasApp(App):
             name = "unexpired-alias"
-            legacy_workflow_types = {"OldWorkflow": "work"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {"OldWorkflow": "work"}
             legacy_workflow_types_removal_version = "999.0.0"
 
             @entrypoint
@@ -443,7 +454,7 @@ class TestAppRegistration:
 
         class RcAliasApp(App):
             name = "rc-alias"
-            legacy_workflow_types = {"OldWorkflow": "work"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {"OldWorkflow": "work"}
             legacy_workflow_types_removal_version = "4.2.0"
 
             @entrypoint
@@ -464,7 +475,9 @@ class TestAppRegistration:
 
             class PastRcAliasApp(App):
                 name = "past-rc-alias"
-                legacy_workflow_types = {"OldWorkflow": "work"}
+                legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                    "OldWorkflow": "work"
+                }
                 legacy_workflow_types_removal_version = "4.2.0"
 
                 @entrypoint
@@ -485,7 +498,7 @@ class TestAppRegistration:
 
         class PreReleaseAliasApp(App):
             name = "prerelease-alias"
-            legacy_workflow_types = {"OldWorkflow": "work"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {"OldWorkflow": "work"}
             legacy_workflow_types_removal_version = "4.2.0"
 
             @entrypoint
@@ -504,7 +517,9 @@ class TestAppRegistration:
 
             class BadRemovalApp(App):
                 name = "bad-removal"
-                legacy_workflow_types = {"OldWorkflow": "work"}
+                legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                    "OldWorkflow": "work"
+                }
                 legacy_workflow_types_removal_version = "4.2.0rc1"
 
                 @entrypoint
@@ -565,7 +580,7 @@ def _qi_app() -> type[App]:
     class QueryIntelligenceApp(App):
         name = "query-intelligence"
         version = "1.0.0"
-        legacy_workflow_types = {
+        legacy_workflow_types: ClassVar[Mapping[str, str]] = {
             "QueryIntelligenceWorkflow": "query-intelligence",
             "KeifuWorkflow": "keifu",
         }

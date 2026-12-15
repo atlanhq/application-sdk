@@ -68,8 +68,8 @@ def _git(root: Path, *args: str, env: dict[str, str] | None = None) -> str:
     if shutil.which("git") is None:
         raise BaseUnavailable("git is not installed")
     try:
-        done = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            ["git", "-C", str(root), *args],  # noqa: S607
+        done = subprocess.run(  # fixed argv, no shell
+            ["git", "-C", str(root), *args],
             capture_output=True,
             text=True,
             timeout=_GIT_TIMEOUT_SECONDS,
@@ -220,6 +220,7 @@ def introduced_since(
             return list(head), base_sha
         try:
             base = scan(target)
-        except Exception as exc:  # noqa: BLE001 - any scan crash fails strict
+        # Any scan crash fails strict, so the catch is deliberately broad.
+        except Exception as exc:
             raise BaseUnavailable(f"the base tree could not be scanned: {exc}") from exc
     return introduced(head, base, renames), base_sha

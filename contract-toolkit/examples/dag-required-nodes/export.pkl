@@ -2,7 +2,6 @@
 /// workflow, then a notification. The bundle declares which node must succeed.
 amends "../../src/App.pkl"
 
-name = "export"
 displayName = "Export"
 icon = "https://assets.atlan.com/assets/ph-gear-light.svg"
 hasCredentialConfig = false
@@ -33,7 +32,7 @@ extraNodes {
   }
   ["post_fetch"] = new DAGNode {
     displayName = "Export"
-    appName = "dag-required-nodes"
+    appName = module.name
     workflowType = "dag-required-nodes:export"
     args {
       ["asset_path"] = "$.fetch.outputs.output_path"
@@ -43,7 +42,7 @@ extraNodes {
   }
   ["notify"] = new DAGNode {
     displayName = "Notify"
-    appName = "dag-required-nodes"
+    appName = module.name
     workflowType = "dag-required-nodes:notify"
     args {
       ["export_path"] = "$.post_fetch.outputs.export_path"

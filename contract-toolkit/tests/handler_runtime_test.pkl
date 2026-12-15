@@ -1,0 +1,133 @@
+// FND-6353: `runtime = "handler"` declares an HTTP-only app. It carries the run
+// mode into `deploy.env`, and refuses everything that describes workflow runs
+// or a second source for the mode.
+
+amends "pkl:test"
+
+import "../examples/bundle/app.pkl" as bundleApp
+import "../examples/deploy/app.pkl" as deployApp
+import "../examples/minimal/app.pkl" as minimalApp
+import "../examples/system-app/app.pkl" as systemApp
+import "../examples/system-handler/app.pkl" as handlerApp
+import "../src/App.pkl" as App
+
+/// Every output file forced, the way `pkl eval -m` does.
+local function evalError(app: App): String =
+  module.catch(() -> app.output.files.toMap().mapValues((_, f) -> f.text))
+
+local handlerDeploy = new App.DeployConfig { splitDeployment = false }
+
+local handlerYaml: String = handlerApp.output.files["atlan.yaml"].text
+
+facts {
+  ["The committed example output is current"] {
+    handlerYaml == read("../examples/system-handler/atlan.yaml").text
+  }
+
+  ["A handler app's deploy.env carries ATLAN_APP_MODE: handler, merged with its own env"] {
+    handlerYaml.contains("""
+        env:
+          ATLAN_APP_MODE: handler
+          ATLAN_TENANT_ID: default
+      """)
+  }
+
+  ["A handler app renders one non-split Deployment"] {
+    handlerYaml.contains("splitDeploymentEnabled: false")
+  }
+
+  ["A handler app generates no _input.py and no manifest.json"] {
+    let (files = handlerApp.output.files)
+    !files.containsKey("app/generated/_input.py")
+      && !files.containsKey("app/generated/manifest.json")
+  }
+
+  ["A workflow app's deploy block gets no run mode"] {
+    !deployApp.output.files["atlan.yaml"].text.contains("ATLAN_APP_MODE")
+  }
+
+  ["The default runtime is workflow"] {
+    minimalApp.runtime == "workflow"
+  }
+
+  ["A handler app refuses a uiConfig"] {
+    evalError((minimalApp) { runtime = "handler"; deploy = handlerDeploy })
+      .contains("this contract declares a `uiConfig`")
+  }
+
+  ["A handler app refuses inputs"] {
+    evalError((systemApp) { runtime = "handler"; deploy = handlerDeploy })
+      .contains("this contract declares `inputs`")
+  }
+
+  ["A handler app refuses an entrypoints block"] {
+    evalError((bundleApp) { runtime = "handler"; deploy = handlerDeploy })
+      .contains("can't be declared on a multi-entrypoint bundle")
+  }
+
+  ["A handler app refuses a missing deploy block"] {
+    evalError((handlerApp) { deploy = null })
+      .contains("needs a `deploy` block with `splitDeployment = false`")
+  }
+
+  ["A handler app refuses the default split deployment"] {
+    evalError((handlerApp) { deploy = new App.DeployConfig {} })
+      .contains("needs `splitDeployment = false` in `deploy`")
+  }
+
+  ["A handler app refuses a split deployment turned back on through overrides"] {
+    evalError((handlerApp) { deploy { overrides { ["splitDeploymentEnabled"] = true } } })
+      .contains("needs `splitDeployment = false` in `deploy`")
+  }
+
+  ["A handler app refuses worker pools"] {
+    evalError((handlerApp) { deploy { pools { ["main"] = new App.Pool {} } } })
+      .contains("`deploy.pools` declares worker pools")
+  }
+
+  ["A handler app refuses ATLAN_APP_MODE set by hand"] {
+    evalError((handlerApp) { deploy { overrides { ["env"] { ["ATLAN_APP_MODE"] = "combined" } } } })
+      .contains("`ATLAN_APP_MODE` is set by hand")
+  }
+
+  ["A handler app refuses ATLAN_APP_MODE set through atlanYamlOverrides or metadata"] {
+    evalError((handlerApp) {
+      atlanYamlOverrides { ["deploy"] { ["env"] { ["ATLAN_APP_MODE"] = "combined" } } }
+    }).contains("under `deploy.env` in `metadata` or `atlanYamlOverrides`")
+      && evalError((handlerApp) {
+        metadata { ["deploy"] { ["env"] { ["ATLAN_APP_MODE"] = "combined" } } }
+      }).contains("under `deploy.env` in `metadata` or `atlanYamlOverrides`")
+  }
+
+  ["A handler app refuses a split deployment turned back on through atlanYamlOverrides"] {
+    evalError((handlerApp) {
+      atlanYamlOverrides { ["deploy"] { ["splitDeploymentEnabled"] = true } }
+    }).contains("needs `splitDeployment = false` in `deploy`")
+  }
+
+  ["A handler app refuses an overlay that replaces deploy.env"] {
+    evalError((handlerApp) { atlanYamlOverrides { ["deploy"] { ["env"] = "none" } } })
+      .contains("replaces the rendered `deploy.env`")
+  }
+
+  ["A handler app refuses ATLAN_APP_MODE in a per-channel or per-tenant env override"] {
+    evalError((handlerApp) {
+      atlanYamlOverrides { ["deploy"] { ["env_overrides"] { ["beta"] { ["ATLAN_APP_MODE"] = "combined" } } } }
+    }).contains("`deploy.env_overrides` sets `ATLAN_APP_MODE`")
+      && evalError((handlerApp) {
+        deploy { overrides { ["env_overrides"] { ["tenant-a"] { ["ATLAN_APP_MODE"] = "combined" } } } }
+      }).contains("`deploy.env_overrides` sets `ATLAN_APP_MODE`")
+  }
+
+  ["A handler app keeps other per-channel env overrides"] {
+    let (yaml = (handlerApp) {
+      atlanYamlOverrides { ["deploy"] { ["env_overrides"] { ["beta"] { ["LOG_LEVEL"] = "DEBUG" } } } }
+    }.output.files["atlan.yaml"].text)
+    yaml.contains("LOG_LEVEL: DEBUG") && yaml.contains("ATLAN_APP_MODE: handler")
+  }
+
+  ["A handler app refuses worker pools added through atlanYamlOverrides"] {
+    evalError((handlerApp) { atlanYamlOverrides { ["pools"] { ["main"] { ["replicaCount"] = 1 } } } })
+      .contains("adds worker `pools`")
+  }
+}

@@ -100,7 +100,7 @@ def test_rule_is_blocking_app_scoped_and_replaces_four_rules() -> None:
         assert get_rule(old).superseded_by == "P074", old
 
 
-def test_six_system_workflow_types_are_the_only_exemptions() -> None:
+def test_seven_system_workflow_types_are_the_only_exemptions() -> None:
     assert SYSTEM_WORKFLOW_TYPES == {
         "PublishWorkflow",
         "QueryIntelligenceWorkflow",
@@ -108,8 +108,9 @@ def test_six_system_workflow_types_are_the_only_exemptions() -> None:
         "KeifuWorkflow",
         "NotificationWorkflow",
         "PowerQueryParserApp",
+        "PopularityWorkflow",
     }
-    assert not workflow_type_ok("x", "PopularityWorkflow")
+    assert not workflow_type_ok("x", "FivetranWorkflow")
 
 
 @pytest.mark.parametrize(
@@ -638,6 +639,53 @@ def test_power_query_parser_queue_maps_to_its_step_name(tmp_path: Path) -> None:
     assert _scan(root) == []
 
 
+def test_bridge_node_in_a_partner_app_is_bridges(tmp_path: Path) -> None:
+    """ADR-0026 rule 5: a partner app (altr, bigid) is an app of its own, and
+    the ``bridge:bridge`` node in its DAG is bridge's, like a publish node."""
+    root = _repo(tmp_path, name="altr")
+    _manifest(
+        root,
+        "app/generated/manifest.json",
+        {
+            "extract": _node("altr", "altr", "atlan-altr-{deployment_name}"),
+            "bridge": _node(
+                "bridge:bridge", "bridge", "atlan-bridge-{deployment_name}"
+            ),
+        },
+    )
+    assert _scan(root) == []
+
+
+def test_bridge_node_with_the_partner_step_name_is_misattributed(
+    tmp_path: Path,
+) -> None:
+    root = _repo(tmp_path, name="altr")
+    _manifest(
+        root,
+        "app/generated/manifest.json",
+        {"bridge": _node("bridge:bridge", "altr", "atlan-bridge-{deployment_name}")},
+    )
+    (finding,) = _active(root)
+    assert "'bridge' runs it" in finding.message
+
+
+def test_lineage_card_step_is_the_app_name(tmp_path: Path) -> None:
+    """ADR-0026 rule 4: lineage is a one-tile app (its ``lineage`` entrypoint is
+    a UI-less system sub-contract), so its card's step is ``lineage``."""
+    root = _repo(tmp_path, name="lineage")
+    _manifest(
+        root,
+        "app/generated/standard-lineage/manifest.json",
+        {
+            "extract": _node(
+                "LineageWorkflow", "standard-lineage", "atlan-lineage-{deployment_name}"
+            )
+        },
+    )
+    (finding,) = _active(root)
+    assert "so 'lineage'" in finding.message
+
+
 def test_explicit_step_name_on_a_toolkit_workflow_elsewhere_is_left_alone(
     tmp_path: Path,
 ) -> None:
@@ -807,7 +855,8 @@ def test_log_call_suppression_is_honoured(tmp_path: Path) -> None:
     [
         ("publish", "PublishWorkflow", False),
         ("query-intelligence", "KeifuWorkflow", False),
-        ("popularity", "PopularityWorkflow", True),
+        ("popularity", "PopularityWorkflow", False),
+        ("snowflake", "PopularityWorkflow", True),
         # The exemption belongs to the type's owner, not to anyone who uses it.
         ("mysql", "PublishWorkflow", True),
         ("lineage", "PublishWorkflow", True),

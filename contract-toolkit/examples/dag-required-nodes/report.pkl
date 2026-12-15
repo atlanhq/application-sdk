@@ -3,7 +3,6 @@
 /// the required nodes.
 amends "../../src/App.pkl"
 
-name = "report"
 displayName = "Report"
 icon = "https://assets.atlan.com/assets/ph-gear-light.svg"
 hasCredentialConfig = false
@@ -29,7 +28,7 @@ uiConfig = new UIConfig {
 extraNodes {
   ["collect"] = new DAGNode {
     displayName = "Collect"
-    appName = "dag-required-nodes"
+    appName = module.name
     workflowType = "dag-required-nodes:collect"
     args {
       ["metadata"] = new Mapping { ["target"] = "{{target}}" }
@@ -37,7 +36,7 @@ extraNodes {
   }
   ["render"] = new DAGNode {
     displayName = "Render"
-    appName = "dag-required-nodes"
+    appName = module.name
     workflowType = "dag-required-nodes:render"
     args {
       ["collected_path"] = "$.collect.outputs.output_path"

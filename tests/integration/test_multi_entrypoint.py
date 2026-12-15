@@ -8,6 +8,8 @@ Verifies that Apps with multiple @entrypoint methods:
 Requires a running Temporal dev server (see conftest.py).
 """
 
+from collections.abc import Mapping
+from typing import ClassVar
 from uuid import uuid4
 
 import pytest
@@ -125,7 +127,9 @@ class LegacyAliasApp(App):
     """Multi-entry-point app preserving a bare legacy type on one entry point."""
 
     name = "legacy-alias-app"
-    legacy_workflow_types = {"LegacyBareWorkflow": "modern-name"}
+    legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+        "LegacyBareWorkflow": "modern-name"
+    }
 
     @entrypoint(default=True)
     async def modern_name(self, input: LegacyAliasInput) -> LegacyAliasOutput:

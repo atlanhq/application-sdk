@@ -12,7 +12,7 @@ open class DigestNode extends App.DAGNode {
   maxItems: (Int|App.DagRef)?
 
   displayName = "Digest"
-  workflowType = "DigestWorkflow"
+  workflowType = "system-bundle:digest"
   appName = "system-bundle"
   taskQueue = "atlan-system-bundle-{deployment_name}"
   args = inputArgs

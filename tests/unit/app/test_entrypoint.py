@@ -170,7 +170,7 @@ class TestEntrypointContractErrors:
 
     def test_dataclass_input_raises_contract_error(self) -> None:
         """A ``@dataclass`` Input is refused at ``@entrypoint``."""
-        with pytest.raises(EntryPointDeclarationError, match="_DcEpInput.*@dataclass"):
+        with pytest.raises(EntryPointDeclarationError, match=r"_DcEpInput.*@dataclass"):
 
             @entrypoint
             async def bad5(self: object, input: _DcEpInput) -> _EpOutput:  # type: ignore[misc]
@@ -178,7 +178,9 @@ class TestEntrypointContractErrors:
 
     def test_dataclass_output_raises_contract_error(self) -> None:
         """A ``@dataclass`` Output is refused at ``@entrypoint``."""
-        with pytest.raises(EntryPointDeclarationError, match="_DcEpOutput.*@dataclass"):
+        with pytest.raises(
+            EntryPointDeclarationError, match=r"_DcEpOutput.*@dataclass"
+        ):
 
             @entrypoint
             async def bad6(self: object, input: _EpInput) -> _DcEpOutput:  # type: ignore[misc]

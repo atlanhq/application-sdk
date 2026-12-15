@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Awaitable, Callable, Collection
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import (
     AliasChoices,
@@ -549,7 +549,7 @@ class PreflightStatus(SerializableEnum):
     UI, the connector-pulse dashboard, and the Automation Engine event.
     """
 
-    __deprecated_members__ = {
+    __deprecated_members__: ClassVar[dict[str, str]] = {
         "PARTIAL": (
             "PreflightStatus.PARTIAL is deprecated; use PreflightStatus.READY when "
             "extraction can proceed or PreflightStatus.NOT_READY when it cannot "

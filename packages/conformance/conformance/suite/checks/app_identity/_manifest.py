@@ -10,7 +10,7 @@ or another app's:
   rule: its step name must be the app that runs it, or its logs are written under
   one name and read back under another.
 * **The app's own node** must carry the derived names: workflow type ``{app}``
-  or ``{app}:{entrypoint}`` (or one of the six system exemptions), step name
+  or ``{app}:{entrypoint}`` (or one of the seven system exemptions), step name
   ``{app}`` (one-tile app) or ``{app}-{tile}`` (multi-tile app, where the tile is
   the manifest's ``app/generated/<tile>/`` directory and an app with only one
   such directory is a one-tile app), and task queue
@@ -233,7 +233,7 @@ def _own_findings(app: str, node: _Node, anchor: ContractAnchor) -> list[Finding
                     f"{where} has workflow type '{node.workflow_type}', but the "
                     f"workflow type is derived from the marketplace name '{app}': "
                     f"'{app}' or '{app}:{{entrypoint}}' (here '{canonical}'). Only "
-                    f"the six system workflow types are exempt. {tail}"
+                    f"the seven system workflow types are exempt. {tail}"
                 ),
             )
         )

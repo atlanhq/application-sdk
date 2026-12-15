@@ -8,6 +8,14 @@ icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: agent-e2e
+  registered_app_name: agent-e2e
+  step_name: agent-e2e
+  workflow_type: agent-e2e
+  task_queue_prefix: atlan-agent-e2e
+  connector_config_name: atlan-connectors-agent-e2e
+  persistent_name: agent-e2e
 entrypoints:
 - name: agent-e2e
   display_name: Agent E2E Example

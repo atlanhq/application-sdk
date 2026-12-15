@@ -9,10 +9,10 @@
 ///   atlan.yaml                                  ← bundle-level metadata
 ///   app.yaml                                    ← SDR CI shim
 ///   app/generated/atlan-connectors-bundle.json  ← hoisted from crawler (shared)
-///   app/generated/crawler/crawler.json
+///   app/generated/crawler/bundle-crawler.json
 ///   app/generated/crawler/manifest.json
 ///   app/generated/crawler/_input.py
-///   app/generated/miner/miner.json
+///   app/generated/miner/bundle-miner.json
 ///   app/generated/miner/manifest.json
 ///   app/generated/miner/_input.py
 amends "../../src/App.pkl"
@@ -26,10 +26,22 @@ icon = "https://assets.atlan.com/assets/snowflake.svg"
 // Bundle root does not own a credential config; the crawler entrypoint does.
 hasCredentialConfig = false
 
-// Multi-package app: rendered into atlan.yaml as `argo_package_names`.
-argoPackageNames {
-  "@atlan/crawler"
-  "@atlan/miner"
+// Inbound-only workflow type aliases (CONNECT-1081), declared once for the app.
+// Every entrypoint's manifest carries the same `legacy_workflow_types` block, which
+// conformance K015 holds against the SDK's `App.legacy_workflow_types`.
+legacy {
+  // Multi-package app: Argo packages are legacy by definition, rendered into
+  // atlan.yaml as `argo_package_names` unchanged.
+  argoPackageNames {
+    "@atlan/crawler"
+    "@atlan/miner"
+  }
+  workflowTypeAliases {
+    new LegacyWorkflowTypeSpec {
+      alias = "SnowflakeCrawlerWorkflow"
+      entrypoint = "crawler"
+    }
+  }
 }
 
 entrypoints {

@@ -51,7 +51,7 @@ from pydantic import BaseModel as PydanticBaseModel
 
 from application_sdk import _deprecation
 from application_sdk._env import dev_local_vault_enabled as _dev_local_vault_enabled
-from application_sdk._runtime.offload import (  # noqa: F401 — re-exported (served here before object_routes)
+from application_sdk._runtime.offload import (  # also re-exported (served here before object_routes)
     run_in_thread,
 )
 from application_sdk.app.entrypoint import (
@@ -930,6 +930,19 @@ def _config_objectstore_key(config_id: str, config_type: str = "workflows") -> s
     return config_key(APPLICATION_NAME, config_id, config_type)
 
 
+def _read_json_file(path: str) -> dict[str, Any]:
+    """Read and parse the JSON file at *path*; runs in a thread."""
+    return orjson.loads(Path(path).read_bytes())
+
+
+def _read_frontend_html(frontend_assets_path: str) -> str | None:
+    """The UI's ``index.html``, or ``None`` when the image ships none; runs in a thread."""
+    index_html = Path(frontend_assets_path, "index.html")
+    if not index_html.is_file():
+        return None
+    return index_html.read_text(encoding="utf-8")
+
+
 async def _config_load_from_objectstore(
     storage: ObjectStore | None, config_id: str, config_type: str = "workflows"
 ) -> dict[str, Any] | None:
@@ -948,7 +961,7 @@ async def _config_load_from_objectstore(
 
     try:
         await download_file(key, local_path=safe_tmp, store=storage)
-        return orjson.loads(Path(safe_tmp).read_bytes())
+        return await run_in_thread(_read_json_file, safe_tmp)
     except (StorageNotFoundError, FileNotFoundError):
         # A missing key is the ordinary 404. Any other failure propagates: the
         # route answers 503, since the store could not answer.
@@ -997,7 +1010,7 @@ async def _provision_local_vault(
     # All secrets are stored in a single JSON file keyed by guid
     # (avoids user input in filenames — CodeQL path-traversal).
     secrets_dir = Path(".", "local", "dapr", "secrets")
-    secrets_dir.mkdir(parents=True, exist_ok=True)
+    secrets_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 — one mkdir in _provision_local_vault, which returns 403 outside local dev
     secrets_file = secrets_dir / "secrets.json"
     all_secrets: dict[str, Any] = {}
     if secrets_file.exists():
@@ -1019,7 +1032,7 @@ async def _provision_local_vault(
         os.replace(tmp_path, str(secrets_file))
         tmp_path = None  # ownership transferred to secrets_file
     finally:
-        if tmp_path is not None and os.path.exists(tmp_path):
+        if tmp_path is not None and os.path.exists(tmp_path):  # noqa: ASYNC240 — one exists() in _provision_local_vault's cleanup, which returns 403 outside local dev
             try:
                 os.unlink(tmp_path)
             except OSError:  # conformance: ignore[E002] best-effort temp secrets-file cleanup; leftover file is non-fatal
@@ -1682,10 +1695,12 @@ def create_app_handler_service(
 
     @app.get("/")
     async def frontend_home() -> HTMLResponse:
-        frontend_html_path = os.path.join(frontend_assets_path, "index.html")
-        if os.path.exists(frontend_html_path):
-            with open(frontend_html_path, encoding="utf-8") as f:
-                return HTMLResponse(content=f.read())
+        # Read per request, so a replaced asset is served without a restart,
+        # and in a thread: the read must not block the event loop. Not read
+        # once here either: in combined mode this factory runs on the loop.
+        frontend_html = await run_in_thread(_read_frontend_html, frontend_assets_path)
+        if frontend_html is not None:
+            return HTMLResponse(content=frontend_html)
         return HTMLResponse(
             content="<html><body><h1>UI not available</h1></body></html>",
             status_code=404,

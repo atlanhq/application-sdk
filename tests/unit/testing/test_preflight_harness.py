@@ -31,6 +31,7 @@ from application_sdk.infrastructure.context import (
     set_infrastructure,
 )
 from application_sdk.observability.events import PREFLIGHT_OUTCOME_EVENT
+from application_sdk.testing import preflight_harness
 from application_sdk.testing._preflight_capture import outcome_row_capture
 from application_sdk.testing.preflight import (
     PreflightFault,
@@ -287,6 +288,32 @@ class TestTheHarnessFailsARunnerThatRegresses:
         assert "the caller's cancellation did not reach the caller" in (
             result.problems
         ), result.describe()
+
+
+class TestZeroTolerance:
+    """A zero tolerance still sees what the probe already recorded: with a
+    timeout of 0, ``wait_for`` cancels ``Event.wait()`` before it runs."""
+
+    @staticmethod
+    def _probe() -> preflight_harness._InjectedProbe:
+        return preflight_harness._InjectedProbe(
+            PreflightFault.BUDGET_OVERRUN, preflight_harness._ProbeTrace()
+        )
+
+    async def test_a_recorded_cancellation_is_seen(self) -> None:
+        probe = self._probe()
+        probe.trace.cancel_requested.set()
+        assert await preflight_harness._cancel_requested(probe, 0)
+
+    async def test_a_finished_probe_is_seen(self) -> None:
+        probe = self._probe()
+        probe.trace.finished.set()
+        assert await preflight_harness._probe_stopped(probe, 0)
+
+    async def test_nothing_recorded_reads_as_nothing(self) -> None:
+        probe = self._probe()
+        assert not await preflight_harness._cancel_requested(probe, 0)
+        assert not await preflight_harness._probe_stopped(probe, 0)
 
 
 class TestArguments:

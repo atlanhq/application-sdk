@@ -1,5 +1,5 @@
 {
-  "id": "miner",
+  "id": "bundle-miner",
   "name": "Query Miner",
   "logo": "https://assets.atlan.com/assets/snowflake.svg",
   "config": {

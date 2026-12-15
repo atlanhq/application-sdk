@@ -8,6 +8,14 @@ icon_url: https://assets.atlan.com/assets/trino.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: fanin
+  registered_app_name: fanin
+  step_name: fanin
+  workflow_type: fanin
+  task_queue_prefix: atlan-fanin
+  connector_config_name: atlan-connectors-fanin
+  persistent_name: fanin
 entrypoints:
 - name: fanin
   display_name: Fan-in Example

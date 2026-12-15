@@ -25,7 +25,7 @@ import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 
 import connector_reviewer.github as reviewer_github
 import gate_check_verdict
@@ -851,7 +851,7 @@ def test_a_rerun_that_cannot_be_made_fails_the_job(
 class _Rows:
     """Stands in for pr_test_command.GitHub: only `status_rows` is read."""
 
-    rows: list[dict[str, Any]] = []
+    rows: ClassVar[list[dict[str, Any]]] = []
     error: str = ""
 
     def __init__(self, repo: str) -> None:

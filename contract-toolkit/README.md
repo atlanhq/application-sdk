@@ -75,6 +75,10 @@ pkl project resolve contract
 pkl eval --project-dir contract -m . contract/app.pkl
 ```
 
+In an app repo, run these through the [`generate` poe task](#recommended-poe-task)
+instead: it uses the Pkl build the SDK pins and formats the generated Python
+the way the SDK's checks do.
+
 `--project-dir contract` is required: pkl looks for `PklProject` in the current
 directory, not next to the module, so without it the eval fails with "no project
 found" on the `@app-contract-toolkit` amend. Use the pkl version the SDK pins
@@ -110,6 +114,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/system-app/`](examples/system-app/) — `type = "system"`: an in-tenant app started by other apps' DAG nodes. No `entrypoints` block, no card, no credential config, no manifest. Typed `inputs` (string, number, enum, bounded list/map, nested object) render `_input.py` without a `uiConfig`. They also render `contract/generated/input.pkl`, the typed DAG node for callers. Its planned toolkit home, `src/system/<name>.pkl`, does not exist yet, so callers cannot import it through the toolkit today.
 - [`examples/system-bundle/`](examples/system-bundle/) — `type = "system"` with two entrypoints, each a UI-less system sub-contract with its own `inputs`. Each renders `app/generated/<entrypoint_snake>/` (importable), `contract/generated/<entrypoint>/input.pkl`, and an `_e2e_base.py` extending `SystemAppE2ETest`.
 - [`examples/system-triggers/`](examples/system-triggers/) — `type = "system"` bundle whose entrypoints declare `schedules` and streaming `events`. `atlan.yaml` renders an `entrypoints` block listing those entrypoints (`type: utility`, `marketplace_card: false`), so Local Marketplace reconciles the triggers and no card appears.
+- [`examples/system-handler/`](examples/system-handler/) — `runtime = "handler"`: an HTTP-only system app with no workflows. `atlan.yaml` carries `ATLAN_APP_MODE: handler` in `deploy.env`; no `_input.py` or `manifest.json` is generated.
 - [`examples/deploy/`](examples/deploy/) — single-pool deployment: KEDA, resources, env, and per-pool `overrides` under `deploy.pools["default"]`.
 - [`examples/pools/`](examples/pools/) — `pools` map (preferred): named hot/cold worker pools with per-pool KEDA `cooldownPeriod` and resources.
 - [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget, `pipeline.publish = null`.
@@ -180,14 +185,14 @@ A run-level **notification node** (`notifications`) is appended when `notificati
 Every DAG node also carries its own `app_name` inside `inputs.args` — the value the
 SDK stamps on that node's logs (CNCT-93; metric labels stay connector-level).
 **`app_name` is framework-owned:**
-set it at contract time via `name` or `DAGNode.appName`, never as a form field. A
+it is the step name derived from `name` (see [Names and `legacy`](#names-and-legacy)), or `DAGNode.appName`, never a form field. A
 `uiConfig` property named `app_name` (or `app-name`) is a **generation error**, because
-the extract node bakes the contract `name` so failure logs stay attributable — a
+the extract node bakes the step name so failure logs stay attributable — a
 tenant-typed value would render a widget that reaches nothing. See
 [`docs/reference.md`](docs/reference.md) → *Per-node `app_name` in `inputs.args`*.
 
 A `legacy_workflow_types` block is emitted when the contract declares
-`legacyWorkflowTypes` — inbound-only Temporal workflow type aliases that keep the worker
+`legacy.workflowTypeAliases` (or the older `legacyWorkflowTypes`) — inbound-only Temporal workflow type aliases that keep the worker
 answering a pre-migration type while every SDK-initiated dispatch still emits the
 canonical one. The block is the contracted declaration site: the SDK's
 `App.legacy_workflow_types` class attribute must declare the same pairs, and conformance
@@ -274,6 +279,10 @@ connector = Connectors.SNOWFLAKE  // { value = "snowflake"; category = "warehous
 The SDK names `App.pkl` needs to render `_input.py` without shadowing the SDK: the fields `Input` and `ExtractionInput` declare (a form field of one of these names generates no field, so the SDK's type and validators win), and the class-shaped names `_input.py` imports (a nested `ObjectField` class of one of these names is refused). In CI, `scripts/test-sdk-import.py` checks that the field sets equal the installed SDK models' fields, and that every class-shaped name a generated example's `_input.py` imports is reserved. The class-name check runs one way only: a reserved name that nothing imports any more is not flagged. When the SDK adds or renames a base-class field, update this module. If the new field is newer than some app's SDK pin, also add it to `fieldMinSdk` with the release that added it. When a generated `_input.py` skips such a field, it raises `ImportError` at import on an older SDK, instead of the base class silently dropping the form value.
 
 The module also holds the e2e and artifact names `App.pkl` copies from the SDK. `mustacheSubstitutionFields` and `sqlMustacheSubstitutionFields` are the fields of the SDK's two substitution parents, which a generated `_e2e_substitutions.py` never redeclares; CI checks they equal the SDK models' fields. `e2eBaseAttributes` are the class attributes a generated `_e2e_base.py` may assign: `App.pkl` refuses to emit any other, CI checks each is declared on `BaseE2ETest`, and it checks every name a generated base assigns is declared on its SDK base class. `e2eConnectionCategoryDefault` is `BaseE2ETest.connection_category`'s default, which the base leaves out. `artifactFieldTypes`, `artifactFieldTypesExtended` and `artifactFormats` must equal the SDK's `ARTIFACT_FIELD_TYPES`, `ARTIFACT_FIELD_TYPES_EXTENDED` and `ARTIFACT_FORMATS`, and `tests/artifact_schemas_test.pkl` checks the `ArtifactFieldType`, `ArtifactFieldTypeExtended` and `ArtifactFormat` typealiases accept exactly these.
+
+### Changed in 1.2.0
+
+Names derive from the marketplace name (ADR-0026). Every contract generates the same output as on 1.1.0, plus a `names` block (one exception for DAG nodes, below). A contract that hand-sets a name differing from its derived value, most often a bundle tile contract with `name = "crawler"`, still generates it, and `pkl eval` prints a deprecation warning (`pkl: TRACE: warning = "App.pkl: deprecated (ADR-0026): …"`) naming the root contract's `legacy` entry that keeps it. Delete the name, or move it into `legacy`; a later major version refuses it. `legacyWorkflowTypes` and the top-level `argoPackageNames` / `argoTemplateName` are deprecated in favour of `legacy`, with the same warning. One intended output change: a DAG node that sets `taskQueue` but no `appName` now gets the `app_name` its queue derives (the app's step name, or a system app's) instead of `"automation-engine"`, and a node whose `appName` is a system app's step name (`power-query-parser`) runs on that app's queue (`atlan-powerquery-parser-…`) instead of one no worker serves. See [Names and `legacy`](#names-and-legacy) and the migration note in `docs/reference.md`.
 
 ### Removed in 1.0.0
 
@@ -457,6 +466,120 @@ For the single-pool case, use the key `"default"`. See `examples/pools/` for a f
 
 > **Migrating from v0.16.x?** The old `deploy { keda/resources/env }` flat fields and `deployOverrides` escape hatch are removed. See `docs/reference.md` § Migration Notes → v0.17.0.
 
+## Names and `legacy`
+
+Every name an app runs on is derived from its marketplace `name` and its tile
+(entrypoint) names, per [ADR-0026](../docs/adr/0026-app-names-derive-from-the-marketplace-name.md).
+A contract does not set them:
+
+| Name | One-tile app | Bundle tile `<ep>` |
+| --- | --- | --- |
+| Registered App name | `{app}` | `{app}` |
+| Workflow type | `{app}` | `{app}:{ep}` |
+| Step name (DAG node `app_name`, form id) | `{app}` | `{app}-{ep}`, or `{app}` for a tile named `{app}` |
+| Task queue prefix | `atlan-{app}` | `atlan-{app}` |
+| Credential configmap | `atlan-connectors-{app}` | `atlan-connectors-{app}` |
+| Persistent name | `{app}` | `{app}` |
+| Streaming workflow type (`streamingWorkflowType`) | `{app}:{stream-entrypoint}` | `{app}:{stream-entrypoint}` |
+| Argo package / template | `@atlan/{app}` / `atlan-{app}` | same |
+
+A bundle entrypoint's `contract` takes all of these from the bundle: it sets no
+`name`. A UI-less entrypoint (not a tile) uses `{app}` as its step name. The
+seven system workflow types (`PublishWorkflow`, `QueryIntelligenceWorkflow`,
+`KeifuWorkflow`, `LineageWorkflow`, `NotificationWorkflow`,
+`PowerQueryParserApp`, `PopularityWorkflow`) are exempt: the app that owns one
+keeps it as its `workflowType`.
+
+A streaming entrypoint's `streamingWorkflowType` names another `@entrypoint` of the
+registered App, so it is still set by hand, in the derived form
+`{registered}:{entrypoint}` (or `{registered}`).
+
+A hand-set `workflowType`, `streamingWorkflowType`, `taskQueuePrefix`,
+`connectorConfigName` or node `appName` that equals its derived value
+(or, for a streaming type, is of the derived form) still evaluates, and
+changes nothing. A tile contract's hand-set `name` is the exception: even equal to
+its derived step name (`{app}-{tile}`), it keeps the workflow type, queue and
+configmap it gave the tile on 1.1.0 where those are unset, so it warns too. One that differs is deprecated: it still applies, and `pkl eval`
+prints a warning that leads with the `legacy` entry that keeps it, so the output
+stays the same; deleting the name without that entry renames what the app runs on,
+which belongs only in a switch-over release (one exception: a
+`taskQueuePrefix` on a system bundle's sub-contract is ignored, as on 1.1.0, and the
+warning says to remove it; every entrypoint runs on the bundle's queue). A later major
+version refuses it. One that differs from a `legacy` entry is refused now; one
+equal to its `legacy` entry is accepted and redundant (delete it once the block is in).
+The deprecated top-level `argoPackageNames`, `argoTemplateName` (when not
+`atlan-{app}`) and `legacyWorkflowTypes` / `legacyWorkflowTypesRemovalVersion` warn
+the same way: they move, unchanged, into `legacy`. (A bundle entrypoint's own Argo
+names have no `legacy` entry yet, FND-6438, so they don't warn.)
+
+While any name is deprecated, generation also writes
+`app/generated/names-deprecations.yaml`: each warning (`deprecations`, with its
+`entrypoint` on a bundle and its `legacy_paths`) and `legacy`, the one block that keeps them all, ready to
+paste into `contract/app.pkl` (merge it into the existing block when
+`legacy_declared` is true). Conformance reads it (FND-6423). With the block in place
+the output is the same, the warnings stop, and the file is no longer generated.
+
+An app that runs on a non-derived name today (an *outlier*) declares it, and
+only it, in one `legacy` block on its root contract (`contract/app.pkl`). It
+keeps that name until the app's switch-over release:
+
+```pkl
+// contract/app.pkl of a bundle whose marketplace name is "example"
+legacy {
+  registeredAppName = "example-app"      // registered App name
+  taskQueuePrefix = "atlan-ex"           // also: connectorConfigName, persistentName,
+                                         // marketplaceName
+  workflowTypeAliases {                  // replaces `legacyWorkflowTypes`
+    new LegacyWorkflowTypeSpec { alias = "ExampleWorkflow"; entrypoint = "crawler" }
+  }
+  entrypoints {                          // a bundle's per-tile names
+    ["crawler"] {
+      workflowType = "example-app:extract"
+      stepName = "example-app"
+      nodeAppNames { ["process-lineage"] = "example-app" }  // a node on this tile's DAG
+      streamingWorkflowType = "ExampleStream"  // not `{registered}:{entrypoint}`
+      taskQueuePrefix = "atlan-ex-crawler"     // this tile's own queue and configmap,
+      connectorConfigName = "atlan-connectors-ex-crawler"  // when not the bundle's
+    }
+    ["miner"] { registeredAppName = "example-miner" }  // a tile with its own App class
+  }
+}
+```
+
+- An entry equal to its derived value is refused: `legacy` lists only real differences.
+  (Not yet checked for `nodeAppNames` entries on a node with no derived name, or for an
+  `argoPackageNames` of `["@atlan/{app}"]`.)
+- `legacy` is refused on a bundle entrypoint's `contract`. The root
+  contract is the one place an outlier is declared, so it is the one place a P074
+  suppression can live (FND-6423).
+- A bundle declares `workflowType`, `stepName`, `streamingWorkflowType` and
+  `nodeAppNames` under `entrypoints`; a single-entrypoint app declares them at the
+  top level. A bundle declares its app-wide `taskQueuePrefix` and `connectorConfigName`
+  at the top level, and a tile's own, where it differs, under `entrypoints`.
+- When every workflow type of an app is `{X}:{entrypoint}` for an `X` that is not the
+  marketplace name, declare `legacy { registeredAppName = "X" }` once instead of each
+  type; the deprecation warning names that entry.
+- `legacy.marketplaceName` sets the marketplace name when `name` must differ from it
+  (`name = "auth"`, `legacy { marketplaceName = "atlan-auth" }`); every name derives from
+  the marketplace name.
+
+Every generated `manifest.json` carries the resolved `names` (`app`, `registered_app_name`,
+`entrypoint` on a bundle, `step_name`, `workflow_type`, `task_queue_prefix`,
+`connector_config_name`, `persistent_name`, and `streaming_workflow_type` on a streaming
+entrypoint), the names the SDK is to read once FND-6319 ships
+(no SDK release reads them yet). `atlan.yaml` carries the app-level names, plus `by_entrypoint` on a bundle.
+
+Argo package and template names are legacy by definition: nothing derives them. Declare
+them as `legacy.argoPackageNames` / `legacy.argoTemplateName`; the output is byte-identical.
+The top-level `argoPackageNames` and `argoTemplateName` are deprecated.
+
+In the switch-over release (FND-6317), set `legacy { switchOver = true }` and change nothing
+else: the app runs on its derived names, and the toolkit generates `previous_names` into
+`manifest.json` and `atlan.yaml` from the block, for the platform's migration hooks.
+`previous_names` is never declared by hand. Delete the renamed entries in the next release.
+
+See [`docs/reference.md`](docs/reference.md#names-and-legacy).
+
 ## Multi-Entrypoint Bundle
 
 Multi-entrypoint apps set `entrypoints` at the root `app.pkl` and keep per-entrypoint contracts as separate files that each `amend App.pkl`.
@@ -529,7 +652,7 @@ app/generated/
     └── _input.py
 ```
 
-**Shared credentials:** Set `connectorConfigName = "atlan-connectors-teradata"` in each entrypoint contract. The bundle hoists the credential config to `app/generated/` root and deduplicates by filename. Duplicate names with different content fail generation.
+**Shared credentials:** every entrypoint's credential configmap is the bundle's `atlan-connectors-<app>` (`atlan-connectors-teradata`), with nothing to set. The bundle hoists the credential config to `app/generated/` root and deduplicates by filename. Duplicate names with different content fail generation.
 
 **Per-entrypoint input classes:** each `{entrypoint}/_input.py` declares `<PascalCase(entrypoint)>AppInputContract` (`crawler` → `CrawlerAppInputContract`, `miner` → `MinerAppInputContract`) and keeps `AppInputContract = <that class>` as an alias, so existing imports still work. Single-entrypoint apps still get `class AppInputContract`. See [docs/reference.md](docs/reference.md#multi-entrypoint-bundle).
 
@@ -539,7 +662,7 @@ See [`examples/bundle/`](examples/bundle/) for a runnable example.
 
 - Its files go to `app/generated/<entrypoint_snake>/` (`usage-analysis` → `usage_analysis`), so `from app.generated.usage_analysis._input import UsageAnalysisAppInputContract` imports. A hyphen-free name is unchanged. The SDK already imports `app.generated.<entrypoint_snake>._input`. The SDK's artifact-schema readers (`validation.sources.artifact_schema_paths` and the registration-time guard) look for `artifact_schemas.json` under the wire-name dir, then the snake_case dir. Conformance K016 does not check these entrypoints: it only sees entrypoint dirs that hold a `manifest.json`.
 - Its caller node goes to `contract/generated/<entrypoint>/input.pkl` instead of `app/generated/<entrypoint>/contract/generated/input.pkl`. This also applies to a system sub-contract that has a `uiConfig`; that entrypoint otherwise keeps its wire-name dir, because the SDK reads its manifest and form under the wire name. Each sub-contract's `inputContractToolkitImport` default (`../App.pkl`) is written for its own planned toolkit home, `src/system/<contract name>.pkl`, as for a single-entrypoint system app.
-- Its caller node takes `appName` from the bundle root's `name` and `taskQueue` from the root's `<taskQueuePrefix>-{deployment_name}` (default `atlan-<root name>-{deployment_name}`), not from the sub-contract. A system bundle is one App class, run by one worker on one queue for every entrypoint, so a node that names the sub-contract would route to an app and queue that nothing serves. `workflowType` still comes from the sub-contract: set `workflowType` there to keep a legacy name such as `KeifuWorkflow`. The file's header and planned toolkit home (`src/system/<contract name>.pkl`) still name the sub-contract.
+- Its caller node takes `appName` from the bundle's `{app}` (for every sub-contract, with or without a `uiConfig`; not the tile's `{app}-{ep}` step name) and `taskQueue` from the root's `<taskQueuePrefix>-{deployment_name}` (default `atlan-<root name>-{deployment_name}`), not from the sub-contract. A system bundle is one App class, run by one worker on one queue for every entrypoint, so a node that names the sub-contract would route to an app and queue that nothing serves. `workflowType` is the entrypoint's derived `{app}:{entrypoint}`; declare a legacy one on the root, as `legacy { entrypoints { ["<ep>"] { workflowType = "…" } } }`. The file's header and planned toolkit home (`src/system/<contract name>.pkl`) still name the sub-contract.
 - Any system entrypoint's `_e2e_base.py` (with or without a `uiConfig`) extends `SystemAppE2ETest` and names no `argo_*`, `app_service_url` or `connector_config_name`: `type` decides the base class, as for a single-entrypoint system app. A UI-less one also has no `manifest_path`, `required_dag_nodes` or `expect_*` lines (it has no manifest or extract/publish DAG), a comment telling the suite to set `manifest_path` and `required_dag_nodes`, and `entrypoint = "<entrypoint>"`.
 
 See [`examples/system-bundle/`](examples/system-bundle/).
@@ -571,6 +694,29 @@ new Entrypoint {
 
 Every name must be a node of that entrypoint's generated DAG (a key of its `manifest.json` `dag`), listed once, and the listing may not be empty; otherwise eval fails. It replaces the derived value, so it can also narrow or change a crawler's `("extract", "publish")`. Refused on a contract with no `uiConfig`, which generates no manifest. The harness reads it only when `expect_lineage` is False (with lineage it requires every node), and refuses `()` only from the SDK release that ships FND-6185. See [`examples/dag-required-nodes/`](examples/dag-required-nodes/).
 
+## HTTP-Only Apps
+
+Set `runtime = "handler"` for an app that runs no Temporal workflows: an HTTP-only service, such as an ingress endpoint other systems call. Its input is the request body its handler parses, so it has no workflow input model to generate. The default, `"workflow"`, changes nothing.
+
+```pkl
+type = "system"
+runtime = "handler"
+
+deploy = new DeployConfig {
+  splitDeployment = false
+}
+```
+
+What changes with `"handler"`:
+
+- `atlan.yaml` carries `ATLAN_APP_MODE: handler` in `deploy.env`, deep-merged with any env in `deploy.overrides["env"]`. The platform chart renders a non-split app as one pod and sets no run mode itself, so without it the SDK falls back to `combined`: it also starts a Temporal worker and serves the unauthenticated `POST /workflows/v1/start` route.
+- `pkl eval` fails on anything that describes workflow runs, or a second source for the run mode: a `uiConfig`, non-empty `inputs`, an `entrypoints` block, no `deploy` block, a split deployment (`splitDeployment` defaults to `true`, so set it to `false`), worker `deploy.pools`, or `ATLAN_APP_MODE` set by hand in `deploy.overrides["env"]`, `metadata`, `atlanYamlOverrides` or a per-channel or per-tenant `deploy.env_overrides`. The split, run-mode and pools checks read the final `atlan.yaml`, so an overlay can't turn a split deployment or worker pools back on, or drop the run mode.
+- No `_input.py`, `manifest.json` or workflow configmap is generated, and conformance K004 stops requiring them. The exemption rests on this declaration: a system app that just omits `inputs` still needs `_input.py`.
+
+What does not change: `type`, the marketplace card, and the e2e scaffolding (`_e2e_base.py` is still generated). Don't bake `ATLAN_APP_MODE` into the Dockerfile either (conformance I004): the deployment supplies it.
+
+See [`examples/system-handler/`](examples/system-handler/).
+
 ## E2E Harness Overrides
 
 `app/generated/_e2e_base.py` derives the e2e harness identity from the contract. When an app enriches a connection of a source it does not declare as its `connector` (a query-history miner whose user picks any database connection), name that connection in `e2eOverrides` instead of pinning it in the test module:
@@ -582,7 +728,7 @@ e2eOverrides {
 }
 ```
 
-At a single-entrypoint root only `connectorShortName`, `connectionType`, `connectionCategory` and `requiredDagNodes` apply; it changes only `_e2e_base.py`. The Argo names come from the root `argoPackageNames` and `argoTemplateName`. `connector_config_name` is emitted only for a `connectorShortName` alias on an app that generates a primary credential config; an alias on an app whose only credential configs are `additionalCredentialConfigs` is refused. Bundles declare `e2eOverrides` per `Entrypoint` (see above).
+At a single-entrypoint root only `connectorShortName`, `connectionType`, `connectionCategory` and `requiredDagNodes` apply; it changes only `_e2e_base.py`. The Argo names come from the root `legacy.argoPackageNames` and `legacy.argoTemplateName`. `connector_config_name` is emitted only for a `connectorShortName` alias on an app that generates a primary credential config; an alias on an app whose only credential configs are `additionalCredentialConfigs` is refused. Bundles declare `e2eOverrides` per `Entrypoint` (see above).
 
 A single-entrypoint base names no `required_dag_nodes` unless `e2eOverrides.requiredDagNodes` is set, so the harness default `("extract", "publish")` applies. Set it when the DAG lacks `extract` or `publish`; every name must be a node of the generated DAG. It is refused on a contract with no `uiConfig` (no manifest, so nothing to check it against).
 
@@ -789,26 +935,48 @@ dev = [
 ]
 
 [tool.poe.tasks]
-generate.shell = "pkl project resolve contract && pkl eval --project-dir contract -m . contract/app.pkl"
-generate-contract.ref = "generate"
+generate.shell = """
+  set -e
+  PKL="$(python -m application_sdk.dev.pkl path)"
+  "$PKL" eval --project-dir contract -m . contract/app.pkl
+  uvx ruff==0.17.7 check --fix --quiet --force-exclude app/generated
+  uvx ruff==0.17.7 format --force-exclude app/generated
+"""
 ```
 
-The SDK certify gate runs `uv sync --all-extras --frozen`, then `uv run poe
-generate`, then checks the regenerated output for drift. So:
+Use exactly this task. It is the one in the SDK's
+[Pkl contracts guide](https://github.com/atlanhq/application-sdk/blob/main/docs/guides/pkl-contracts.md#step-3--add-the-generate-task),
+and it does what every SDK check does when it regenerates a contract: the
+`Generated Artifact Freshness` gate, Renovate's toolkit bump and certify all
+run the SDK-pinned `pkl eval` and then ruff on the generated Python. None of
+them runs the app's own task, so a task that does anything else produces
+output those checks report as stale.
 
-- Name the task `generate`. Certify calls `poe generate`; `generate-contract` is
-  an optional alias.
-- Put `poethepoet` in an extra under `[project.optional-dependencies]`, not in a
-  `[dependency-groups]` group. `uv sync --all-extras` always installs every
-  extra. Of the dependency groups it installs only uv's default groups (just
-  `dev`, unless `[tool.uv] default-groups` changes that), so poe in any other
-  group is missing in CI and the drift check can't run. An extra doesn't depend
-  on that setting. Run `uv lock`
-  after adding it.
-- Commit everything `poe generate` writes, and check `git status --short` is
-  empty afterwards. The drift check may not cover every output (for example the
-  root `atlan.yaml` and `app.yaml`), so a stale file it doesn't check can still
-  ship.
+- **The pinned Pkl.** `python -m application_sdk.dev.pkl path` prints the Pkl
+  build the installed SDK pins (it downloads it on first use). A bare `pkl`
+  is whatever is on `PATH`, and Pkl syntax accepted by one release is
+  rejected by another.
+- **No resolve step.** The task evaluates against the committed
+  `contract/PklProject.deps.json`, as the checks do. Run
+  `pkl project resolve contract` only after you change `contract/PklProject`,
+  and commit the lock it rewrites.
+- **Name the task `generate`**, so `uv run poe generate` is the one command
+  every app repo documents.
+- **Commit everything it writes**, and check `git status --short` is empty
+  afterwards.
+- **`set -e`, pinned ruff, the whole folder.** `set -e` makes a failed eval
+  fail the task instead of being hidden by the ruff commands after it. Ruff is
+  pinned to the version the SDK's regeneration uses (`GENERATED_RUFF_VERSION`
+  in `.github/scripts/pkl_contract_layout.py`). It is given `app/generated`,
+  not `app/generated/*.py`, because a bundle writes its Python in
+  per-entrypoint subfolders.
+- **Nothing after it.** Do not copy, move, patch or delete what the eval
+  wrote. A step the SDK's regeneration does not run is dropped from every
+  artifact CI builds and tests. The one step it does run is
+  `contract/post-generate.sh`, after the eval and before ruff: an app that
+  still has one adds `sh contract/post-generate.sh` after the eval line until
+  the hook is removed. Do not add one to a new app; hooks are being removed
+  from the fleet and their steps moved into the contract.
 
 Avoid the older per-app variant that evals into a subfolder and copies `*.json`
 up: outputs it doesn't copy (`_input.py`, `atlan.yaml`, nested entrypoint dirs)
@@ -817,13 +985,15 @@ go stale without a diff.
 **Generated Python is already ruff-clean.** Every `app/generated/*.py` file is
 written the way `ruff check --fix` and `ruff format` leave it under ruff's
 default settings (88 columns, default import sorting, `application_sdk` as a
-third-party package). So an app's pre-commit ruff hooks change nothing in them,
-and `poe generate` output matches what is committed. Don't add a formatting
-step to `generate`, and don't exclude `app/generated/` from ruff. If ruff does
-change a generated file, that is a toolkit bug: report it with the file and the
-diff. One limit: an app whose ruff config differs from the defaults
-(`line-length`, isort `known-first-party` / `known-third-party`, quote style)
-can still see ruff rewrite these files.
+third-party package). On an app with default ruff settings the two ruff lines
+change nothing. They are in the task because ruff reads the app's own
+configuration: an app whose config differs from the defaults (`line-length`,
+isort `known-first-party` / `known-third-party`, quote style) gets these files
+rewritten, and the SDK checks rewrite them the same way before comparing.
+`--force-exclude` keeps an app that excludes `app/generated/` from ruff on the
+raw toolkit output, again as the checks do. If ruff changes a generated file
+under default settings, that is a toolkit bug: report it with the file and
+the diff.
 
 ### App playground
 

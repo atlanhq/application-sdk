@@ -32,7 +32,7 @@ Example (simplified - no helper functions needed):
 import os
 import time
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import quote
 
 import httpx
@@ -258,7 +258,7 @@ class BaseIntegrationTest:
     """
 
     # Scenario definitions - subclasses should override
-    scenarios: list[Scenario] = []
+    scenarios: ClassVar[list[Scenario]] = []
 
     # Server configuration (auto-discovered from env if not set)
     server_host: str = ""
@@ -273,9 +273,9 @@ class BaseIntegrationTest:
     timeout: int = 30
 
     # Default values merged with auto-discovered credentials
-    default_credentials: dict[str, Any] = {}
-    default_metadata: dict[str, Any] = {}
-    default_connection: dict[str, Any] = {}
+    default_credentials: ClassVar[dict[str, Any]] = {}
+    default_metadata: ClassVar[dict[str, Any]] = {}
+    default_connection: ClassVar[dict[str, Any]] = {}
 
     # Skip server health check (useful for debugging)
     skip_server_check: bool = False

@@ -10,7 +10,7 @@ from __future__ import annotations
 import io
 from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
 import pytest
@@ -37,7 +37,7 @@ def test_constructing_it_warns_with_its_removal_version() -> None:
 
 
 class _NoSuchKey(Exception):
-    response = {"Error": {"Code": "NoSuchKey"}}
+    response: ClassVar[dict[str, dict[str, str]]] = {"Error": {"Code": "NoSuchKey"}}
 
 
 class _FakeS3:
@@ -88,7 +88,7 @@ def test_a_credential_config_lands_where_the_apps_worker_reads_it(
 
 
 class _AccessDenied(Exception):
-    response = {"Error": {"Code": "AccessDenied"}}
+    response: ClassVar[dict[str, dict[str, str]]] = {"Error": {"Code": "AccessDenied"}}
 
 
 class _DenyingS3(_FakeS3):

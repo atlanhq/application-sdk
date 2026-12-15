@@ -23,5 +23,14 @@
         "start_to_close_timeout_seconds": 86400
       }
     }
+  },
+  "names": {
+    "app": "minimal",
+    "registered_app_name": "minimal",
+    "step_name": "minimal",
+    "workflow_type": "minimal",
+    "task_queue_prefix": "atlan-minimal",
+    "connector_config_name": "atlan-connectors-minimal",
+    "persistent_name": "minimal"
   }
 }

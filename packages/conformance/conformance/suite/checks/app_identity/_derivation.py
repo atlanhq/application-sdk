@@ -19,7 +19,7 @@ import re
 #: ADR-0026 rule 1: plain lowercase-hyphenated.
 APP_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
-#: ADR-0026 rule 5: the six system workflow types that keep their declared name.
+#: ADR-0026 rule 5: the seven system workflow types that keep their declared name.
 #: They are the only fixed exemptions from the workflow-type formula.
 SYSTEM_WORKFLOW_TYPES: frozenset[str] = frozenset(
     {
@@ -29,13 +29,10 @@ SYSTEM_WORKFLOW_TYPES: frozenset[str] = frozenset(
         "KeifuWorkflow",
         "NotificationWorkflow",
         "PowerQueryParserApp",
+        "PopularityWorkflow",
     }
 )
 
-#: The system apps that run nodes inside other apps' DAGs. A node on one of their
-#: queues (``atlan-<app>-…``) belongs to that app, not to the app whose manifest
-#: holds it, so its names are that app's to choose. ``powerquery-parser`` is the
-#: Power Query parser's queue spelling; its step name is ``power-query-parser``.
 # The system app that owns each exempt workflow type. The exemption covers the
 # type where its owner declares it: publish's App may register
 # ``PublishWorkflow``, but no other app may.
@@ -46,9 +43,16 @@ SYSTEM_WORKFLOW_OWNERS: dict[str, str] = {
     "LineageWorkflow": "lineage",
     "NotificationWorkflow": "notification-app",
     "PowerQueryParserApp": "powerquery-parser",
+    "PopularityWorkflow": "popularity",
 }
 assert set(SYSTEM_WORKFLOW_OWNERS) == SYSTEM_WORKFLOW_TYPES
 
+#: The system apps that run nodes inside other apps' DAGs. A node on one of their
+#: queues (``atlan-<app>-…``) belongs to that app, not to the app whose manifest
+#: holds it, so its names are that app's to choose. ``powerquery-parser`` is the
+#: Power Query parser's queue spelling; its step name is ``power-query-parser``.
+#: ``bridge`` runs a ``bridge:bridge`` node in each partner app's DAG (``altr``,
+#: ``bigid``); those partner apps are apps of their own (ADR-0026 rule 5).
 SYSTEM_APP_QUEUES: frozenset[str] = frozenset(
     {
         "publish",
@@ -57,6 +61,7 @@ SYSTEM_APP_QUEUES: frozenset[str] = frozenset(
         "popularity",
         "notification-app",
         "powerquery-parser",
+        "bridge",
     }
 )
 

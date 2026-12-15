@@ -1,20 +1,20 @@
 {
-  "id": "compute",
-  "name": "Compute",
+  "id": "system-triggers-rollup",
+  "name": "Rollup",
   "logo": "https://assets.atlan.com/assets/ph-gear-light.svg",
   "config": {
     "properties": {
-      "target": {
-        "type": "string",
+      "window-days": {
+        "type": "number",
         "required": false,
         "ui": {
-          "widget": "input",
-          "label": "Target",
+          "widget": "inputNumber",
+          "label": "Window (days)",
           "hidden": false,
           "help": "",
-          "placeholder": "example-target",
           "grid": 8
-        }
+        },
+        "default": 1
       }
     },
     "steps": [
@@ -23,7 +23,7 @@
         "description": "",
         "id": "configuration",
         "properties": [
-          "target"
+          "window-days"
         ]
       }
     ]

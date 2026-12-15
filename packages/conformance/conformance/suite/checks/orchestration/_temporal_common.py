@@ -101,7 +101,7 @@ def temporal_import_hint(node: ast.stmt) -> str:
             "value) is a no-public-equivalent case: plan it as such."
         )
     unaliased = names - aliased - _HAS_OWN_HINT
-    if module in _NAME_MODULES and unaliased or names & _NO_PUBLIC_WORKER_NAMES:
+    if (module in _NAME_MODULES and unaliased) or names & _NO_PUBLIC_WORKER_NAMES:
         hints.append(
             "Some of these temporalio names have no public SDK equivalent; see "
             "the migrate-orchestration skill's no-public-equivalent list."

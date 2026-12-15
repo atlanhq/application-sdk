@@ -23,6 +23,7 @@ Contracts generate — from one `pkl eval --project-dir contract -m . contract/a
 - `app/generated/manifest.json` — Automation Engine DAG
 - `app/generated/_input.py` — typed SDK input model
 - `app/generated/artifact_schemas.json` — data hand-off declarations (only when `artifactSchemas` is non-empty)
+- `app/generated/names-deprecations.yaml` — deprecated hand-set names and the `legacy` block that keeps them, for conformance (only while there is one; ADR-0026 rule 6a)
 
 ## Main Files
 
@@ -64,15 +65,17 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `tree-filters`: include/exclude filter tree pickers with `treeSelection = true`;
   the input class extends `TreeSelectionExtractionInput`.
 - `full`: shows every overridable feature: JDBC URL auth, all pipeline steps,
-  diverse widgets, UIRules, extraNodes.
-- `bundle`: multi-entrypoint app (crawler + miner); shared credential configmap;
-  per-entrypoint artifact subfolders.
+  diverse widgets, UIRules, extraNodes, and a `legacy` workflow type.
+- `bundle`: multi-entrypoint app (crawler + miner); tile contracts set no names and
+  derive them from the bundle (`bundle:crawler`, step `bundle-crawler`); shared credential
+  configmap; root `legacy.workflowTypeAliases`; per-entrypoint artifact subfolders.
 - `credential-configs`: `additionalCredentialConfigs` — more than one credential
   configmap per entrypoint, including a bare (wrapper-less) one; hoisted and deduped.
 - `deploy`: single-pool migration example — KEDA, resources, env, pool-level `overrides`; shows v0.16.x → v0.17.0 migration path.
 - `pools`: `pools` map (preferred) — named hot/cold worker pools with per-pool `cooldownPeriod` and resources.
 - `system-app`: `type = "system"` — no `entrypoints` block or card, no credential config, no `uiConfig`; typed `inputs` render `_input.py` with no manifest, and `contract/generated/input.pkl`, the caller node (its planned toolkit home, `src/system/<name>.pkl`, does not exist yet).
 - `system-bundle`: `type = "system"` with two UI-less system sub-contracts; each renders an importable `app/generated/<ep_snake>/`, `contract/generated/<ep>/input.pkl`, and a `SystemAppE2ETest` e2e base.
+- `system-handler`: `runtime = "handler"` — an HTTP-only system app with no workflows; `atlan.yaml` carries `ATLAN_APP_MODE: handler` in `deploy.env`, and no `_input.py` or `manifest.json` is generated.
 - `system-triggers`: `type = "system"` bundle whose entrypoints declare `schedules` / `events`; `atlan.yaml` renders an `entrypoints` block with `marketplace_card: false` so Local Marketplace reconciles the triggers.
 - `dag-required-nodes`: bundle entrypoints with no `extract`/`publish` step — single-node
   fallback, `e2eOverrides.requiredDagNodes`, and `()` plus a comment when nothing is declared.
@@ -119,6 +122,20 @@ over a raw `DAGNode` in `extraNodes`.
 
 ## Editing Rules
 
+- Names derive from the marketplace `name` and tile names (ADR-0026). Never add a
+  property that lets a contract hand-set a name the app runs on; a non-derived name goes
+  in the root contract's `legacy` block, the only place it may be declared (a system
+  bundle sub-contract's `taskQueuePrefix` has no entry: it is ignored, with a warning). A hand-set
+  `workflowType` of the form `{registeredApp}:{entrypoint}` (an explicit `@entrypoint`)
+  and the owner's exempt system workflow type are derived values, not exceptions; so is a
+  `streamingWorkflowType` of that form. A hand-set name that differs is deprecated (it
+  applies, and `namesWarnings` traces a warning naming the `legacy` entry); it is refused
+  only against a `legacy` entry. A bundle entrypoint's own queue or configmap is a
+  per-entrypoint `legacy` entry. Not yet
+  folded in (follow-up, FND-6438): `workflowConfigName` (form id), `packageId` (tile ID)
+  and `e2eOverrides`. Argo package/template names are legacy by definition: they live
+  in `legacy` and are never derived. `previous_names` is only generated, from
+  `legacy { switchOver = true }`; never add a property that declares it.
 - Prefer typed APIs over raw mappings.
 - New workflow widgets belong in `Widgets.pkl`; re-export via typealias in `App.pkl`.
 - All native rendering behavior belongs in `App.pkl`.
