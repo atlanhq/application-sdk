@@ -312,9 +312,9 @@ class TestCleanupFiles:
             target = tmp_path / "output.parquet"
             target.write_text("data")
             stdlib_name, fs_name = "os", "remove"
-        # The existence and type checks run in the same thread as the delete,
-        # so every candidate path is one run_in_thread call of one helper.
-        expected_func: Any = app_tasks._remove_path_if_exists
+        # The existence and type checks run in the same thread as the deletes,
+        # so each section's batch of paths is one run_in_thread call of one helper.
+        expected_func: Any = app_tasks._remove_local_paths
         real_fs_call = getattr(importlib.import_module(stdlib_name), fs_name)
         fs_threads: list[int] = []
 
@@ -355,9 +355,11 @@ class TestCleanupFiles:
 
         assert not target.exists()
         assert result.path_results[str(target)] is True
-        # Every offload is the helper, so no check ran on the event loop …
+        # Every offload is the batch helper, so no check ran on the event loop …
         assert calls
         assert {func for func, _ in calls} == {expected_func}
+        # … one call per section, not one per path …
+        assert len(calls) == (2 if section == "tracked_ref" else 1)
         # … and neither it nor the one delete it made ran on the loop's thread.
         loop_thread = threading.get_ident()
         assert all(ident != loop_thread for _, ident in calls)
@@ -504,3 +506,66 @@ class TestCleanupCredentialFiles:
             )
         assert os.path.isdir(other)
         assert run_scope._credential_dirs_by_run[("wf-other", "run-other")] == {other}
+
+
+class TestReleaseSlotTrackedFiles:
+    """A closed run's tracked local files are removed in one thread call."""
+
+    async def test_tracked_paths_are_removed_in_one_offload(
+        self, tmp_path: Any
+    ) -> None:
+        present = tmp_path / "present.parquet"
+        present.write_text("data")
+        (tmp_path / "present.parquet.sha256").write_text("digest")
+        present_dir = tmp_path / "present-dir"
+        present_dir.mkdir()
+        (present_dir / "child.txt").write_text("c")
+        refs = {
+            FileReference(local_path=str(present), storage_path="artifacts/a"),
+            FileReference(local_path=str(present_dir), storage_path="artifacts/b"),
+        } | {
+            FileReference(
+                local_path=str(tmp_path / f"gone-{i}"), storage_path=f"artifacts/{i}"
+            )
+            for i in range(50)
+        }
+
+        real_run_in_thread = app_base.run_in_thread
+        calls: list[Any] = []
+
+        async def recording_run_in_thread(func: Any, *args: Any, **kwargs: Any) -> Any:
+            calls.append(func)
+            return await real_run_in_thread(func, *args, **kwargs)
+
+        with mock.patch.object(app_base, "run_in_thread", recording_run_in_thread):
+            await app_base._release_slot(
+                _RUN,
+                {TRACKED_FILE_REFS_KEY: refs},
+                scratch_owner=None,
+                delete_tracked_files=True,
+            )
+
+        # One offload for 52 refs (104 candidate paths), not one per path.
+        assert calls == [app_base._remove_tracked_paths]
+        assert not present.exists()
+        assert not (tmp_path / "present.parquet.sha256").exists()
+        assert not present_dir.exists()
+
+    def test_a_failed_removal_does_not_stop_the_rest(self, tmp_path: Any) -> None:
+        first = tmp_path / "first"
+        second = tmp_path / "second"
+        first.write_text("1")
+        second.write_text("2")
+        real_remove = os.remove
+
+        def failing_remove(path: str) -> None:
+            if path == str(first):
+                raise PermissionError("denied")
+            real_remove(path)
+
+        with private_stdlib(app_base, "os") as local_os:
+            local_os.remove = failing_remove
+            app_base._remove_tracked_paths([str(first), str(second)])
+
+        assert first.exists()
+        assert not second.exists()

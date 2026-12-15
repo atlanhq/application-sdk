@@ -992,14 +992,22 @@ def _remove_path_if_exists(path: str) -> None:
         os.remove(path)
 
 
-async def _remove_local(path: str, path_results: dict[str, bool], what: str) -> None:
-    """Remove *path* if it exists and record the outcome; never raises."""
-    try:
-        await run_in_thread(_remove_path_if_exists, path)
-        path_results[path] = True
-    except Exception:
-        logger.warning("Failed to delete %s during cleanup", what, exc_info=True)
-        path_results[path] = False
+def _remove_local_paths(paths: list[str], what: str) -> dict[str, bool]:
+    """Remove each of *paths* that exists and return the outcomes; never raises.
+
+    Runs in a thread, one call for the whole batch: a run can track thousands
+    of paths, most already gone, and a hop per path would cost a pool round
+    trip each.
+    """
+    results: dict[str, bool] = {}
+    for path in paths:
+        try:
+            _remove_path_if_exists(path)
+            results[path] = True
+        except Exception:
+            logger.warning("Failed to delete %s during cleanup", what, exc_info=True)
+            results[path] = False
+    return results
 
 
 def _cleanup_dir_paths(input: CleanupInput) -> list[str]:
@@ -1034,10 +1042,16 @@ async def cleanup_files(
     path_results: dict[str, bool] = {}
 
     # 1. Delete tracked FileReference local paths (+ .sha256 sidecars).
-    for ref in state.get(TRACKED_FILE_REFS_KEY) or ():
-        if ref.local_path:
-            for p in (ref.local_path, ref.local_path + ".sha256"):
-                await _remove_local(p, path_results, "local path")
+    tracked_paths = [
+        p
+        for ref in state.get(TRACKED_FILE_REFS_KEY) or ()
+        if ref.local_path
+        for p in (ref.local_path, ref.local_path + ".sha256")
+    ]
+    if tracked_paths:
+        path_results.update(
+            await run_in_thread(_remove_local_paths, tracked_paths, "local path")
+        )
 
     # 2. Delete this run's credential file directories on this worker.
     #    Tracked separately because they hold secrets and live outside
@@ -1047,8 +1061,11 @@ async def cleanup_files(
     path_results.update(await _remove_run_credential_dirs(_current_run_key()))
 
     # 3. Delete convention-based temp directories.
-    for base_path in _cleanup_dir_paths(input):
-        await _remove_local(base_path, path_results, "temp directory")
+    dir_paths = _cleanup_dir_paths(input)
+    if dir_paths:
+        path_results.update(
+            await run_in_thread(_remove_local_paths, dir_paths, "temp directory")
+        )
 
     return CleanupOutput(path_results=path_results)
 

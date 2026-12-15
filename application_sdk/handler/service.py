@@ -936,7 +936,7 @@ def _read_json_file(path: str) -> dict[str, Any]:
 
 
 def _read_frontend_html(frontend_assets_path: str) -> str | None:
-    """The UI's ``index.html``, or ``None`` when the image ships none."""
+    """The UI's ``index.html``, or ``None`` when the image ships none; runs in a thread."""
     index_html = Path(frontend_assets_path, "index.html")
     if not index_html.is_file():
         return None
@@ -1693,12 +1693,12 @@ def create_app_handler_service(
     # UI routes
     # ------------------------------------------------------------------
 
-    # Read once, here at startup, not on every request: ``GET /`` would
-    # otherwise open and read the file on the event loop each time.
-    frontend_html = _read_frontend_html(frontend_assets_path)
-
     @app.get("/")
     async def frontend_home() -> HTMLResponse:
+        # Read per request, so a replaced asset is served without a restart,
+        # and in a thread: the read must not block the event loop. Not read
+        # once here either: in combined mode this factory runs on the loop.
+        frontend_html = await run_in_thread(_read_frontend_html, frontend_assets_path)
         if frontend_html is not None:
             return HTMLResponse(content=frontend_html)
         return HTMLResponse(
