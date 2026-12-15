@@ -84,7 +84,6 @@ def test_l022_still_fires_for_a_tuple_without_failure_details(result: str) -> No
 @pytest.mark.parametrize(
     "result",
     [
-        pytest.param("OperationOutcome('failed', 'reason')", id="positional-state"),
         pytest.param(
             "OperationOutcome(state='failed', message='reason')",
             id="keyword-state",
@@ -119,6 +118,7 @@ def test_l022_silent_when_not_ready_preflight_status_is_returned() -> None:
             id="keyword-disabled",
         ),
         pytest.param("perform('failed', 'reason')", id="non-outcome-positional"),
+        pytest.param("OperationOutcome('failed', 'reason')", id="positional-state"),
         pytest.param(
             "ReadinessResult(status=PreflightStatus.READY)", id="preflight-ready"
         ),

@@ -650,10 +650,10 @@ def _is_failure_result(
 ) -> bool:
     """True if *value* reports a failure to the caller.
 
-    Direct call/dict markers retain the original allowlist. Explicit failed
-    states and ``PreflightStatus.NOT_READY`` are typed failure results; a
-    ``*Outcome`` constructor may also use ``'failed'`` as its first positional
-    state. A conventional ``to_failure_details()`` call is itself a typed
+    Direct call/dict markers retain the original allowlist. An explicit
+    ``state='failed'`` keyword and ``PreflightStatus.NOT_READY`` are typed
+    failure results; a positional ``'failed'`` is not, since only the keyword
+    names the field. A conventional ``to_failure_details()`` call is itself a typed
     failure payload, including when a returned tuple carries it beside an
     ordinary value. A call to a unique local helper is included only when its
     sole normal return is itself a recognised failure result; names,
@@ -669,20 +669,6 @@ def _is_failure_result(
         ):
             return True
         if any(_is_failure_keyword(kw.arg, kw.value) for kw in value.keywords):
-            return True
-        function_name = (
-            value.func.id
-            if isinstance(value.func, ast.Name)
-            else value.func.attr
-            if isinstance(value.func, ast.Attribute)
-            else None
-        )
-        if (
-            function_name is not None
-            and function_name.endswith("Outcome")
-            and value.args
-            and _is_failed_state(value.args[0])
-        ):
             return True
         return _is_helper_call(value, helpers, awaited=False)
     if isinstance(value, ast.Dict):
