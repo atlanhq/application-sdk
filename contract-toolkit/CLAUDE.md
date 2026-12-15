@@ -73,6 +73,7 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `pools`: `pools` map (preferred) — named hot/cold worker pools with per-pool `cooldownPeriod` and resources.
 - `system-app`: `type = "system"` — no `entrypoints` block or card, no credential config, no `uiConfig`; typed `inputs` render `_input.py` with no manifest, and `contract/generated/input.pkl`, the caller node (its planned toolkit home, `src/system/<name>.pkl`, does not exist yet).
 - `system-bundle`: `type = "system"` with two UI-less system sub-contracts; each renders an importable `app/generated/<ep_snake>/`, `contract/generated/<ep>/input.pkl`, and a `SystemAppE2ETest` e2e base.
+- `system-handler`: `runtime = "handler"` — an HTTP-only system app with no workflows; `atlan.yaml` carries `ATLAN_APP_MODE: handler` in `deploy.env`, and no `_input.py` or `manifest.json` is generated.
 - `system-triggers`: `type = "system"` bundle whose entrypoints declare `schedules` / `events`; `atlan.yaml` renders an `entrypoints` block with `marketplace_card: false` so Local Marketplace reconciles the triggers.
 - `dag-required-nodes`: bundle entrypoints with no `extract`/`publish` step — single-node
   fallback, `e2eOverrides.requiredDagNodes`, and `()` plus a comment when nothing is declared.

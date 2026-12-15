@@ -561,6 +561,141 @@ def test_k004_toolkit_system_app_example_no_finding(tmp_path: Path) -> None:
     assert [f for f in _scan(tmp_path, files) if f.rule_id == "K004"] == []
 
 
+_SYSTEM_APP_NO_INPUTS_PKL = dedent("""\
+    amends "@app-contract-toolkit/App.pkl"
+
+    name = "demo"
+    type = "system"
+""")
+
+_HANDLER_APP_PKL = _SYSTEM_APP_NO_INPUTS_PKL + 'runtime = "handler"\n'
+
+
+def _handler_app_files() -> dict[str, str]:
+    """What ``pkl eval`` emits for a ``runtime = "handler"`` contract."""
+    files = _clean_files()
+    files["contract/app.pkl"] = _HANDLER_APP_PKL
+    del files["app/generated/manifest.json"]
+    del files["app/generated/_input.py"]
+    return files
+
+
+def _k004_messages(tmp_path: Path, files: dict[str, str]) -> list[str]:
+    return [f.message for f in _scan(tmp_path, files) if f.rule_id == "K004"]
+
+
+def test_k004_handler_app_needs_no_input_py_or_manifest(tmp_path: Path) -> None:
+    """``runtime = "handler"`` declares an app with no workflows: App.pkl emits
+    neither ``_input.py`` nor ``manifest.json`` for it."""
+    assert _k004_messages(tmp_path, _handler_app_files()) == []
+
+
+def test_k004_ungenerated_handler_app_still_fires_on_atlan_yaml(
+    tmp_path: Path,
+) -> None:
+    files = {
+        "contract/PklProject": _PKL_PROJECT,
+        "contract/PklProject.deps.json": _DEPS_JSON,
+        "contract/app.pkl": _HANDLER_APP_PKL,
+    }
+    messages = _k004_messages(tmp_path, files)
+    assert len(messages) == 1
+    assert "'atlan.yaml'" in messages[0]
+
+
+@pytest.mark.parametrize(
+    "inputs_decl",
+    ["", "inputs {\n  // none yet\n}\n"],
+    ids=["no-inputs", "empty-inputs-block"],
+)
+def test_k004_system_app_without_inputs_fires_and_says_to_declare_them(
+    tmp_path: Path, inputs_decl: str
+) -> None:
+    """Without the handler declaration, a system app that declares no inputs
+    keeps the finding: omitting ``inputs`` can't tell "has none" from "never
+    declared them". The remedy names both fixes instead of "regenerate"."""
+    files = _system_app_files()
+    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL + "\n" + inputs_decl
+    del files["app/generated/_input.py"]
+    messages = _k004_messages(tmp_path, files)
+    assert len(messages) == 1
+    assert "'app/generated/_input.py'" in messages[0]
+    assert "declare their run arguments in `inputs`" in messages[0]
+    assert 'set `runtime = "handler"`' in messages[0]
+
+
+def test_k004_system_app_with_inputs_keeps_the_regenerate_remedy(
+    tmp_path: Path,
+) -> None:
+    files = _system_app_files()
+    del files["app/generated/_input.py"]
+    messages = _k004_messages(tmp_path, files)
+    assert len(messages) == 1
+    assert "Regenerate with 'pkl eval -m . contract/app.pkl'" in messages[0]
+
+
+def test_k004_explicit_workflow_runtime_gets_no_exemption(tmp_path: Path) -> None:
+    files = _system_app_files()
+    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL + 'runtime = "workflow"\n'
+    del files["app/generated/_input.py"]
+    assert len(_k004_messages(tmp_path, files)) == 1
+
+
+def test_k004_handler_declaration_inside_a_string_gets_no_exemption(
+    tmp_path: Path,
+) -> None:
+    """Only a real top-level ``runtime = "handler"`` counts, not example text."""
+    files = _system_app_files()
+    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL + dedent('''\
+        description = """
+        runtime = "handler"
+        """
+    ''')
+    del files["app/generated/_input.py"]
+    assert len(_k004_messages(tmp_path, files)) == 1
+
+
+@pytest.mark.parametrize(
+    "inputs_decl",
+    [
+        "inputs = sharedInputs\n\ndapr {\n}\n",
+        "inputs = sharedInputs\n",
+        'description = """\ninputs {}\n"""\n\ninputs {\n  ["target"] = new StringField {}\n}\n',
+    ],
+    ids=["reference-then-empty-block", "reference-only", "example-in-a-string"],
+)
+def test_k004_declared_inputs_keep_the_regenerate_remedy(
+    tmp_path: Path, inputs_decl: str
+) -> None:
+    """Inputs bound by reference, or a real block after an example inside a
+    string, count as declared: the finding keeps the "regenerate" remedy."""
+    files = _system_app_files()
+    files["contract/app.pkl"] = _SYSTEM_APP_NO_INPUTS_PKL + "\n" + inputs_decl
+    del files["app/generated/_input.py"]
+    messages = _k004_messages(tmp_path, files)
+    assert len(messages) == 1
+    assert "Regenerate with 'pkl eval -m . contract/app.pkl'" in messages[0]
+
+
+def test_k004_toolkit_handler_example_no_finding(tmp_path: Path) -> None:
+    """The toolkit's own generated system-handler example satisfies K004."""
+    example = (
+        Path(__file__).resolve().parents[3]
+        / "contract-toolkit"
+        / "examples"
+        / "system-handler"
+    )
+    files = {
+        str(p.relative_to(example)): p.read_text(encoding="utf-8")
+        for p in example.rglob("*")
+        if p.is_file() and "__pycache__" not in p.parts
+    }
+    assert "app/generated/_input.py" not in files
+    assert "app/generated/manifest.json" not in files
+    files["contract/app.pkl"] = files.pop("app.pkl")
+    assert _k004_messages(tmp_path, files) == []
+
+
 # ---------------------------------------------------------------------------
 # K005 — stripped provenance banner
 # ---------------------------------------------------------------------------
