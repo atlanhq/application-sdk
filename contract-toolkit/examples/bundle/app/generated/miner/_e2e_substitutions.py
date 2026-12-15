@@ -6,6 +6,6 @@ from application_sdk.testing.e2e.substitutions import MustacheSubstitutions
 from pydantic import Field
 
 
-class MinerMustacheSubstitutions(MustacheSubstitutions):
+class BundleMinerMustacheSubstitutions(MustacheSubstitutions):
     lookback_days: int = Field(default=30, alias="{{lookback-days}}")
     max_queries: int = Field(default=0, alias="{{max-queries}}")

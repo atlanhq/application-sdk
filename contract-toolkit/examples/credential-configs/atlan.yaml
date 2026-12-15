@@ -8,6 +8,21 @@ icon_url: https://assets.atlan.com/assets/download.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: credential-configs
+  registered_app_name: credential-configs
+  task_queue_prefix: atlan-credential-configs
+  connector_config_name: atlan-connectors-credential-configs
+  persistent_name: credential-configs
+  by_entrypoint:
+    export:
+      registered_app_name: credential-configs
+      step_name: credential-configs-export
+      workflow_type: credential-configs:export
+    report:
+      registered_app_name: credential-configs
+      step_name: credential-configs-report
+      workflow_type: credential-configs:report
 entrypoints:
 - name: export
   display_name: Export

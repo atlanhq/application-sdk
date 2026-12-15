@@ -1,18 +1,18 @@
 {
-  "id": "export",
-  "name": "Export",
+  "id": "dag-required-nodes-report",
+  "name": "Report",
   "logo": "https://assets.atlan.com/assets/ph-gear-light.svg",
   "config": {
     "properties": {
-      "qn-prefix": {
+      "target": {
         "type": "string",
         "required": false,
         "ui": {
           "widget": "input",
-          "label": "Qualified name prefix",
+          "label": "Target",
           "hidden": false,
           "help": "",
-          "placeholder": "default",
+          "placeholder": "example-target",
           "grid": 8
         }
       }
@@ -23,7 +23,7 @@
         "description": "",
         "id": "configuration",
         "properties": [
-          "qn-prefix"
+          "target"
         ]
       }
     ]

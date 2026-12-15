@@ -7,7 +7,6 @@ amends "../../src/App.pkl"
 
 import "objectstore.pkl" as ObjectStore
 
-name = "report"
 displayName = "Report"
 icon = "https://assets.atlan.com/assets/download.svg"
 hasCredentialConfig = false

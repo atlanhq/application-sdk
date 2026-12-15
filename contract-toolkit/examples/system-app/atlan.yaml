@@ -8,3 +8,11 @@ icon_url: https://assets.atlan.com/assets/ph-gear-light.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: system-app
+  registered_app_name: system-app
+  step_name: system-app
+  workflow_type: system-app
+  task_queue_prefix: atlan-system-app
+  connector_config_name: atlan-connectors-system-app
+  persistent_name: system-app

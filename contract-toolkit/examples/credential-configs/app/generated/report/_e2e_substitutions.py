@@ -6,7 +6,7 @@ from application_sdk.testing.e2e.substitutions import MustacheSubstitutions
 from pydantic import Field
 
 
-class ReportMustacheSubstitutions(MustacheSubstitutions):
+class CredentialConfigsReportMustacheSubstitutions(MustacheSubstitutions):
     objectstore_credential_guid: str = Field(
         default="",
         alias="{{objectstore-credential-guid}}",

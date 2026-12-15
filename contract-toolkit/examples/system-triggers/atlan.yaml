@@ -8,6 +8,22 @@ icon_url: https://assets.atlan.com/assets/ph-gear-light.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: system-triggers
+  registered_app_name: system-triggers
+  task_queue_prefix: atlan-system-triggers
+  connector_config_name: atlan-connectors-system-triggers
+  persistent_name: system-triggers
+  by_entrypoint:
+    rollup:
+      registered_app_name: system-triggers
+      step_name: system-triggers-rollup
+      workflow_type: system-triggers:rollup
+    feed:
+      registered_app_name: system-triggers
+      step_name: system-triggers-feed
+      workflow_type: system-triggers:feed
+      streaming_workflow_type: system-triggers:feed-stream
 entrypoints:
 - name: rollup
   display_name: Rollup

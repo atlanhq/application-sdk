@@ -8,6 +8,13 @@ icon_url: https://assets.atlan.com/assets/fullscreen-open.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: card-split
+  registered_app_name: card-split
+  task_queue_prefix: atlan-card-split
+  connector_config_name: atlan-connectors-card-split
+  persistent_name: card-split
+  by_entrypoint: {}
 entrypoints:
 - name: extract
   display_name: Extract

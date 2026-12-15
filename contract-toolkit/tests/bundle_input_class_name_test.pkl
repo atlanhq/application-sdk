@@ -15,10 +15,19 @@ local crawlerPy: String = bundleApp.output.files["app/generated/crawler/_input.p
 local minerPy: String = bundleApp.output.files["app/generated/miner/_input.py"].text
 local minimalPy: String = minimalApp.output.files["app/generated/_input.py"].text
 
+// A non-kebab entrypoint name has no derived step name (ADR-0026), so each one
+// declares a legacy step name, and the class-name check is what fires.
+local kebab = Regex("[a-z][a-z0-9]*(-[a-z0-9]+)*")
 local function clashingBundle(a: String, b: String) = (namesBundle) {
   entrypoints = new Listing {
     new App.Entrypoint { name = a; contract = Miner }
     new App.Entrypoint { name = b; contract = Miner }
+  }
+  legacy = new App.LegacyNames {
+    entrypoints {
+      when (!"entrypoint-names-\(a)".matches(kebab)) { [a] { stepName = "entrypoint-names-first" } }
+      when (!"entrypoint-names-\(b)".matches(kebab)) { [b] { stepName = "entrypoint-names-second" } }
+    }
   }
 }
 
@@ -45,7 +54,7 @@ facts {
   ["Single-entrypoint input output is unchanged"] {
     minimalPy.contains("\nclass AppInputContract(ExtractionInput):\n")
     !minimalPy.contains("AppInputContract = ")
-    Miner.output.files["app/generated/_input.py"].text.contains("\nclass AppInputContract(ExtractionInput):\n")
+    (Miner) { name = "miner" }.output.files["app/generated/_input.py"].text.contains("\nclass AppInputContract(ExtractionInput):\n")
   }
 
   ["Entrypoints whose names map to the same class name are rejected"] {

@@ -8,6 +8,14 @@ icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: scheduled
+  registered_app_name: scheduled
+  step_name: scheduled
+  workflow_type: scheduled
+  task_queue_prefix: atlan-scheduled
+  connector_config_name: atlan-connectors-scheduled
+  persistent_name: scheduled
 entrypoints:
 - name: scheduled
   display_name: Scheduled Background Job Example

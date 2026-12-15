@@ -23,5 +23,14 @@
         "start_to_close_timeout_seconds": 86400
       }
     }
+  },
+  "names": {
+    "app": "pools-example",
+    "registered_app_name": "pools-example",
+    "step_name": "pools-example",
+    "workflow_type": "pools-example",
+    "task_queue_prefix": "atlan-pools-example",
+    "connector_config_name": "atlan-connectors-pools-example",
+    "persistent_name": "pools-example"
   }
 }

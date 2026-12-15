@@ -8,6 +8,14 @@ icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: artifact-schemas-example
+  registered_app_name: artifact-schemas-example
+  step_name: artifact-schemas-example
+  workflow_type: artifact-schemas-example
+  task_queue_prefix: atlan-artifact-schemas-example
+  connector_config_name: atlan-connectors-artifact-schemas-example
+  persistent_name: artifact-schemas-example
 entrypoints:
 - name: artifact-schemas-example
   display_name: Artifact Schemas Example

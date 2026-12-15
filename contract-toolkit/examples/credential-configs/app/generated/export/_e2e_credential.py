@@ -4,13 +4,13 @@ from application_sdk.testing.e2e.credential import CredentialBody
 from pydantic import Field
 
 
-class ExportCredentialBody(CredentialBody):
+class CredentialConfigsExportCredentialBody(CredentialBody):
     name: str = Field(alias="name")
     auth_type: str = Field(default="api", alias="authType")
     password: str = Field(default="", alias="password")
 
 
-class ExportAgentCredentialBody(CredentialBody):
+class CredentialConfigsExportAgentCredentialBody(CredentialBody):
     name: str = Field(alias="name")
     auth_type: str = Field(default="api", alias="authType")
     connector_config_name: str = Field(

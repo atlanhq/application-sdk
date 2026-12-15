@@ -2,7 +2,6 @@
 /// sub-contract started by streaming event triggers.
 amends "../../src/App.pkl"
 
-name = "feed"
 displayName = "Feed"
 icon = "https://assets.atlan.com/assets/ph-gear-light.svg"
 type = "system"
