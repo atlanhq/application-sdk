@@ -3,7 +3,7 @@
   "pyright_version": "1.1.414",
   "totals": {
     "error": 255,
-    "warning": 4701
+    "warning": 4700
   },
   "files": {
     ".github/scripts/_gh_refs.py": {
@@ -470,7 +470,7 @@
     },
     ".github/scripts/tests/test_gate_enforcement_scan.py": {
       "error:reportArgumentType": 1,
-      "warning:reportUnknownMemberType": 43
+      "warning:reportUnknownMemberType": 42
     },
     ".github/scripts/tests/test_gen_app_api.py": {
       "error:reportArgumentType": 24,
