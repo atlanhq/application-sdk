@@ -753,13 +753,25 @@ _EXPECTATIONS: dict[PreflightFault, _Expect] = {
 }
 
 
-async def _probe_stopped(probe: _InjectedProbe, tolerance: float) -> bool:
-    """Whether the injected probe has ended, giving it *tolerance* to finish."""
+async def _event_set_within(event: asyncio.Event, tolerance: float) -> bool:
+    """Whether *event* is set, or becomes set within *tolerance* seconds.
+
+    Checked before waiting: with a zero or negative timeout ``wait_for``
+    cancels ``event.wait()`` before it runs, so an event already set would
+    read as never set.
+    """
+    if event.is_set():
+        return True
     try:
-        await asyncio.wait_for(probe.trace.finished.wait(), timeout=tolerance)
+        await asyncio.wait_for(event.wait(), timeout=tolerance)
     except TimeoutError:
         return False
     return True
+
+
+async def _probe_stopped(probe: _InjectedProbe, tolerance: float) -> bool:
+    """Whether the injected probe has ended, giving it *tolerance* to finish."""
+    return await _event_set_within(probe.trace.finished, tolerance)
 
 
 async def _cancel_requested(probe: _InjectedProbe, tolerance: float) -> bool:
@@ -768,11 +780,7 @@ async def _cancel_requested(probe: _InjectedProbe, tolerance: float) -> bool:
     The runner cancels without awaiting, so the request reaches the probe at
     the loop's next turn, which can come after the surface has answered.
     """
-    try:
-        await asyncio.wait_for(probe.trace.cancel_requested.wait(), timeout=tolerance)
-    except TimeoutError:
-        return False
-    return True
+    return await _event_set_within(probe.trace.cancel_requested, tolerance)
 
 
 def _cancellation_problems(observed: _Observed, gate: bool) -> list[str]:
