@@ -179,11 +179,9 @@ pkl eval --project-dir contract -m . contract/app.pkl
   in `contract/PklProject`, then re-run resolve + generate.
 
 **Capture the commands in the app's `pyproject.toml`** so they are repeatable and
-don't live only in the author's head. The SDK certify gate depends on this
-wiring: for an app with `contract/app.pkl` it runs `uv sync --all-extras
---frozen`, then `uv run poe --help` and `uv run poe generate`, then checks the
-regenerated output for drift. Add
-(or verify) the toolkit's recommended `poe` task:
+don't live only in the author's head. Add (or verify) exactly this `poe` task.
+It is the one in `docs/guides/pkl-contracts.md` § Step 3 and
+`contract-toolkit/README.md` § Recommended poe task:
 
 ```toml
 [project.optional-dependencies]
@@ -192,33 +190,51 @@ dev = [
 ]
 
 [tool.poe.tasks]
-generate.shell = "pkl project resolve contract && pkl eval --project-dir contract -m . contract/app.pkl"
-generate-contract.ref = "generate"
+generate.shell = """
+  set -e
+  PKL="$(python -m application_sdk.dev.pkl path)"
+  "$PKL" eval --project-dir contract -m . contract/app.pkl
+  uvx ruff==0.17.7 check --fix --quiet --force-exclude app/generated
+  uvx ruff==0.17.7 format --force-exclude app/generated
+"""
 ```
 
-Then `uv run poe generate` resolves and regenerates in one step. This is the
-canonical wrapper (`contract-toolkit/README.md` § Recommended poe task) — prefer
-it over any older per-app variant that evals into a subfolder and copies the
-output up. That variant only refreshes the files it copies, so outputs it skips
-(`_input.py`, `atlan.yaml`, nested entrypoint dirs) go stale without a diff.
+Then `uv run poe generate` regenerates in one step, with the Pkl build the SDK
+pins and the same ruff pass the SDK's checks apply. Replace any other variant
+with it: a task that calls a bare `pkl`, one that evals into a subfolder and
+copies the output up, or one that runs any script after the eval other than
+the app's existing `contract/post-generate.sh`. A copying
+variant only refreshes the files it copies, so outputs it skips (`_input.py`,
+`atlan.yaml`, nested entrypoint dirs) go stale without a diff.
 
-- **The task must be named `generate`.** Certify calls `poe generate`; an app
-  that only defines `generate-contract` fails the gate. Keep
-  `generate-contract` as an alias only if existing scripts call it.
+- **No SDK check runs this task.** The `Generated Artifact Freshness` gate,
+  Renovate's toolkit bump and certify all regenerate through the SDK's own
+  function: the pinned `pkl eval`, then ruff on the generated Python. The task
+  exists so a developer's local output is what those checks produce. A task
+  that does anything else yields output they report as stale.
+- **`set -e`, pinned ruff, the whole folder.** `set -e` makes a failed eval
+  fail the task instead of being hidden by the ruff commands after it. Ruff is
+  pinned to the SDK's `GENERATED_RUFF_VERSION`. It is given `app/generated`,
+  not `app/generated/*.py`, because a bundle writes its Python in
+  per-entrypoint subfolders and an unmatched pattern makes ruff fail.
+- **Nothing after the eval.** Do not copy, move, patch or delete what the eval
+  wrote. A step the SDK's regeneration does not run is dropped from every
+  artifact CI builds and tests. The one step it does run is
+  `contract/post-generate.sh`, after the eval and before ruff: an app that
+  still has one adds `sh contract/post-generate.sh` after the eval line until
+  the hook is removed. Never add one; move the step into the contract instead.
+- **The task is named `generate`.** Keep a `generate-contract` alias only if
+  existing scripts call it.
+- **No resolve step in the task.** It evaluates against the committed
+  `contract/PklProject.deps.json`, as the checks do. Run
+  `pkl project resolve contract` only after changing `contract/PklProject`,
+  and commit the lock.
 - **`poethepoet` goes in an extra under `[project.optional-dependencies]`**
-  (`dev` above), not in a `[dependency-groups]` group. Certify installs with
-  `uv sync --all-extras`, which always installs every extra. Of the dependency
-  groups it installs only uv's default groups (just `dev`, unless the app sets
-  `[tool.uv] default-groups`), so poe in any other group, such as `tools` or
-  `lint`, is missing in CI and the drift check can't run. An extra doesn't depend on that
-  setting. Re-lock (`uv lock`) after adding it so `--frozen` succeeds.
+  (`dev` above), not in a `[dependency-groups]` group, so `uv sync --all-extras`
+  installs it. Re-lock (`uv lock`) after adding it so `--frozen` succeeds.
 - Commit everything `poe generate` writes, and check `git status --short` is
-  empty after running it locally. Certify's drift check may not cover every
-  output (for example the root `atlan.yaml` and `app.yaml`), so a stale file
-  it doesn't check can still ship.
-- The task calls `pkl` from `PATH`. Run
-  `python -m application_sdk.dev.pkl check` to confirm your `PATH` pkl matches
-  the pinned version CI uses.
+  empty after running it locally. Certify fails on any modified or untracked
+  file its regeneration leaves, anywhere in the tree.
 
 ## Discovery
 
@@ -498,10 +514,10 @@ Validate and generate with `pkl` from the app root (see Contract Commands) — a
 clean `pkl eval` is the validation and writes the artifacts in one step:
 
 ```bash
-uv run poe generate
-# equivalent to:
+# after a change to contract/PklProject only:
 pkl project resolve contract
-pkl eval --project-dir contract -m . contract/app.pkl
+# always:
+uv run poe generate
 ```
 
 Then verify generated output and invariants:
