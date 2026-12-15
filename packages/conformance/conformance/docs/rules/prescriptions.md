@@ -5,7 +5,7 @@
 
 # Prescription Rules (P-series)
 
-**65 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_identity` (P074, folding in P025, K009, K013 and O005), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
+**66 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_identity` (P074, folding in P025, K009, K013 and O005), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051, P075), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -88,6 +88,7 @@ reassigned.
 | [P072](#p072) | `JoeStarInternalImport` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 | [P073](#p073) | `ConnectionCacheReference` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 | [P074](#p074) | `AppNameNotDerived` | `block` | `app` | `app-name-alignment` | — | 0.68.0 |
+| [P075](#p075) | `SdrInteractiveSetupWidgetsHidden` | `block` | `app` | `sdr-readiness` | — | 0.69.0 |
 
 ---
 
@@ -2794,6 +2795,9 @@ platform reads the version off the running worker.
   picker falls back to a plain text box. This follows the same floor gate automatically
   — no per-connector change beyond declaring the filter widget.
 
+P075 (BLOCK) checks the contract side of all three: that the generated form actually
+renders them in agent mode.
+
 ---
 
 ## P052 — `EntitySerializationBypass` {#p052}
@@ -3998,5 +4002,94 @@ names their switch-over issue: FND-6331 for Power BI, FND-6332 for every other o
 On the contract: `// conformance: ignore[P074] FND-6332 <reason>` above the `name =`
 line. Elsewhere: `# conformance: ignore[P074] FND-6332 <reason>` above the line. A new
 app, or a new divergent name, never gets a suppression.
+
+---
+
+## P075 — `SdrInteractiveSetupWidgetsHidden` {#p075}
+
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `sdr-readiness` · **Autofixable:** — · **Since:** 0.69.0
+
+> SDR setup form must render Test Authentication, a preflight check and the metadata filter trees in agent mode
+
+**Rationale:** Direct-mode setup gives the customer three ways to prove a connection before saving it:
+Test Authentication on the credential, a preflight check that probes connectivity and
+permissions, and include/exclude filters they pick from a tree browsed off the live
+source. The SDK serves all three for a self-deployed runtime (sdr:test_auth,
+sdr:preflight_check, sdr:fetch_metadata, dispatched to the customer's worker), but the
+frontend renders only what the app's generated setup form declares for the
+extraction-method "agent" branch. Most SDR connector forms leave
+ui.showTestAuthentication unset on the agent credential widget, leave the preflight
+widget out of the agent branch, and swap the filter trees for plain text inputs in agent
+mode. Customer impact: a customer onboarding a self-deployed runtime saves credentials
+they cannot test, gets no preflight result, and hand-types a regex filter with no way to
+see what it selects. A wrong credential, a missing grant or a filter that matches
+nothing surfaces only when the first scheduled run fails on their infrastructure, or
+worse completes with the wrong set of assets, which is the slowest and most
+support-heavy place to find it.
+
+### What correct looks like
+
+- **Compliant example:** application_sdk contract-toolkit/src/Widgets.pkl — `AgentSelector` emits
+  ui.showTestAuthentication only from `allowTestAuthentication`, so the agent credential
+  widget sets it to true; the preflight input is a `SageV2` listed in the `UIRule` whose
+  whenInputs pins extraction-method to agent; and each include/exclude filter
+  `ConditionalInput` keeps its tree baseWidgetType with no extraction-method agent
+  `Condition` replacing it.
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+- **Interacts with:** P051 is the worker-side floor for the same three surfaces (the SDK that serves
+  sdr:test_auth / sdr:preflight_check / sdr:fetch_metadata); P075 is the form side. An
+  app needs both: clearing P051 with a form that hides the widgets still shows the
+  customer nothing, and a P075-clean form on a worker below the floor has its widgets
+  hidden by the frontend's floor gate. The fix is always in the contract
+  (`contract/*.pkl`) followed by the repo's own generate task; the generated-freshness
+  rules keep the committed JSON in step with the contract, so never hand-edit
+  app/generated/.
+
+For apps declaring `self_deployed_runtime: true` in `atlan.yaml`, every generated setup
+form under `app/generated/` that has an `extraction-method: "agent"` branch (an `anyOf`
+entry pinning `extraction-method` to `agent`) must render, in agent mode:
+
+* **Test Authentication** — the agent credential widget (`ui.widget: "agent"`, contract
+  `AgentSelector`) sets `ui.showTestAuthentication: true`. Contract fix: set
+  `allowTestAuthentication = true` on the `AgentSelector`.
+* **A preflight check** — a `sageV2` (or legacy `sage`) widget that the agent branch
+  renders. Contract fix: add the preflight input's name (usually `"preflight-check"`) to
+  the `required` list of the `UIRule` whose `whenInputs` is `{ ["extraction-method"] =
+  "agent" }`; declare a `SageV2` input first if the form has none. Miner forms (a path
+  under `app/generated/` that names a miner) are exempt from this part: the agent
+  miner's preflight is not yet proven to run the miner's checks rather than the
+  crawler's over the SDR dispatch.
+* **The metadata filter trees** — every `sqltree` / `apitree` / `apiTreeSelect` /
+  `TableauTreeSelector` filter that a non-agent mode renders is also rendered in agent
+  mode, still as one of those widgets. Contract fix: delete the `Condition { property =
+  "extraction-method"; value = "agent" }` that overrides the filter's widget with a text
+  input, and list the filter in the agent `UIRule.required` if it is gated there. A form
+  whose non-agent modes render no filter tree (a miner, a connector filtered by text
+  inputs) has nothing to keep and passes.
+
+Visibility follows the frontend's form rules: a property listed in any `anyOf`
+`required` set renders only in a branch that lists it, and a `type: "conditional"`
+property takes the first condition that matches and renders that condition's `ui`. Only
+the `extraction-method` value is known statically; a condition on any other property may
+match, so the rule keeps every rendering it allows and counts a widget as rendered when
+some form state renders it. The composite `AssetSelection` widget is not evaluated: its
+nested filters' default rendering lives in the frontend component, not the form.
+
+The rule reads the generated JSON because that is what the app serves and the frontend
+renders; the generated-freshness rules keep it in step with the contract. One finding
+per form per missing widget, anchored at the property it names.
+
+This is a BLOCK: the widgets are the customer's only way to validate an SDR connection
+before the first scheduled run, and every SDR app on the SDK floor (P051) can serve
+them, so hiding them is a contract omission with a direct, contract-only fix.
+
+A compliant shape in the fleet: the mssql connector's crawler contract sets
+`allowTestAuthentication = true` on `agent-json`, keeps `include-filter` /
+`exclude-filter` as `sqltree` with no agent `Condition`, and requires `agent-json`, both
+filters and `preflight-check` in the agent `UIRule`.
+
+**Remediation:** edit the entrypoint's contract (`contract/*.pkl`) as the finding says,
+run the repo's own generate task (for example `uv run poe generate`), commit the
+regenerated `app/generated/`, and republish the app so the platform serves the new form.
 
 ---

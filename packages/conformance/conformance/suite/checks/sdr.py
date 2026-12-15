@@ -1,7 +1,7 @@
-"""P-series SDR-readiness checks (P029, P030, P037, P038, P039, P042, P051).
+"""P-series SDR-readiness checks (P029, P030, P037, P038, P039, P042, P051, P075).
 
 Cross-artifact checks that gate on ``self_deployed_runtime: true`` in
-``atlan.yaml`` and verify seven structural invariants:
+``atlan.yaml`` and verify eight structural invariants:
 
 * ``P029`` — an agent extraction manifest under ``app/generated/`` must surface
   ``agent_json`` AND ``extraction_method`` at the TOP LEVEL of
@@ -77,6 +77,19 @@ Cross-artifact checks that gate on ``self_deployed_runtime: true`` in
   version is left silent (D-series governs a missing/unbounded declaration).
   WARN.
 
+* ``P075`` — an SDR app whose generated setup form (``app/generated/**/*.json``
+  with an ``extraction-method: "agent"`` branch) does not expose, in agent mode,
+  the three interactive setup widgets that P051's SDK floor makes servable:
+  Test Authentication on the agent credential widget
+  (``ui.showTestAuthentication``), a preflight widget (``sage`` / ``sageV2``)
+  that the agent branch renders, and every metadata filter tree
+  (``sqltree`` / ``apitree`` / ...) that a non-agent mode renders, still
+  rendered as a tree. Visibility follows the frontend's form rules: a property
+  listed in any ``anyOf`` ``required`` set renders only in a branch that lists
+  it, and an ``extraction-method: "agent"`` condition replaces its ``ui``.
+  Miner forms are exempt from the preflight part until the SDR preflight
+  dispatch is proven per entrypoint. BLOCK.
+
 
 P026–P028 are reserved by a concurrent PR (GetattrOnTypedContractField,
 AppStateAsCrossTaskChannel, ManualQualifiedNameFString — PR #2417).
@@ -122,6 +135,7 @@ RULE_P038 = "P038"
 RULE_P039 = "P039"
 RULE_P042 = "P042"
 RULE_P051 = "P051"
+RULE_P075 = "P075"
 
 
 __all__ = ["SERIES", "discover", "main", "scan_all"]
@@ -1375,8 +1389,404 @@ def _check_p051(root: Path) -> list[Finding]:
     ]
 
 
+# ── P075: SDR setup form hides the interactive widgets in agent mode ────────
+
+#: The radio whose ``"agent"`` value selects SDR extraction in a setup form, and
+#: the value itself. A form carries an SDR branch when one of its ``anyOf``
+#: entries pins this property to this value.
+_EXTRACTION_METHOD = "extraction-method"
+_AGENT_MODE = "agent"
+
+#: Stand-in mode for a form whose only extraction-method branch is the agent
+#: one: no ``anyOf`` entry carries it, so it sees exactly the ungated properties.
+_NO_BRANCH_MODE = "\x00no-branch"
+
+#: ``ui.widget`` of the SDR credential collector (contract ``AgentSelector``).
+_AGENT_WIDGET = "agent"
+
+#: ``ui.widget`` values of the preflight widget (contract ``SageV2`` / legacy
+#: ``Sage``), lower-cased.
+_PREFLIGHT_WIDGETS = frozenset({"sage", "sagev2"})
+
+#: ``ui.widget`` values (lower-cased) of the interactive metadata filter trees
+#: the frontend fills by browsing the source (``/workflows/v1/metadata``). An
+#: allowlist, not a ``"tree" in widget`` match: a widget not named here is never
+#: treated as a filter tree, so an unknown widget can only make P075 quieter.
+#: The composite ``AssetSelection`` widget is deliberately absent: it carries
+#: its filters as nested per-condition ``properties`` whose default rendering
+#: lives in the frontend component, so the form alone cannot say whether agent
+#: mode keeps a tree there.
+_FILTER_TREE_WIDGETS = frozenset(
+    {"sqltree", "apitree", "apitreeselect", "tableautreeselector"}
+)
+
+
+def _branch_mode(branch: object) -> str | None:
+    """The ``extraction-method`` value an ``anyOf`` entry pins, if any."""
+    if not isinstance(branch, dict):
+        return None
+    pinned = branch.get("properties")
+    if not isinstance(pinned, dict):
+        return None
+    method = pinned.get(_EXTRACTION_METHOD)
+    if isinstance(method, dict) and "const" in method:
+        return str(method["const"])
+    return None
+
+
+def _branch_required(branch: object) -> list[str]:
+    if not isinstance(branch, dict):
+        return []
+    required = branch.get("required")
+    if not isinstance(required, list):
+        return []
+    return [name for name in required if isinstance(name, str)]
+
+
+def _widget(ui: dict) -> str:
+    widget = ui.get("widget")
+    return widget if isinstance(widget, str) else ""
+
+
+class _SetupForm:
+    """One generated setup form, read the way the frontend renders it.
+
+    Mirrors the frontend's form rules (``formBlock.vue`` ``isImplied`` and
+    ``getMatchingCondition``):
+
+    * a property listed in ANY ``anyOf`` ``required`` set is hidden unless a
+      branch matching the form state lists it; and
+    * a ``type: "conditional"`` property takes the FIRST condition that matches
+      the form state, and that condition's ``ui`` replaces its own.
+
+    Only the ``extraction-method`` value is known statically. A condition on any
+    other property (or a ``filter`` / lab-flag condition) *may* match, so every
+    rendering it allows is kept; an ``extraction-method`` condition for the mode
+    under test always matches and ends the search. A widget therefore counts as
+    rendered in a mode when SOME form state renders it there — the lenient
+    reading, so a state the rule cannot evaluate can only keep it quiet.
+    """
+
+    def __init__(self, properties: dict, branches: list) -> None:
+        self.properties = properties
+        self.branches = branches
+        self.gated = {name for b in branches for name in _branch_required(b)}
+        modes = {_branch_mode(b) for b in branches}
+        non_agent = sorted(m for m in modes if m is not None and m != _AGENT_MODE)
+        self.non_agent_modes = non_agent or [_NO_BRANCH_MODE]
+
+    def uis(self, name: str, mode: str | None) -> list[dict]:
+        """Every ``ui`` block the frontend may render for *name* in *mode*.
+
+        *mode* ``None`` returns the declared (base) ``ui`` only.
+        """
+        prop = self.properties.get(name)
+        if not isinstance(prop, dict):
+            return []
+        declared = prop.get("ui")
+        base: dict = declared if isinstance(declared, dict) else {}
+        conditions = prop.get("conditions")
+        if (
+            mode is None
+            or prop.get("type") != "conditional"
+            or not isinstance(conditions, list)
+        ):
+            return [base]
+        possible: list[dict] = []
+        for cond in conditions:
+            if not isinstance(cond, dict):
+                continue
+            cond_ui = cond.get("ui")
+            override: dict = cond_ui if isinstance(cond_ui, dict) else base
+            if "filter" not in cond and cond.get("property") == _EXTRACTION_METHOD:
+                if str(cond.get("value")) == mode:
+                    possible.append(override)
+                    return possible
+                continue
+            possible.append(override)
+        possible.append(base)
+        return possible
+
+    def renderings(self, name: str, mode: str) -> list[dict]:
+        """The ``ui`` blocks *name* may be rendered with when ``extraction-method``
+        is *mode*; empty when the frontend never renders it in that mode."""
+        if name in self.gated and not any(
+            name in _branch_required(b)
+            for b in self.branches
+            if _branch_mode(b) == mode
+        ):
+            return []
+        return [ui for ui in self.uis(name, mode) if ui.get("hidden") is not True]
+
+    def renders_as(self, name: str, mode: str, widgets: frozenset[str]) -> bool:
+        """Whether *name* may be rendered in *mode* with one of *widgets*."""
+        return any(_widget(ui).lower() in widgets for ui in self.renderings(name, mode))
+
+
+def _sdr_setup_forms(root: Path) -> list[tuple[Path, _SetupForm]]:
+    """Every generated setup form under ``app/generated/`` with an agent branch.
+
+    These are the files the app serves as its setup form and the frontend
+    renders. Manifests, credential templates and any form without an
+    ``extraction-method: "agent"`` branch are skipped: the rule asks what the
+    agent branch renders, so a form without one has nothing to check.
+    """
+    generated = root / "app" / "generated"
+    if not generated.is_dir():
+        return []
+    forms: list[tuple[Path, _SetupForm]] = []
+    for path in sorted(generated.rglob("*.json")):
+        if path.name == "manifest.json":
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        config = data.get("config") if isinstance(data, dict) else None
+        if not isinstance(config, dict):
+            continue
+        properties = config.get("properties")
+        branches = config.get("anyOf")
+        if not isinstance(properties, dict) or not isinstance(branches, list):
+            continue
+        if not any(_branch_mode(b) == _AGENT_MODE for b in branches):
+            continue
+        forms.append((path, _SetupForm(properties, branches)))
+    return forms
+
+
+def _is_miner_form(path: Path, root: Path) -> bool:
+    """A query-history (miner) form: its path under app/generated names a miner."""
+    try:
+        rel = path.relative_to(root / "app" / "generated")
+    except ValueError:
+        rel = path
+    return "miner" in rel.as_posix().lower()
+
+
+def _property_line(path: Path, name: str) -> int:
+    """1-based line of ``"<name>": {`` in the form, or 1 if it is not found."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return 1
+    needle = f'"{name}": {{'
+    for index, line in enumerate(lines, start=1):
+        if line.strip().startswith(needle):
+            return index
+    return 1
+
+
+_AGENT_RULE_HINT = (
+    'the UIRule whose whenInputs is { ["extraction-method"] = "agent" } in the '
+    "contract's uiConfig.rules"
+)
+_REGENERATE_HINT = (
+    "then regenerate app/generated/ with the repo's own generate task (never "
+    "hand-edit the generated JSON) and ship the regenerated form in the app image."
+)
+
+
+def _p075_test_auth(form: _SetupForm) -> tuple[str, str] | None:
+    agents = [
+        n
+        for n in form.properties
+        if any(_widget(ui) == _AGENT_WIDGET for ui in form.uis(n, None))
+    ]
+    shown = [n for n in agents if form.renderings(n, _AGENT_MODE)]
+    if not shown:
+        if agents:
+            names = ", ".join(f"'{n}'" for n in agents)
+            return (
+                agents[0],
+                f"the agent credential widget ({names}) is not rendered in agent mode, "
+                "so there is nothing to test credentials from. Add it to the required "
+                f"list of {_AGENT_RULE_HINT}",
+            )
+        return (
+            _EXTRACTION_METHOD,
+            "the form has an agent branch but no agent credential widget "
+            '(ui.widget: "agent"). Declare an AgentSelector input (for example '
+            '["agent-json"] = new AgentSelector { allowTestAuthentication = true ... }) '
+            f"and add it to the required list of {_AGENT_RULE_HINT}",
+        )
+    missing = [
+        n
+        for n in shown
+        if not any(
+            ui.get("showTestAuthentication") is True
+            for ui in form.renderings(n, _AGENT_MODE)
+        )
+    ]
+    if not missing:
+        return None
+    names = ", ".join(f"'{n}'" for n in missing)
+    return (
+        missing[0],
+        f"the agent credential widget {names} does not set "
+        "ui.showTestAuthentication: true, so the frontend shows no Test Authentication "
+        "button and the customer saves SDR credentials untested. Set "
+        f"allowTestAuthentication = true on the {names} AgentSelector in the contract",
+    )
+
+
+def _p075_preflight(form: _SetupForm) -> tuple[str, str] | None:
+    if any(
+        form.renders_as(n, _AGENT_MODE, _PREFLIGHT_WIDGETS) for n in form.properties
+    ):
+        return None
+    declared = [
+        n
+        for n in form.properties
+        if any(
+            _widget(ui).lower() in _PREFLIGHT_WIDGETS
+            for mode in (None, *form.non_agent_modes)
+            for ui in form.uis(n, mode)
+        )
+    ]
+    if not declared:
+        return (
+            _EXTRACTION_METHOD,
+            "the form declares no preflight widget (SageV2), so agent mode runs no "
+            "preflight check before the customer saves the workflow. Declare one (for "
+            'example ["preflight-check"] = new SageV2 { checks { ... } }) and add it to '
+            f"the required list of {_AGENT_RULE_HINT}",
+        )
+    name = declared[0]
+    agent_uis = form.uis(name, _AGENT_MODE)
+    if form.renderings(name, _AGENT_MODE) or not any(
+        _widget(ui).lower() in _PREFLIGHT_WIDGETS for ui in agent_uis
+    ):
+        agent_widget = _widget(agent_uis[0]) if agent_uis else ""
+        how = (
+            'delete the Condition { property = "extraction-method"; value = '
+            f"\"agent\" ... }} on '{name}' that renders it as "
+            f"'{agent_widget or 'a text input'}' instead of the preflight widget"
+        )
+    else:
+        how = f"add '{name}' to the required list of {_AGENT_RULE_HINT}"
+    return (
+        name,
+        f"the preflight widget '{name}' is declared but not rendered in agent mode, so "
+        "the customer gets no preflight result before saving an SDR workflow. To fix, "
+        f"{how}",
+    )
+
+
+def _non_agent_filter_trees(form: _SetupForm) -> dict[str, str]:
+    """Filter-tree properties some non-agent mode renders, with the tree widget."""
+    trees: dict[str, str] = {}
+    for mode in form.non_agent_modes:
+        for name in form.properties:
+            for ui in form.renderings(name, mode):
+                if _widget(ui).lower() in _FILTER_TREE_WIDGETS:
+                    trees.setdefault(name, _widget(ui))
+    return trees
+
+
+def _p075_metadata_fix(
+    hidden: list[str], downgraded: list[tuple[str, str, str]]
+) -> str:
+    parts: list[str] = []
+    if downgraded:
+        listed = "; ".join(
+            f"'{n}' ({w} -> {aw or 'text input'})" for n, w, aw in downgraded
+        )
+        parts.append(
+            f"agent mode swaps the filter tree for a plain input: {listed}. In the "
+            'contract, delete the Condition { property = "extraction-method"; '
+            'value = "agent" ... } from each ConditionalInput\'s conditions so the tree '
+            "widget renders in agent mode too"
+        )
+    if hidden:
+        names = ", ".join(f"'{n}'" for n in hidden)
+        parts.append(
+            f"agent mode does not render the filter tree {names}. Add it to the "
+            f"required list of {_AGENT_RULE_HINT}"
+        )
+    return "; ".join(parts)
+
+
+def _p075_metadata(form: _SetupForm) -> tuple[str, str] | None:
+    hidden: list[str] = []
+    downgraded: list[tuple[str, str, str]] = []
+    for name, widget in _non_agent_filter_trees(form).items():
+        shown = form.renderings(name, _AGENT_MODE)
+        if not shown:
+            hidden.append(name)
+        elif not form.renders_as(name, _AGENT_MODE, _FILTER_TREE_WIDGETS):
+            downgraded.append((name, widget, _widget(shown[0])))
+    if not hidden and not downgraded:
+        return None
+    anchor = downgraded[0][0] if downgraded else hidden[0]
+    return (
+        anchor,
+        "the include/exclude metadata filter that non-agent modes offer as a browsable "
+        "tree is not offered in agent mode, so the customer hand-types a regex filter "
+        "with no way to see what it selects. " + _p075_metadata_fix(hidden, downgraded),
+    )
+
+
+_P075_WIDGET_LABELS = (
+    ("Test Authentication", _p075_test_auth),
+    ("preflight check", _p075_preflight),
+    ("metadata filter tree", _p075_metadata),
+)
+
+
+def _check_p075(root: Path) -> list[Finding]:
+    """P075: an SDR setup form must expose the interactive widgets in agent mode.
+
+    For every generated setup form with an ``extraction-method: "agent"``
+    branch, agent mode must render:
+
+    * **Test Authentication** — the agent credential widget
+      (``ui.widget: "agent"``, contract ``AgentSelector``) sets
+      ``ui.showTestAuthentication: true`` (``allowTestAuthentication = true``).
+    * **a preflight check** — a ``sage`` / ``sageV2`` widget the agent branch
+      renders. Miner (query-history) forms are exempt: the agent miner's
+      preflight is not yet proven to run the miner's checks rather than the
+      crawler's over the SDR dispatch.
+    * **the metadata filter trees** — every ``sqltree`` / ``apitree`` / ...
+      filter a non-agent mode renders is rendered in agent mode, still as a
+      tree. A form whose non-agent modes render no filter tree (miners, a
+      connector filtered by text inputs) has nothing to keep and passes; the
+      composite ``AssetSelection`` widget is not evaluated (see
+      ``_FILTER_TREE_WIDGETS``).
+
+    One finding per form per missing widget, anchored at the property it names.
+    """
+    findings: list[Finding] = []
+    for path, form in _sdr_setup_forms(root):
+        try:
+            rel_str = str(path.relative_to(root))
+        except ValueError:
+            rel_str = str(path)
+        miner = _is_miner_form(path, root)
+        for label, check in _P075_WIDGET_LABELS:
+            if miner and check is _p075_preflight:
+                continue
+            problem = check(form)
+            if problem is None:
+                continue
+            anchor, detail = problem
+            findings.append(
+                Finding(
+                    rule_id=RULE_P075,
+                    file=rel_str,
+                    line=_property_line(path, anchor),
+                    column=1,
+                    message=(
+                        f'{rel_str}: the SDR (extraction-method "agent") setup form '
+                        f"has no {label} — {detail}; {_REGENERATE_HINT}"
+                    ),
+                )
+            )
+    return findings
+
+
 def scan_all(paths: list[Path], root: Path) -> list[Finding]:
-    """Check the SDR-readiness rules (P029, P030, P037–P039, P042).
+    """Check the SDR-readiness rules (P029, P030, P037–P039, P042, P051, P075).
 
     Parameters
     ----------
@@ -1388,7 +1798,8 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
         P038 for the object-store prefix rooting.
     root:
         Repo root — used to locate ``atlan.yaml`` and ``app/generated/`` (P039
-        also inspects the generated ``_input.py`` contract models).
+        also inspects the generated ``_input.py`` contract models; P075 reads
+        the generated setup forms).
     """
     if not is_sdr_app(root):
         return []
@@ -1403,6 +1814,7 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     findings.extend(_check_p038(paths, root))
     findings.extend(_check_p039(manifests, root))
     findings.extend(_check_p051(root))
+    findings.extend(_check_p075(root))
     return findings
 
 
@@ -1412,8 +1824,8 @@ main = make_cli_main(
         "SDR-readiness checks — manifest agent_json slot (P029), "
         "upload call presence / no-op bridge stubs (P030), agent-aware "
         "credential resolution (P037), object-store prefix rooting (P038), "
-        "agent_json input-contract consumption (P039), and interactive-setup "
-        "SDK floor (P051)."
+        "agent_json input-contract consumption (P039), interactive-setup "
+        "SDK floor (P051), and agent-mode interactive setup widgets (P075)."
     ),
 )
 
