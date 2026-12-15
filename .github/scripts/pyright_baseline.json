@@ -3,7 +3,7 @@
   "pyright_version": "1.1.414",
   "totals": {
     "error": 255,
-    "warning": 4704
+    "warning": 4701
   },
   "files": {
     ".github/scripts/_gh_refs.py": {
@@ -118,7 +118,7 @@
     },
     ".github/scripts/gate_enforcement_scan.py": {
       "error:reportOptionalMemberAccess": 7,
-      "warning:reportUnknownMemberType": 105
+      "warning:reportUnknownMemberType": 102
     },
     ".github/scripts/gen_api_files.py": {
       "error:reportOptionalMemberAccess": 1,

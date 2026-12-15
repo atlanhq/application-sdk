@@ -786,6 +786,32 @@ def fetch_pulls_for_commit(repo: str, sha: str, run: RunFn = _run_gh) -> frozens
 # and that run starts after the merge: it proves nothing about whether the pull
 # request was gated. Accepting the bare name would make every merged PR on a
 # repo whose tests.yaml runs on push read `found`, whatever gated it.
+#
+# `state` is FND-6472: an OPEN pull request whose head commit carries no Actions
+# check run triggered by `pull_request` or `pull_request_target` is skipped. CI
+# never started for that head, so it says nothing about whether the repo's CI is
+# wired — the same "not evidence either way" argument as drafts and abandoned
+# branches. Two fleet cases, same shape, different cause:
+#
+#   * `atlan-data-quality-studio-app` #144 was open and conflicted with its base.
+#     GitHub starts no `pull_request` workflows while a PR conflicts, so its head
+#     carried only two non-Actions contexts (a runner app and an SCA scanner).
+#   * `atlan-microstrategy-app` #601 was opened by one of the repo's own
+#     workflows with the built-in Actions token. GitHub starts no workflows for
+#     a PR created that way, and its head carried the same two contexts.
+#
+# Conflict state and token type are only symptoms, so neither is the rule:
+# `atlan-microstrategy-app` #603 was conflicted too, but its head carried 28
+# `pull_request`-triggered check runs — CI did run, so it stays real evidence.
+# The signal is the triggering event, read from the `workflowRun { event }`
+# the contexts already select.
+#
+# OPEN only. A merged pull request with no PR-triggered run still means "merged
+# without the gate" (its merge commit's `merge_group` run may yet make it a
+# hit), and keeping it is what still flags a repo where nothing runs on PRs at
+# all. The skip also needs the head's contexts read in full: a head cut off at
+# 100 contexts may hold its PR-triggered run on a later page, so a partial read
+# is never skipped.
 _ARRIVAL_QUERY = """
 query($owner: String!, $name: String!, $base: String!, $first: Int!) {
   repository(owner: $owner, name: $name) {
@@ -793,6 +819,7 @@ query($owner: String!, $name: String!, $base: String!, $first: Int!) {
                  baseRefName: $base, states: [OPEN, MERGED]) {
       nodes {
         number
+        state
         isDraft
         commits(last: 1) {
           nodes {
@@ -924,7 +951,7 @@ def _expect_list(value, path: str, *, required: bool = False) -> list:
     return value
 
 
-def parse_arrival_nodes(payload: dict, required_context: str) -> list:
+def parse_arrival_nodes(payload: dict, required_context: str, repo: str = "") -> list:
     """Turn a GraphQL arrival response into ``{found, truncated}`` samples.
 
     One query per repo rather than one per pull request: the fleet sweep is
@@ -937,6 +964,10 @@ def parse_arrival_nodes(payload: dict, required_context: str) -> list:
     caller as a ``GhError`` — and therefore as arrival ``unknown`` for that one
     repo — structurally, rather than depending on each level remembering to
     guard itself.
+
+    An OPEN pull request whose head never ran a PR-triggered workflow is
+    skipped (FND-6472, see the comment above ``_ARRIVAL_QUERY``), and its
+    number logged to stderr under ``repo``.
     """
     root = _expect_object(payload, "response", required=True)
     data = _expect_object(root.get("data"), "data", required=True)
@@ -953,11 +984,19 @@ def parse_arrival_nodes(payload: dict, required_context: str) -> list:
     )
 
     samples: list = []
+    no_ci: list[object] = []
     for index, node in enumerate(nodes):
         where = f"pullRequests.nodes[{index}]"
-        pr = _expect_object(node, where)
+        pr: dict[str, object] | None = _expect_object(node, where)
         if pr is None:
             continue
+
+        state = pr.get("state")
+        if state is not None and not isinstance(state, str):
+            raise GhError(
+                f"malformed arrival payload: expected {where}.state to be a "
+                f"string, got {type(state).__name__}"
+            )
 
         is_draft = pr.get("isDraft")
         if is_draft is not None and not isinstance(is_draft, bool):
@@ -1014,6 +1053,20 @@ def parse_arrival_nodes(payload: dict, required_context: str) -> list:
             )
 
         found = required_context in page["names"]
+        if (
+            state == PR_STATE_OPEN
+            and not found
+            and not page["pullRequestRun"]
+            and not page["hasNextPage"]
+        ):
+            # CI never started for this head (FND-6472): evidence neither way.
+            # Gated on a full read — a truncated head may hold its PR-triggered
+            # run past page one — and never applied to a sighting, which is
+            # evidence whatever triggered it. Skipped here, before selection,
+            # so `ARRIVAL_OVERFETCH` refills the window: it costs a candidate,
+            # not a place in the denominator.
+            no_ci.append(pr.get("number"))
+            continue
         walks = [_walk(oid, page, "names")]
 
         merge_page = _merge_commit_page(pr, where)
@@ -1035,6 +1088,16 @@ def parse_arrival_nodes(payload: dict, required_context: str) -> list:
                 # stripped by `_public_sample` alongside the paging ones.
                 "committedDate": committed_date,
             }
+        )
+
+    if no_ci:
+        # stderr, not `::warning::`, for the reason `select_arrival_samples`
+        # gives: this is the filter working, and the log is there to answer
+        # "which pull requests were counted" when a verdict is questioned.
+        print(
+            f"{repo}: excluded {len(no_ci)} open PR(s) whose head commit ran no "
+            "pull_request-triggered workflow: " + ", ".join(f"#{n}" for n in no_ci),
+            file=sys.stderr,
         )
     return samples
 
@@ -1165,6 +1228,9 @@ def select_arrival_samples(
 
 
 MERGE_GROUP_EVENT = "merge_group"
+# The events whose runs prove CI started for a pull request's head (FND-6472).
+PULL_REQUEST_EVENTS = frozenset({"pull_request", "pull_request_target"})
+PR_STATE_OPEN = "OPEN"
 
 
 def _run_event(ctx: dict, where: str) -> str | None:
@@ -1192,18 +1258,24 @@ def _run_event(ctx: dict, where: str) -> str | None:
 def parse_contexts_page(contexts: dict | None, where: str) -> dict:
     """Read one page of a ``statusCheckRollup.contexts`` connection.
 
-    Returns ``{"names", "mergeGroupNames", "count", "hasNextPage", "cursor"}``.
+    Returns ``{"names", "mergeGroupNames", "pullRequestRun", "count",
+    "hasNextPage", "cursor", "unresolvable"}``.
     ``mergeGroupNames`` is the subset of ``names`` reported by a check run of a
     ``merge_group`` workflow run — the only sighting a merge commit may
     contribute (FND-2783). Shared by the bulk arrival query and the per-commit
     paging query so both walk the leaves under the same fail-loud rules, and so
     a schema drift is caught in one place.
+
+    ``pullRequestRun`` says whether any check run on this page came from a
+    ``pull_request`` or ``pull_request_target`` workflow run, whatever its name
+    — the proof that CI started for the commit at all (FND-6472).
     """
     context_nodes = _expect_list(
         contexts.get("nodes") if contexts else None, f"{where}.nodes"
     )
     names = set()
     merge_group_names = set()
+    pull_request_run = False
     for ctx_index, ctx_node in enumerate(context_nodes):
         ctx = _expect_object(ctx_node, f"{where}.nodes[{ctx_index}]")
         if ctx is None:
@@ -1233,8 +1305,11 @@ def parse_contexts_page(contexts: dict | None, where: str) -> dict:
                 f"string, got {type(name).__name__}"
             )
         names.add(name)
-        if _run_event(ctx, f"{where}.nodes[{ctx_index}]") == MERGE_GROUP_EVENT:
+        event = _run_event(ctx, f"{where}.nodes[{ctx_index}]")
+        if event == MERGE_GROUP_EVENT:
             merge_group_names.add(name)
+        elif event in PULL_REQUEST_EVENTS:
+            pull_request_run = True
 
     total = (contexts or {}).get("totalCount")
     if total is None:
@@ -1275,6 +1350,7 @@ def parse_contexts_page(contexts: dict | None, where: str) -> dict:
     return {
         "names": names,
         "mergeGroupNames": merge_group_names,
+        "pullRequestRun": pull_request_run,
         "count": len(context_nodes),
         "hasNextPage": has_next,
         "cursor": cursor,
@@ -1309,6 +1385,7 @@ def parse_contexts_response(payload: dict) -> dict:
         return {
             "names": set(),
             "mergeGroupNames": set(),
+            "pullRequestRun": False,
             "count": 0,
             "hasNextPage": False,
             "cursor": None,
@@ -1373,7 +1450,7 @@ def fetch_arrival_samples(
     # Selection runs BEFORE paging: a discarded sample must not cost a follow-up
     # request per truncated commit.
     for sample in select_arrival_samples(
-        parse_arrival_nodes(payload, required_context),
+        parse_arrival_nodes(payload, required_context, repo),
         stale_before,
         sample_size,
         repo,
