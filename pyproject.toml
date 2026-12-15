@@ -52,11 +52,12 @@ dependencies = [
     # Arrives via pyatlan (~=1.9.1 on Python >=3.10). Published as well so the
     # api wheel's pyatlan extra can carry the same pin (test_api_distribution).
     "authlib>=1.9.11,<2",  # CVE-2026-96760; GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3; GHSA-f7j6-p4qx-gq99; GHSA-cg3f-7pqx-v33v; GHSA-2c3j-qwxw-7hg9, GHSA-7j7q-pr24-2r3f, GHSA-j9px-qhmf-w8c3, GHSA-vg67-6p2g-mfhc
-    # Imported directly by credentials/envelope.py (X25519, HKDF, AES-GCM for
-    # the sealed SDR agent_json). Already installed through authlib, joserfc,
-    # azure-identity and google-auth; the range sits inside theirs (authlib and
-    # joserfc floor 45.0.1, msal caps below 54), so declaring it moves nothing.
-    "cryptography>=45.0.1,<54",
+    # Imported directly by credentials/envelope.py (X25519, ML-KEM-768, HKDF,
+    # AES-GCM for the sealed SDR agent_json). 48.0.0 is the first release with
+    # usable ML-KEM (MLKEM768PrivateKey.from_seed_bytes). Also installed through
+    # authlib, joserfc, azure-identity and google-auth; the range sits inside
+    # theirs (msal caps below 54), and the lock already resolves 51.x.
+    "cryptography>=48.0.0,<54",
     # Transitive runtime deps, published for the same reason as certifi:
     # protobuf arrives via temporalio / opentelemetry-proto, pyjwt via
     # azure-identity -> msal.
