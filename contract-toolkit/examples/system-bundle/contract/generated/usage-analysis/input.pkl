@@ -15,7 +15,7 @@ open class UsageAnalysisNode extends App.DAGNode {
   dryRun: (Boolean|App.DagRef)?
 
   displayName = "Usage Analysis"
-  workflowType = "UsageAnalysisWorkflow"
+  workflowType = "system-bundle:usage-analysis"
   appName = "system-bundle"
   taskQueue = "atlan-system-bundle-{deployment_name}"
   args = inputArgs

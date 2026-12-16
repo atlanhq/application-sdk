@@ -6,7 +6,7 @@
       "activity_display_name": "Extract Streaming Dispatch Example Metadata",
       "app_name": "streaming",
       "inputs": {
-        "workflow_type": "example-app:cdc-stream",
+        "workflow_type": "streaming:cdc-stream",
         "app_name": "streaming",
         "app_id": "",
         "argo_workflow_slug": "",
@@ -57,5 +57,15 @@
         "status": "ACTIVE"
       }
     ]
+  },
+  "names": {
+    "app": "streaming",
+    "registered_app_name": "streaming",
+    "step_name": "streaming",
+    "workflow_type": "streaming",
+    "task_queue_prefix": "atlan-streaming",
+    "connector_config_name": "atlan-connectors-streaming",
+    "persistent_name": "streaming",
+    "streaming_workflow_type": "streaming:cdc-stream"
   }
 }

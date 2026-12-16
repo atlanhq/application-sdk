@@ -1,7 +1,7 @@
 {
-  "id": "feed",
-  "name": "Feed",
-  "logo": "https://assets.atlan.com/assets/ph-gear-light.svg",
+  "id": "hyphenated-entrypoint-lineage",
+  "name": "Lineage",
+  "logo": "https://assets.atlan.com/assets/fullscreen-open.svg",
   "config": {
     "properties": {
       "target": {
@@ -11,17 +11,17 @@
           "widget": "input",
           "label": "Target",
           "hidden": false,
-          "help": "",
-          "placeholder": "example-target",
+          "help": "What to trace lineage for.",
+          "placeholder": "my-target",
           "grid": 8
         }
       }
     },
     "steps": [
       {
-        "title": "Configuration",
+        "title": "Settings",
         "description": "",
-        "id": "configuration",
+        "id": "settings",
         "properties": [
           "target"
         ]

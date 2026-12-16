@@ -12,12 +12,12 @@
 /// Generated layout:
 ///   atlan.yaml
 ///   app.yaml
-///   app/generated/usage-stats/usage-stats.json   ← setup form, under the wire name
+///   app/generated/usage-stats/hyphenated-entrypoint-usage-stats.json  ← setup form, wire-name dir
 ///   app/generated/usage-stats/manifest.json
 ///   app/generated/usage-stats/_e2e_base.py
 ///   app/generated/usage_stats/__init__.py        ← importable input package
 ///   app/generated/usage_stats/_input.py
-///   app/generated/lineage/lineage.json
+///   app/generated/lineage/hyphenated-entrypoint-lineage.json
 ///   app/generated/lineage/manifest.json
 ///   app/generated/lineage/_e2e_base.py
 ///   app/generated/lineage/__init__.py

@@ -6,7 +6,6 @@ name = "usage-analysis"
 displayName = "Usage Analysis"
 icon = "https://assets.atlan.com/assets/ph-gear-light.svg"
 type = "system"
-workflowType = "UsageAnalysisWorkflow"
 
 inputs {
   ["connection_qualified_name"] = new StringField {

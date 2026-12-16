@@ -1010,7 +1010,7 @@ async def _provision_local_vault(
     # All secrets are stored in a single JSON file keyed by guid
     # (avoids user input in filenames — CodeQL path-traversal).
     secrets_dir = Path(".", "local", "dapr", "secrets")
-    secrets_dir.mkdir(parents=True, exist_ok=True)
+    secrets_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 — one mkdir in _provision_local_vault, which returns 403 outside local dev
     secrets_file = secrets_dir / "secrets.json"
     all_secrets: dict[str, Any] = {}
     if secrets_file.exists():
@@ -1032,7 +1032,7 @@ async def _provision_local_vault(
         os.replace(tmp_path, str(secrets_file))
         tmp_path = None  # ownership transferred to secrets_file
     finally:
-        if tmp_path is not None and os.path.exists(tmp_path):
+        if tmp_path is not None and os.path.exists(tmp_path):  # noqa: ASYNC240 — one exists() in _provision_local_vault's cleanup, which returns 403 outside local dev
             try:
                 os.unlink(tmp_path)
             except OSError:  # conformance: ignore[E002] best-effort temp secrets-file cleanup; leftover file is non-fatal

@@ -6,5 +6,5 @@ from application_sdk.testing.e2e.substitutions import MustacheSubstitutions
 from pydantic import Field
 
 
-class ComputeMustacheSubstitutions(MustacheSubstitutions):
+class DagRequiredNodesComputeMustacheSubstitutions(MustacheSubstitutions):
     target: str = Field(default="", alias="{{target}}")

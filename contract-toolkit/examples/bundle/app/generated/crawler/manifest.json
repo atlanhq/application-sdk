@@ -4,15 +4,15 @@
     "extract": {
       "activity_name": "execute_workflow",
       "activity_display_name": "Extract Crawler Metadata",
-      "app_name": "crawler",
+      "app_name": "bundle-crawler",
       "inputs": {
-        "workflow_type": "crawler",
-        "app_name": "crawler",
+        "workflow_type": "bundle:crawler",
+        "app_name": "bundle-crawler",
         "app_id": "",
         "argo_workflow_slug": "",
-        "task_queue": "atlan-crawler-{deployment_name}",
+        "task_queue": "atlan-bundle-{deployment_name}",
         "args": {
-          "app_name": "crawler",
+          "app_name": "bundle-crawler",
           "credential": "{{credential}}",
           "agent_json": "{{agent-json}}",
           "extraction_method": "{{extraction-method}}",
@@ -65,5 +65,15 @@
         "entrypoint": "crawler"
       }
     ]
+  },
+  "names": {
+    "app": "bundle",
+    "registered_app_name": "bundle",
+    "entrypoint": "crawler",
+    "step_name": "bundle-crawler",
+    "workflow_type": "bundle:crawler",
+    "task_queue_prefix": "atlan-bundle",
+    "connector_config_name": "atlan-connectors-bundle",
+    "persistent_name": "bundle"
   }
 }

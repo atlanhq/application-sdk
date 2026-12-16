@@ -41,7 +41,7 @@ dependencies = [
     # python-multipart parses the object-store upload route's form. The rest of
     # [standard] (fastapi-cli, jinja2, email-validator, pydantic-settings, ...)
     # was never imported and shipped in every connector image.
-    "fastapi>=0.167.0,<0.168.0",
+    "fastapi>=0.168.0,<0.169.0",
     "uvicorn[standard]>=0.30.0,<1.0.0",
     "pyatlan>=11.10.0,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
     "httpx>=0.29.0,<1",
@@ -57,10 +57,13 @@ dependencies = [
     # azure-identity -> msal.
     "protobuf>=6.33.5,<8",  # CVE-2026-0994
     "pyjwt>=2.12.0,<3",  # CVE-2026-32597
+    # anyio arrives via httpx / starlette, urllib3 via requests (pyatlan).
+    "anyio>=4.14.2",  # CVE-2026-63349, CVE-2026-63374, CVE-2026-64847
+    "urllib3>=2.8.1",  # CVE-2026-97687, CVE-2026-97688, CVE-2026-97689; CVE-2026-141412, CVE-2026-141414, CVE-2026-141415
     # fastapi's File/Form parsing (handler/object_routes.py); fastapi imports
     # it, so it has no import site here. The floor is a CVE floor, and the api
     # wheel ships it with this exact pin (parity test).
-    "python-multipart>=0.0.26",  # CVE-2026-24486, CVE-2026-40347
+    "python-multipart>=0.0.31",  # CVE-2026-24486, CVE-2026-40347, CVE-2026-42561, CVE-2026-53537, CVE-2026-53538, CVE-2026-53539, CVE-2026-53540
     "pydantic>=2.10.6,<3.0.0",
     # `deprecated` (PEP 702) and `TypeAliasType`; arrives via pydantic today,
     # but it is imported directly, so it is declared directly.
@@ -747,13 +750,25 @@ extend-select = [
     "B",
     "PT011",   # `pytest.raises(ValueError)` etc. with no `match=`: passes on the wrong ValueError (FND-5483)
     "UP",      # pyupgrade: syntax older than requires-python (`Optional`, `typing.List`, `%`-format, ...) (FND-5249)
+    # flake8-async (FND-4192): blocking calls in an `async def` stall the event
+    # loop, and with it Temporal heartbeats. ASYNC240 (os.path / pathlib in an
+    # async function) stays on although most hits are one metadata syscall: it
+    # is also the only rule that catches pathlib content I/O (`read_text`,
+    # `write_bytes`, ...), which ASYNC230 does not. Each remaining metadata call
+    # carries a `# noqa: ASYNC240 — <reason>`; a new one needs its own in review.
+    "ASYNC",
 ]
 # UP042 (`class X(str, Enum)` -> `StrEnum`) changes what str() and format()
 # return for a member, and those strings reach the wire. Not a syntax upgrade.
 # B009 / B010 (`getattr` / `setattr` with a constant name): the repo uses them
 # on purpose to reach attributes pyright can't see; rewriting them to plain
 # attribute access trades the lint for reportAttributeAccessIssue errors.
-ignore = ["UP042", "B009", "B010"]
+# ASYNC109 (async function with a `timeout` parameter): every such param is
+# passed through to httpx, Temporal or a child process, or is a declared budget
+# (`holding_progress`, ADR-0018). Several are public API (clients/base.py,
+# holding_progress, the testing/harness clients), so renaming them would need a
+# deprecation cycle (docs/standards/symbols.md) for no behaviour change.
+ignore = ["UP042", "B009", "B010", "ASYNC109"]
 # ANN401 (`typing.Any` in a signature) is deliberately NOT selected here: ~490
 # existing sites would make every run red. .github/scripts/check_ann401_baseline.py
 # holds application_sdk/ to .github/scripts/ann401_baseline.json, per file, and
@@ -795,7 +810,12 @@ extend-immutable-calls = [
 # F841 is also exempted in tests because enabling `preview = true` (required
 # for PLC0415) made F841 stricter on tuple unpacking and codemod tests
 # routinely capture-and-discard return values for assertion staging.
-"tests/**" = ["G004", "PLC0415", "F841"]
+# ASYNC110 / ASYNC230 / ASYNC240 are exempted in tests too: a test polls for a
+# condition, or opens and stats tmp_path files in an async test, on purpose and
+# on small local data. Every other ASYNC code stays live there: a blocking
+# sleep, subprocess or sync HTTP call in an async test still stalls the
+# in-process worker it is testing.
+"tests/**" = ["G004", "PLC0415", "F841", "ASYNC110", "ASYNC230", "ASYNC240"]
 # canonical_type_str is tested against every spelling an app can write, the
 # `typing` aliases included; rewriting them would test the PEP 604/585 forms twice.
 "tests/unit/contracts/test_compat.py" = ["UP006", "UP007", "UP035", "UP045"]
@@ -1029,7 +1049,7 @@ extend-immutable-calls = [
 [tool.uv]
 default-groups = ["dev", "test"]
 constraint-dependencies = [
-    "python-multipart>=0.0.26",  # CVE-2026-24486, CVE-2026-40347
+    "python-multipart>=0.0.31",  # CVE-2026-24486, CVE-2026-40347, CVE-2026-42561, CVE-2026-53537, CVE-2026-53538, CVE-2026-53539, CVE-2026-53540
     "protobuf>=6.33.5",          # CVE-2026-0994
     "authlib>=1.9.11",  # CVE-2026-96760 (signature bypass), CVE-2026-28802, GHSA-jj8c-mmj3-mmgv, GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3, GHSA-f7j6-p4qx-gq99, GHSA-cg3f-7pqx-v33v, GHSA-2c3j-qwxw-7hg9, GHSA-7j7q-pr24-2r3f, GHSA-j9px-qhmf-w8c3, GHSA-vg67-6p2g-mfhc
     "pyjwt>=2.12.0",             # CVE-2026-32597
@@ -1047,6 +1067,7 @@ constraint-dependencies = [
     "pytest<9.2",
     "httpx2>=2.18.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
     "pyyaml>=6.0.5",  # CVE-2026-142207
+    "urllib3>=2.8.1",  # CVE-2026-141412, CVE-2026-141414, CVE-2026-141415
 ]
 
 # packages/conformance is a workspace member, so this uv.lock is the only lock

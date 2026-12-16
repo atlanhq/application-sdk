@@ -6,6 +6,17 @@ Release notes are generated from [conventional commit](https://www.conventionalc
 messages. Every merge to `main` that touches `contract-toolkit/` files auto-creates or
 updates a release PR — see `.github/workflows/contract-toolkit-release.yml`.
 
+## [1.2.0] - 2026-12-15
+
+### Features
+
+- derive every name from the marketplace name and tiles, with outliers declared in one legacy block [FND-6322] (#5692) ([5d71d0d](https://github.com/atlanhq/application-sdk/commit/5d71d0d))
+- runtime = "handler" declares an HTTP-only app; K004 keys on it [FND-6353] (#5702) ([e215209](https://github.com/atlanhq/application-sdk/commit/e215209))
+
+### Bug fixes
+
+- document one generate task, the one the SDK checks run [FND-6455] (#5704) ([8450650](https://github.com/atlanhq/application-sdk/commit/8450650))
+
 ## [1.1.0] - 2026-12-10
 
 ### Features

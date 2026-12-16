@@ -8,6 +8,21 @@ icon_url: https://assets.atlan.com/assets/fullscreen-open.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: hyphenated-entrypoint
+  registered_app_name: hyphenated-entrypoint
+  task_queue_prefix: atlan-hyphenated-entrypoint
+  connector_config_name: atlan-connectors-hyphenated-entrypoint
+  persistent_name: hyphenated-entrypoint
+  by_entrypoint:
+    usage-stats:
+      registered_app_name: hyphenated-entrypoint
+      step_name: hyphenated-entrypoint-usage-stats
+      workflow_type: hyphenated-entrypoint:usage-stats
+    lineage:
+      registered_app_name: hyphenated-entrypoint
+      step_name: hyphenated-entrypoint-lineage
+      workflow_type: hyphenated-entrypoint:lineage
 entrypoints:
 - name: usage-stats
   display_name: Usage Stats

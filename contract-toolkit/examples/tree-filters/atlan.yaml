@@ -8,6 +8,14 @@ icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: tree-filters
+  registered_app_name: tree-filters
+  step_name: tree-filters
+  workflow_type: tree-filters
+  task_queue_prefix: atlan-tree-filters
+  connector_config_name: atlan-connectors-tree-filters
+  persistent_name: tree-filters
 entrypoints:
 - name: tree-filters
   display_name: Tree Filters Example

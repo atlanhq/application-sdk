@@ -6,5 +6,5 @@ from application_sdk.testing.e2e.substitutions import MustacheSubstitutions
 from pydantic import Field
 
 
-class ExportMustacheSubstitutions(MustacheSubstitutions):
+class DagRequiredNodesExportMustacheSubstitutions(MustacheSubstitutions):
     qn_prefix: str = Field(default="", alias="{{qn-prefix}}")

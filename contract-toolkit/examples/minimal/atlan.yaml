@@ -8,6 +8,14 @@ icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: minimal
+  registered_app_name: minimal
+  step_name: minimal
+  workflow_type: minimal
+  task_queue_prefix: atlan-minimal
+  connector_config_name: atlan-connectors-minimal
+  persistent_name: minimal
 entrypoints:
 - name: minimal
   display_name: Minimal Example

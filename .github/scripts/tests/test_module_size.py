@@ -46,7 +46,7 @@ _BASELINE: dict[str, int] = {
     ".github/scripts/tests/test_check_symbol_removals.py": 1514,
     ".github/scripts/tests/test_e2e_tenant_app.py": 4549,
     ".github/scripts/tests/test_e2e_tenant_lease.py": 1808,
-    ".github/scripts/tests/test_gate_enforcement_scan.py": 2095,
+    ".github/scripts/tests/test_gate_enforcement_scan.py": 2066,
     ".github/scripts/tests/test_pr_test_command.py": 2093,
     ".github/scripts/tests/test_renovate_approval_conditions.py": 2066,
     ".github/scripts/tests/test_renovate_uv_lock_bounded.py": 1739,

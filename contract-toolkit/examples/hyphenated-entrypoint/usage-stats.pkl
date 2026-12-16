@@ -1,7 +1,6 @@
 /// `usage-stats` entrypoint contract for the hyphenated-entrypoint example.
 amends "../../src/App.pkl"
 
-name = "usage-stats"
 displayName = "Usage Stats"
 icon = "https://assets.atlan.com/assets/fullscreen-open.svg"
 hasCredentialConfig = false

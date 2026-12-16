@@ -84,8 +84,7 @@ local overrideApp = (App) {
   displayName = "My Connector"
   icon = "https://assets.atlan.com/assets/fullscreen-open.svg"
   hasCredentialConfig = false
-  argoPackageNames { "@custom/scope" }
-  argoTemplateName = "custom-template"
+  legacy { argoPackageNames { "@custom/scope" }; argoTemplateName = "custom-template" }
   appServiceUrl = "http://custom.svc.local"
   pipeline { publish = null }
   uiConfig = minimalUiConfig
@@ -416,8 +415,8 @@ local conditionalEnumApp = (App) {
 // The bundle-scoped generator replaces it; these fixtures pin that replacement.
 
 // Crawler leg: full pipeline (extract + publish), so it publishes inventory.
+// Each leg derives its `name` (its step name) from the bundle (ADR-0026).
 local bundleCrawlerContract = (App) {
-  name = "crawler"
   displayName = "Crawler"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
@@ -426,7 +425,6 @@ local bundleCrawlerContract = (App) {
 
 // Miner leg: no publish node, so it lands no connection and no assets.
 local bundleMinerContract = (App) {
-  name = "miner"
   displayName = "Query Miner"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
@@ -440,8 +438,8 @@ local bundleApp = (App) {
   displayName = "Bundle App"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
-  connectorConfigName = "atlan-connectors-shared"
-  argoPackageNames { "@atlan/crawler"; "@atlan/miner" }
+  // A shared configmap name that is not derived from `name` (ADR-0026) is a legacy entry.
+  legacy { connectorConfigName = "atlan-connectors-shared"; argoPackageNames { "@atlan/crawler"; "@atlan/miner" } }
   entrypoints {
     new App.Entrypoint {
       name = "crawler"
@@ -467,7 +465,7 @@ local suffixBundleApp = (App) {
   displayName = "Teradata"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
-  argoPackageNames { "@atlan/teradata"; "@atlan/teradata-miner" }
+  legacy { argoPackageNames { "@atlan/teradata"; "@atlan/teradata-miner" } }
   entrypoints {
     new App.Entrypoint {
       name = "crawler"
@@ -504,7 +502,6 @@ local apiBundleApp = (App) {
 // than the typed `pipeline.lineage` step — a documented DAG shape. The
 // generated base must still expect lineage for it.
 local bundleLineageOverrideContract = (App) {
-  name = "miner"
   displayName = "Lineage Miner"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
@@ -526,7 +523,7 @@ local explicitPackageBundleApp = (App) {
   displayName = "Explicit Bundle"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
-  argoPackageNames { "@atlan/unrelated-crawler"; "@atlan/unrelated-miner" }
+  legacy { argoPackageNames { "@atlan/unrelated-crawler"; "@atlan/unrelated-miner" } }
   entrypoints {
     new App.Entrypoint {
       name = "crawler"
@@ -553,7 +550,7 @@ local e2eOverridesPlainApp = (App) {
   displayName = "E2E Overrides Bundle"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
-  argoPackageNames { "@atlan/alpha"; "@atlan/beta" }
+  legacy { argoPackageNames { "@atlan/alpha"; "@atlan/beta" } }
   entrypoints {
     new App.Entrypoint {
       name = "cloud"
@@ -575,7 +572,7 @@ local e2eOverridesApp = (App) {
   displayName = "E2E Overrides Bundle"
   icon = "https://assets.atlan.com/assets/snowflake.svg"
   hasCredentialConfig = false
-  argoPackageNames { "@atlan/alpha"; "@atlan/beta" }
+  legacy { argoPackageNames { "@atlan/alpha"; "@atlan/beta" } }
   entrypoints {
     new App.Entrypoint {
       name = "cloud"
@@ -627,14 +624,12 @@ local function customNode(workflow: String) = new App.DAGNode {
 
 // One custom node, no extract or publish step.
 local singleNodeContract = (bundleMinerContract) {
-  name = "compute"
   pipeline { extract = null }
   extraNodes { ["compute"] = customNode("compute") }
 }
 
 // Two custom nodes, no extract or publish step.
 local multiNodeContract = (bundleMinerContract) {
-  name = "report"
   pipeline { extract = null }
   extraNodes {
     ["collect"] = customNode("collect")

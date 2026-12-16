@@ -4,15 +4,15 @@
     "extract": {
       "activity_name": "execute_workflow",
       "activity_display_name": "Extract Usage Stats Metadata",
-      "app_name": "usage-stats",
+      "app_name": "hyphenated-entrypoint-usage-stats",
       "inputs": {
-        "workflow_type": "usage-stats",
-        "app_name": "usage-stats",
+        "workflow_type": "hyphenated-entrypoint:usage-stats",
+        "app_name": "hyphenated-entrypoint-usage-stats",
         "app_id": "",
         "argo_workflow_slug": "",
-        "task_queue": "atlan-usage-stats-{deployment_name}",
+        "task_queue": "atlan-hyphenated-entrypoint-{deployment_name}",
         "args": {
-          "app_name": "usage-stats",
+          "app_name": "hyphenated-entrypoint-usage-stats",
           "credential": "{{credential}}",
           "agent_json": "{{agent-json}}",
           "extraction_method": "{{extraction-method}}",
@@ -23,5 +23,15 @@
         "start_to_close_timeout_seconds": 86400
       }
     }
+  },
+  "names": {
+    "app": "hyphenated-entrypoint",
+    "registered_app_name": "hyphenated-entrypoint",
+    "entrypoint": "usage-stats",
+    "step_name": "hyphenated-entrypoint-usage-stats",
+    "workflow_type": "hyphenated-entrypoint:usage-stats",
+    "task_queue_prefix": "atlan-hyphenated-entrypoint",
+    "connector_config_name": "atlan-connectors-hyphenated-entrypoint",
+    "persistent_name": "hyphenated-entrypoint"
   }
 }

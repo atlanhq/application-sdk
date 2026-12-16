@@ -101,8 +101,8 @@ local bundleUiConfig = new App.UIConfig {
   }
 }
 
+// A bundle entrypoint's contract derives its `name` from the bundle (ADR-0026).
 local bundleCrawlerContract = (App) {
-  name = "crawler"
   displayName = "Crawler"
   icon = "https://example.com/icon.svg"
   hasCredentialConfig = false
@@ -120,7 +120,6 @@ local bundleCrawlerContract = (App) {
 }
 
 local bundleMinerContract = (App) {
-  name = "miner"
   displayName = "Query Miner"
   icon = "https://example.com/icon.svg"
   hasCredentialConfig = false

@@ -1,20 +1,20 @@
 {
-  "id": "lineage",
-  "name": "Lineage",
+  "id": "hyphenated-entrypoint-usage-stats",
+  "name": "Usage Stats",
   "logo": "https://assets.atlan.com/assets/fullscreen-open.svg",
   "config": {
     "properties": {
-      "target": {
-        "type": "string",
+      "lookback-days": {
+        "type": "number",
         "required": false,
         "ui": {
-          "widget": "input",
-          "label": "Target",
+          "widget": "inputNumber",
+          "label": "Lookback (days)",
           "hidden": false,
-          "help": "What to trace lineage for.",
-          "placeholder": "my-target",
-          "grid": 8
-        }
+          "help": "Number of days of usage to read.",
+          "grid": 4
+        },
+        "default": 30
       }
     },
     "steps": [
@@ -23,7 +23,7 @@
         "description": "",
         "id": "settings",
         "properties": [
-          "target"
+          "lookback-days"
         ]
       }
     ]

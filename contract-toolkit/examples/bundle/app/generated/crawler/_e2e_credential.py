@@ -4,7 +4,7 @@ from application_sdk.testing.e2e.credential import CredentialBody
 from pydantic import Field
 
 
-class CrawlerCredentialBody(CredentialBody):
+class BundleCrawlerCredentialBody(CredentialBody):
     name: str = Field(alias="name")
     auth_type: str = Field(default="basic", alias="authType")
     host: str = Field(alias="host")
@@ -12,7 +12,7 @@ class CrawlerCredentialBody(CredentialBody):
     password: str = Field(default="", alias="password")
 
 
-class CrawlerAgentCredentialBody(CredentialBody):
+class BundleCrawlerAgentCredentialBody(CredentialBody):
     name: str = Field(alias="name")
     auth_type: str = Field(default="basic", alias="authType")
     connector_config_name: str = Field(

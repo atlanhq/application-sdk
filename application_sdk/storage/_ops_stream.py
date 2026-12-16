@@ -403,7 +403,7 @@ async def _write_download(
         # StorageError above — with a bare OSError about the temp file.
         if not published and tmp_name is not None:
             with contextlib.suppress(OSError):
-                Path(tmp_name).unlink(missing_ok=True)
+                Path(tmp_name).unlink(missing_ok=True)  # noqa: ASYNC240 — one unlink of an unpublished temp in a finally; an await here would be skipped on cancellation
     return bytes_written
 
 

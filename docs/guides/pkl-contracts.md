@@ -160,12 +160,28 @@ the gate reports as stale:
 ```toml
 [tool.poe.tasks]
 generate.shell = """
+  set -e
   PKL="$(python -m application_sdk.dev.pkl path)"
   "$PKL" eval --project-dir contract -m . contract/app.pkl
-  uvx ruff check --fix --quiet --force-exclude app/generated/*.py
-  uvx ruff format --force-exclude app/generated/*.py
+  uvx ruff==0.17.7 check --fix --quiet --force-exclude app/generated
+  uvx ruff==0.17.7 format --force-exclude app/generated
 """
 ```
+
+- `set -e` makes a failed `pkl eval` fail the task. Without it the task's exit
+  status is the last ruff command's, so a contract that does not evaluate can
+  still report success.
+- Ruff is pinned to the version the SDK's regeneration uses
+  (`GENERATED_RUFF_VERSION` in `.github/scripts/pkl_contract_layout.py`). A
+  different ruff can format the generated Python differently.
+- Ruff is given the `app/generated` folder, not `app/generated/*.py`: a bundle
+  writes its Python under per-entrypoint subfolders, and a pattern that matches
+  no file makes ruff fail.
+- If the app still has a `contract/post-generate.sh`, the SDK's regeneration
+  runs it after the eval and before ruff, so add `sh contract/post-generate.sh`
+  after the eval line until the hook is removed. Do not add one to a new app:
+  hooks are being removed from the fleet, and their steps move into the
+  contract.
 
 Then run:
 

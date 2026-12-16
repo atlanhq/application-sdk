@@ -1,20 +1,20 @@
 {
-  "id": "rollup",
-  "name": "Rollup",
+  "id": "system-triggers-feed",
+  "name": "Feed",
   "logo": "https://assets.atlan.com/assets/ph-gear-light.svg",
   "config": {
     "properties": {
-      "window-days": {
-        "type": "number",
+      "target": {
+        "type": "string",
         "required": false,
         "ui": {
-          "widget": "inputNumber",
-          "label": "Window (days)",
+          "widget": "input",
+          "label": "Target",
           "hidden": false,
           "help": "",
+          "placeholder": "example-target",
           "grid": 8
-        },
-        "default": 1
+        }
       }
     },
     "steps": [
@@ -23,7 +23,7 @@
         "description": "",
         "id": "configuration",
         "properties": [
-          "window-days"
+          "target"
         ]
       }
     ]

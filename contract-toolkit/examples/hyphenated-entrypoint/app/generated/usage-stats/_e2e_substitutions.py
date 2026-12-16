@@ -6,5 +6,5 @@ from application_sdk.testing.e2e.substitutions import MustacheSubstitutions
 from pydantic import Field
 
 
-class UsageStatsMustacheSubstitutions(MustacheSubstitutions):
+class HyphenatedEntrypointUsageStatsMustacheSubstitutions(MustacheSubstitutions):
     lookback_days: int = Field(default=30, alias="{{lookback-days}}")
