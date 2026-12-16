@@ -185,6 +185,11 @@ jobs:
               # tests/unit/validation/test_artifact_sources.py byte-compares its
               # fixture against this toolkit example.
               - 'contract-toolkit/examples/artifact-schemas/app/generated/artifact_schemas.json'
+              # tests/unit/test_rendered_fixtures.py also reads contract-toolkit/src
+              # (through tests/regen_fixtures.py). That path is deliberately NOT
+              # listed here: contract-toolkit-reusable.yaml runs that one test on
+              # every `toolkit` change instead, so a toolkit-source PR checks its
+              # rendered SDK fixtures without the full unit matrix (FND-6477).
               # NOTE: do NOT add '!**/*.md' here. dorny/paths-filter passes '!'
               # patterns straight to picomatch, which interprets '!**/*.md' as
               # "match any file that is not a .md file" — a near-catch-all that

@@ -12,8 +12,11 @@ the source rather than restated, so a new read is covered or fails here:
 
 * the canonical sources of ``MANAGED_ACTION_FILES`` (parsed from
   ``render.py``) must run ``conformance-suite-tests``;
-* every ``contract-toolkit/examples/...`` path an SDK or conformance-package
-  test builds must run that test's job;
+* every ``contract-toolkit/...`` path an SDK or conformance-package test (or
+  a helper module one imports) builds must run a job that runs that test. The
+  toolkit suite counts for the SDK tests it runs itself: those read
+  ``contract-toolkit/src``, which only the ``toolkit`` filter matches
+  (FND-6477);
 * every ``application_sdk`` module a generated toolkit example imports must
   run the toolkit suite, whose ``test-sdk-import.py`` imports those examples;
 * so must every ``application_sdk`` module ``test-sdk-import.py`` imports
@@ -40,6 +43,7 @@ RENDER = (
 )
 EXAMPLES = REPO_ROOT / "contract-toolkit" / "examples"
 SDK_IMPORT_TEST = REPO_ROOT / "contract-toolkit" / "scripts" / "test-sdk-import.py"
+TOOLKIT_SUITE = REPO_ROOT / ".github" / "workflows" / "contract-toolkit-reusable.yaml"
 
 # The path filters whose match runs each test job (the job `if:`s in
 # sdk-gate.yaml). conformance-suite-tests also runs on `sdk`.
@@ -241,40 +245,84 @@ def test_the_template_guard_exists_and_covers_every_managed_file() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Guard 2: toolkit examples read by SDK and conformance-package tests
+# Guard 2: toolkit paths read by SDK and conformance-package tests
 # ---------------------------------------------------------------------------
 
-# `"contract-toolkit" / "examples" / "a" / "b" ...`, across line breaks; the
-# chain stops at the first non-literal segment.
-_EXAMPLE_READ = re.compile(
-    r'"contract-toolkit"\s*/\s*"examples"((?:\s*/\s*"[^"]+")*)(\s*/\s*[A-Za-z_])?'
+# `"contract-toolkit" / "a" / "b" ...`, across line breaks; the chain stops at
+# the first non-literal segment.
+_TOOLKIT_READ = re.compile(
+    r'"contract-toolkit"((?:\s*/\s*"[^"]+")+)(\s*/\s*[A-Za-z_])?'
 )
 _SEGMENT = re.compile(r'"([^"]+)"')
 
 
-def _discovered_example_reads() -> list[tuple[str, str, bool, tuple[str, ...]]]:
-    """(test file, read path, ends in a non-literal, areas) per read."""
+def _toolkit_suite_steps() -> list[dict[str, Any]]:
+    suite: dict[str, Any] = yaml.safe_load(TOOLKIT_SUITE.read_text(encoding="utf-8"))
+    jobs: dict[str, dict[str, Any]] = suite["jobs"]
+    return [step for job in jobs.values() for step in job.get("steps") or []]
+
+
+def _tests_run_by(step: dict[str, Any]) -> list[str]:
+    return [
+        token
+        for token in str(step.get("run", "")).split()
+        if token.startswith("tests/") and token.endswith(".py")
+    ]
+
+
+def _toolkit_suite_tests() -> set[str]:
+    """SDK test files the toolkit suite runs itself."""
+    return {test for step in _toolkit_suite_steps() for test in _tests_run_by(step)}
+
+
+def _test_modules_imported_by(rel: str) -> set[str]:
+    """Repo files of the ``tests.*`` modules ``rel`` imports, at any depth."""
+    files: set[str] = set()
+    for node in ast.walk(ast.parse((REPO_ROOT / rel).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            names = [node.module]
+        elif isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        else:
+            continue
+        for name in names:
+            if name == "tests" or name.startswith("tests."):
+                base = name.replace(".", "/")
+                for candidate in (f"{base}.py", f"{base}/__init__.py"):
+                    if (REPO_ROOT / candidate).is_file():
+                        files.add(candidate)
+    return files
+
+
+def _run_by_toolkit_suite() -> set[str]:
+    """Files whose reads the toolkit suite exercises: its tests and their helpers."""
+    tests = _toolkit_suite_tests()
+    return tests.union(*(_test_modules_imported_by(t) for t in tests))
+
+
+def _discovered_toolkit_reads() -> list[tuple[str, str, bool, tuple[str, ...]]]:
+    """(test file, read path, ends in a non-literal, areas) per read.
+
+    The areas are the filters of every job that runs the read: the test tree's
+    own job, plus the toolkit suite when it runs the file or a test importing it.
+    """
+    toolkit_run = _run_by_toolkit_suite()
     reads: list[tuple[str, str, bool, tuple[str, ...]]] = []
-    for tree, areas in TEST_TREES:
+    for tree, tree_areas in TEST_TREES:
         for test in sorted((REPO_ROOT / tree).rglob("*.py")):
+            rel = test.relative_to(REPO_ROOT).as_posix()
+            areas = tree_areas + (TOOLKIT_TESTS if rel in toolkit_run else ())
             text = test.read_text(encoding="utf-8")
-            for m in _EXAMPLE_READ.finditer(text):
+            for m in _TOOLKIT_READ.finditer(text):
                 segments = _SEGMENT.findall(m.group(1))
-                path = "/".join(["contract-toolkit", "examples", *segments])
-                reads.append(
-                    (
-                        test.relative_to(REPO_ROOT).as_posix(),
-                        path,
-                        m.group(2) is not None,
-                        areas,
-                    )
-                )
+                path = "/".join(["contract-toolkit", *segments])
+                reads.append((rel, path, m.group(2) is not None, areas))
     return reads
 
 
 def test_discovery_finds_the_known_reads() -> None:
     """Non-vacuous: the reads the audit found are all seen by discovery."""
-    seen = {(test, path) for test, path, _, _ in _discovered_example_reads()}
+    seen = {(test, path) for test, path, _, _ in _discovered_toolkit_reads()}
     assert {
         (
             "tests/unit/validation/test_artifact_sources.py",
@@ -288,12 +336,49 @@ def test_discovery_finds_the_known_reads() -> None:
             "packages/conformance/tests/test_generated_freshness.py",
             "contract-toolkit/examples/system-app",
         ),
+        # Through a helper module, not a test file (FND-6477).
+        ("tests/regen_fixtures.py", "contract-toolkit/src"),
     } <= seen, sorted(seen)
 
 
-def test_toolkit_examples_read_by_tests_run_those_tests() -> None:
+def test_discovery_ignores_a_bare_toolkit_name() -> None:
+    """A ``"contract-toolkit"`` that is not the head of a path is not a read."""
+    assert not _TOOLKIT_READ.search('ROOTS = {"contract-toolkit", "docs"}')
+    m = _TOOLKIT_READ.search('_REPO / "contract-toolkit" / "src"\n')
+    assert m is not None and _SEGMENT.findall(m.group(1)) == ["src"]
+
+
+def test_the_rendered_fixture_check_runs_in_the_toolkit_suite() -> None:
+    """The FND-6477 case: a toolkit-source PR runs the fixture comparison.
+
+    ``tests/regen_fixtures.py`` renders with ``contract-toolkit/src``, which
+    the ``sdk`` filter does not match, so SDK Tests skip on a toolkit-only PR.
+    The toolkit suite must run the test itself, and must fail rather than
+    skip when pkl is missing, or the check passes there by never comparing.
+    """
+    assert _covering("contract-toolkit/src/App.pkl", TOOLKIT_TESTS)
+    assert not _covering("contract-toolkit/src/App.pkl", SDK_TESTS)
+    steps = [
+        step
+        for step in _toolkit_suite_steps()
+        if "tests/unit/test_rendered_fixtures.py" in _tests_run_by(step)
+    ]
+    assert steps, (
+        "contract-toolkit-reusable.yaml no longer runs "
+        "tests/unit/test_rendered_fixtures.py, so a toolkit change that alters "
+        "a rendered SDK fixture merges with the comparison never run."
+    )
+    for step in steps:
+        env: dict[str, str] = step.get("env") or {}
+        assert env.get("SDK_TESTS_REQUIRE_PKL"), (
+            f"step {step.get('name')!r} runs the fixture check without "
+            "SDK_TESTS_REQUIRE_PKL, so it skips instead of failing without pkl"
+        )
+
+
+def test_toolkit_paths_read_by_tests_run_those_tests() -> None:
     problems: list[str] = []
-    for test, path, partial, areas in _discovered_example_reads():
+    for test, path, partial, areas in _discovered_toolkit_reads():
         if partial:
             resolved = RESOLVED_READS.get(test, ())
             if not resolved or not all(r.startswith(path + "/") for r in resolved):
@@ -313,7 +398,10 @@ def test_toolkit_examples_read_by_tests_run_those_tests() -> None:
             if uncovered:
                 problems.append(
                     f"{test} reads {target}, but {uncovered[:3]} match none of "
-                    f"the {list(areas)} filters in sdk-gate.yaml"
+                    f"the {list(areas)} filters in sdk-gate.yaml. Add the path "
+                    "to a filter of the job that runs the test, or run the "
+                    "test from contract-toolkit-reusable.yaml if only the "
+                    "`toolkit` filter matches it"
                 )
     assert not problems, "\n".join(problems)
 
@@ -321,7 +409,7 @@ def test_toolkit_examples_read_by_tests_run_those_tests() -> None:
 def test_resolved_reads_are_still_read() -> None:
     """A RESOLVED_READS entry whose test no longer reads there is stale."""
     partial = {
-        test for test, _, is_partial, _ in _discovered_example_reads() if is_partial
+        test for test, _, is_partial, _ in _discovered_toolkit_reads() if is_partial
     }
     assert set(RESOLVED_READS) <= partial, sorted(set(RESOLVED_READS) - partial)
 
