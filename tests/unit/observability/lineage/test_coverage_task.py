@@ -42,6 +42,7 @@ from application_sdk.observability.lineage.run import (
     SUMMARY_FILE,
 )
 from tests.unit._doubles import ActivityInfo, ExecuteInput
+from tests.unit.execution.fixtures.replay.replay_app import ReplayInput, ReplayOutput
 from tests.unit.observability.lineage import _coverage_app
 from tests.unit.observability.lineage._coverage_app import (
     FakeApp,
@@ -594,8 +595,11 @@ def _info(**overrides) -> ActivityInfo:
     return ActivityInfo(activity_id="7", activity_type="bi:build_lineage", **overrides)
 
 
-async def _run_activity(body, info: ActivityInfo, upload: AsyncMock):
-    """Run ``body`` as the activity under the interceptor."""
+async def _run_activity(
+    body, info: ActivityInfo, upload: AsyncMock, *, declares: bool = True
+):
+    """Run ``body`` as the activity under the interceptor. ``declares``:
+    whether the activity's app declares a lineage coverage spec."""
 
     class Next:
         async def execute_activity(self, input):
@@ -603,6 +607,7 @@ async def _run_activity(body, info: ActivityInfo, upload: AsyncMock):
 
     inbound = LineageCoverageInterceptor().intercept_activity(Next())  # type: ignore[arg-type]
     with (
+        patch.object(interceptor_module, "_declares_coverage", return_value=declares),
         patch.object(interceptor_module.activity, "info", return_value=info),
         patch("application_sdk.storage.upload_bytes", upload),
         patch(
@@ -633,6 +638,49 @@ async def test_the_interceptor_saves_what_the_activity_recorded():
     assert CoverageRecorder.loads(data).get("a").missing == [
         "CUSTOM_SQL_PARSER_FAILURE"
     ]
+
+
+@pytest.mark.parametrize("attempt", [1, 2])
+async def test_an_app_without_a_spec_saves_no_part(attempt):
+    """Coverage on for the worker is not coverage on for every app on it: an
+    app that declares no spec writes nothing, even on a retry or if its code
+    calls ``coverage.*``."""
+    upload = AsyncMock()
+
+    async def body():
+        assert coverage.recording() is False
+        coverage.missing(CustomSqlParserFailure, asset="a")
+        return 1
+
+    out = await _run_activity(body, _info(attempt=attempt), upload, declares=False)
+    assert out == 1
+    upload.assert_not_awaited()
+
+
+def test_an_activity_s_app_is_found_by_its_type(
+    clean_app_registry, clean_task_registry
+):
+    from application_sdk.app.base import App
+    from application_sdk.app.task import task
+
+    class CoverageSpecApp(App):
+        lineage_coverage = _coverage_app.SPEC
+
+        @task(timeout_seconds=30)
+        async def step(self, input: ReplayInput) -> ReplayOutput:
+            return ReplayOutput()
+
+        async def run(self, input: ReplayInput) -> ReplayOutput:
+            return await self.step(input)
+
+    class NoCoverageSpecApp(CoverageSpecApp):
+        lineage_coverage = None
+
+    declares = interceptor_module._declares_coverage
+    assert declares(f"{CoverageSpecApp._app_name}:step") is True
+    assert declares(f"{NoCoverageSpecApp._app_name}:step") is False
+    assert declares("publish_event") is False
+    assert declares("unknown-app:step") is False
 
 
 async def test_an_activity_that_recorded_nothing_saves_nothing():

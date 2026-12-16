@@ -12,10 +12,12 @@ save is consumed, so the activity's own outcome is what Temporal sees: its
 result, its error, or its own cancel. The save after an error gets a short
 budget, so that outcome is not held up.
 
-An activity that recorded nothing saves nothing, so an app that makes no
-``coverage.*`` call pays one context-variable set and reset per activity. The
-exception is a retry: it always saves, so an empty part replaces whatever an
-earlier attempt of the same activity saved.
+Only an app that declares ``App.lineage_coverage`` gets a recorder: the
+activity's type (``<app name>:<task>``) names the app. Any other activity on
+the worker runs as if coverage were off, so its ``coverage.*`` calls do
+nothing and it writes nothing. For an app with a spec, an activity that
+recorded nothing saves nothing, except on a retry: that always saves, so an
+empty part replaces whatever an earlier attempt of the same activity saved.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from temporalio.worker import (
 )
 
 from application_sdk import storage
+from application_sdk.app.registry import AppRegistry
 from application_sdk.execution._temporal import activity_utils
 from application_sdk.observability.lineage import _collector
 from application_sdk.observability.lineage._task import part_key
@@ -82,8 +85,28 @@ def _part_bytes(recorder: CoverageRecorder, info: activity.Info) -> bytes:
     return orjson.dumps(payload)
 
 
+def _declares_coverage(activity_type: str) -> bool:
+    """Whether the app an activity type belongs to (``<app name>:<task>``)
+    declares a lineage coverage spec. ``False`` for an SDK activity with no
+    app prefix, an app this worker doesn't know, or any error. Never raises."""
+    try:
+        app_name, sep, _ = str(activity_type).partition(":")
+        if not sep:
+            return False
+        app_cls = AppRegistry.get_instance().get(app_name).app_cls
+        return app_cls.lineage_coverage is not None
+    except Exception:  # noqa: BLE001 - unknown app: coverage stays off for it
+        return False
+
+
 class _LineageCoverageActivityInboundInterceptor(ActivityInboundInterceptor):
     async def execute_activity(self, input: ExecuteActivityInput) -> object:
+        try:
+            declared = _declares_coverage(activity.info().activity_type)
+        except Exception:  # noqa: BLE001 - no activity context: coverage off
+            declared = False
+        if not declared:
+            return await self.next.execute_activity(input)
         # Neither call can raise: the recorder is plain attributes and
         # open_recorder guards itself (a failure leaves coverage off).
         recorder = CoverageRecorder()
