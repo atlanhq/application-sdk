@@ -498,17 +498,21 @@ async def test_a_failed_upload_is_reported(local_task, output_dir, monkeypatch):
     assert (out.coverage_status, out.error) == ("FAILED", "OSError")
 
 
+@pytest.mark.parametrize("code", ["ENOSPC", "EDQUOT"])
 async def test_a_full_disk_at_the_temp_folder_still_reaches_the_store(
-    local_task, output_dir, monkeypatch
+    local_task, output_dir, monkeypatch, code
 ):
     """The task can't create its scratch folder: nothing is read, but the
-    store still gets the run's FAILED row, naming the cause."""
+    store still gets the run's FAILED row, naming the cause. A full quota is
+    a full disk too."""
     import errno
+    import os
 
     from application_sdk.observability.lineage import run as run_module
 
     def full(*args, **kwargs):
-        raise OSError(errno.ENOSPC, "No space left on device")
+        number = getattr(errno, code)
+        raise OSError(number, os.strerror(number))
 
     seen: list[dict] = []
     folders: list = []

@@ -86,6 +86,8 @@ TRANSFER_MARGIN_SECONDS = 200.0
 #: Free space the download must leave on the worker's disk, for the app's
 #: other activities on the same pod.
 DISK_RESERVE_BYTES = 512 * 1024 * 1024
+#: A full disk, or a full quota on it (``EDQUOT`` where the platform has one).
+_DISK_FULL_ERRNOS = frozenset({errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)})
 
 #: Tests switch this off to classify in-process.
 _ISOLATE = True
@@ -452,9 +454,14 @@ async def _without_a_work_folder(
 ) -> LineageCoverageOutput:
     """The task could not create its folder, so nothing is read, written or
     uploaded. The store still gets the run's FAILED row naming the cause
-    (``InsufficientDisk``, or ``WorkFolderUnavailable``), with
+    (``InsufficientDisk`` for a full disk or quota, otherwise
+    ``WorkFolderUnavailable``), with
     ``coverage_dir=None``. Never raises."""
-    cause = "InsufficientDisk" if exc.errno == errno.ENOSPC else "WorkFolderUnavailable"
+    cause = (
+        "InsufficientDisk"
+        if exc.errno in _DISK_FULL_ERRNOS
+        else "WorkFolderUnavailable"
+    )
     summary = _failed_summary(type(app).lineage_coverage, None, run, exc, error=cause)
     log_coverage_event(summary)
     store_status, store_error = await _store_rows(app, None, summary)
