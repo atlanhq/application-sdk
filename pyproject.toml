@@ -59,7 +59,7 @@ dependencies = [
     "pyjwt>=2.12.0,<3",  # CVE-2026-32597
     # anyio arrives via httpx / starlette, urllib3 via requests (pyatlan).
     "anyio>=4.14.2",  # CVE-2026-63349, CVE-2026-63374, CVE-2026-64847
-    "urllib3>=2.8.0",  # CVE-2026-97687, CVE-2026-97688, CVE-2026-97689
+    "urllib3>=2.8.1",  # CVE-2026-97687, CVE-2026-97688, CVE-2026-97689; CVE-2026-141412, CVE-2026-141414, CVE-2026-141415
     # fastapi's File/Form parsing (handler/object_routes.py); fastapi imports
     # it, so it has no import site here. The floor is a CVE floor, and the api
     # wheel ships it with this exact pin (parity test).
@@ -1067,6 +1067,7 @@ constraint-dependencies = [
     "pytest<9.2",
     "httpx2>=2.18.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
     "pyyaml>=6.0.5",  # CVE-2026-142207
+    "urllib3>=2.8.1",  # CVE-2026-141412, CVE-2026-141414, CVE-2026-141415
 ]
 
 # packages/conformance is a workspace member, so this uv.lock is the only lock
