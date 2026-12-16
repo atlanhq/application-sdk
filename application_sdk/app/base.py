@@ -2314,7 +2314,7 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
             )
 
     async def store_lineage_coverage(
-        self, coverage_dir: str, summary: dict[str, Any]
+        self, coverage_dir: str | None, summary: dict[str, Any]
     ) -> str:
         """Hook: store this run's coverage rows somewhere queryable (MDLH).
 
@@ -2327,8 +2327,8 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         Also called for a run whose coverage ``FAILED`` (the summary then has
         ``coverageError`` and there are no row files), so the store can hold
         that run's row and a reader sees the gap. If the task could not even
-        create its folder (a full disk), ``coverage_dir`` is ``""`` and only
-        ``summary`` describes the run.
+        create its folder (a full disk), ``coverage_dir`` is ``None``: there
+        are no files, so build the run's row from ``summary`` alone.
 
         Write so that a repeat for the same run replaces its rows.
         """

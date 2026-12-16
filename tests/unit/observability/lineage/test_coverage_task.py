@@ -511,8 +511,10 @@ async def test_a_full_disk_at_the_temp_folder_still_reaches_the_store(
         raise OSError(errno.ENOSPC, "No space left on device")
 
     seen: list[dict] = []
+    folders: list = []
 
     async def store(self, coverage_dir, summary):
+        folders.append(coverage_dir)
         seen.append(summary)
         return "OK"
 
@@ -532,6 +534,9 @@ async def test_a_full_disk_at_the_temp_folder_still_reaches_the_store(
         ("FAILED", "InsufficientDisk")
     ]
     assert out.store_status == "OK"
+    # No folder at all: None, so a hook that joins a path to it fails loudly
+    # instead of reading the worker's current directory.
+    assert folders == [None]
     assert any("InsufficientDisk" in args for args in warned)
 
 

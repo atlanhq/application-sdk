@@ -257,7 +257,7 @@ async def _fits_on_disk(prefix: str, store: ObjectStore | None) -> bool:
 
 
 async def _store_rows(
-    app: App, coverage_dir: str, summary: dict[str, Any]
+    app: App, coverage_dir: str | None, summary: dict[str, Any]
 ) -> tuple[str, str]:
     """Run the app's store hook. Never raises; ``(status, error)``."""
     try:
@@ -452,12 +452,12 @@ async def _without_a_work_folder(
 ) -> LineageCoverageOutput:
     """The task could not create its folder, so nothing is read, written or
     uploaded. The store still gets the run's FAILED row naming the cause
-    (``InsufficientDisk``, or ``WorkFolderUnavailable``), with an empty
-    ``coverage_dir``. Never raises."""
+    (``InsufficientDisk``, or ``WorkFolderUnavailable``), with
+    ``coverage_dir=None``. Never raises."""
     cause = "InsufficientDisk" if exc.errno == errno.ENOSPC else "WorkFolderUnavailable"
     summary = _failed_summary(type(app).lineage_coverage, None, run, exc, error=cause)
     log_coverage_event(summary)
-    store_status, store_error = await _store_rows(app, "", summary)
+    store_status, store_error = await _store_rows(app, None, summary)
     return LineageCoverageOutput(
         coverage_status="FAILED",
         error=cause,
