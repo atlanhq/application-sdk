@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest import mock
 
-import orjson
+import msgspec
 import pytest
 
 import application_sdk.outputs.fetch_failures as fetch_failures
@@ -174,9 +174,11 @@ _FILE_KEY = f"{_RUN}/{FETCH_FAILURES_FILE}"
 
 def _line(i: int, prefix: str | None = None) -> bytes:
     scope = None if prefix is None else {"prefix": prefix, "types": None}
-    return orjson.dumps(
-        {"record_id": f"r{i}", "reason": "not_found", "scope": scope},
-        option=orjson.OPT_APPEND_NEWLINE,
+    return (
+        msgspec.json.encode(
+            {"record_id": f"r{i}", "reason": "not_found", "scope": scope},
+        )
+        + b"\n"
     )
 
 
@@ -244,7 +246,7 @@ async def test_marker_is_pending_while_the_merge_runs(
     ):
         await _merge(5, **counts)
 
-    assert orjson.loads(store[_MARKER_KEY]) == pending
+    assert msgspec.json.decode(store[_MARKER_KEY]) == pending
 
 
 async def test_unscoped_past_the_cap_keeps_every_scoped_line_and_no_marker(
@@ -279,12 +281,14 @@ async def test_scoped_lines_are_deduplicated(collector, store):
 
 async def test_merge_dedupe_ignores_the_order_of_types(collector, store):
     def scoped(types):
-        return orjson.dumps(
-            {
-                "reason": "not_found",
-                "scope": {"prefix": "default/snowflake/1/DB1", "types": types},
-            },
-            option=orjson.OPT_APPEND_NEWLINE,
+        return (
+            msgspec.json.encode(
+                {
+                    "reason": "not_found",
+                    "scope": {"prefix": "default/snowflake/1/DB1", "types": types},
+                },
+            )
+            + b"\n"
         )
 
     _part(store, "a.ndjson", [scoped(["Table", "View"])])
@@ -357,7 +361,7 @@ async def test_scoped_line_past_the_bound_counts_only_as_scoped_truncated(
     metrics = collector.to_dict()["metrics"]
     assert metrics[FETCH_FAILURES_SCOPED_TRUNCATED_METRIC] == 1
     assert FETCH_FAILURES_TRUNCATED_METRIC not in metrics
-    assert orjson.loads(store[_MARKER_KEY]) == {"truncated": 1, "unpersisted": 0}
+    assert msgspec.json.decode(store[_MARKER_KEY]) == {"truncated": 1, "unpersisted": 0}
 
 
 async def test_scoped_bound_exceeded_in_the_merge_writes_the_marker(collector, store):
@@ -373,7 +377,7 @@ async def test_scoped_bound_exceeded_in_the_merge_writes_the_marker(collector, s
         out = await _merge(4)
 
     assert out.kept == 3
-    assert orjson.loads(store[_MARKER_KEY]) == {"truncated": 1, "unpersisted": 0}
+    assert msgspec.json.decode(store[_MARKER_KEY]) == {"truncated": 1, "unpersisted": 0}
     assert collector.numeric_metric(FETCH_FAILURES_SCOPED_TRUNCATED_METRIC) == 1
     assert not collector.numeric_metric(FETCH_FAILURES_TRUNCATED_METRIC)
 
@@ -392,7 +396,7 @@ async def test_scoped_losses_from_activities_leave_the_counts(
 
     await _merge(1, **counts)
 
-    assert orjson.loads(store[_MARKER_KEY]) == marker
+    assert msgspec.json.decode(store[_MARKER_KEY]) == marker
 
 
 async def test_complete_merge_deletes_the_marker(collector, store):
@@ -418,4 +422,4 @@ async def test_failed_marker_delete_is_logged_not_raised(collector, store):
 
     assert out.kept == 1
     assert "incomplete marker" in logger.warning.call_args.args[0]
-    assert orjson.loads(store[_MARKER_KEY]) == {"pending": True}
+    assert msgspec.json.decode(store[_MARKER_KEY]) == {"pending": True}

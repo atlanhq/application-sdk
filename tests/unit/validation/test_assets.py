@@ -12,7 +12,6 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import msgspec
-import orjson
 import pytest
 from pyatlan_v9.model.assets import Column, Database, Schema, Table, View
 
@@ -740,7 +739,7 @@ def _write_raw(base: Path, entity: str, records: list[dict[str, object]]) -> Non
     out_dir = base / "transformed" / entity
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "entities.json").write_bytes(
-        b"".join(orjson.dumps(record) + b"\n" for record in records)
+        b"".join(msgspec.json.encode(record) + b"\n" for record in records)
     )
 
 
@@ -760,7 +759,7 @@ def _process(
 
 
 def _table_with_meaning() -> dict[str, object]:
-    table = orjson.loads(_table().to_nested_bytes())
+    table = msgspec.json.decode(_table().to_nested_bytes())
     table["attributes"]["meanings"] = [_ref("AtlasGlossaryTerm", "term@glossary")]
     return table
 
@@ -905,7 +904,7 @@ class TestConnectionPrefix:
         report = validate_transformed_dir(
             tmp_path / "transformed", check_referential_integrity=False
         )
-        rows = orjson.loads(assets_module.asset_validation_summary_json(report))
+        rows = msgspec.json.decode(assets_module.asset_validation_summary_json(report))
         assert {
             "kind": "invalid",
             "type_name": "Process",
@@ -1053,7 +1052,9 @@ class TestBoundedReport:
 
         rows = {
             (r["kind"], r["detail"]): r
-            for r in orjson.loads(assets_module.asset_validation_summary_json(report))
+            for r in msgspec.json.decode(
+                assets_module.asset_validation_summary_json(report)
+            )
         }
         assert rows["invalid", "required:qualified_name"]["count"] == self._CAP + 3
         assert rows["undeserializable", "decode:malformed_json"]["count"] == 1
@@ -1087,7 +1088,7 @@ class TestBoundedReport:
         out.mkdir(parents=True)
         (out / "entities.json").write_bytes(
             b"\n".join(
-                orjson.dumps({"typeName": f"Garbage{i}", "attributes": 7})
+                msgspec.json.encode({"typeName": f"Garbage{i}", "attributes": 7})
                 for i in range(records)
             )
         )
@@ -1098,7 +1099,9 @@ class TestBoundedReport:
             )
 
         def total(report: AssetValidationReport) -> int:
-            rows = orjson.loads(assets_module.asset_validation_summary_json(report))
+            rows = msgspec.json.decode(
+                assets_module.asset_validation_summary_json(report)
+            )
             return sum(r["count"] for r in rows)
 
         full = scan()
@@ -1113,5 +1116,5 @@ class TestBoundedReport:
         assert report.dropped_summary_overflow[0] > 0
         # Every failure is still counted; past the key cap, in the truncated row.
         assert total(report) == total(full)
-        rows = orjson.loads(assets_module.asset_validation_summary_json(report))
+        rows = msgspec.json.decode(assets_module.asset_validation_summary_json(report))
         assert rows[-1]["kind"] == "truncated"

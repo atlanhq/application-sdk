@@ -7,7 +7,7 @@ import os
 from contextlib import ExitStack
 from unittest.mock import MagicMock, patch
 
-import orjson
+import msgspec
 import pytest
 from opentelemetry.sdk.metrics import (
     Counter,
@@ -171,7 +171,9 @@ class _UploadSpy:
     async def __call__(self, key, local_path, store=None, **_kw):
         self.calls.append((key, str(local_path), store))
         with gzip.open(local_path, "rb") as fh:
-            self.records.extend(orjson.loads(line) for line in fh if line.strip())
+            self.records.extend(
+                msgspec.json.decode(line) for line in fh if line.strip()
+            )
         if self._fail_for is not None and store is self._fail_for:
             raise OSError("upload boom")
 
@@ -297,7 +299,7 @@ class TestExport:
         rel = uploaded[0].relative_to(root).as_posix()
         assert rel.startswith(_PREFIX + "/year=")
         with gzip.open(uploaded[0], "rb") as fh:
-            names = [orjson.loads(line)["name"] for line in fh if line.strip()]
+            names = [msgspec.json.decode(line)["name"] for line in fh if line.strip()]
         assert names == ["dapr.path.test"]
 
 

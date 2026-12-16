@@ -447,10 +447,10 @@ async def extract_users(self, inp: ExtractInput) -> ExtractOutput:
     return ExtractOutput(data=writer.file_reference)
 ```
 
-#### JSON (line-delimited, `orjson`)
+#### JSON (line-delimited, `msgspec`)
 
 ```python
-import orjson
+import msgspec
 
 from application_sdk.contracts.types import FileReference
 from application_sdk.storage.rolling import RollingFileWriter
@@ -460,7 +460,7 @@ def _flush_jsonl(batches: list[list[dict]], path: str) -> None:
     with open(path, "wb") as f:
         for batch in batches:
             for record in batch:
-                f.write(orjson.dumps(record))
+                f.write(msgspec.json.encode(record))
                 f.write(b"\n")
 
 
@@ -484,7 +484,7 @@ all the same shape.
 
 Each run writes 200k rows (20 batches of 10k, 4 columns), with uploads
 excluded on both sides. `RollingFileWriter` uses the two examples above:
-DataFrame batches for Parquet, `list[dict]` + orjson for JSON.
+DataFrame batches for Parquet, `list[dict]` + msgspec for JSON.
 
 | Writer | Parquet | JSON |
 |---|---|---|
@@ -530,7 +530,7 @@ async def extract_users(self, inp: ExtractInput) -> ExtractOutput:
 ```python
 import os
 import uuid
-import orjson
+import msgspec
 from application_sdk.contracts.types import FileReference
 
 
@@ -541,7 +541,7 @@ async def extract_events(self, inp: ExtractInput) -> ExtractOutput:
     async for records in self._stream_events():
         with open(os.path.join(output_dir, f"chunk-{chunk_index}.json"), "wb") as f:
             for record in records:
-                f.write(orjson.dumps(record))
+                f.write(msgspec.json.encode(record))
                 f.write(b"\n")
         chunk_index += 1
     return ExtractOutput(data=FileReference.from_local(output_dir))
@@ -567,10 +567,10 @@ async def transform_users(self, inp: TransformInput) -> TransformOutput:
     ...
 ```
 
-For JSON inputs, swap `pd.read_parquet` for an `orjson.loads` loop over the
+For JSON inputs, swap `pd.read_parquet` for an `msgspec.json.decode` loop over the
 file lines. `JsonFileReader` coerced values through pandas: an int column
 with a missing key came back as float (`3` → `3.0`), the missing key as
-`NaN`. The orjson loop returns the values in the file, so fix the callers
+`NaN`. The msgspec loop returns the values in the file, so fix the callers
 that relied on the coercion rather than rebuilding a DataFrame:
 
 - `row[key]` on an optional key raises `KeyError` — use `row.get(key)`.

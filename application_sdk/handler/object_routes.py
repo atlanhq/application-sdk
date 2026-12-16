@@ -46,7 +46,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Annotated, Any, Protocol, cast
 from uuid import uuid4
 
-import orjson
+import msgspec
 from fastapi import (
     FastAPI,
     File,
@@ -253,7 +253,7 @@ MAX_BODY_BYTES_ENV = "ATLAN_HANDLER_MAX_BODY_BYTES"
 MAX_UPLOAD_BYTES_ENV = "ATLAN_HANDLER_MAX_UPLOAD_BYTES"
 
 _TOO_LARGE_DETAIL = "Request body too large"
-_TOO_LARGE_BODY = orjson.dumps({"detail": _TOO_LARGE_DETAIL})
+_TOO_LARGE_BODY = msgspec.json.encode({"detail": _TOO_LARGE_DETAIL})
 
 
 def _too_large() -> HTTPException:
@@ -886,14 +886,14 @@ class S3ObjectStore:
             return response["Body"].read()
 
         raw = await run_in_thread(_get)
-        return None if raw is None else orjson.loads(raw)
+        return None if raw is None else msgspec.json.decode(raw)
 
     async def put_json(self, key: str, body: dict[str, Any]) -> None:
         await run_in_thread(
             self._client.put_object,
             Bucket=self._bucket,
             Key=key,
-            Body=orjson.dumps(body),
+            Body=msgspec.json.encode(body),
             ContentType="application/json",
         )
 
@@ -989,7 +989,7 @@ class HostObjectStore:
         except ModuleNotFoundError as exc:
             raise _without_storage(exc) from exc
         raw = await _get_bytes_confirmed(key, self._store, normalize=False)
-        return None if raw is None else orjson.loads(raw)
+        return None if raw is None else msgspec.json.decode(raw)
 
     async def put_json(self, key: str, body: dict[str, Any]) -> None:
         """Store ``body`` as JSON at ``key``, as the worker's ``storage.put_json``.

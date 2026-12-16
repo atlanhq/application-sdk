@@ -16,7 +16,7 @@ from enum import Enum
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Union, cast
 
-import orjson
+import msgspec
 
 from application_sdk._runtime.offload import run_in_thread
 from application_sdk._runtime.progress import current_progress_tracker
@@ -1095,7 +1095,7 @@ class Writer(ABC):
             with atomic_write(
                 output_file_name, operation="writer statistics write"
             ) as f:
-                f.write(orjson.dumps(statistics))
+                f.write(msgspec.json.encode(statistics))
 
             # Push the file to the object store (key = local path for consistency).
             # ParquetFileWriter with defer_uploads=True overrides _upload_file

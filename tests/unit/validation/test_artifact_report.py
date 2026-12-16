@@ -14,7 +14,7 @@ quietly:
 
 from __future__ import annotations
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.constants import (
@@ -286,7 +286,7 @@ def test_matrix_is_always_present_even_when_empty() -> None:
 
 
 def test_matrix_row_shape_is_fixed() -> None:
-    rows = orjson.loads(
+    rows = msgspec.json.decode(
         artifact_validation_matrix_json(_scanned(failures=[_mismatch(7)], total=10))
     )
     assert rows == [
@@ -304,7 +304,7 @@ def test_matrix_row_shape_is_fixed() -> None:
 
 def test_matrix_is_bounded_to_max_items() -> None:
     report = _scanned(failures=[_mismatch(i) for i in range(1, 501)], total=10_000)
-    assert len(orjson.loads(artifact_validation_matrix_json(report))) == CAP
+    assert len(msgspec.json.decode(artifact_validation_matrix_json(report))) == CAP
 
 
 def test_matrix_truncates_a_pathological_message() -> None:
@@ -314,7 +314,7 @@ def test_matrix_truncates_a_pathological_message() -> None:
         ],
         total=1,
     )
-    (row,) = orjson.loads(artifact_validation_matrix_json(report))
+    (row,) = msgspec.json.decode(artifact_validation_matrix_json(report))
     assert len(row["error"]) == 300
 
 
@@ -324,7 +324,7 @@ def test_report_and_matrix_share_one_cap() -> None:
     listed = sum(
         1 for line in report.format_report().splitlines() if "TYPE_MISMATCH" in line
     )
-    assert listed == len(orjson.loads(artifact_validation_matrix_json(report)))
+    assert listed == len(msgspec.json.decode(artifact_validation_matrix_json(report)))
 
 
 def test_asset_cap_is_the_same_number_by_construction() -> None:

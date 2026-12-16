@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.testing.e2e._errors import (
@@ -536,7 +536,7 @@ class TestAgentJsonOverrideReachesPayload:
         params = _payload_params(harness._build_ae_payload("openapi-slug"))
 
         # The agent-json blob is the override verbatim, not the basic shape.
-        blob = orjson.loads(params["agent-json"])
+        blob = msgspec.json.decode(params["agent-json"])
         assert blob["auth-type"] == "keypair"
         assert blob["host"] == "db.example.com"
         assert blob["secret-path"] == "openapi-credentials"

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import ClassVar
 from unittest import mock
 
-import orjson
+import msgspec
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -212,12 +212,12 @@ class TestContracts:
         check = PreflightCheck(name="c", passed=True)
         assert check.tier is CheckTier.PREFLIGHT
         assert "tier" not in check.to_wire()
-        assert "tier" not in orjson.loads(_check_matrix_json([check]))[0]
+        assert "tier" not in msgspec.json.decode(_check_matrix_json([check]))[0]
 
     def test_warmup_tier_is_on_the_wire(self) -> None:
         check = PreflightCheck(name="c", passed=True, tier=CheckTier.WARMUP)
         assert check.to_wire()["tier"] == "warmup"
-        assert orjson.loads(_check_matrix_json([check]))[0]["tier"] == "warmup"
+        assert msgspec.json.decode(_check_matrix_json([check]))[0]["tier"] == "warmup"
 
     def test_preflight_input_tiers_default_to_every_tier(self) -> None:
         assert PreflightInput().tiers == ALL_CHECK_TIERS
@@ -952,7 +952,7 @@ def generated_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def _write(directory: Path, name: str, form: dict[str, object]) -> None:
     path = directory / name
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(orjson.dumps(form))
+    path.write_bytes(msgspec.json.encode(form))
 
 
 class TestWarmupFlagDrift:

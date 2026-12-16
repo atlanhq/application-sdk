@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Any, ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.contracts.storage import VerifyRefsOutput
@@ -199,7 +199,7 @@ class TestExtractTasks:
             await app.extract_databases(input_)
 
         raw_file = tmp_path / "raw" / "database" / "records.json"
-        record = orjson.loads(raw_file.read_bytes().splitlines()[0])
+        record = msgspec.json.decode(raw_file.read_bytes().splitlines()[0])
         assert record == {
             "database_name": "db1",
             "big": 9007199254740993,
@@ -210,7 +210,7 @@ class TestExtractTasks:
     async def test_extract_writes_non_finite_floats_as_text_not_null(
         self, app, tmp_path
     ):
-        # DOUBLE, FLOAT and REAL columns arrive as native floats, which orjson
+        # DOUBLE, FLOAT and REAL columns arrive as native floats, which msgspec
         # writes as null without calling default= — the same bytes as SQL
         # NULL. They must get the text a non-finite Decimal gets.
         rows = [
@@ -230,7 +230,7 @@ class TestExtractTasks:
         raw = (tmp_path / "raw" / "database" / "records.json").read_bytes()
         assert b'"nan":"NaN"' in raw
         assert b'"neg_inf":"-Infinity"' in raw
-        assert orjson.loads(raw.splitlines()[0]) == {
+        assert msgspec.json.decode(raw.splitlines()[0]) == {
             "database_name": "db1",
             "nan": "NaN",
             "neg_inf": "-Infinity",

@@ -112,7 +112,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Final
 
-import orjson
+import msgspec
 
 from application_sdk._logging import get_logger
 from application_sdk._storage_keys import has_unsafe_segment
@@ -436,17 +436,19 @@ def record_fetch_failure(
         sink = FetchFailureSink()
         current_fetch_failures.set(sink)
 
-    line = orjson.dumps(
-        {
-            "record_id": record_id,
-            "entity_type": entity_type,
-            "reason": reason.value,
-            "endpoint": endpoint,
-            "http_status": http_status,
-            "detail": _cap_detail(detail),
-            "scope": scope,
-        },
-        option=orjson.OPT_APPEND_NEWLINE,
+    line = (
+        msgspec.json.encode(
+            {
+                "record_id": record_id,
+                "entity_type": entity_type,
+                "reason": reason.value,
+                "endpoint": endpoint,
+                "http_status": http_status,
+                "detail": _cap_detail(detail),
+                "scope": scope,
+            },
+        )
+        + b"\n"
     )
     seen = sink.add(reason, line, scope)
 
@@ -521,7 +523,7 @@ class _ScopedFirst:
         unscoped = scoped = 0
         with part.open("rb") as src, merged.open("ab") as dst:
             for line in src:
-                record = orjson.loads(line)
+                record = msgspec.json.decode(line)
                 scope = record.get("scope")
                 if scope is None:
                     if unscoped < room:
@@ -563,7 +565,7 @@ async def _write_incomplete_marker(
     )
 
     path = Path(scratch_dir) / FETCH_FAILURES_INCOMPLETE_FILE
-    await run_in_thread(_write_lines, path, (orjson.dumps(body),))
+    await run_in_thread(_write_lines, path, (msgspec.json.encode(body),))
     await upload_file(f"{run_prefix}/{FETCH_FAILURES_INCOMPLETE_FILE}", local_path=path)
 
 

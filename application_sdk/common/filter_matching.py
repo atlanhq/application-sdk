@@ -59,7 +59,7 @@ from __future__ import annotations
 
 import re
 
-import orjson
+import msgspec
 
 from application_sdk.common.sql_filters import normalize_filters
 from application_sdk.errors import InvalidInputValueError
@@ -156,8 +156,8 @@ def _to_patterns(filter_input: FilterInput, *, exact: bool) -> list[str]:
         # ``list`` for a ``"[...]"`` input — relying on that mistype is fragile).
         if stripped[0] in "{[":
             try:
-                parsed = orjson.loads(stripped)
-            except orjson.JSONDecodeError:
+                parsed = msgspec.json.decode(stripped)
+            except msgspec.DecodeError:
                 parsed = None
             if isinstance(parsed, (dict, list)):
                 return _to_patterns(parsed, exact=exact)

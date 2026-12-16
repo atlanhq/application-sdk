@@ -5,10 +5,9 @@ without creating a circular import between those two modules.
 """
 
 import collections.abc
-import json
 from typing import Any
 
-import orjson
+import msgspec
 
 
 def process_secret_data(secret_data: Any) -> dict[str, Any]:
@@ -31,10 +30,10 @@ def process_secret_data(secret_data: Any) -> dict[str, Any]:
         k, v = next(iter(secret_data.items()))
         if isinstance(v, str):
             try:
-                parsed = orjson.loads(v)
+                parsed = msgspec.json.decode(v)
                 if isinstance(parsed, dict):
                     return parsed
-            except json.JSONDecodeError:  # conformance: ignore[E002] value isn't JSON; return the raw string value
+            except msgspec.DecodeError:  # conformance: ignore[E002] value isn't JSON; return the raw string value
                 pass
         return {k: v}
     return secret_data

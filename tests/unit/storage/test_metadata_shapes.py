@@ -26,7 +26,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-import orjson
+import msgspec
 import pydantic
 import pytest
 from obstore.store import MemoryStore
@@ -149,11 +149,14 @@ class TestSerialisation:
 
         with _no_deprecation_warning():
             expected = {"key": "d/a.bin", "size": 3, "etag": meta.etag}
-            assert orjson.loads(orjson.dumps(meta)) == expected
+            assert msgspec.json.decode(msgspec.json.encode(meta)) == expected
             assert json.loads(pydantic.TypeAdapter(ObjectMeta).dump_json(meta)) == (
                 expected
             )
-            assert orjson.loads(orjson.dumps(obj)) == {**expected, "has_sidecar": True}
+            assert msgspec.json.decode(msgspec.json.encode(obj)) == {
+                **expected,
+                "has_sidecar": True,
+            }
 
     async def test_temporal_payload_round_trip(self, store) -> None:
         await _seed(store, ("d/a.bin", b"123"))

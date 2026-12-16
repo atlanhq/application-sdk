@@ -7,7 +7,7 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.errors.categories import Audience
@@ -149,10 +149,10 @@ class TestDaprSecretStore:
     async def test_get_multi_key_returns_serialized_json(self):
         """Multi-key response (name not in dict) is serialized as JSON."""
         self.client.get_secret.return_value = {"user": "u", "pass": "p"}
-        import orjson
+        import msgspec
 
         result = await self.store.get("some-secret")
-        assert orjson.loads(result) == {"user": "u", "pass": "p"}
+        assert msgspec.json.decode(result) == {"user": "u", "pass": "p"}
 
     async def test_get_raises_not_found_on_empty(self):
         self.client.get_secret.return_value = {}
@@ -676,7 +676,7 @@ class TestDaprPubSub:
         self.client.publish_event.assert_awaited_once_with(
             pubsub_name="mypubsub",
             topic="orders",
-            data=orjson.dumps(data).decode(),
+            data=msgspec.json.encode(data).decode(),
             metadata={},
         )
 
@@ -687,7 +687,7 @@ class TestDaprPubSub:
         self.client.publish_event.assert_awaited_once_with(
             pubsub_name="mypubsub",
             topic="orders",
-            data=orjson.dumps(data).decode(),
+            data=msgspec.json.encode(data).decode(),
             metadata=meta,
         )
 
@@ -1010,7 +1010,7 @@ class TestNonJsonValueIsACallerError:
             await DaprPubSub(client).publish("orders", value)
         finally:
             await client.close()
-        assert [orjson.loads(r.content) for r in requests] == [
+        assert [msgspec.json.decode(r.content) for r in requests] == [
             [{"key": "k1", "value": value}],
             value,
         ]

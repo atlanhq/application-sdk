@@ -2223,7 +2223,7 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 
 - **Import:** `from application_sdk.common.asset_serialization import orjson_default`
 - **Signature:** `orjson_default(obj: Any) -> Any`
-- **Summary:** Fallback serialiser for orjson — covers types it doesn't handle natively.
+- **Summary:** Prepare SQL values for JSON, retaining the public helper name.
 - **Defined in:** `application_sdk/common/asset_serialization.py`
 
 #### `other_published_workflows`
@@ -10770,15 +10770,15 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 
 #### `JsonFileReader` (deprecated)
 
-- **Deprecated:** JsonFileReader is deprecated and will be removed in v4.0. Migrate now: declare the upstream artifact as a FileReference field on your task's typed Input — the SDK's activity interceptor auto-materialises it to a local path before the task runs (with sha256 sidecar verification + parallel transfers), then read it directly with orjson / json. This reader coerces values through pandas (an int column with a missing key comes back as float, 3 → 3.0; the missing key as NaN); orjson returns the values in the file. Fix callers that relied on the coercion: row.get(key) for an optional key (row[key] raises KeyError), `is None` for NaN checks, and record any value formatted into a published key or name, since 3.0 becomes 3. See docs/agents/coding-standards.md. Do not use in new code.
+- **Deprecated:** JsonFileReader is deprecated; use FileReference and msgspec.json.decode instead — declare the upstream artifact as a FileReference field on your task's typed Input — the SDK's activity interceptor auto-materialises it to a local path before the task runs (with sha256 sidecar verification + parallel transfers), then read it directly with msgspec / json. This reader coerces values through pandas (an int column with a missing key comes back as float, 3 → 3.0; the missing key as NaN); msgspec returns the values in the file. Fix callers that relied on the coercion: row.get(key) for an optional key (row[key] raises KeyError), `is None` for NaN checks, and record any value formatted into a published key or name, since 3.0 becomes 3. See docs/agents/coding-standards.md. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.storage.formats.json import JsonFileReader`
 - **Signature:** `class JsonFileReader(path: str, ...)`
-- **Summary:** JSON File Reader class to read data from JSON files using orjson.
+- **Summary:** JSON File Reader class to read data from JSON files using msgspec.
 - **Defined in:** `application_sdk/storage/formats/json.py`
 
 #### `JsonFileWriter` (deprecated)
 
-- **Deprecated:** JsonFileWriter is deprecated and will be removed in v4.0. Migrate now: use application_sdk.storage.rolling.RollingFileWriter (time-based rollover, heartbeat-friendly) or write JSON locally (orjson.dumps + open(path, 'wb')) and return a FileReference for the output directory — the Temporal activity interceptor persists it with SHA-256 sidecars and parallel transfers, no caller-side upload code needed. See the 'Replacing ParquetFileWriter / JsonFileWriter' section in docs/agents/coding-standards.md. Do not use in new code.
+- **Deprecated:** JsonFileWriter is deprecated; use application_sdk.storage.rolling.RollingFileWriter instead — use application_sdk.storage.rolling.RollingFileWriter (time-based rollover, heartbeat-friendly) or write JSON locally (msgspec.json.encode + open(path, 'wb')) and return a FileReference for the output directory — the Temporal activity interceptor persists it with SHA-256 sidecars and parallel transfers, no caller-side upload code needed. See the 'Replacing ParquetFileWriter / JsonFileWriter' section in docs/agents/coding-standards.md. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.storage.formats.json import JsonFileWriter`
 - **Signature:** `class JsonFileWriter(path: str, ...)`
 - **Summary:** Output handler for writing data to JSON files.
@@ -16527,7 +16527,7 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 - **Import:** `from application_sdk.validation import FORMAT_NDJSON`
 - **Also importable from:** `application_sdk.validation.artifacts`
 - **Signature:** `FORMAT_NDJSON: Final`
-- **Summary:** Line-delimited JSON. Streamed line by line; stdlib and ``orjson`` only.
+- **Summary:** Line-delimited JSON. Streamed line by line; stdlib and ``msgspec`` only.
 - **Defined in:** `application_sdk/validation/artifacts.py`
 
 #### `FORMAT_PARQUET`

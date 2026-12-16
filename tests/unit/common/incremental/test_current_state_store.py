@@ -18,8 +18,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import msgspec
 import obstore
-import orjson
 import pytest
 from obstore.store import LocalStore, MemoryStore
 
@@ -231,7 +231,7 @@ class TestProbe:
             )
         manifest = {"version": 1, "run_id": "r1", "keys": {n: 2 for n in names}}
         await obstore.put_async(
-            memory, f"{PREFIX}/{MANIFEST_NAME}", orjson.dumps(manifest)
+            memory, f"{PREFIX}/{MANIFEST_NAME}", msgspec.json.encode(manifest)
         )
 
         # Structural, not timers: at this size the reconcile held inline

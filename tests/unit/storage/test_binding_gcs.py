@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.storage.binding import (
@@ -59,7 +59,7 @@ class TestGCSStoreCredentials:
         assert call_kwargs.kwargs["bucket"] == "my-bucket"
         config = call_kwargs.kwargs["config"]
         assert "google_service_account_key" in config
-        sa_json = orjson.loads(config["google_service_account_key"])
+        sa_json = msgspec.json.decode(config["google_service_account_key"])
         assert sa_json["project_id"] == "my-project"
         assert sa_json["client_email"] == "sa@my-project.iam.gserviceaccount.com"
         assert sa_json["universe_domain"] == "googleapis.com"
@@ -130,7 +130,7 @@ class TestGCSStoreCredentials:
         mock_gcs_cls.return_value = MagicMock()
         create_store_from_binding("objectstore", components_dir=components_dir)
 
-        sa_json = orjson.loads(
+        sa_json = msgspec.json.decode(
             mock_gcs_cls.call_args.kwargs["config"]["google_service_account_key"]
         )
         assert "\\n" not in sa_json["private_key"]
@@ -211,7 +211,7 @@ class TestAdcIsExternalAccount:
 
     def test_external_account_returns_true(self, tmp_path: Path) -> None:
         cred = tmp_path / "wif.json"
-        cred.write_text(orjson.dumps({"type": "external_account"}).decode())
+        cred.write_text(msgspec.json.encode({"type": "external_account"}).decode())
         with patch.dict(
             os.environ, {"GOOGLE_APPLICATION_CREDENTIALS": str(cred)}, clear=True
         ):
@@ -219,7 +219,7 @@ class TestAdcIsExternalAccount:
 
     def test_service_account_key_returns_false(self, tmp_path: Path) -> None:
         cred = tmp_path / "sa.json"
-        cred.write_text(orjson.dumps({"type": "service_account"}).decode())
+        cred.write_text(msgspec.json.encode({"type": "service_account"}).decode())
         with patch.dict(
             os.environ, {"GOOGLE_APPLICATION_CREDENTIALS": str(cred)}, clear=True
         ):

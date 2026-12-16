@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-import orjson
+import msgspec
 from typing_extensions import deprecated
 
 from application_sdk.credentials.ref import (
@@ -53,8 +53,8 @@ class MockStateStore:
     async def save(self, key: str, value: dict[str, Any]) -> None:
         # Same rule as DaprStateStore.save, so a test catches a non-JSON value.
         NonJsonValueError.check(value, target=key, operation="save")
-        encoded = orjson.dumps(value)
-        self._save_calls.append((key, orjson.loads(encoded)))
+        encoded = msgspec.json.encode(value)
+        self._save_calls.append((key, msgspec.json.decode(encoded)))
         self._data[key] = encoded
 
     async def load(self, key: str) -> dict[str, Any] | None:
@@ -62,7 +62,7 @@ class MockStateStore:
         encoded = self._data.get(key)
         if encoded is None:
             return None
-        return orjson.loads(encoded)
+        return msgspec.json.decode(encoded)
 
     async def delete(self, key: str) -> bool:
         # DaprStateStore.delete returns True for a missing key too.
@@ -542,6 +542,6 @@ class MockCredentialStore:
     def _store_and_ref(
         self, name: str, data: dict[str, Any], ref: CredentialRef
     ) -> CredentialRef:
-        self._store.set(name, orjson.dumps(data).decode())
+        self._store.set(name, msgspec.json.encode(data).decode())
         self._refs[name] = ref
         return ref

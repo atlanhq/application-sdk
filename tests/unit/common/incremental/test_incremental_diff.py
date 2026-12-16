@@ -334,6 +334,7 @@ class TestWriteMetadata:
             assert meta_path.exists()
 
             meta = json.loads(meta_path.read_text())
+            assert meta_path.read_bytes() == json.dumps(meta, indent=2).encode()
             assert meta["is_incremental"] is True
             assert meta["tables_created"] == 5
             assert meta["tables_deleted"] == 2

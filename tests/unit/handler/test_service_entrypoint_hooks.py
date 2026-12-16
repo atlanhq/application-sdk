@@ -115,6 +115,10 @@ class TestComputeManifestHook:
                 params={"entrypoint": "hook-ep", "fe_inputs": json.dumps(payload)},
             )
             assert response.status_code == 200
+            assert (
+                response.content
+                == b'{"dag": {"extract": {"computed": true, "echo": {"foo": "bar"}}}}'
+            )
             body = response.json()
             assert body == {"dag": {"extract": {"computed": True, "echo": payload}}}
             # The hook receives the static manifest unmodified and the decoded form.

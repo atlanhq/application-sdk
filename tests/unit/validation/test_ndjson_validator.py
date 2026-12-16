@@ -28,7 +28,7 @@ import sys
 import tracemalloc
 from pathlib import Path
 
-import orjson
+import msgspec
 import pytest
 
 import application_sdk.validation as validation_pkg
@@ -68,7 +68,7 @@ DECLARATION = FieldMapDeclaration(
 def _write(path: Path, records: list[object]) -> Path:
     """Write ``records`` as NDJSON, one per line."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"\n".join(orjson.dumps(r) for r in records))
+    path.write_bytes(b"\n".join(msgspec.json.encode(r) for r in records))
     return path
 
 
@@ -398,11 +398,12 @@ def test_a_dotted_path_names_the_segment_that_was_absent(tmp_path: Path) -> None
 # ---------------------------------------------------------------------------
 
 
-def test_a_broken_line_is_counted_not_raised(tmp_path: Path) -> None:
+@pytest.mark.parametrize("invalid", [b"{not json", b'{"field":"\xff"}'])
+def test_a_broken_line_is_counted_not_raised(tmp_path: Path, invalid: bytes) -> None:
     """Same posture as the asset path: one bad line must not take the batch."""
     path = tmp_path / "part-0.json"
     path.write_bytes(
-        b"\n".join([orjson.dumps(_row()), b"{not json", orjson.dumps(_row())])
+        b"\n".join([msgspec.json.encode(_row()), invalid, msgspec.json.encode(_row())])
     )
 
     report = _validate(tmp_path, DECLARATION)
@@ -424,7 +425,9 @@ def test_a_record_that_is_not_an_object_is_undecodable(tmp_path: Path) -> None:
 
 def test_blank_lines_are_not_records(tmp_path: Path) -> None:
     path = tmp_path / "part-0.json"
-    path.write_bytes(orjson.dumps(_row()) + b"\n\n   \n" + orjson.dumps(_row()) + b"\n")
+    path.write_bytes(
+        msgspec.json.encode(_row()) + b"\n\n   \n" + msgspec.json.encode(_row()) + b"\n"
+    )
 
     report = _validate(tmp_path, DECLARATION)
 
@@ -657,7 +660,7 @@ def test_every_record_is_scanned_never_sampled(tmp_path: Path) -> None:
 
 
 _JSON_ONLY_CALLER = """
-import sys, pathlib, orjson
+import sys, pathlib, msgspec
 from application_sdk.validation import validate_artifact
 from application_sdk.validation.artifacts import (
     FORMAT_NDJSON, DeclaredField, FieldMapDeclaration,

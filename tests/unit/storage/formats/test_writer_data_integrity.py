@@ -104,7 +104,7 @@ class TestWriterDataIntegrity:
     async def test_daft_shim_writer_no_data_loss(self, temp_dir: str):
         """Verify DataframeType.daft shim preserves all records across multiple write() calls.
 
-        DataframeType.daft is deprecated and routes to the pandas/orjson path.
+        DataframeType.daft is deprecated and routes to the pandas/msgspec path.
         The shim must not drop data — same assertion as test_pandas_writer_no_data_loss.
         """
         object_store: dict[str, list[str]] = {}

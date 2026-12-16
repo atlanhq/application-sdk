@@ -182,32 +182,32 @@ for query in queries:
 #### **JSON Serialization Optimization**
 - **Rule**: Use efficient serialization libraries and avoid unnecessary conversions
 - **Anti-pattern**: Using default json module for large datasets
-- **Correct pattern**: Use orjson (already used throughout this codebase)
+- **Correct pattern**: Use msgspec (already used throughout this codebase)
 
 **DO: Efficient JSON serialization (from objectstore.py)**
 ```python
-import orjson  # Much faster than json
+import msgspec  # Much faster than json
 
 # Fast JSON parsing from object store response
-file_list = orjson.loads(response_data.decode("utf-8"))
+file_list = msgspec.json.decode(response_data.decode("utf-8"))
 
 # Efficient JSON encoding
 data = json.dumps({"prefix": prefix}).encode("utf-8") if prefix else ""
 ```
 
-**DO: orjson in I/O operations (from io/json.py)**
+**DO: msgspec in I/O operations (from io/json.py)**
 ```python
 # Fast DataFrame to JSON conversion
 for chunk in df.to_pandas(batch_size=chunk_size):
     for record in chunk.to_dict(orient="records"):
-        json_line = orjson.dumps(record).decode("utf-8")
+        json_line = msgspec.json.encode(record).decode("utf-8")
 ```
 
 **DON'T: Inefficient serialization**
 ```python
 # REJECT: Using default json for large datasets
 import json
-data = json.dumps(large_dict)  # Slower than orjson
+data = json.dumps(large_dict)  # Slower than msgspec
 ```
 
 
@@ -286,7 +286,7 @@ When reviewing code for performance, check for:
 1. **Memory Management**: Are resources properly closed? Are large datasets processed in chunks?
 2. **DataFrame Operations**: Are appropriate dtypes used? Are unnecessary copies avoided?
 3. **SQL Queries**: Are queries optimized with LIMIT and proper WHERE clauses?
-4. **Serialization**: Are efficient libraries (orjson) used for large datasets?
+4. **Serialization**: Are efficient libraries (msgspec) used for large datasets?
 5. **Algorithm Efficiency**: Are appropriate data structures and algorithms used?
 6. **Async Usage**: Is async used for I/O operations, not CPU-bound tasks?
 7. **Connection Pooling**: Are database connections reused?

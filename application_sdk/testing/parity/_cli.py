@@ -19,7 +19,7 @@ import argparse
 import sys
 from pathlib import Path
 
-import orjson
+import msgspec
 
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.testing.parity.comparator import run_comparison
@@ -78,7 +78,9 @@ def main() -> None:
 
     if args.output_json:
         Path(args.output_json).write_text(
-            orjson.dumps(json_report, option=orjson.OPT_INDENT_2, default=str).decode(),
+            msgspec.json.format(
+                msgspec.json.encode(json_report, enc_hook=str), indent=2
+            ).decode(),
             encoding="utf-8",
         )
         logger.info("JSON report written to %s", args.output_json)

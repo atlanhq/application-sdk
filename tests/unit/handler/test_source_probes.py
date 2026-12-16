@@ -18,7 +18,7 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.errors.categories import FailureCategory
@@ -519,7 +519,7 @@ async def test_rows_never_carry_the_host_or_an_address(
         errno.ECONNREFUSED, f"Connect call failed ('{_PUBLIC}', 443) to {_HOST}"
     )
     report = await _probe()
-    wire = orjson.dumps([c.to_wire() for c in report.checks]).decode()
+    wire = msgspec.json.encode([c.to_wire() for c in report.checks]).decode()
     assert _HOST not in wire and _PUBLIC not in wire
     assert "customer-example" not in wire
 

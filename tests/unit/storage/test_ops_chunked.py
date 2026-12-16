@@ -14,8 +14,8 @@ import os
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import msgspec
 import obstore
-import orjson
 import pytest
 
 from application_sdk.storage.batch import download_prefix
@@ -162,7 +162,7 @@ class TestResumableChunkedDownload:
 
         assert _part_path(out).exists()
         assert not out.exists()
-        state = orjson.loads(self._state_path(out).read_bytes())
+        state = msgspec.json.decode(self._state_path(out).read_bytes())
         assert state["done"] == [0, 1]
 
         # Retry fetches ONLY the missing chunks (2,3,4).
@@ -332,7 +332,7 @@ class TestResumableChunkedDownload:
         # done — but for a DIFFERENT etag. The download must not trust it.
         out.write_bytes(b"\x00" * len(self.CONTENT))
         self._state_path(out).write_bytes(
-            orjson.dumps(
+            msgspec.json.encode(
                 {
                     "key": "res/j.bin",
                     "file_size": len(self.CONTENT),
@@ -472,7 +472,7 @@ class TestResumableChunkedDownload:
             "done": [0, 1, 2, 3, 4],
         }
         state[bad_field] = bad_value
-        self._state_path(out).write_bytes(orjson.dumps(state))
+        self._state_path(out).write_bytes(msgspec.json.encode(state))
 
         fetched: list = []
         real_get = __import__("obstore").get_async
@@ -503,7 +503,7 @@ class TestResumableChunkedDownload:
         await _put("res/o.bin", self.CONTENT, store, normalize=False)
         out = tmp_path / "o.bin"
         self._state_path(out).write_bytes(
-            orjson.dumps({"key": "res/o.bin", "done": "not-a-list"})
+            msgspec.json.encode({"key": "res/o.bin", "done": "not-a-list"})
         )
         digest = await download_file_chunked(
             "res/o.bin",
@@ -733,7 +733,7 @@ class TestResumableChunkedDownload:
                 resume=True,
             )
 
-        state = orjson.loads(self._state_path(out).read_bytes())
+        state = msgspec.json.decode(self._state_path(out).read_bytes())
         done_before = len(state["done"])
         assert 0 < done_before <= fail_after
 

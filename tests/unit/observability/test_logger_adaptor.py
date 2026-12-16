@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from unittest import mock
 
-import orjson
+import msgspec
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -380,7 +380,7 @@ class TestFlushRecordsSinglePass:
         """
         import gzip as _gzip
 
-        import orjson as _orjson
+        import msgspec as _msgspec
 
         base_ts = datetime(2025, 6, 15, 10, 30, 0, tzinfo=UTC).timestamp()
         records = [self._make_record(base_ts + i, f"msg-{i}") for i in range(3)]
@@ -414,7 +414,7 @@ class TestFlushRecordsSinglePass:
         with _gzip.open(local_path, "rb") as fh:
             lines = fh.read().splitlines()
         assert len(lines) == 3
-        messages = [_orjson.loads(ln)["message"] for ln in lines]
+        messages = [_msgspec.json.decode(ln)["message"] for ln in lines]
         assert messages == ["msg-0", "msg-1", "msg-2"]
 
     async def test_multi_partition_writes_separate_files(self, tmp_path, non_utc_host):
@@ -1025,7 +1025,7 @@ class TestWorkerThreadErrorFlush:
                 with gzip.open(local_path, "rb") as batch:
                     requested_uploads.append(
                         [
-                            orjson.loads(line)["message"]
+                            msgspec.json.decode(line)["message"]
                             for line in batch
                             if line.strip()
                         ]

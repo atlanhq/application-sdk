@@ -7,7 +7,7 @@ devex UI).
 
 from __future__ import annotations
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.testing.full_dag._errors import AgentSpecRequiredError
@@ -92,7 +92,7 @@ def test_agent_mode_payload_includes_agent_json() -> None:
     params = _params(payload)
     assert params["extraction-method"] == "agent"
 
-    agent_json = orjson.loads(params["agent-json"])
+    agent_json = msgspec.json.decode(params["agent-json"])
     assert agent_json["agent-name"] == "ci-1234"
     assert agent_json["agent-type"] == "new-app-framework"
     assert agent_json["host"] == _DATABASE.host
@@ -134,7 +134,7 @@ def test_connection_attributes_round_trip_through_payload() -> None:
         database=_DATABASE,
     )
     params = _params(payload)
-    parsed = orjson.loads(params["connection"])
+    parsed = msgspec.json.decode(params["connection"])
     assert parsed["typeName"] == "Connection"
     assert parsed["attributes"]["qualifiedName"] == _CONNECTION.qualified_name
     assert parsed["attributes"]["adminUsers"] == list(_CONNECTION.admin_users)

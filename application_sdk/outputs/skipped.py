@@ -62,7 +62,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import ClassVar, Final
 
-import orjson
+import msgspec
 from pydantic import BaseModel
 
 from application_sdk._logging import get_logger
@@ -545,6 +545,17 @@ def _new_sink() -> SkippedRecordSink:
     )
 
 
+def _readable_record(value: object) -> object:
+    """Keep skipped binary fields readable instead of base64 encoding them."""
+    if isinstance(value, (bytes, bytearray)):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _readable_record(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_readable_record(v) for v in value]
+    return value
+
+
 def _serialize(
     record: SkippableRecord,
     reason: SkipReason,
@@ -557,18 +568,20 @@ def _serialize(
         if isinstance(record, BaseModel)
         else dict(record)
     )
-    return orjson.dumps(
-        {
-            "record_id": record_id,
-            "entity_type": entity_type,
-            "reason": reason.value,
-            "detail": _cap_detail(detail),
-            "record": payload,
-        },
-        # Source rows carry driver types orjson does not know (Decimal, bytes):
-        # the file is for a person to read, so their string form is enough.
-        default=str,
-        option=orjson.OPT_APPEND_NEWLINE | orjson.OPT_NON_STR_KEYS,
+    return (
+        msgspec.json.encode(
+            {
+                "record_id": record_id,
+                "entity_type": entity_type,
+                "reason": reason.value,
+                "detail": _cap_detail(detail),
+                "record": _readable_record(payload),
+            },
+            # Source rows can also carry other driver-specific types.
+            # the file is for a person to read, so their string form is enough.
+            enc_hook=str,
+        )
+        + b"\n"
     )
 
 

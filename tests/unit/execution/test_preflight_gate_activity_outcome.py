@@ -406,7 +406,7 @@ class TestPreflightGateOutcomeEvent:
     async def test_check_matrix_implausible_duration_coerced_to_sentinel(
         self, capture_preflight_outcomes
     ) -> None:
-        # nan/inf (orjson would emit null) and negatives collapse to the -1.0
+        # nan/inf (msgspec would emit null) and negatives collapse to the -1.0
         # "not measured" sentinel so the ClickHouse row stays numeric and
         # garbage never reads as a real duration; never raised (a raise here
         # would fail the gate open and lose the whole event).

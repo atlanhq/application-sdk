@@ -1318,7 +1318,7 @@ class TestEventId:
         """
         import json
 
-        import orjson
+        import msgspec
 
         from application_sdk.contracts.events import EventMetadata
         from application_sdk.infrastructure.context import InfrastructureContext
@@ -1335,7 +1335,7 @@ class TestEventId:
         sent: list[dict] = []
 
         async def _invoke(*, operation, data, metadata):
-            sent.append(orjson.loads(data))
+            sent.append(msgspec.json.decode(data))
 
         binding = mock.MagicMock()
         binding.invoke = mock.AsyncMock(side_effect=_invoke)

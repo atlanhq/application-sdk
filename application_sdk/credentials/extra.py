@@ -7,10 +7,9 @@ an api-only install. ``credentials.utils`` re-exports it.
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
-import orjson
+import msgspec
 
 from application_sdk._logging import get_logger
 
@@ -105,8 +104,8 @@ def parse_credentials_extra(
 
     if isinstance(extra, str):
         try:
-            extra = orjson.loads(extra)
-        except json.JSONDecodeError as e:
+            extra = msgspec.json.decode(extra)
+        except msgspec.DecodeError as e:
             # conformance: ignore[E007] not swallowed — _reject raises under strict and logs a WARNING with exc_info otherwise; the rule is lexical and cannot follow into the helper
             return _reject("Invalid JSON in credentials extra field", e)
 

@@ -394,7 +394,7 @@ def _store_sink(sink: list[dict[str, Any]], release: asyncio.Event | None = None
     With *release*, every upload first waits for it — a stalled object store.
     Without, it still yields once so the upload is genuinely asynchronous.
     """
-    import orjson
+    import msgspec
 
     async def _upload(key, local_path, store=None, **_kw):
         if release is not None:
@@ -402,7 +402,7 @@ def _store_sink(sink: list[dict[str, Any]], release: asyncio.Event | None = None
         else:
             await asyncio.sleep(0.01)
         with gzip.open(local_path, "rb") as fh:
-            sink.extend(orjson.loads(line) for line in fh if line.strip())
+            sink.extend(msgspec.json.decode(line) for line in fh if line.strip())
 
     return _upload
 
@@ -452,7 +452,7 @@ class TestAddRecordFlushTasks:
         waiting on earlier ones is awaited too. Its batch has already left the
         buffer, so ``flush_all``'s own drain cannot pick it up; a one-time
         snapshot of in-flight tasks returned with it still uploading."""
-        import orjson
+        import msgspec
 
         obs_instance._batch_size = 2
         sink: list[dict[str, Any]] = []
@@ -469,7 +469,7 @@ class TestAddRecordFlushTasks:
                 # after the first returns before they finish.
                 await asyncio.sleep(0.05)
             with gzip.open(local_path, "rb") as fh:
-                sink.extend(orjson.loads(line) for line in fh if line.strip())
+                sink.extend(msgspec.json.decode(line) for line in fh if line.strip())
 
         base_ts = datetime(2025, 6, 15, 10, 30, 0, tzinfo=UTC).timestamp()
         p1, p2, p3, p4 = _patched_sink(obs_instance, _upload)
@@ -696,7 +696,7 @@ class TestResetStopsDroppedSinks:
     def test_dropped_sinks_periodic_flush_never_reaches_a_later_sink(
         self, own_loop, tmp_path
     ):
-        import orjson
+        import msgspec
 
         AtlanObservability._reset_for_testing()
         stray = self._stray(tmp_path)
@@ -708,7 +708,9 @@ class TestResetStopsDroppedSinks:
 
         async def _upload(key, local_path, store=None, **_kw):
             with gzip.open(local_path, "rb") as fh:
-                delivered.extend(orjson.loads(line) for line in fh if line.strip())
+                delivered.extend(
+                    msgspec.json.decode(line) for line in fh if line.strip()
+                )
             reached.set()
 
         # Every sink's store, not one instance's: the stray must be able to

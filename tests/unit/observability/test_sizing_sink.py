@@ -7,7 +7,7 @@ import pathlib
 import threading
 from unittest.mock import MagicMock, patch
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.constants import SIZING_FILE_NAME
@@ -152,7 +152,7 @@ class TestStoreSinkGate:
         assert "/sizing/" in key
         # Hive-partitioned on the execution's start, not the flush time.
         assert "year=" in key and "hour=" in key
-        row = orjson.loads(body.splitlines()[0])
+        row = msgspec.json.decode(body.splitlines()[0])
         assert row["activity_type"] == "automation-engine:merge"
         assert row["schema_version"] == SIZING_SCHEMA_VERSION
         assert row["concurrency_max"] == 1

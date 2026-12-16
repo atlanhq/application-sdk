@@ -638,7 +638,7 @@ def _build_gcs_config(
     *put_attributes* is ``{"X-Goog-Storage-Class": "<class>"}`` when ``storageClass``
     is set in the binding metadata, or ``None`` otherwise.
     """
-    import orjson  # noqa: PLC0415 — defensive: keep inline
+    import msgspec  # noqa: PLC0415 — defensive: keep inline
 
     from application_sdk._obstore_config import GCSStoreSettings  # noqa: PLC0415
 
@@ -657,7 +657,7 @@ def _build_gcs_config(
         # templating from K8s secrets can produce literal two-char "\n".
         if "private_key" in sa_data:
             sa_data["private_key"] = sa_data["private_key"].replace("\\n", "\n")
-        service_account_key = orjson.dumps(sa_data).decode()
+        service_account_key = msgspec.json.encode(sa_data).decode()
 
     # --- Storage class --------------------------------------------------------
     storage_class = _nonempty(meta, "storageClass")

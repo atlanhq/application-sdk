@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
-import orjson
+import msgspec
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ValidationError
@@ -138,9 +138,8 @@ def decode_fe_inputs(
             detail=f"fe_inputs exceeds the {max_bytes}-byte limit",
         )
     try:
-        # orjson.JSONDecodeError subclasses json.JSONDecodeError.
-        parsed = orjson.loads(raw)
-    except json.JSONDecodeError as exc:
+        parsed = msgspec.json.decode(raw)
+    except msgspec.DecodeError as exc:
         # A fixed message: no parser or exception text in a response body.
         raise HTTPException(
             status_code=400, detail="fe_inputs is not valid JSON"
@@ -341,7 +340,9 @@ def _redacted(exc: HTTPException) -> HTTPException:
     status and message; its detail is scrubbed as an ``AppError`` message is on
     the other handler routes. A non-string detail is scrubbed as JSON text.
     """
-    detail = exc.detail if isinstance(exc.detail, str) else orjson.dumps(exc.detail)
+    detail = (
+        exc.detail if isinstance(exc.detail, str) else msgspec.json.encode(exc.detail)
+    )
     if isinstance(detail, bytes):
         detail = detail.decode()
     return HTTPException(
@@ -688,7 +689,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
                             # is a JSON string — with the parsed keys repeated
                             # alongside it for a client that wants them.
                             "data": {
-                                "config": orjson.dumps(identity).decode(),
+                                "config": msgspec.json.encode(identity).decode(),
                                 **identity,
                             },
                         },
@@ -720,7 +721,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
         )
         if raw is not None:
             data: dict[str, Any] = {
-                "config": orjson.dumps(raw.get("config", raw)).decode()
+                "config": msgspec.json.encode(raw.get("config", raw)).decode()
             }
             # Some configmaps (e.g., connector apps) carry a top-level
             # `defaultConnectorType`; surface it alongside `config` when present.
@@ -872,7 +873,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
                 if isinstance(fe_inputs, dict)
                 else decode_fe_inputs(fe_inputs, source.max_fe_inputs_bytes())
             )
-            manifest_dict = orjson.loads(raw)
+            manifest_dict = msgspec.json.decode(raw)
             # The other handler routes' boundary: an HTTPException is the
             # hook's own answer, a typed AppError answers with its category's
             # status and message, and anything else is a generic 500 whose
@@ -894,7 +895,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
             # wholesale, so a token it re-introduced would otherwise be served
             # unreconciled. Idempotent, so a no-op unless the hook added one.
             raw = _resolve_manifest_placeholders(
-                orjson.dumps(computed),
+                msgspec.json.encode(computed),
                 f"entrypoint {entrypoint_name!r} (compute_manifest output)",
             )
 
@@ -1040,7 +1041,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
         """
         contract = _resolve_input_contract(entrypoint)
         return Response(
-            content=orjson.dumps(contract.model_json_schema()),
+            content=msgspec.json.encode(contract.model_json_schema()),
             media_type="application/json",
         )
 

@@ -1140,7 +1140,7 @@ class TestConfigEndpointPersistence:
         """Full round-trip: object store returns bytes, endpoint deserializes them."""
         from unittest.mock import AsyncMock, MagicMock, patch
 
-        import orjson
+        import msgspec
 
         mock_storage = MagicMock()
         app = create_app_handler_service(
@@ -1149,7 +1149,7 @@ class TestConfigEndpointPersistence:
         client = TestClient(app)
 
         async def fake_download(key, *, local_path, store):
-            Path(local_path).write_bytes(orjson.dumps({"hello": "world"}))
+            Path(local_path).write_bytes(msgspec.json.encode({"hello": "world"}))
 
         with patch(
             "application_sdk.storage.ops.download_file",

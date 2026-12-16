@@ -1089,7 +1089,7 @@ class TestConfigHash:
             obj.config_hash()
 
     def test_set_member_with_no_canonical_form_names_the_type(self) -> None:
-        """orjson wraps the hook's error once per nesting level; unwrap them all."""
+        """Report the unsupported set member type without exposing its value."""
 
         class Opaque:
             pass

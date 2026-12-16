@@ -52,7 +52,7 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-import orjson
+import msgspec
 
 from application_sdk._deprecation import deprecated
 from application_sdk.errors.base import AppError
@@ -571,7 +571,7 @@ class AEClient:
         is what makes a connect-phase failure safely retryable there.
         """
         url = f"{self.tenant_url}{path}"
-        content = orjson.dumps(body) if body is not None else None
+        content = msgspec.json.encode(body) if body is not None else None
         headers = {
             "Authorization": f"Bearer {self._api_token}",
             "Accept": "application/json",
@@ -595,10 +595,10 @@ class AEClient:
                 try:
                     return AEResponse(
                         status=resp.status_code,
-                        body=orjson.loads(raw),
+                        body=msgspec.json.decode(raw),
                         server_time=server_time,
                     )
-                except orjson.JSONDecodeError:
+                except (msgspec.DecodeError, UnicodeDecodeError):
                     logger.warning(
                         "Response body is not JSON; returning raw text",
                         exc_info=True,

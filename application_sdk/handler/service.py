@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
-import orjson
+import msgspec
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -932,7 +932,7 @@ def _config_objectstore_key(config_id: str, config_type: str = "workflows") -> s
 
 def _read_json_file(path: str) -> dict[str, Any]:
     """Read and parse the JSON file at *path*; runs in a thread."""
-    return orjson.loads(Path(path).read_bytes())
+    return msgspec.json.decode(Path(path).read_bytes())
 
 
 def _read_frontend_html(frontend_assets_path: str) -> str | None:
@@ -1014,7 +1014,7 @@ async def _provision_local_vault(
     secrets_file = secrets_dir / "secrets.json"
     all_secrets: dict[str, Any] = {}
     if secrets_file.exists():
-        all_secrets = orjson.loads(secrets_file.read_bytes())
+        all_secrets = msgspec.json.decode(secrets_file.read_bytes())
     all_secrets[guid] = sensitive
 
     # Atomic write: stage to a sibling temp file, then rename. This avoids
@@ -1027,7 +1027,7 @@ async def _provision_local_vault(
             mode="wb",
             suffix=".json.tmp",
         ) as tmp:
-            tmp.write(orjson.dumps(all_secrets))
+            tmp.write(msgspec.json.encode(all_secrets))
             tmp_path = tmp.name
         os.replace(tmp_path, str(secrets_file))
         tmp_path = None  # ownership transferred to secrets_file

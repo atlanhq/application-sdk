@@ -14,7 +14,7 @@ import json
 import sys
 
 import httpx
-import orjson
+import msgspec
 
 __all__ = [
     "main",
@@ -30,7 +30,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.body:
-        body = orjson.loads(args.body)
+        body = msgspec.json.decode(args.body)
     else:
         with open(args.from_file, encoding="utf-8") as f:
             body = json.load(f)
@@ -60,8 +60,11 @@ def main() -> None:
     )
     # conformance: ignore[L005] CLI tool; credential_guid is user-facing stdout meant to be copied into the /start call, not a log record
     print(
-        orjson.dumps(
-            {"credential_guid": credential_guid}, option=orjson.OPT_INDENT_2
+        msgspec.json.format(
+            msgspec.json.encode(
+                {"credential_guid": credential_guid},
+            ),
+            indent=2,
         ).decode()
     )
     # conformance: ignore[L005] CLI tool; user-facing stdout instruction for the developer, not a log record

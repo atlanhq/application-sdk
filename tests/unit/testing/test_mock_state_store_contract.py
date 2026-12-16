@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.infrastructure._dapr._dapr_errors import (
@@ -40,8 +40,8 @@ class _FakeDaprStateSidecar:
     async def handle(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if request.method == "POST" and path == _STATE_PREFIX:
-            for item in orjson.loads(request.content):
-                self.data[item["key"]] = orjson.dumps(item["value"])
+            for item in msgspec.json.decode(request.content):
+                self.data[item["key"]] = msgspec.json.encode(item["value"])
             return httpx.Response(204)
         key = path.removeprefix(_STATE_PREFIX + "/")
         if request.method == "GET":

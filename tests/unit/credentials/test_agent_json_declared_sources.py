@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import orjson
+import msgspec
 import pytest
 from pydantic import ConfigDict, Field, ValidationError
 
@@ -351,7 +351,7 @@ class TestRoundTrip:
     def test_json_round_trip(self) -> None:
         spec = self._spec()
         again = AgentCredentialSpec.model_validate(
-            orjson.dumps(spec.model_dump(mode="json", by_alias=True)).decode()
+            msgspec.json.encode(spec.model_dump(mode="json", by_alias=True)).decode()
         )
         assert again.value_sources == spec.value_sources
 

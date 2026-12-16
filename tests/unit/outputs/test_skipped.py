@@ -10,7 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 from unittest import mock
 
-import orjson
+import msgspec
 import pytest
 from pydantic import BaseModel
 
@@ -52,7 +52,7 @@ def sink(tmp_path: Path):
 
 
 def _lines(path: Path) -> list[dict]:
-    return [orjson.loads(line) for line in path.read_bytes().splitlines()]
+    return [msgspec.json.decode(line) for line in path.read_bytes().splitlines()]
 
 
 class _Row(BaseModel):
@@ -564,7 +564,9 @@ class TestMergeRunSkips:
 
         key = f"{self.PREFIX}/{SKIPPED_RECORDS_FILE}"
         assert result.key == key and result.kept == 3
-        assert [orjson.loads(x)["record_id"] for x in uploads[key].splitlines()] == [
+        assert [
+            msgspec.json.decode(x)["record_id"] for x in uploads[key].splitlines()
+        ] == [
             "1",
             "2",
             "3",

@@ -69,7 +69,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-import orjson
+import msgspec
 
 from application_sdk.errors.base import is_secret_name, redact_secrets
 from application_sdk.observability.logger_adaptor import get_logger
@@ -450,13 +450,16 @@ def write_bundle(
     written.extend(
         _write_one(
             output_dir / "report.json",
-            # `default=str` rather than a raise: a reading that survived
+            # `enc_hook=str` rather than a raise: a reading that survived
             # `_redact_value` as a non-JSON type would otherwise cost the whole
             # report, and the report is the file a script reads.
-            orjson.dumps(
-                report,
-                default=str,
-                option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS,
+            msgspec.json.format(
+                msgspec.json.encode(
+                    report,
+                    enc_hook=str,
+                    order="sorted",
+                ),
+                indent=2,
             ).decode(),
         )
     )
