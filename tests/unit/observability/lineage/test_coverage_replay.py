@@ -144,3 +144,77 @@ async def test_a_committed_history_replays_with_coverage_on(
         load_fixture(recording), raise_on_replay_failure=False
     )
     assert result.replay_failure is None, result.replay_failure
+
+
+async def test_a_real_dispatch_tells_the_coverage_step_how_many_parts_to_expect(
+    clean_app_registry, clean_task_registry, monkeypatch
+) -> None:
+    """Replays a real run of an app with a spec (recorded on the dev server by
+    ``tests/integration/test_lineage_coverage_parts.py``) through the SDK's own
+    ``@task`` dispatch, which sends ``[task_context, input]``. The counting
+    interceptor must find the step's input there and set ``expected_parts``."""
+    from pathlib import Path
+
+    from temporalio.client import WorkflowHistory
+    from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
+
+    from application_sdk.app.base import _register_tasks
+    from application_sdk.execution._temporal.interceptors import (
+        lineage_coverage as interceptor_module,
+    )
+    from application_sdk.execution._temporal.worker import build_interceptors
+    from application_sdk.execution._temporal.workflows import get_all_app_workflows
+    from application_sdk.execution.sandbox import SandboxConfig, host_library_modules
+    from application_sdk.execution.settings import InterceptorSettings
+    from tests.unit.observability.lineage._parts_app import (
+        ACTIVITIES_BEFORE_THE_STEP,
+        CoveragePartsApp,
+    )
+
+    clean_app_registry.register(
+        name=CoveragePartsApp._app_name,
+        version=CoveragePartsApp.version,
+        app_cls=CoveragePartsApp,
+        input_type=CoveragePartsApp._input_type,
+        output_type=CoveragePartsApp._output_type,
+        entry_points=CoveragePartsApp._app_metadata.entry_points,
+        legacy_workflow_types=CoveragePartsApp._app_metadata.legacy_workflow_types,
+        allow_override=True,
+    )
+    _register_tasks(CoveragePartsApp, CoveragePartsApp._app_name)
+
+    sent: list[LineageCoverageInput] = []
+    counting = interceptor_module._CountingOutbound
+    real_start = counting.start_activity
+
+    def start_activity(self, input):  # type: ignore[no-untyped-def]
+        handle = real_start(self, input)
+        if str(input.activity).endswith(":lineage_coverage_step"):
+            sent.extend(a for a in input.args if isinstance(a, LineageCoverageInput))
+        return handle
+
+    monkeypatch.setattr(counting, "start_activity", start_activity)
+    path = Path(__file__).parent / "fixtures" / "coverage_parts.json"
+    replayer = Replayer(
+        workflows=get_all_app_workflows(),
+        interceptors=build_interceptors(
+            # As recorded: the integration suite turns events and cleanup off.
+            InterceptorSettings(
+                enable_event_interceptor=False,
+                enable_cleanup_interceptor=False,
+                enable_lineage_coverage=True,
+            )
+        ),
+        workflow_runner=SandboxedWorkflowRunner(
+            restrictions=SandboxConfig()
+            .with_passthrough_modules(*host_library_modules({"tests"}))
+            .to_temporal_restrictions()
+        ),
+        data_converter=pydantic_data_converter,
+    )
+    result = await replayer.replay_workflow(
+        WorkflowHistory.from_json(path.stem, path.read_text()),
+        raise_on_replay_failure=False,
+    )
+    assert result.replay_failure is None, result.replay_failure
+    assert [given.expected_parts for given in sent] == [ACTIVITIES_BEFORE_THE_STEP]

@@ -34,7 +34,8 @@ class LineageCoverageInput(Input):
             activities started in this run before the coverage step. Each
             saves one recorder part, so fewer parts found means reasons were
             lost and the run reads ``DEGRADED`` (``RECORDER_PARTS_MISSING``).
-            ``None``: not known, so not checked.
+            A count, not a list of activities: an extra part can hide a lost
+            one. ``None``: not known, so not checked.
     """
 
     output_prefix: str

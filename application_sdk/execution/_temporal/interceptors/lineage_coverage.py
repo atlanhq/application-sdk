@@ -223,14 +223,15 @@ class _CountingOutbound(WorkflowOutboundInterceptor):
                 return
             started = self._started.get(app_name, 0)
             if task_name == _COVERAGE_STEP:
+                # The SDK dispatches a task as ``[task_context, input]``: find
+                # the input wherever it sits.
                 args = list(input.args)
-                first = args[0] if args else None
-                if (
-                    isinstance(first, LineageCoverageInput)
-                    and first.expected_parts is None
-                ):
-                    args[0] = first.model_copy(update={"expected_parts": started})
-                    input.args = args
+                for i, arg in enumerate(args):
+                    if isinstance(arg, LineageCoverageInput):
+                        if arg.expected_parts is None:
+                            args[i] = arg.model_copy(update={"expected_parts": started})
+                            input.args = args
+                        break
             self._started[app_name] = started + 1
         # conformance: ignore[E004] a count for coverage must never fail the workflow
         except Exception:  # noqa: BLE001, S110

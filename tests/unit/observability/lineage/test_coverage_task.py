@@ -695,20 +695,21 @@ def test_the_coverage_step_is_told_how_many_parts_to_expect():
     for name in ("bi:extract", "publish_event", "other:step"):
         outbound.start_activity(SimpleNamespace(activity=name, args=[]))  # type: ignore[arg-type]
     outbound.start_local_activity(SimpleNamespace(activity="bi:local", args=[]))  # type: ignore[arg-type]
+    # The shape the SDK's task dispatch sends: the task context, then the input.
     step = SimpleNamespace(
         activity="bi:lineage_coverage_step",
-        args=[LineageCoverageInput(output_prefix="x")],
+        args=[object(), LineageCoverageInput(output_prefix="x")],
     )
     assert outbound.start_activity(step) == "bi:lineage_coverage_step"  # type: ignore[arg-type]
-    given = sent[-1].args[0]
+    given = sent[-1].args[1]
     assert (given.output_prefix, given.expected_parts) == ("x", 2)
     # Another app's coverage step counts that app's activities only.
     other = SimpleNamespace(
         activity="other:lineage_coverage_step",
-        args=[LineageCoverageInput(output_prefix="y")],
+        args=[object(), LineageCoverageInput(output_prefix="y")],
     )
     outbound.start_activity(other)  # type: ignore[arg-type]
-    assert sent[-1].args[0].expected_parts == 1
+    assert sent[-1].args[1].expected_parts == 1
 
 
 @pytest.mark.parametrize("attempt", [1, 2])
