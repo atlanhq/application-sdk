@@ -36,6 +36,7 @@ from application_sdk.testing._preflight_capture import outcome_row_capture
 from application_sdk.testing.preflight import (
     PreflightFault,
     PreflightScenarioReport,
+    PreflightScenarioResult,
     PreflightSurface,
     run_preflight_scenarios,
 )
@@ -100,6 +101,16 @@ _CELLS = [
     for surface in PreflightSurface
 ]
 
+#: How late past the budget a cell's surface may answer, and how long an
+#: abandoned probe gets to stop. Wider than the harness's 1s default on
+#: purpose: that measures the runner's scheduling as much as the surface, and
+#: loaded CI legs answered the hung and overrun cells 1.2 to 4.6s past the
+#: budget with nothing wrong. 15s is three times the worst seen, yet keeps a
+#: regressed overrun cell (budget, then two probe waits) near 35s, well inside
+#: the per-test timeout. The bar's own arithmetic is held exactly by
+#: TestTheLatenessBar, on an elapsed time it is handed rather than a clock.
+_CELL_TOLERANCE_SECONDS = 15.0
+
 
 class TestEveryScenarioPassesOnBothSurfaces:
     """The SDK's own proof of each scenario, one cell per test so xdist spreads
@@ -107,7 +118,12 @@ class TestEveryScenarioPassesOnBothSurfaces:
 
     @pytest.mark.parametrize(("fault", "surface"), _CELLS)
     async def test_cell(self, fault: PreflightFault, surface: PreflightSurface) -> None:
-        report = await _run(_SourceHandler(), [fault], [surface])
+        report = await _run(
+            _SourceHandler(),
+            [fault],
+            [surface],
+            tolerance_seconds=_CELL_TOLERANCE_SECONDS,
+        )
         result = report.result(fault, surface)
         assert result.passed, result.describe()
 
@@ -288,6 +304,53 @@ class TestTheHarnessFailsARunnerThatRegresses:
         assert "the caller's cancellation did not reach the caller" in (
             result.problems
         ), result.describe()
+
+
+class TestTheLatenessBar:
+    """A surface that answers later than the budget plus the tolerance fails its
+    cell. Judged on a fabricated answer, so the bar is exact and no runner's
+    speed is part of the test."""
+
+    _BUDGET_SECONDS = 5
+    _TOLERANCE_SECONDS = 1.0
+
+    @classmethod
+    async def _judged(cls, answered_after: float) -> PreflightScenarioResult:
+        # A hung probe the surface cancelled, answered with a 504 TIMEOUT:
+        # everything the cell asks for, so only the lateness can fail it.
+        trace = preflight_harness._ProbeTrace()
+        trace.cancel_requested.set()
+        trace.finished.set()
+        cell = preflight_harness._Cell(
+            fault=PreflightFault.HUNG_PROBE,
+            app_name="harness-app",
+            app_package="app",
+            entrypoint="",
+            budget_seconds=cls._BUDGET_SECONDS,
+            credentials=_CREDENTIALS,
+            connection_config={},
+            handler=DefaultHandler(),
+            probe=preflight_harness._InjectedProbe(PreflightFault.HUNG_PROBE, trace),
+        )
+        observed = preflight_harness._Observed(
+            status="not_ready",
+            category="TIMEOUT",
+            http_status=504,
+            elapsed=answered_after,
+        )
+        return await preflight_harness._judge(
+            cell, PreflightSurface.HOSTED, observed, cls._TOLERANCE_SECONDS
+        )
+
+    async def test_an_answer_at_the_budget_plus_the_tolerance_passes(self) -> None:
+        result = await self._judged(self._BUDGET_SECONDS + self._TOLERANCE_SECONDS)
+        assert result.problems == (), result.describe()
+
+    async def test_an_answer_past_the_budget_plus_the_tolerance_fails(self) -> None:
+        result = await self._judged(
+            self._BUDGET_SECONDS + self._TOLERANCE_SECONDS + 0.5
+        )
+        assert result.problems == ("answered after 6.50s, past the 5s budget",)
 
 
 class TestZeroTolerance:
