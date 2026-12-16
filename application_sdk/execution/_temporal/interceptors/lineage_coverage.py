@@ -8,9 +8,9 @@ interceptor collects it when the activity ends. Registered only when
 It must never fail or change the activity it wraps. Opening the recorder cannot
 raise. Saving runs after the activity has finished, is bounded by what the
 attempt has left, and swallows every error. A cancel that lands during the
-save is swallowed only after the activity returned, so its result stands;
-after the activity raised, the cancel propagates, as it would have without
-coverage.
+save is consumed, so the activity's own outcome is what Temporal sees: its
+result, its error, or its own cancel. The save after an error gets a short
+budget, so that outcome is not held up.
 
 An activity that recorded nothing saves nothing, so an app that makes no
 ``coverage.*`` call pays one context-variable set and reset per activity. The
@@ -103,9 +103,10 @@ class _LineageCoverageActivityInboundInterceptor(ActivityInboundInterceptor):
     async def _save_safely(
         self, recorder: CoverageRecorder, *, keep_result: bool
     ) -> None:
-        """Save the part. Never raises an error. A cancel is swallowed only
-        when ``keep_result`` (the activity returned); otherwise it propagates
-        with the cancel count untouched."""
+        """Save the part. Never raises. A cancel that lands here is consumed
+        (``uncancel``), so the caller returns the activity's result or re-raises
+        its own exception. ``keep_result``: the activity returned, so the save
+        gets the full budget; after an error it gets one second."""
         info = None
         try:
             if not recorder.has_records():
@@ -133,15 +134,13 @@ class _LineageCoverageActivityInboundInterceptor(ActivityInboundInterceptor):
         # conformance: ignore[E004] coverage after the activity finished; raising
         # would turn a completed activity into a retry.
         except asyncio.CancelledError:
-            if not keep_result:
-                raise
             task = asyncio.current_task()
             if task is not None:
                 task.uncancel()
             with contextlib.suppress(Exception):
                 logger.warning(
                     "Saving lineage coverage reasons was cancelled after the "
-                    "activity finished; they are dropped, the activity outcome kept",
+                    "activity ended; they are dropped, the activity outcome kept",
                     exc_info=True,
                 )
         # conformance: ignore[E004] coverage after the activity finished; raising

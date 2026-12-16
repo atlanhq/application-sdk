@@ -764,9 +764,10 @@ async def test_a_hung_save_delays_the_activity_s_error_by_about_a_second():
     assert loop.time() - started < 1.5
 
 
-async def test_a_cancel_during_the_save_after_a_failure_is_not_swallowed():
-    """The activity failed and its outcome is still in flight: a cancel aimed
-    at it while the part saves must reach the caller, not be undone."""
+async def test_a_cancel_during_the_save_after_a_failure_keeps_the_error():
+    """The activity failed: its own error is what Temporal must see, not a
+    cancel that landed while the part saved. The cancel is consumed, so the
+    task holds no stray cancel request."""
 
     async def hang(*args, **kwargs):
         await asyncio.sleep(30)
@@ -780,6 +781,28 @@ async def test_a_cancel_during_the_save_after_a_failure_is_not_swallowed():
     )
     await asyncio.sleep(0.1)
     running.cancel()
+    with pytest.raises(ValueError, match="the activity failed"):
+        await running
+    assert running.cancelling() == 0
+
+
+async def test_a_cancelled_activity_stays_cancelled_through_the_save():
+    """The activity's own outcome was a cancel: that still propagates."""
+
+    async def hang(*args, **kwargs):
+        await asyncio.sleep(30)
+
+    async def body():
+        coverage.missing(CustomSqlParserFailure, asset="a")
+        await asyncio.sleep(30)
+
+    running = asyncio.ensure_future(
+        _run_activity(body, _info(), AsyncMock(side_effect=hang))
+    )
+    await asyncio.sleep(0.1)
+    running.cancel()  # the activity's own cancel
+    await asyncio.sleep(0.1)
+    running.cancel()  # a second one, during the save
     with pytest.raises(asyncio.CancelledError):
         await running
     assert running.cancelled()
