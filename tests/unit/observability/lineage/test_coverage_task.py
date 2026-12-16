@@ -585,6 +585,34 @@ async def test_a_failed_upload_keeps_the_failed_run_s_own_cause(
     assert (out.coverage_status, out.error) == ("FAILED", "OutputNotFound")
 
 
+async def test_a_classify_failure_logs_its_traceback(
+    local_task, output_dir, monkeypatch
+):
+    """The row names the cause; the log keeps the traceback, so the raise
+    site (in the child, or around it) can be found."""
+    from application_sdk._runtime import offload
+    from application_sdk.observability.lineage import run as run_module
+
+    async def fail(*args, **kwargs):
+        raise ValueError("pickling failed")
+
+    logged: list[dict] = []
+    monkeypatch.setattr(task_module, "_ISOLATE", True)
+    monkeypatch.setattr(offload, "run_fault_isolated", fail)
+    monkeypatch.setattr(task_module, "run_fault_isolated", fail)
+    monkeypatch.setattr(
+        run_module.logger, "warning", lambda *args, **kwargs: logged.append(kwargs)
+    )
+    out = await run_lineage_coverage(
+        FakeApp(),  # type: ignore[arg-type]
+        LineageCoverageInput(output_prefix=str(output_dir)),
+    )
+    assert (out.coverage_status, out.error) == ("FAILED", "ValueError")
+    raised = [kw["exc_info"] for kw in logged if kw.get("exc_info") is not None]
+    assert len(raised) == 1 and isinstance(raised[0], ValueError)
+    assert raised[0].__traceback__ is not None
+
+
 async def test_a_dead_child_is_failed_not_raised(local_task, output_dir, monkeypatch):
     monkeypatch.setattr(task_module, "classify_run", lambda *args: None)
     out = await run_lineage_coverage(

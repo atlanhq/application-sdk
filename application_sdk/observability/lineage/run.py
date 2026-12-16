@@ -562,7 +562,10 @@ def _failed_summary(
         logger.warning(
             "Lineage coverage step failed with %s; lineage is unaffected",
             cause,
-            exc_info=None if error else exc,
+            # A raised exception keeps its traceback in the log (a classify
+            # child's raise site included); a stand-in made only to name the
+            # cause has none to show.
+            exc_info=exc if error is None or exc.__traceback__ is not None else None,
         )
     if output_dir is None:
         return failed
