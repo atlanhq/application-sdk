@@ -89,6 +89,15 @@ def _is_json_call(
     if not isinstance(node, ast.Call):
         return False
     func = node.func
+    if isinstance(func, ast.Attribute) and func.attr == (
+        "encode" if name == "dumps" else "decode"
+    ):
+        return (
+            isinstance(func.value, ast.Attribute)
+            and func.value.attr == "json"
+            and isinstance(func.value.value, ast.Name)
+            and func.value.value.id == "msgspec"
+        )
     if isinstance(func, ast.Attribute) and func.attr == name:
         return isinstance(func.value, ast.Name) and func.value.id in modules
     return isinstance(func, ast.Name) and func.id in bare

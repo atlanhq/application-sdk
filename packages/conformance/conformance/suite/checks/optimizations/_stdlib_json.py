@@ -1,6 +1,6 @@
-"""O001 OrjsonOverStdlibJson — flag stdlib ``json.dumps``/``json.loads`` calls.
+"""O001 MsgspecOverStdlibJson — flag stdlib ``json.dumps``/``json.loads`` calls.
 
-``orjson`` is a core SDK dependency and ~10x faster than stdlib ``json``; on hot
+``msgspec`` is a core SDK dependency; on hot
 paths it is the recommended serialiser.  Only ``json.dumps`` / ``json.loads``
 call sites are flagged, and only when ``json`` resolves to the stdlib module.
 """
@@ -16,8 +16,8 @@ from conformance.suite.checks._ast_common import (
 )
 from conformance.suite.schema.findings import Finding
 
-# json.<attr> call sites worth flagging.  orjson provides drop-in equivalents
-# only for these two; json.dump/json.load (file-object APIs) have no orjson
+# json.<attr> call sites worth flagging.  msgspec provides similar APIs
+# only for these two; json.dump/json.load (file-object APIs) have no msgspec
 # counterpart and are intentionally out of scope.
 _JSON_CALL_ATTRS: frozenset[str] = frozenset({"dumps", "loads"})
 
@@ -79,26 +79,19 @@ def _collect_shadowed_names(tree: ast.Module) -> frozenset[str]:
     return frozenset(names)
 
 
-def _is_orjson_dumps_call(
+def _is_msgspec_encode_call(
     call: ast.Call, origins: dict[str, str], shadowed: frozenset[str]
 ) -> bool:
-    """Return whether ``call`` resolves to ``orjson.dumps`` through an import.
-
-    Resolution goes through the shared :func:`collect_import_origins`, so
-    ``import orjson as oj`` / ``oj.dumps(...)`` and
-    ``from orjson import dumps as fast_dumps`` / ``fast_dumps(...)`` both
-    resolve.  A name that is also rebound by a non-import statement is never
-    trusted (see :func:`_collect_shadowed_names`).
-    """
+    """Recognise msgspec.json.encode through unshadowed imports."""
     func = call.func
-    if isinstance(func, ast.Name):
-        return func.id not in shadowed and origins.get(func.id) == "orjson.dumps"
+    parts = []
+    while isinstance(func, ast.Attribute):
+        parts.append(func.attr)
+        func = func.value
+    if not isinstance(func, ast.Name) or func.id in shadowed:
+        return False
     return (
-        isinstance(func, ast.Attribute)
-        and func.attr == "dumps"
-        and isinstance(func.value, ast.Name)
-        and func.value.id not in shadowed
-        and origins.get(func.value.id) == "orjson"
+        ".".join([origins.get(func.id, ""), *reversed(parts)]) == "msgspec.json.encode"
     )
 
 
@@ -202,15 +195,15 @@ def _contains_raise(node: ast.AST) -> bool:
     return False
 
 
-def _attempted_orjson_arguments(
+def _attempted_msgspec_arguments(
     try_body: list[ast.stmt], origins: dict[str, str], shadowed: frozenset[str]
 ) -> set[str]:
-    """Return argument dumps of the ``orjson.dumps`` calls that guard a handler.
+    """Return argument dumps of the ``msgspec.json.encode`` calls that guard a handler.
 
     A call counts only when it is certain to run before the try body could
     raise ``TypeError`` explicitly: it must sit on the unconditional path of a
     statement, and scanning stops at the first statement containing a
-    ``raise``.  So ``if c: orjson.dumps(x) else: raise TypeError()`` never
+    ``raise``.  So ``if c: msgspec.json.encode(x) else: raise TypeError()`` never
     exempts the handler.
     """
     attempted: set[str] = set()
@@ -218,7 +211,7 @@ def _attempted_orjson_arguments(
         if _contains_raise(stmt):
             break
         for call in _iter_unconditional_calls(stmt):
-            if _is_orjson_dumps_call(call, origins, shadowed) and call.args:
+            if _is_msgspec_encode_call(call, origins, shadowed) and call.args:
                 attempted.add(ast.dump(call.args[0], include_attributes=False))
     return attempted
 
@@ -233,11 +226,11 @@ def _collect_json_fallback_calls(
     json_module_names: frozenset[str],
     json_func_names: frozenset[str],
 ) -> frozenset[int]:
-    """Find stdlib dumps calls paired with an orjson attempt in a TypeError handler.
+    """Find stdlib dumps calls paired with a msgspec attempt in a TypeError handler.
 
     The stdlib call is a compatibility fallback only when the same argument
-    expression was attempted with ``orjson.dumps`` on the unconditional path
-    of the associated try body (see :func:`_attempted_orjson_arguments`).
+    expression was attempted with ``msgspec.json.encode`` on the unconditional path
+    of the associated try body (see :func:`_attempted_msgspec_arguments`).
     """
     origins = collect_import_origins(tree)
     shadowed = _collect_shadowed_names(tree)
@@ -248,7 +241,7 @@ def _collect_json_fallback_calls(
         if not isinstance(node, (ast.Try, ast.TryStar)):
             continue
 
-        attempted_arguments = _attempted_orjson_arguments(node.body, origins, shadowed)
+        attempted_arguments = _attempted_msgspec_arguments(node.body, origins, shadowed)
         if not attempted_arguments:
             continue
 
@@ -271,7 +264,7 @@ def _collect_json_fallback_calls(
     return frozenset(fallback_calls)
 
 
-class OrjsonOverStdlibJsonChecker(ast.NodeVisitor):
+class MsgspecOverStdlibJsonChecker(ast.NodeVisitor):
     """Walk a module AST and emit O001 findings."""
 
     def __init__(
@@ -297,7 +290,7 @@ class OrjsonOverStdlibJsonChecker(ast.NodeVisitor):
         Two places hold them: ``contract/templates/`` and the repo-root
         ``contract/`` directory itself, whose hooks (``merge_manifest.py`` and the
         like) ``contract/post-generate.sh`` runs with system ``python3``, outside
-        the app venv, so they must stay stdlib-only and ``orjson`` is not there.
+        the app venv, so they must stay stdlib-only and ``msgspec`` is not there.
         Only the root directory: the scanner passes repo-relative paths, and a
         nested ``contract`` package (``app/contract/models.py``) is runtime code.
         """
@@ -322,10 +315,8 @@ class OrjsonOverStdlibJsonChecker(ast.NodeVisitor):
                     rule_id="O001",
                     node=node,
                     message=(
-                        f"json.{attr}() — prefer orjson.{attr}() (a core SDK "
-                        "dependency, ~10x faster). Note orjson is not a drop-in: "
-                        "dumps() returns bytes and uses option=orjson.OPT_* instead "
-                        "of indent=/sort_keys=."
+                        f"json.{attr}() — prefer msgspec.json.{'encode' if attr == 'dumps' else 'decode'}(). "
+                        "Encoding returns bytes. Verify options and wire compatibility."
                     ),
                     directives=self._directives,
                 )

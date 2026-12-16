@@ -286,9 +286,9 @@ each use to the inventory.
 - **writer / reader** — `ParquetFileWriter` / `JsonFileWriter` →
   `RollingFileWriter` (or a local write plus `FileReference.from_local` for
   the directory); `ParquetFileReader` / `JsonFileReader` → a FileReference
-  input read with `pandas.read_parquet` or an `orjson` line loop, through
+  input read with `pandas.read_parquet` or an `msgspec` line loop, through
   `run_in_thread`. `JsonFileReader` coerced values through pandas (an int
-  column with a missing key → float, the missing key → `NaN`); the `orjson`
+  column with a missing key → float, the missing key → `NaN`); the `msgspec`
   loop returns the values in the file. Do not rebuild a DataFrame to keep
   the coercion; fix the callers that relied on it: `row.get(key)` for an
   optional key (`row[key]` raises `KeyError`), `is None` / `key not in row`
@@ -433,7 +433,7 @@ non-storage names such as `_HTTP_POOL_LIMITS` stay with that skill.
    publish a prefix naming an empty tree today. An empty or missing prefix
    can be read as "the source has no assets" downstream, which can delete
    published assets. Confirm with each downstream consumer, per entrypoint.
-4. **Bytes and format.** The legacy `JsonFileWriter` writes orjson over
+4. **Bytes and format.** The legacy `JsonFileWriter` writes msgspec over
    `DataFrame.to_dict` records, names chunks `chunk-<n>-part<m>.json`, splits
    a chunk into more parts near the message-size limit, and adds a
    `statistics/` sidecar. A `RollingFileWriter` replacement changes the chunk

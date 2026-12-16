@@ -3,7 +3,7 @@ name: migrate-off-daft
 description: >
   Migrate a connector app across the SDK 3.20.0 daft cliff. In v3.20.0
   (commit 41f32e1d, PR #2300) the SDK removed daft entirely and rerouted the
-  transformation layer to DuckDB + pyarrow + orjson, in one cut — any app
+  transformation layer to DuckDB + pyarrow + msgspec, in one cut — any app
   whose lockfile crosses 3.19.x → 3.20.0+ hits every break at once. The skill
   resolves the latest published SDK version (never a hardcoded floor),
   detects every daft dependency the app has — declared, transitive, or
@@ -65,7 +65,7 @@ these rule ids is still reported.
 ## The cliff, precisely
 
 One commit, one release: `41f32e1d` — *remove daft entirely, replace with
-pyarrow/orjson/duckdb* (#2300) — shipped in **v3.20.0** (2026-06-25). Nothing
+pyarrow/msgspec/duckdb* (#2300) — shipped in **v3.20.0** (2026-06-25). Nothing
 was staged in 3.19.x or 3.21.x, so an app crossing 3.19 → 3.20+ hits every
 change below simultaneously. Judge exposure from **`uv.lock`** (the resolved
 version), not the declared floor — floors are usually loose, and an app whose

@@ -1015,7 +1015,7 @@ RULES: tuple[RuleDefinition, ...] = (
             "as JSON or reads back as JSON:\n"
             "\n"
             "* written: ``Contract(FIELD=json.dumps(...))`` (also\n"
-            "  ``orjson.dumps(...)`` with or without ``.decode()``, and\n"
+            "  ``msgspec.json.encode(...)`` with or without ``.decode()``, and\n"
             "  ``.model_dump_json()``), a list or set comprehension of those,\n"
             "  ``x.FIELD = json.dumps(...)``, or a ``field_validator`` naming\n"
             "  ``FIELD`` that returns ``json.dumps(...)``;\n"

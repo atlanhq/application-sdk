@@ -71,7 +71,7 @@ Consult the finding's `hint` and `message`, then look at the actual source
 lines around `finding.line` in `finding.file` before proposing a fix.
 
 **Judgment rules** (`classification = "judgment"`; always route to residue).
-Two flags apply in this area: **O001 and O005 are `autofixable = true`** — the
+Two flags apply in this area: **O001, O005, O007 and O008 are `autofixable = true`** — the
 lane applies the prescription below and residues the result for audit —
 while **O002, O003, O004 and O006 are `autofixable = false`**, *migration*
 rules: for those, apply nothing and return `not_remediable = true` with a
@@ -80,35 +80,32 @@ rules: for those, apply nothing and return `not_remediable = true` with a
 impact analysis and verification*).  Produce a `"fix"` outcome only for the
 two auto-fixable rules:
 
-- **O001 OrjsonOverStdlibJson** — the site calls `json.dumps(...)` or
-  `json.loads(...)` on the stdlib module.  `orjson` is **not** a drop-in, so
+- **O001 MsgspecOverStdlibJson** — the site calls `json.dumps(...)` or
+  `json.loads(...)` on the stdlib module.  `msgspec` is **not** a drop-in, so
   this is never mechanical:
   - Python contract build hooks under `contract/templates/`, and hooks directly
     in `contract/` (such as `merge_manifest.py`, run by `contract/post-generate.sh`),
     run with system Python outside the app's SDK environment. Leave their stdlib
     JSON calls unchanged and add no suppression; they cannot rely on the
-    SDK-provided `orjson`, and O001 does not flag them.
+    SDK-provided `msgspec`, and O001 does not flag them.
   - A compatibility fallback is already compliant: keep `json.dumps(obj)` when
     it is in an `except TypeError` handler for a `try` body that attempts
-    `orjson.dumps(obj)` with the same argument expression. The normal path uses
-    orjson, while stdlib preserves values (such as integers above 64 bits) that
-    orjson cannot serialize. This does not cover `json.loads`, a different
-    argument, a handler without a matching orjson attempt, or ordinary stdlib
+    `msgspec.json.encode(obj)` with the same argument expression. The normal path uses
+    msgspec, while stdlib preserves a custom encoder fallback. Verify integers above 64 bits with downstream readers. This does not cover `json.loads`, a different
+    argument, a handler without a matching msgspec attempt, or ordinary stdlib
     serialization.
-  - `json.loads(s)` → `orjson.loads(s)` is usually direct (orjson accepts
+  - `json.loads(s)` → `msgspec.json.decode(s)` is usually direct (msgspec accepts
     `str` or `bytes`).
-  - `json.dumps(obj)` → `orjson.dumps(obj)` returns **`bytes`, not `str`**.
+  - `json.dumps(obj)` → `msgspec.json.encode(obj)` returns **`bytes`, not `str`**.
     Inspect the call site: if the result is written to a text sink, passed
     where a `str` is required, or concatenated with `str`, append `.decode()`.
     If it feeds a bytes sink (file opened `"wb"`, a socket, a hash), leave as
     bytes.
-  - Translate keyword arguments: `indent=2` → `option=orjson.OPT_INDENT_2`;
-    `sort_keys=True` → `option=orjson.OPT_SORT_KEYS` (OR-combine multiple
-    options).  Drop kwargs orjson cannot express and note them in residue.
+  - Use `order="sorted"` for key sorting, and `msgspec.json.format(encoded, indent=2)` for indentation. Check exact output and leave unsupported combinations for review.
   - **The output bytes change even with no kwargs to translate.** Two stdlib
-    defaults have no orjson equivalent: `json.dumps` separates with `", "` and
-    `": "` while orjson is always compact, and `ensure_ascii=True` escapes
-    non-ASCII as `\uXXXX` while orjson always writes UTF-8.  So only a call
+    defaults have no msgspec equivalent: `json.dumps` separates with `", "` and
+    `": "` while msgspec is always compact, and `ensure_ascii=True` escapes
+    non-ASCII as `\uXXXX` while msgspec always writes UTF-8.  So only a call
     already passing `separators=(",", ":")` **and** `ensure_ascii=False`
     round-trips byte-identically.  For every other `dumps`, find what consumes
     the string.  If the string is stored as one attribute value and a consumer
@@ -120,17 +117,16 @@ two auto-fixable rules:
     in residue what will change.  Do not rewrite a committed file to match;
     the edit touches the call site only.
   - **When the bytes leave the app, leave the site on stdlib `json`.**  No
-    orjson call reproduces stdlib's default output (no separators option, no
-    `ensure_ascii` option, and `orjson.dumps` cannot serialize integers above
-    64 bits), and rewriting orjson's
+    msgspec call reproduces stdlib's default output (no separators option, no
+    `ensure_ascii` option). Rewriting msgspec's
     text corrupts values that contain `", "`.  So if the encoded string is
     stored as one attribute or field value and a consumer outside the app
     hashes or byte-compares that value as text, do not swap: any swap changes
     every stored value once on every tenant, and moves any length limit
-    measured on the string.  This applies only where orjson cannot reproduce
+    measured on the string.  This applies only where msgspec cannot reproduce
     the output: a call already passing `separators=(",", ":")` and
-    `ensure_ascii=False` on input with no integer above 64 bits is
-    byte-identical to `orjson.dumps(...).decode()` and makes the swap.
+    `ensure_ascii=False` needs a golden test. If it passes the output is
+    byte-identical to `msgspec.json.encode(...).decode()` and makes the swap.
     Prove the consumer before you stop: trace the string from the call to
     the attribute key or field it is stored in, then to the code outside the
     app that hashes or compares that value as text.  Then add
@@ -149,63 +145,11 @@ two auto-fixable rules:
     `suppression_reason = "site-exception"` and residue it.  A directive
     already in place is the terminal state in any mode: do not strip it on a
     later run.
-  - **A `default=` callable survives the swap but STOPS BEING CALLED for the
-    types orjson serializes natively** — `datetime`, `date`, `time`, `uuid.UUID`,
-    and dataclasses.  NumPy is **not** native unless `orjson.OPT_SERIALIZE_NUMPY`
-    is set; without that option, `default=` still runs for ndarray values.
-    `json.dumps` has no native support for any of them, so a `default=` on a
-    stdlib call is very often there precisely to encode one, and orjson silently
-    takes its own path instead.  This is the single highest-risk edit in this
-    rule: the finding clears, the tests that do not assert on the encoded value
-    pass, and the output shape changes.
-    Before swapping any `dumps` that passes `default=`, read the callable.  If
-    it handles a natively-serialized type, add the matching passthrough option
-    so orjson routes that type back to it — `orjson.OPT_PASSTHROUGH_DATETIME`
-    for `datetime`/`date`/`time`, `orjson.OPT_PASSTHROUGH_DATACLASS` for
-    dataclasses — and OR it with any other option.  UUID is native and has **no**
-    passthrough: if the callable handles UUID, the swap is NOT mechanical —
-    leave the site on stdlib `json` and residue it.  The same residue path
-    applies to any other natively-serialized type with no passthrough.
-    Do not add `OPT_SERIALIZE_NUMPY` as part of this swap: that would start
-    natively encoding arrays the callable currently handles.
-    Seen in the field on a connector whose `default=` mapped `datetime` to
-    epoch-milliseconds because the publish app rejects ISO strings with
-    `ATLAS-404-00-007 invalid value for type date`.  The straight swap reverted
-    every date attribute to ISO; conformance reported a clean fix and only a
-    pre-existing unit test caught it.
-  - Ensure `import orjson` is present at module top (it is a core SDK
-    dependency); add it if missing.
-  - **Three stdlib tolerances orjson drops — check each before swapping a
-    `dumps`:**
-    - *Non-`str` dict keys.*  `json.dumps({1: "a"})` coerces the key to `"1"`;
-      `orjson.dumps` raises `TypeError`.  Add `orjson.OPT_NON_STR_KEYS` unless
-      every dict the call sees is provably string-keyed.  A `default=` callable
-      does not help: it is never consulted for keys.
-    - *NaN / Infinity.*  `json.dumps(float("nan"))` writes the non-standard
-      `NaN` token; `orjson.dumps` writes `null`, and `orjson.loads` rejects the
-      `NaN` token.  Usually an improvement (downstream JSON parsers reject
-      `NaN` too), but data written by the old code and read back by the new
-      one will now fail to parse where it holds that token — say so, and make
-      sure the reader's fallback covers it.
-    - *Integers beyond 64 bits.*  stdlib encodes any `int`; `orjson.dumps`
-      raises `JSONEncodeError` above 2**64 (`OPT_STRICT_INTEGER` lowers the
-      limit to 2**53).  Confirm the field's range before swapping.
-  - The swap also changes whitespace (`{"x":2}`, not `{"x": 2}`).  A test that
-    pins the exact encoded string must be updated to the new output — that is
-    the output genuinely changing, not gaming the gate — and a round-trip test
-    is the stronger assertion to add beside it.
-  - `orjson.JSONDecodeError` subclasses `json.JSONDecodeError` and
-    `ValueError`, so an existing `except json.JSONDecodeError` still catches;
-    switch the name to `orjson.JSONDecodeError` when `import json` goes away.
-
-  The orthogonal gate **bites** here for type errors: a `bytes`/`str`
-  regression on any covered path fails the behavioural tests, so a careless
-  swap is caught by `orthogonal-gate` before the edit survives.  It does
-  **not** bite on byte-level output changes, which parse to the same value
-  and pass any test that compares parsed JSON; the separators/`ensure_ascii`
-  bullet above is the only check for those.  Classification is always
-  `"judgment"` (the decode/kwargs call requires reading the call site), so the
-  edit is also routed to residue for human confirmation.
+  - Translate `default=` to `enc_hook=` for unsupported types only. Normalize
+    datetime, dataclasses, bytes and Decimal first if the consumer requires
+    custom rendering. Convert NumPy arrays explicitly. Verify non-string keys,
+    integers above 64 bits and NaN (encoded as null). Catch `msgspec.DecodeError`
+    in place of parser-specific errors. Retain stdlib imports still in use.
 
 - **O002 LegacyAssetSerialization** (asset-mapper, BLDX-1492) — an asset is
   serialized with the pydantic `.dict()` method in a module that imports pyatlan
@@ -358,3 +302,18 @@ every suppression to residue for human audit.  The byte-changing-defaults
 carve-out above is one such `site-exception`: like every O001 suppression the
 lane writes it only in strict mode, and once it is in place no mode strips
 it.
+
+- **O007 ReplaceOrjson** (FND-6481) — migrate bound references, including aliases.
+  Add `import msgspec`. Only automate plain `orjson.loads(x)` to
+  `msgspec.json.decode(x)` and `orjson.dumps(x)` to `msgspec.json.encode(x)`
+  when the shape and error contract are verified. Review `default=` as
+  `enc_hook=` because native bytes, datetime and Decimal bypass hooks.
+  For manual review use `msgspec.Raw` only for validated fragments, `order="sorted"`
+  for sorting, `msgspec.json.format` for indentation and append a newline for NDJSON.
+  Replace JSONDecodeError with msgspec.DecodeError. For byte input also handle UnicodeDecodeError. Review OPT_NON_STR_KEYS
+  and all other flags individually. Leave ambiguous edits in residue.
+  Rerun detection and the app tests, including representative byte comparisons.
+
+- **O008 OrjsonImport** (FND-6481) — resolve O007 first. Remove only the stale
+  import bindings. Preserve unrelated imports and check the application starts.
+  Leave dynamic access or unresolved aliases for review.

@@ -10,8 +10,8 @@ new module plus one line in ``scan_text``.
 
 Currently implemented:
 
-* ``O001`` OrjsonOverStdlibJson — ``json.dumps`` / ``json.loads`` call sites
-  where ``json`` resolves to the stdlib module; prefer ``orjson``.
+* ``O001`` MsgspecOverStdlibJson — ``json.dumps`` / ``json.loads`` call sites
+  where ``json`` resolves to the stdlib module; prefer ``msgspec``.
 * ``O002`` LegacyAssetSerialization — ``.dict()`` in a module importing pyatlan
   asset models; serialize through the SDK's ``entity_bytes`` seam.
 * ``O003`` UntypedAssetMapperReturn — a function that builds a pyatlan asset and
@@ -24,6 +24,9 @@ Currently implemented:
 * ``O006`` DirectRocksdictImport — app code importing ``rocksdict`` directly
   (rather than the SDK's ``SpillableDict``).
 
+* ``O007`` ReplaceOrjson — identify API references and their msgspec replacements.
+* ``O008`` OrjsonImport — catch remaining imports, including unused aliases.
+
 Inline suppression
 ------------------
 Add a ``# conformance: ignore[O001] <reason>`` comment on the offending line or
@@ -33,7 +36,7 @@ Known coverage limits (intentional — biased toward zero false positives at WAR
 tier; documented rather than silently capped):
 
 * **Out of scope by design:** ``json.dump`` / ``json.load`` (file-object APIs
-  orjson does not provide), ``json.JSONDecodeError`` / ``JSONEncoder``, and
+  msgspec does not provide), ``json.JSONDecodeError`` / ``JSONEncoder``, and
   other JSON libraries (``ujson``, ``simplejson``, ``rapidjson``) — O001 targets
   stdlib ``json`` only.
 * **False negatives (not chased — same limitation the E-series accepts):**
@@ -59,10 +62,11 @@ from conformance.suite.checks._ast_common import (
 from conformance.suite.schema.findings import Finding
 
 from ._asset_mapper import check_o002, check_o003
+from ._orjson import check_orjson
 from ._pyatlan_v9 import check_o004
 from ._rocksdict import check_o006
 from ._stdlib_json import (
-    OrjsonOverStdlibJsonChecker,
+    MsgspecOverStdlibJsonChecker,
     _collect_json_bindings,
     _collect_json_fallback_calls,
 )
@@ -89,7 +93,7 @@ def scan_text(text: str, file: str) -> list[Finding]:
     module_names, func_names = _collect_json_bindings(tree)
     fallback_calls = _collect_json_fallback_calls(tree, module_names, func_names)
     directives = _parse_directives(text)
-    checker = OrjsonOverStdlibJsonChecker(
+    checker = MsgspecOverStdlibJsonChecker(
         filename=file,
         directives=directives,
         json_module_names=module_names,
@@ -103,6 +107,7 @@ def scan_text(text: str, file: str) -> list[Finding]:
         + check_o003(tree, file, directives)
         + check_o004(tree, file, directives)
         + check_o006(tree, file, directives)
+        + check_orjson(tree, file, directives)
     )
 
 

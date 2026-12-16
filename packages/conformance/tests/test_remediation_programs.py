@@ -171,33 +171,17 @@ def test_every_area_declares_rule_ids(area: str) -> None:
     )
 
 
-def test_o001_prescription_warns_orjson_bypasses_default() -> None:
-    """orjson serializes datetime/date/time/UUID/dataclasses natively and never
-    consults ``default``. NumPy is not native unless ``OPT_SERIALIZE_NUMPY`` is
-    set. ``json.dumps`` supports none of them, so a ``default=`` on a stdlib
-    call is very often there to encode exactly one of those — and the swap
-    silently stops calling it.
-
-    The prescription used to say only that ``default=`` "stays as the default
-    keyword (orjson supports it)", which is true and, on its own, misleading: the
-    finding clears, the output shape changes, and a re-detect reports a clean
-    fix. It cost a connector every date attribute on its published assets
-    (ATLAS-404-00-007), caught by a pre-existing unit test rather than by any
-    gate.
-
-    So the prose must name the bypass AND the passthrough options that restore
-    the old behaviour (datetime *and* dataclass), plus the NumPy qualifier so
-    the native-type inventory cannot regress.
-    """
+def test_o001_prescription_warns_msgspec_bypasses_default() -> None:
+    """Native encoders bypass custom hooks."""
     text = _read("areas/optimizations.prose.md")
-    start = text.index("**O001 OrjsonOverStdlibJson**")
+    start = text.index("**O001 MsgspecOverStdlibJson**")
     prescription = text[start : text.index("**O002", start)]
 
     for needle in (
         "default",
-        "OPT_PASSTHROUGH_DATETIME",
-        "OPT_PASSTHROUGH_DATACLASS",
-        "OPT_SERIALIZE_NUMPY",
+        "enc_hook",
+        "dataclasses",
+        "NumPy",
         "datetime",
     ):
         assert needle in prescription, (
@@ -378,7 +362,7 @@ def test_e004_prose_states_the_sanitizer_level_and_the_inline_row() -> None:
 
 
 def test_o001_prose_names_the_three_dropped_tolerances() -> None:
-    """orjson raises on non-str keys and >64-bit ints and writes NaN as null.
+    """Review native key, number and NaN behavior.
 
     A straight swap that ignores these breaks at runtime on data the tests may
     not carry (found remediating atlan-mode-app, FND-2549).
@@ -818,7 +802,7 @@ def _rule_bullet(area: str, rule_id: str) -> str:
 
 def test_o001_prescription_names_the_byte_changing_defaults() -> None:
     """A stdlib `json.dumps` with default arguments does not round-trip through
-    orjson byte-for-byte: orjson is always compact and never escapes non-ASCII.
+    msgspec byte-for-byte: msgspec is always compact and never escapes non-ASCII.
 
     The parsed value is unchanged, so the orthogonal gate passes, and the only
     place the difference shows is whatever hashes, commits or byte-compares the
@@ -833,7 +817,7 @@ def test_o001_prescription_names_the_byte_changing_defaults() -> None:
 
 def test_o001_prose_leaves_an_externally_byte_consumed_dumps_on_stdlib() -> None:
     """The byte-changing-defaults bullet said to prove the change and residue it,
-    but no orjson call can reproduce stdlib's default bytes, so for a string
+    but no msgspec call can reproduce stdlib's default bytes, so for a string
     published as an asset attribute value (the publish app hashes it) there is
     nothing to prove: every swap churns every asset once on every tenant. The
     prose must name the stdlib carve-out next to the UUID one and say how to
@@ -849,7 +833,7 @@ def test_o001_prose_leaves_an_externally_byte_consumed_dumps_on_stdlib() -> None
         "serializes a whole entity or document never qualifies",
         "hashed as text",
         "parses the whole document",
-        "byte-identical to `orjson.dumps(...).decode()` and makes the swap",
+        "byte-identical to `msgspec.json.encode(...).decode()` and makes the swap",
     ):
         assert needle in bullet, f"O001's prescription does not say {needle!r}"
 

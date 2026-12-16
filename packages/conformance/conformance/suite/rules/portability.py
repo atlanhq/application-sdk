@@ -79,7 +79,7 @@ RULES: tuple[RuleDefinition, ...] = (
             "Fix it one of two ways, and the right one depends on what the text\n"
             "is for:\n"
             "\n"
-            "* The value is parsed as JSON — ``orjson.loads(path.read_text())`` or\n"
+            "* The value is parsed as JSON — ``msgspec.json.decode(path.read_text())`` or\n"
             "  ``json.loads(path.read_text())``.  Both parsers accept ``bytes``\n"
             "  natively, so use ``path.read_bytes()``: the decode step is a wasted\n"
             "  round trip *and* is the entire source of the locale dependency.\n"

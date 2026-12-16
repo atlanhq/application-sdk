@@ -1718,7 +1718,7 @@ path component, and this rule governs that package's sources too).
   text handle.
 
   **Two remedies, and picking the wrong one is the common mistake.**  When the
-  read feeds `orjson.loads` / `json.loads` — the message says so, naming the
+  read feeds `msgspec.json.decode` / `json.loads` — the message says so, naming the
   parser — the fix is `path.read_bytes()`: both parsers accept bytes natively,
   so the decode is a wasted round trip *and* is the entire source of the locale
   dependency.  Adding `encoding="utf-8"` there papers over a conversion that
