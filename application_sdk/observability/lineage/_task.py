@@ -524,7 +524,9 @@ async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
             )
             return LineageCoverageOutput(
                 coverage_status="FAILED",
-                error=type(exc).__name__,
+                # A run that had already failed keeps its own cause; the row
+                # in the store has it too.
+                error=str(summary.get("coverageError") or type(exc).__name__),
                 coverage_prefix=coverage_prefix,
                 store_status=store_status,
                 store_error=store_error,

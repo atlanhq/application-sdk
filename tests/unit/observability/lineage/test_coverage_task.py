@@ -563,6 +563,23 @@ async def test_a_classify_timeout_and_a_dead_child_read_differently(
     assert [status for _, status in FakeApp.stored] == ["FAILED"]
 
 
+async def test_a_failed_upload_keeps_the_failed_run_s_own_cause(
+    local_task, tmp_path, monkeypatch
+):
+    """The run had already FAILED for its own reason; the summary's upload
+    failing too must not replace that reason in the step's result."""
+
+    async def broken(*args, **kwargs):
+        raise OSError("bucket gone")
+
+    monkeypatch.setattr("application_sdk.storage.upload_prefix", broken)
+    out = await run_lineage_coverage(
+        FakeApp(),  # type: ignore[arg-type]
+        LineageCoverageInput(output_prefix=str(tmp_path / "missing" / "transformed")),
+    )
+    assert (out.coverage_status, out.error) == ("FAILED", "OutputNotFound")
+
+
 async def test_a_dead_child_is_failed_not_raised(local_task, output_dir, monkeypatch):
     monkeypatch.setattr(task_module, "classify_run", lambda *args: None)
     out = await run_lineage_coverage(
