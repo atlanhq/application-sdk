@@ -391,6 +391,31 @@ async def _merged_parts(
     return merged, fetched
 
 
+async def _summarise(
+    app: App,
+    read_dir: str | None,
+    missing: str,
+    coverage_dir: str,
+    parts_dir: str,
+    store: ObjectStore | None,
+    run: dict[str, Any],
+) -> dict[str, Any]:
+    """The run's summary. With no output to read (``read_dir`` is ``None``),
+    the FAILED summary naming ``missing``, so the store still gets the run's
+    row and the log says why. Never raises."""
+    if read_dir is None:
+        return _failed_summary(
+            type(app).lineage_coverage,
+            coverage_dir,
+            run,
+            FileNotFoundError(),
+            error=missing,
+        )
+    merged, parts = await _merged_parts(parts_dir, store)
+    await run_in_thread(merged.save, os.path.join(coverage_dir, RECORDED_FILE))
+    return await _classify(app, read_dir, coverage_dir, run, parts)
+
+
 async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
 
     app_cls = type(app)
@@ -420,18 +445,9 @@ async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
         read_dir, missing = await _fetch_output(
             input.output_prefix, output_dir, context.upstream_storage or deployment
         )
-        if read_dir is None:
-            summary = _failed_summary(
-                app_cls.lineage_coverage, coverage_dir, run, FileNotFoundError()
-            )
-            log_coverage_event(summary)
-            return LineageCoverageOutput(
-                coverage_status="FAILED", error=missing, coverage_prefix=coverage_prefix
-            )
-        merged, parts = await _merged_parts(parts_dir, deployment)
-        await run_in_thread(merged.save, os.path.join(coverage_dir, RECORDED_FILE))
-
-        summary = await _classify(app, read_dir, coverage_dir, run, parts)
+        summary = await _summarise(
+            app, read_dir, missing, coverage_dir, parts_dir, deployment, run
+        )
         log_coverage_event(summary)
 
         status = str(summary.get("coverageStatus") or "FAILED")

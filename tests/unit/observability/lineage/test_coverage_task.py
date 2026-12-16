@@ -303,13 +303,32 @@ async def test_no_spec_or_coverage_off_is_skipped(local_task, output_dir, monkey
     assert local_task.uploads == []
 
 
-async def test_output_that_is_not_there_is_failed_not_raised(local_task, tmp_path):
+@pytest.mark.parametrize(
+    "cause", ["OutputNotFound", "OutputDownloadFailed", "InsufficientDisk"]
+)
+async def test_an_output_that_can_t_be_read_still_reaches_the_store(
+    local_task, tmp_path, monkeypatch, cause
+):
+    """Nothing is classified, but the store still gets the run's FAILED row
+    and the summary and the log name the real cause."""
+    from application_sdk.observability.lineage import run as run_module
+
+    if cause == "OutputDownloadFailed":
+        monkeypatch.setattr(task_module, "_fetch", AsyncMock(return_value=None))
+    if cause == "InsufficientDisk":
+        monkeypatch.setattr(task_module, "_fits_on_disk", AsyncMock(return_value=False))
+    warned: list[tuple] = []
+    monkeypatch.setattr(
+        run_module.logger, "warning", lambda *args, **kwargs: warned.append(args)
+    )
     out = await run_lineage_coverage(
         FakeApp(),  # type: ignore[arg-type]
         LineageCoverageInput(output_prefix=str(tmp_path / "missing" / "transformed")),
     )
-    assert (out.coverage_status, out.error) == ("FAILED", "OutputNotFound")
-    assert FakeApp.stored == []
+    assert (out.coverage_status, out.error) == ("FAILED", cause)
+    assert [status for _, status in FakeApp.stored] == ["FAILED"]
+    assert json.loads(local_task.files[SUMMARY_FILE])["coverageError"] == cause
+    assert any(cause in args for args in warned)
 
 
 @pytest.mark.parametrize("name", ["result-0.parquet", "result-0.jsonl", "a.json.gz"])
@@ -343,7 +362,8 @@ async def test_a_download_error_is_failed_even_with_a_local_copy(
         LineageCoverageInput(output_prefix=str(output_dir)),
     )
     assert (out.coverage_status, out.error) == ("FAILED", "OutputDownloadFailed")
-    assert local_task.uploads == []
+    # Only the FAILED summary goes up: nothing was classified.
+    assert [json.loads(files) for _, files in local_task.uploads] == [[SUMMARY_FILE]]
 
 
 async def test_no_object_store_reads_the_local_folder(
@@ -411,7 +431,8 @@ async def test_output_too_big_for_the_disk_is_not_downloaded(
     listing.assert_awaited_once()
     fetch.assert_not_awaited()
     download.assert_not_awaited()
-    assert local_task.uploads == []
+    # Only the FAILED summary goes up: nothing was classified.
+    assert [json.loads(files) for _, files in local_task.uploads] == [[SUMMARY_FILE]]
 
 
 async def test_output_that_fits_or_cannot_be_sized_is_downloaded(

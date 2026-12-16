@@ -537,12 +537,19 @@ def _failed_summary(
     output_dir: str,
     run: dict[str, Any] | None,
     exc: Exception,
+    *,
+    error: str | None = None,
 ) -> dict[str, Any]:
-    """The FAILED summary, written to ``output_dir`` when possible. Never raises."""
+    """The FAILED summary, written to ``output_dir`` when possible. Never raises.
+
+    ``error`` names the cause when the caller knows it better than ``exc``
+    (the coverage task's ``InsufficientDisk``, ``OutputDownloadFailed``,
+    ``OutputNotFound``); the summary and the log then carry it."""
+    cause = error or type(exc).__name__
     failed: dict[str, Any] = {
         "ledgerVersion": LEDGER_VERSION,
         "coverageStatus": "FAILED",
-        "coverageError": type(exc).__name__,
+        "coverageError": cause,
         "run": run or {},
     }
     with contextlib.suppress(Exception):
@@ -556,8 +563,8 @@ def _failed_summary(
     with contextlib.suppress(Exception):
         logger.warning(
             "Lineage coverage step failed with %s; lineage is unaffected",
-            type(exc).__name__,
-            exc_info=exc,
+            cause,
+            exc_info=None if error else exc,
         )
     # Its own block: a logger that raises must not skip the cleanup.
     with contextlib.suppress(Exception):
