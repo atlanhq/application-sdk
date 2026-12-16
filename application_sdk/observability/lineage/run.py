@@ -35,6 +35,11 @@ Statuses:
   - ``RECORDER_PARTS_UNREADABLE``: a recorder file another activity saved could
     not be read, so its reasons are missing. ``recorderUnreadableParts``
     counts them.
+  - ``NO_JSON_OUTPUT``: no output file was read (none ends in ``.json``), so
+    there are no rows; the output may be in a form the step does not read.
+  - ``RECORDER_PARTS_MISSING``: fewer recorder parts were found than
+    activities ran, so some activity's reasons were lost (a failed or
+    timed-out save). ``recorderPartsMissing`` counts them.
 - ``FAILED``: the step itself failed; ``coverageError`` names the exception type.
 
 The step logs the run's count row (:data:`LINEAGE_COVERAGE_EVENT`) itself, with
@@ -215,6 +220,16 @@ def classify(
         if partial is not None:
             return assess(LineageStatus.PARTIAL_LINEAGE, partial)
         return assess(LineageStatus.HAS_LINEAGE)
+    return _without_lineage(asset, recorded, registry, type_reason)
+
+
+def _without_lineage(
+    asset: DerivedAsset,
+    recorded: Recorded | None,
+    registry: ReasonRegistry,
+    type_reason: tuple[type[LineageReason], str | None] | None,
+) -> Assessment:
+    """Why an asset that has no lineage has none."""
     if type_reason is not None and asset.processes == 0:
         # Said once for the type (a setting turns its lineage off): it explains
         # an asset nothing was written for, whatever a path recorded on the way.
@@ -231,6 +246,26 @@ def classify(
         LineageStatus.MISSING_LINEAGE,
         registry.resolve(code) if code else UninstrumentedPath,
     )
+
+
+def _orphans(recorder: RecorderLike, unclaimed: set[str]) -> tuple[int, Counter[str]]:
+    """What was recorded under keys no asset claimed: how many of those keys
+    hold a reason for an asset, and every reason code with its count.
+
+    Only a lost asset reason is a warning: field reasons under a parent the
+    run doesn't hold are counted, since that parent may be out of scope.
+    """
+    asset_keys = 0
+    reasons: Counter[str] = Counter()
+    for key in unclaimed:
+        orphan = recorder.get(key)
+        if orphan is not None:
+            codes = _asset_codes(orphan)
+            asset_keys += bool(codes)
+            reasons.update(codes)
+            # Field reasons are held as counts.
+            reasons.update(orphan.field_missing)
+    return asset_keys, reasons
 
 
 def _usable_assessment(value: object) -> TypeGuard[Assessment]:
@@ -315,9 +350,14 @@ def write_coverage(
     registry: ReasonRegistry,
     run: dict[str, Any] | None = None,
     refine: Refine | None = None,
+    *,
+    missing_parts: int = 0,
 ) -> dict[str, Any]:
     """Write the asset rows, the ref rows and the summary. Raises on failure;
-    apps call :func:`run_coverage_step`, which doesn't."""
+    apps call :func:`run_coverage_step`, which doesn't.
+
+    ``missing_parts`` is how many recorder files the caller expected and did
+    not find (the SDK's coverage task)."""
     os.makedirs(output_dir, exist_ok=True)
     stats = ReadStats()
     counts = CoverageCounts()
@@ -374,18 +414,7 @@ def write_coverage(
             )
             assets_out.write(b"\n")
             rows += 1
-    orphan_reasons: Counter[str] = Counter()
-    # Only a lost asset reason is a warning: field reasons under a parent the
-    # run doesn't hold are counted, since that parent may be out of scope.
-    orphan_asset_keys = 0
-    for key in unclaimed:
-        orphan = recorder.get(key)
-        if orphan is not None:
-            codes = _asset_codes(orphan)
-            orphan_asset_keys += bool(codes)
-            orphan_reasons.update(codes)
-            # Field reasons are held as counts.
-            orphan_reasons.update(orphan.field_missing)
+    orphan_asset_keys, orphan_reasons = _orphans(recorder, unclaimed)
     recorder_error = getattr(recorder, "error", None)
     skipped_calls = getattr(recorder, "skipped_calls", 0) or 0
     unreadable_parts = getattr(recorder, "unreadable_parts", 0) or 0
@@ -397,11 +426,13 @@ def write_coverage(
                 stats.process_outputs_without_an_entity,
             ),
             ("UNREADABLE_LINES", stats.unreadable_lines),
+            ("NO_JSON_OUTPUT", stats.files == 0),
             ("RECORDER_SKIPPED_CALLS", skipped_calls),
             ("RECORDER_PARTS_UNREADABLE", unreadable_parts),
             ("REFINE_ERRORS", refine_errors),
             ("ORPHAN_RECORDED_KEYS", orphan_asset_keys),
             ("UNREGISTERED_REASON_CODES", len(unregistered)),
+            ("RECORDER_PARTS_MISSING", missing_parts),
         )
         if hit
     ]
@@ -413,6 +444,7 @@ def write_coverage(
         "recorderError": recorder_error,
         "recorderSkippedCalls": skipped_calls,
         "recorderUnreadableParts": unreadable_parts,
+        "recorderPartsMissing": missing_parts,
         "refineErrors": refine_errors,
         "orphanRecordedKeys": len(unclaimed),
         "orphanRecordedAssetKeys": orphan_asset_keys,
@@ -460,6 +492,7 @@ def run_coverage_step(
     refine: Refine | None = None,
     *,
     log_event: bool = True,
+    missing_parts: int = 0,
 ) -> dict[str, Any]:
     """Run coverage after the lineage step. Never raises.
 
@@ -470,10 +503,18 @@ def run_coverage_step(
 
     ``log_event=False`` is for a caller that runs this in a child process and
     logs the event itself from the summary (the SDK's coverage task).
+    ``missing_parts``: see :func:`write_coverage`.
     """
     try:
         summary = write_coverage(
-            paths, output_dir, spec, recorder, registry, run, refine
+            paths,
+            output_dir,
+            spec,
+            recorder,
+            registry,
+            run,
+            refine,
+            missing_parts=missing_parts,
         )
     except Exception as exc:  # noqa: BLE001 - reported as FAILED, never raised
         summary = _failed_summary(spec, output_dir, run, exc)
@@ -490,15 +531,23 @@ def log_coverage_event(summary: dict[str, Any]) -> None:
 
 def _failed_summary(
     spec: CoverageSpec | None,
-    output_dir: str,
+    output_dir: str | None,
     run: dict[str, Any] | None,
     exc: Exception,
+    *,
+    error: str | None = None,
 ) -> dict[str, Any]:
-    """The FAILED summary, written to ``output_dir`` when possible. Never raises."""
+    """The FAILED summary, written to ``output_dir`` when possible (not at all
+    when it is ``None``). Never raises.
+
+    ``error`` names the cause when the caller knows it better than ``exc``
+    (the coverage task's ``InsufficientDisk``, ``OutputDownloadFailed``,
+    ``OutputNotFound``); the summary and the log then carry it."""
+    cause = error or type(exc).__name__
     failed: dict[str, Any] = {
         "ledgerVersion": LEDGER_VERSION,
         "coverageStatus": "FAILED",
-        "coverageError": type(exc).__name__,
+        "coverageError": cause,
         "run": run or {},
     }
     with contextlib.suppress(Exception):
@@ -512,9 +561,14 @@ def _failed_summary(
     with contextlib.suppress(Exception):
         logger.warning(
             "Lineage coverage step failed with %s; lineage is unaffected",
-            type(exc).__name__,
-            exc_info=exc,
+            cause,
+            # A raised exception keeps its traceback in the log (a classify
+            # child's raise site included); a stand-in made only to name the
+            # cause has none to show.
+            exc_info=exc if error is None or exc.__traceback__ is not None else None,
         )
+    if output_dir is None:
+        return failed
     # Its own block: a logger that raises must not skip the cleanup.
     with contextlib.suppress(Exception):
         os.makedirs(output_dir, exist_ok=True)

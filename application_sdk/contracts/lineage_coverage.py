@@ -30,6 +30,12 @@ class LineageCoverageInput(Input):
             folder its output is under) passes that one.
         app_version: The app version the rows carry. Empty: the app's build id,
             or its declared version.
+        expected_parts: Set by the SDK; leave it unset. How many of the app's
+            activities started in this run before the coverage step. Each
+            saves one recorder part, so fewer parts found means reasons were
+            lost and the run reads ``DEGRADED`` (``RECORDER_PARTS_MISSING``).
+            A count, not a list of activities: an extra part can hide a lost
+            one. ``None``: not known, so not checked.
     """
 
     output_prefix: str
@@ -41,6 +47,7 @@ class LineageCoverageInput(Input):
     coverage_prefix: str = ""
     run_id: str = ""
     app_version: str = ""
+    expected_parts: int | None = None
 
 
 class LineageCoverageOutput(Output):

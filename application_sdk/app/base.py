@@ -80,13 +80,13 @@ from application_sdk.contracts.cleanup import (
     StorageCleanupInput,
     StorageCleanupOutput,
 )
-from application_sdk.contracts.skipped_records import (
-    MergeSkippedRecordsInput,
-    MergeSkippedRecordsOutput,
-)
 from application_sdk.contracts.lineage_coverage import (
     LineageCoverageInput,
     LineageCoverageOutput,
+)
+from application_sdk.contracts.skipped_records import (
+    MergeSkippedRecordsInput,
+    MergeSkippedRecordsOutput,
 )
 from application_sdk.contracts.storage import (
     DownloadInput,
@@ -126,6 +126,7 @@ if TYPE_CHECKING:
 
     from application_sdk.execution.progress import ProgressWatchdogMode
     from application_sdk.observability.lineage.reader import CoverageSpec
+    from application_sdk.observability.lineage.run import Refine
     from application_sdk.validation.asset_rules import AssetCreationRules
 
 _task_logger = get_logger(__name__)
@@ -1064,11 +1065,18 @@ class App(ABC):
     Define the spec in (or import it from) the module that imports the app's
     own reason classes: the coverage task finds them by the app's package.
 
-    An app may also define ``refine_lineage_coverage`` (a ``staticmethod``
+    An app may also set :attr:`refine_lineage_coverage` for a rule only it
+    knows. Prefer recording a reason at the call site; the hook is for a rule
+    that reads the asset's own attributes."""
+
+    refine_lineage_coverage: ClassVar["Refine | None"] = None
+    """The app's own rule for :attr:`lineage_coverage` verdicts (ADR-0024).
+
+    ``None`` (default): the SDK's verdict stands. Otherwise a ``staticmethod``
     taking the asset, what was recorded for it and the SDK's assessment, and
-    returning an assessment or ``None``) for a rule only it knows. Prefer
-    recording a reason at the call site; the hook is for a rule that reads
-    the asset's own attributes."""
+    returning an assessment or ``None``. It runs in the coverage task's child
+    process, so it must be importable with the app's module. An error it
+    raises keeps the SDK's verdict and counts toward ``REFINE_ERRORS``."""
 
     legacy_workflow_types: ClassVar[Mapping[str, str]] = types.MappingProxyType({})
     """Inbound-only Temporal workflow type aliases: ``{alias: entry-point name}``.
@@ -2457,10 +2465,17 @@ class App(ABC):
         lost worker): coverage must never fail the run whose lineage it reads.
         The result's ``coverage_status`` says what happened. An app that declares no
         ``lineage_coverage`` gets ``SKIPPED`` and no activity is scheduled.
+
+        **Replay.** ``workflow.patched("lineage-coverage-step")`` guards the
+        activity: a run whose history predates the call (in flight when the
+        build that adds it deploys) replays with ``SKIPPED`` and schedules
+        nothing.
         """
         if type(self).lineage_coverage is None:
             return LineageCoverageOutput(coverage_status="SKIPPED")
         try:
+            if workflow.in_workflow() and not workflow.patched("lineage-coverage-step"):
+                return LineageCoverageOutput(coverage_status="SKIPPED")
             return await self.lineage_coverage_step(input)
         # conformance: ignore[E004] coverage is observe-only; its failure is
         # reported in the result and never fails the run.
@@ -2475,7 +2490,7 @@ class App(ABC):
             )
 
     async def store_lineage_coverage(
-        self, coverage_dir: str, summary: dict[str, Any]
+        self, coverage_dir: str | None, summary: dict[str, Any]
     ) -> str:
         """Hook: store this run's coverage rows somewhere queryable (MDLH).
 
@@ -2487,7 +2502,9 @@ class App(ABC):
 
         Also called for a run whose coverage ``FAILED`` (the summary then has
         ``coverageError`` and there are no row files), so the store can hold
-        that run's row and a reader sees the gap.
+        that run's row and a reader sees the gap. If the task could not even
+        create its folder (a full disk), ``coverage_dir`` is ``None``: there
+        are no files, so build the run's row from ``summary`` alone.
 
         Write so that a repeat for the same run replaces its rows.
         """

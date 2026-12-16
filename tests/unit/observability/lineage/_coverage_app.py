@@ -37,6 +37,7 @@ class FakeApp:
     """What the coverage task reads from an App, and nothing else."""
 
     lineage_coverage: ClassVar[CoverageSpec | None] = SPEC
+    refine_lineage_coverage: ClassVar[Any] = None
     version: ClassVar[str] = "1.2.3"
     _app_build_id: ClassVar[str] = ""
     _app_name = "bi"
@@ -61,3 +62,15 @@ class RefiningApp(FakeApp):
     @staticmethod
     def refine_lineage_coverage(asset: Any, recorded: Any, assessment: Any) -> Any:
         raise RuntimeError("an app's hook must not cost the run its rows")
+
+
+def slow_classify(*args: Any) -> dict[str, Any]:
+    """Stands in for ``classify_run`` in a child: holds its process a while."""
+    import time
+
+    time.sleep(8)
+    return {"coverageStatus": "OK"}
+
+
+def quick(value: int) -> int:
+    return value + 1

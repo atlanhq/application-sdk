@@ -417,49 +417,59 @@ class CoverageRecorder:
             unreadable = payload.get("unreadableParts") or 0
             if isinstance(unreadable, int) and not isinstance(unreadable, bool):
                 recorder.unreadable_parts = unreadable
-            # Absent in a file from before classes were kept; a definition
-            # that can't be rebuilt is skipped, never an error.
-            saved_reasons = payload.get("reasons")
-            if isinstance(saved_reasons, dict):
-                for code, saved in saved_reasons.items():
-                    rebuilt = _from_definition(str(code), saved)
-                    if rebuilt is not None:
-                        recorder._classes[str(code)] = rebuilt
-            saved_types = payload.get("typeReasons")
-            if isinstance(saved_types, dict):
-                for type_name, saved in saved_types.items():
-                    code = saved.get("code") if isinstance(saved, dict) else None
-                    if isinstance(code, str) and code:
-                        basis = saved.get("basis")
-                        recorder._type_reasons[str(type_name)] = (
-                            code,
-                            basis if isinstance(basis, str) and basis else None,
-                        )
-            keys = payload.get("keys")
-            if keys is not None and not isinstance(keys, dict):
-                raise TypeError("recorder keys is not an object")
-            for key, saved in (keys or {}).items():
-                try:
-                    recorder._by_key[str(key)] = Recorded(
-                        missing=_saved_codes(saved.get("missing")),
-                        partial=_saved_codes(saved.get("partial")),
-                        unusable=_saved_codes(saved.get("unusable")),
-                        details=_saved_mapping(saved.get("details")),
-                        attributes=_saved_mapping(saved.get("attributes")),
-                        field_missing=Counter(
-                            {
-                                str(code): int(count)
-                                for code, count in _saved_mapping(
-                                    saved.get("fieldMissing")
-                                ).items()
-                            }
-                        ),
-                    )
-                except Exception:  # noqa: BLE001 - drop the entry, keep the rest
-                    recorder.error = recorder.error or "MalformedRecorderEntry"
+            recorder._read_reasons(payload)
+            recorder._read_keys(payload.get("keys"))
         except Exception as exc:  # noqa: BLE001 - coverage must not fail the step
             recorder.error = recorder.error or type(exc).__name__
         return recorder
+
+    def _read_reasons(self, payload: dict[str, Any]) -> None:
+        """The saved reason definitions and type reasons. Both are absent in a
+        file from before they were kept; one that can't be read is skipped,
+        never an error."""
+        saved_reasons = payload.get("reasons")
+        if isinstance(saved_reasons, dict):
+            for code, saved in saved_reasons.items():
+                rebuilt = _from_definition(str(code), saved)
+                if rebuilt is not None:
+                    self._classes[str(code)] = rebuilt
+        saved_types = payload.get("typeReasons")
+        if isinstance(saved_types, dict):
+            for type_name, saved in saved_types.items():
+                code = saved.get("code") if isinstance(saved, dict) else None
+                if isinstance(code, str) and code:
+                    basis = saved.get("basis")
+                    self._type_reasons[str(type_name)] = (
+                        code,
+                        basis if isinstance(basis, str) and basis else None,
+                    )
+
+    def _read_keys(self, keys: object) -> None:
+        """What was recorded per key. A malformed entry is dropped and named in
+        ``error``; the rest are kept. Raises if ``keys`` is not an object."""
+        if keys is None:
+            return
+        if not isinstance(keys, dict):
+            raise TypeError("recorder keys is not an object")
+        for key, saved in keys.items():
+            try:
+                self._by_key[str(key)] = Recorded(
+                    missing=_saved_codes(saved.get("missing")),
+                    partial=_saved_codes(saved.get("partial")),
+                    unusable=_saved_codes(saved.get("unusable")),
+                    details=_saved_mapping(saved.get("details")),
+                    attributes=_saved_mapping(saved.get("attributes")),
+                    field_missing=Counter(
+                        {
+                            str(code): int(count)
+                            for code, count in _saved_mapping(
+                                saved.get("fieldMissing")
+                            ).items()
+                        }
+                    ),
+                )
+            except Exception:  # noqa: BLE001 - drop the entry, keep the rest
+                self.error = self.error or "MalformedRecorderEntry"
 
     def merge(self, other: CoverageRecorder) -> None:
         """Add what ``other`` holds, as if its calls had come after this
