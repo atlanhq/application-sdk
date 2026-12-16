@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+from concurrent.futures.process import BrokenProcessPool
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -495,6 +496,71 @@ async def test_a_failed_upload_is_reported(local_task, output_dir, monkeypatch):
         LineageCoverageInput(output_prefix=str(output_dir)),
     )
     assert (out.coverage_status, out.error) == ("FAILED", "OSError")
+
+
+async def test_a_full_disk_at_the_temp_folder_still_reaches_the_store(
+    local_task, output_dir, monkeypatch
+):
+    """The task can't create its scratch folder: nothing is read, but the
+    store still gets the run's FAILED row, naming the cause."""
+    import errno
+
+    from application_sdk.observability.lineage import run as run_module
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    seen: list[dict] = []
+
+    async def store(self, coverage_dir, summary):
+        seen.append(summary)
+        return "OK"
+
+    monkeypatch.setattr(FakeApp, "store_lineage_coverage", store)
+    warned: list[tuple] = []
+    monkeypatch.setattr(
+        run_module.logger, "warning", lambda *args, **kwargs: warned.append(args)
+    )
+    with private_stdlib(task_module, "tempfile") as local_tempfile:
+        monkeypatch.setattr(local_tempfile, "mkdtemp", full)
+        out = await run_lineage_coverage(
+            FakeApp(),  # type: ignore[arg-type]
+            LineageCoverageInput(output_prefix=str(output_dir)),
+        )
+    assert (out.coverage_status, out.error) == ("FAILED", "InsufficientDisk")
+    assert [(s["coverageStatus"], s["coverageError"]) for s in seen] == [
+        ("FAILED", "InsufficientDisk")
+    ]
+    assert out.store_status == "OK"
+    assert any("InsufficientDisk" in args for args in warned)
+
+
+@pytest.mark.parametrize(
+    "failure, cause",
+    [
+        (TimeoutError("classify ran out of time"), "ClassifyTimeout"),
+        (BrokenProcessPool("the child died"), "ClassifyChildDied"),
+    ],
+    ids=["timeout", "child-died"],
+)
+async def test_a_classify_timeout_and_a_dead_child_read_differently(
+    local_task, output_dir, monkeypatch, failure, cause
+):
+    from application_sdk._runtime import offload
+
+    async def fail(*args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(task_module, "_ISOLATE", True)
+    monkeypatch.setattr(offload, "run_fault_isolated", fail)
+    monkeypatch.setattr(task_module, "run_fault_isolated", fail)
+    out = await run_lineage_coverage(
+        FakeApp(),  # type: ignore[arg-type]
+        LineageCoverageInput(output_prefix=str(output_dir)),
+    )
+    assert (out.coverage_status, out.error) == ("FAILED", cause)
+    assert json.loads(local_task.files[SUMMARY_FILE])["coverageError"] == cause
+    assert [status for _, status in FakeApp.stored] == ["FAILED"]
 
 
 async def test_a_dead_child_is_failed_not_raised(local_task, output_dir, monkeypatch):

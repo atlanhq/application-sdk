@@ -16,11 +16,13 @@ across activities.
 from __future__ import annotations
 
 import asyncio
+import errno
 import glob
 import importlib
 import os
 import shutil
 import tempfile
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
@@ -28,7 +30,7 @@ from typing import TYPE_CHECKING, Any, cast
 import orjson
 
 from application_sdk import constants, storage
-from application_sdk._runtime.offload import run_best_effort, run_in_thread
+from application_sdk._runtime.offload import run_fault_isolated, run_in_thread
 from application_sdk.contracts.lineage_coverage import (
     LineageCoverageInput,
     LineageCoverageOutput,
@@ -316,8 +318,9 @@ async def _classify(
     run: dict[str, Any],
     missing_parts: int,
 ) -> dict[str, Any]:
-    """Classify in a child process with a timeout; a FAILED summary if the
-    child died, timed out or could not start. Never raises."""
+    """Classify in a child process with a timeout; a FAILED summary naming
+    what went wrong if it didn't finish (``ClassifyTimeout``,
+    ``ClassifyChildDied``, or the error's type). Never raises."""
 
     app_cls = type(app)
     args = (
@@ -329,25 +332,34 @@ async def _classify(
         run,
         missing_parts,
     )
-    summary: dict[str, Any] | None
-    if _ISOLATE:
-        # A single-use child, not the shared width-1 pool: on a 1-CPU pod that
-        # pool is also the default one, and upload validation would queue
-        # behind a classify of up to its whole timeout. A timeout here then
-        # kills only this child, and its memory goes back when it ends.
-        summary = await run_best_effort(
-            classify_run,
-            *args,
-            label="Lineage coverage",
-            logger=logger,
-            timeout=CLASSIFY_TIMEOUT_SECONDS,
-            fresh_child=True,
-        )
-    else:
-        summary = await run_in_thread(classify_run, *args)
+    summary: Any = None
+    failure: Exception = ChildProcessError()
+    cause = "ChildProcessError"
+    try:
+        if _ISOLATE:
+            # A single-use child, not the shared width-1 pool: on a 1-CPU pod
+            # that pool is also the default one, and upload validation would
+            # queue behind a classify of up to its whole timeout. A timeout
+            # here then kills only this child, and its memory goes back when
+            # it ends.
+            summary = await run_fault_isolated(
+                classify_run,
+                *args,
+                timeout=CLASSIFY_TIMEOUT_SECONDS,
+                fresh_child=True,
+            )
+        else:
+            summary = await run_in_thread(classify_run, *args)
+    except TimeoutError as exc:
+        failure, cause = exc, "ClassifyTimeout"
+    except BrokenProcessPool as exc:
+        failure, cause = exc, "ClassifyChildDied"
+    except Exception as exc:  # noqa: BLE001 - reported as FAILED, never raised
+        failure, cause = exc, type(exc).__name__
     if not isinstance(summary, dict):
+        # _failed_summary logs the cause.
         summary = _failed_summary(
-            app_cls.lineage_coverage, coverage_dir, run, ChildProcessError()
+            app_cls.lineage_coverage, coverage_dir, run, failure, error=cause
         )
     return summary
 
@@ -420,6 +432,41 @@ async def _summarise(
     return await _classify(app, read_dir, coverage_dir, run, missing_parts)
 
 
+def _make_work_folder() -> str:
+    """A fresh folder under ``TEMPORARY_PATH`` with the task's three
+    subfolders. Raises ``OSError`` (a full or read-only disk), leaving no
+    half-made folder behind."""
+    os.makedirs(constants.TEMPORARY_PATH, exist_ok=True)
+    work = tempfile.mkdtemp(prefix="lineage-coverage-", dir=constants.TEMPORARY_PATH)
+    try:
+        for name in ("output", COVERAGE_DIR, "parts"):
+            os.makedirs(os.path.join(work, name), exist_ok=True)
+    except OSError:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+    return work
+
+
+async def _without_a_work_folder(
+    app: App, exc: OSError, run: dict[str, Any], coverage_prefix: str
+) -> LineageCoverageOutput:
+    """The task could not create its folder, so nothing is read, written or
+    uploaded. The store still gets the run's FAILED row naming the cause
+    (``InsufficientDisk``, or ``WorkFolderUnavailable``), with an empty
+    ``coverage_dir``. Never raises."""
+    cause = "InsufficientDisk" if exc.errno == errno.ENOSPC else "WorkFolderUnavailable"
+    summary = _failed_summary(type(app).lineage_coverage, None, run, exc, error=cause)
+    log_coverage_event(summary)
+    store_status, store_error = await _store_rows(app, "", summary)
+    return LineageCoverageOutput(
+        coverage_status="FAILED",
+        error=cause,
+        coverage_prefix=coverage_prefix,
+        store_status=store_status,
+        store_error=store_error,
+    )
+
+
 async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
 
     app_cls = type(app)
@@ -435,16 +482,14 @@ async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
     )
     run = _run_metadata(app, input, constants.APPLICATION_VERSION)
 
-    os.makedirs(constants.TEMPORARY_PATH, exist_ok=True)
-    work = await run_in_thread(
-        tempfile.mkdtemp, prefix="lineage-coverage-", dir=constants.TEMPORARY_PATH
-    )
+    try:
+        work = await run_in_thread(_make_work_folder)
+    except OSError as exc:
+        return await _without_a_work_folder(app, exc, run, coverage_prefix)
     try:
         output_dir = os.path.join(work, "output")
         coverage_dir = os.path.join(work, COVERAGE_DIR)
         parts_dir = os.path.join(work, "parts")
-        for path in (output_dir, coverage_dir, parts_dir):
-            os.makedirs(path, exist_ok=True)
 
         read_dir, missing = await _fetch_output(
             input.output_prefix, output_dir, context.upstream_storage or deployment

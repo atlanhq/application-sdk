@@ -531,13 +531,14 @@ def log_coverage_event(summary: dict[str, Any]) -> None:
 
 def _failed_summary(
     spec: CoverageSpec | None,
-    output_dir: str,
+    output_dir: str | None,
     run: dict[str, Any] | None,
     exc: Exception,
     *,
     error: str | None = None,
 ) -> dict[str, Any]:
-    """The FAILED summary, written to ``output_dir`` when possible. Never raises.
+    """The FAILED summary, written to ``output_dir`` when possible (not at all
+    when it is ``None``). Never raises.
 
     ``error`` names the cause when the caller knows it better than ``exc``
     (the coverage task's ``InsufficientDisk``, ``OutputDownloadFailed``,
@@ -563,6 +564,8 @@ def _failed_summary(
             cause,
             exc_info=None if error else exc,
         )
+    if output_dir is None:
+        return failed
     # Its own block: a logger that raises must not skip the cleanup.
     with contextlib.suppress(Exception):
         os.makedirs(output_dir, exist_ok=True)

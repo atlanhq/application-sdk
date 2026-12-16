@@ -2326,7 +2326,9 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
 
         Also called for a run whose coverage ``FAILED`` (the summary then has
         ``coverageError`` and there are no row files), so the store can hold
-        that run's row and a reader sees the gap.
+        that run's row and a reader sees the gap. If the task could not even
+        create its folder (a full disk), ``coverage_dir`` is ``""`` and only
+        ``summary`` describes the run.
 
         Write so that a repeat for the same run replaces its rows.
         """
