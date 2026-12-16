@@ -58,6 +58,7 @@ Evolution:
 
 import hashlib
 import inspect
+import math
 import posixpath
 import re
 import sys
@@ -289,6 +290,10 @@ def _canonical_default(obj: object) -> object:
         return {key: _canonical_default(val) for key, val in obj.items()}
     if isinstance(obj, (tuple, list)):
         return [_canonical_default(item) for item in obj]
+    if isinstance(obj, float) and abs(obj) >= 1e16 and math.isfinite(obj):
+        # Config hashes historically include the plus sign in positive exponents.
+        # Only a finite built-in float's numeric representation can enter Raw.
+        return msgspec.Raw(float.__repr__(obj).encode("ascii"))
     if isinstance(obj, datetime):
         return obj.isoformat()
     if isinstance(obj, BaseModel):

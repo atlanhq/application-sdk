@@ -1075,6 +1075,15 @@ class TestConfigHash:
         )
         assert obj.config_hash() == "64d3b8137504f59a"
 
+    def test_config_hash_keeps_positive_exponent_sign(self) -> None:
+        """Pin the pre-migration digest, including nested and non-finite floats."""
+
+        class Thresholds(Input):
+            values: Annotated[list[float], MaxItems(5)]
+
+        obj = Thresholds(values=[1e16, -1.125e20, 1e-6, 1e15, float("inf")])
+        assert obj.config_hash() == "aa61bdffdab1178c"
+
     def test_value_with_no_canonical_form_raises(self) -> None:
         class Opaque:
             def __str__(self) -> str:
