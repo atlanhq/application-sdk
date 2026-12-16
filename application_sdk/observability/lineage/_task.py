@@ -149,7 +149,7 @@ def classify_run(
     output_dir: str,
     coverage_dir: str,
     run: dict[str, Any],
-    recorder_parts: int | None = None,
+    missing_parts: int = 0,
 ) -> dict[str, Any]:
     """Classify one run. Module-level and picklable by reference: this is what
     the child process runs. Never raises; returns the summary.
@@ -181,7 +181,7 @@ def classify_run(
             run,
             cast("Refine", refine) if callable(refine) else None,
             log_event=False,
-            recorder_parts=recorder_parts,
+            missing_parts=missing_parts,
         )
     except Exception as exc:  # noqa: BLE001 - reported as FAILED, never raised
         return _failed_summary(spec, coverage_dir, run, exc)
@@ -314,7 +314,7 @@ async def _classify(
     output_dir: str,
     coverage_dir: str,
     run: dict[str, Any],
-    recorder_parts: int | None,
+    missing_parts: int,
 ) -> dict[str, Any]:
     """Classify in a child process with a timeout; a FAILED summary if the
     child died, timed out or could not start. Never raises."""
@@ -327,7 +327,7 @@ async def _classify(
         output_dir,
         coverage_dir,
         run,
-        recorder_parts,
+        missing_parts,
     )
     summary: dict[str, Any] | None
     if _ISOLATE:
@@ -394,14 +394,15 @@ async def _merged_parts(
 async def _summarise(
     app: App,
     read_dir: str | None,
-    missing: str,
+    cause: str,
     coverage_dir: str,
     parts_dir: str,
     store: ObjectStore | None,
     run: dict[str, Any],
+    expected_parts: int | None,
 ) -> dict[str, Any]:
     """The run's summary. With no output to read (``read_dir`` is ``None``),
-    the FAILED summary naming ``missing``, so the store still gets the run's
+    the FAILED summary naming ``cause``, so the store still gets the run's
     row and the log says why. Never raises."""
     if read_dir is None:
         return _failed_summary(
@@ -409,11 +410,14 @@ async def _summarise(
             coverage_dir,
             run,
             FileNotFoundError(),
-            error=missing,
+            error=cause,
         )
-    merged, parts = await _merged_parts(parts_dir, store)
+    merged, found = await _merged_parts(parts_dir, store)
     await run_in_thread(merged.save, os.path.join(coverage_dir, RECORDED_FILE))
-    return await _classify(app, read_dir, coverage_dir, run, parts)
+    missing_parts = 0
+    if expected_parts is not None and found is not None:
+        missing_parts = max(0, expected_parts - found)
+    return await _classify(app, read_dir, coverage_dir, run, missing_parts)
 
 
 async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
@@ -446,7 +450,14 @@ async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
             input.output_prefix, output_dir, context.upstream_storage or deployment
         )
         summary = await _summarise(
-            app, read_dir, missing, coverage_dir, parts_dir, deployment, run
+            app,
+            read_dir,
+            missing,
+            coverage_dir,
+            parts_dir,
+            deployment,
+            run,
+            input.expected_parts,
         )
         log_coverage_event(summary)
 

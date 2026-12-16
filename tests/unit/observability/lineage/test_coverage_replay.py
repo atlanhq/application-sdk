@@ -95,3 +95,52 @@ async def test_the_coverage_activity_is_scheduled_only_under_its_patch(
     assert out.coverage_status == expected
     assert app.lineage_coverage_step.await_count == int(patched)
     marker.assert_called_once_with("lineage-coverage-step")
+
+
+@pytest.mark.parametrize("recording", ["defaults", "flags_off"])
+async def test_a_committed_history_replays_with_coverage_on(
+    recording: str, clean_app_registry, clean_task_registry
+) -> None:
+    """The coverage interceptor counts activities in workflow code; that must
+    add no command, so every committed history replays with the flag on."""
+    from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
+
+    from application_sdk.app.base import _register_tasks
+    from application_sdk.execution._temporal.worker import build_interceptors
+    from application_sdk.execution._temporal.workflows import get_all_app_workflows
+    from application_sdk.execution.sandbox import SandboxConfig, host_library_modules
+    from application_sdk.execution.settings import InterceptorSettings
+    from tests.unit.execution.fixtures.replay.harness import RECORDINGS
+
+    clean_app_registry.register(
+        name=ReplayFixtureApp._app_name,
+        version=ReplayFixtureApp.version,
+        app_cls=ReplayFixtureApp,
+        input_type=ReplayFixtureApp._input_type,
+        output_type=ReplayFixtureApp._output_type,
+        entry_points=ReplayFixtureApp._app_metadata.entry_points,
+        legacy_workflow_types=ReplayFixtureApp._app_metadata.legacy_workflow_types,
+        allow_override=True,
+    )
+    _register_tasks(ReplayFixtureApp, ReplayFixtureApp._app_name)
+    flags = RECORDINGS[recording]
+    replayer = Replayer(
+        workflows=get_all_app_workflows(),
+        interceptors=build_interceptors(
+            InterceptorSettings(
+                enable_event_interceptor=flags["events"],
+                enable_cleanup_interceptor=flags["cleanup"],
+                enable_lineage_coverage=True,
+            )
+        ),
+        workflow_runner=SandboxedWorkflowRunner(
+            restrictions=SandboxConfig()
+            .with_passthrough_modules(*host_library_modules({"tests"}))
+            .to_temporal_restrictions()
+        ),
+        data_converter=pydantic_data_converter,
+    )
+    result = await replayer.replay_workflow(
+        load_fixture(recording), raise_on_replay_failure=False
+    )
+    assert result.replay_failure is None, result.replay_failure

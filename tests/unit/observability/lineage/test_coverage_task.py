@@ -546,24 +546,8 @@ async def test_the_task_reads_the_parts_the_activities_saved(
     assert rows["bare"]["reasonCode"] == "CUSTOM_SQL_PARSER_FAILURE"
 
 
-async def test_no_parts_with_unexplained_assets_is_degraded(
-    local_task, output_dir, monkeypatch
-):
-    """With no recorder part at all, every asset without lineage reads
-    uninstrumented: say so rather than report a clean run."""
-    monkeypatch.setattr(task_module, "_run_prefix", lambda: "artifacts/run")
-    out = await run_lineage_coverage(
-        FakeApp(),  # type: ignore[arg-type]
-        LineageCoverageInput(output_prefix=str(output_dir)),
-    )
-    assert out.coverage_status == "DEGRADED"
-    assert "NO_RECORDER_PARTS" in out.warnings
-
-
-async def test_no_parts_when_every_asset_has_lineage_is_ok(
-    local_task, tmp_path, monkeypatch
-):
-    """An app records nothing when nothing is missing, so no parts is normal."""
+def _all_with_lineage(tmp_path: Path) -> Path:
+    """An output where the one declared asset has a Process."""
     out_dir = tmp_path / "run" / "transformed"
     (out_dir / "assets").mkdir(parents=True)
     records = [
@@ -580,10 +564,61 @@ async def test_no_parts_when_every_asset_has_lineage_is_ok(
     (out_dir / "assets" / "result-0.json").write_text(
         "".join(json.dumps(r) + "\n" for r in records)
     )
+    return out_dir
+
+
+def _parts_landing(monkeypatch, parts: dict[str, CoverageRecorder]) -> None:
+    """The parts download lands ``parts``; the output is the local folder."""
+
+    async def fetch(prefix, local_dir, store):
+        if prefix.endswith("lineage-coverage/parts"):
+            for name, recorder in parts.items():
+                write_part(Path(local_dir), name, recorder, "2026-01-01T00:00:01+00:00")
+            return len(parts)
+        return 0
+
+    monkeypatch.setattr(task_module, "_fetch", fetch)
     monkeypatch.setattr(task_module, "_run_prefix", lambda: "artifacts/run")
+
+
+async def test_the_only_part_lost_is_degraded_even_with_full_lineage(
+    local_task, tmp_path, monkeypatch
+):
+    """The lost part said the asset's lineage was partial. Without it the
+    asset reads VALID; the run must not read OK."""
+    _parts_landing(monkeypatch, {})
     out = await run_lineage_coverage(
         FakeApp(),  # type: ignore[arg-type]
-        LineageCoverageInput(output_prefix=str(out_dir)),
+        LineageCoverageInput(
+            output_prefix=str(_all_with_lineage(tmp_path)), expected_parts=1
+        ),
+    )
+    assert out.coverage_status == "DEGRADED"
+    assert "RECORDER_PARTS_MISSING" in out.warnings
+
+
+async def test_one_of_two_parts_lost_is_degraded(local_task, output_dir, monkeypatch):
+    """The asset whose part was lost reads uninstrumented: not a clean run."""
+    kept = CoverageRecorder()
+    kept.missing(f"{CONN}/app-reason", CustomSqlParserFailure)
+    _parts_landing(monkeypatch, {"1": kept})
+    out = await run_lineage_coverage(
+        FakeApp(),  # type: ignore[arg-type]
+        LineageCoverageInput(output_prefix=str(output_dir), expected_parts=2),
+    )
+    assert out.coverage_status == "DEGRADED"
+    assert "RECORDER_PARTS_MISSING" in out.warnings
+    summary = json.loads(local_task.files[SUMMARY_FILE])
+    assert summary["recorderPartsMissing"] == 1
+
+
+async def test_every_part_present_is_ok(local_task, tmp_path, monkeypatch):
+    _parts_landing(monkeypatch, {"1": CoverageRecorder(), "2": CoverageRecorder()})
+    out = await run_lineage_coverage(
+        FakeApp(),  # type: ignore[arg-type]
+        LineageCoverageInput(
+            output_prefix=str(_all_with_lineage(tmp_path)), expected_parts=2
+        ),
     )
     assert (out.coverage_status, out.warnings) == ("OK", [])
 
@@ -640,6 +675,42 @@ async def test_the_interceptor_saves_what_the_activity_recorded():
     ]
 
 
+def test_the_coverage_step_is_told_how_many_parts_to_expect():
+    """In workflow code, the interceptor counts the app's own activities as
+    they start and puts the count on the coverage step's input."""
+    from types import SimpleNamespace
+
+    sent: list = []
+
+    class Next:
+        def start_activity(self, input):
+            sent.append(input)
+            return input.activity
+
+        def start_local_activity(self, input):
+            sent.append(input)
+            return input.activity
+
+    outbound = interceptor_module._CountingOutbound(Next())  # type: ignore[arg-type]
+    for name in ("bi:extract", "publish_event", "other:step"):
+        outbound.start_activity(SimpleNamespace(activity=name, args=[]))  # type: ignore[arg-type]
+    outbound.start_local_activity(SimpleNamespace(activity="bi:local", args=[]))  # type: ignore[arg-type]
+    step = SimpleNamespace(
+        activity="bi:lineage_coverage_step",
+        args=[LineageCoverageInput(output_prefix="x")],
+    )
+    assert outbound.start_activity(step) == "bi:lineage_coverage_step"  # type: ignore[arg-type]
+    given = sent[-1].args[0]
+    assert (given.output_prefix, given.expected_parts) == ("x", 2)
+    # Another app's coverage step counts that app's activities only.
+    other = SimpleNamespace(
+        activity="other:lineage_coverage_step",
+        args=[LineageCoverageInput(output_prefix="y")],
+    )
+    outbound.start_activity(other)  # type: ignore[arg-type]
+    assert sent[-1].args[0].expected_parts == 1
+
+
 @pytest.mark.parametrize("attempt", [1, 2])
 async def test_an_app_without_a_spec_saves_no_part(attempt):
     """Coverage on for the worker is not coverage on for every app on it: an
@@ -683,14 +754,18 @@ def test_an_activity_s_app_is_found_by_its_type(
     assert declares("unknown-app:step") is False
 
 
-async def test_an_activity_that_recorded_nothing_saves_nothing():
+@pytest.mark.parametrize("attempt", [1, 2])
+async def test_an_activity_that_recorded_nothing_still_saves_its_part(attempt):
+    """Every activity of an app with a spec saves a part, so the coverage
+    task can tell a part that was lost from one with nothing in it."""
     upload = AsyncMock()
 
     async def body():
         return 1
 
-    assert await _run_activity(body, _info(), upload) == 1
-    upload.assert_not_awaited()
+    assert await _run_activity(body, _info(attempt=attempt), upload) == 1
+    upload.assert_awaited_once()
+    assert CoverageRecorder.loads(upload.await_args.args[1]).has_records() is False
 
 
 async def test_a_retry_that_records_nothing_replaces_the_earlier_part(tmp_path):
@@ -717,16 +792,6 @@ async def test_a_retry_that_records_nothing_replaces_the_earlier_part(tmp_path):
     merged = merge_parts(str(tmp_path))
     assert merged.get("a") is None
     assert merged.recorded_keys == 0
-
-
-async def test_a_first_attempt_that_records_nothing_saves_nothing():
-    upload = AsyncMock()
-
-    async def body():
-        return 1
-
-    assert await _run_activity(body, _info(attempt=1), upload) == 1
-    upload.assert_not_awaited()
 
 
 async def test_the_activity_s_own_error_passes_through_and_its_part_is_saved():

@@ -37,9 +37,9 @@ Statuses:
     counts them.
   - ``NO_JSON_OUTPUT``: no output file was read (none ends in ``.json``), so
     there are no rows; the output may be in a form the step does not read.
-  - ``NO_RECORDER_PARTS``: the caller found no recorder part for the run
-    (``recorder_parts=0``) and some assets read uninstrumented, which may be
-    reasons that were never saved rather than paths with no reason.
+  - ``RECORDER_PARTS_MISSING``: fewer recorder parts were found than
+    activities ran, so some activity's reasons were lost (a failed or
+    timed-out save). ``recorderPartsMissing`` counts them.
 - ``FAILED``: the step itself failed; ``coverageError`` names the exception type.
 
 The step logs the run's count row (:data:`LINEAGE_COVERAGE_EVENT`) itself, with
@@ -351,13 +351,13 @@ def write_coverage(
     run: dict[str, Any] | None = None,
     refine: Refine | None = None,
     *,
-    recorder_parts: int | None = None,
+    missing_parts: int = 0,
 ) -> dict[str, Any]:
     """Write the asset rows, the ref rows and the summary. Raises on failure;
     apps call :func:`run_coverage_step`, which doesn't.
 
-    ``recorder_parts`` is how many recorder files the caller merged into
-    ``recorder``; ``None`` when that is not how the recorder was built."""
+    ``missing_parts`` is how many recorder files the caller expected and did
+    not find (the SDK's coverage task)."""
     os.makedirs(output_dir, exist_ok=True)
     stats = ReadStats()
     counts = CoverageCounts()
@@ -432,11 +432,7 @@ def write_coverage(
             ("REFINE_ERRORS", refine_errors),
             ("ORPHAN_RECORDED_KEYS", orphan_asset_keys),
             ("UNREGISTERED_REASON_CODES", len(unregistered)),
-            (
-                "NO_RECORDER_PARTS",
-                recorder_parts == 0
-                and counts.categories[UninstrumentedPath.category.value],
-            ),
+            ("RECORDER_PARTS_MISSING", missing_parts),
         )
         if hit
     ]
@@ -448,6 +444,7 @@ def write_coverage(
         "recorderError": recorder_error,
         "recorderSkippedCalls": skipped_calls,
         "recorderUnreadableParts": unreadable_parts,
+        "recorderPartsMissing": missing_parts,
         "refineErrors": refine_errors,
         "orphanRecordedKeys": len(unclaimed),
         "orphanRecordedAssetKeys": orphan_asset_keys,
@@ -495,7 +492,7 @@ def run_coverage_step(
     refine: Refine | None = None,
     *,
     log_event: bool = True,
-    recorder_parts: int | None = None,
+    missing_parts: int = 0,
 ) -> dict[str, Any]:
     """Run coverage after the lineage step. Never raises.
 
@@ -506,7 +503,7 @@ def run_coverage_step(
 
     ``log_event=False`` is for a caller that runs this in a child process and
     logs the event itself from the summary (the SDK's coverage task).
-    ``recorder_parts``: see :func:`write_coverage`.
+    ``missing_parts``: see :func:`write_coverage`.
     """
     try:
         summary = write_coverage(
@@ -517,7 +514,7 @@ def run_coverage_step(
             registry,
             run,
             refine,
-            recorder_parts=recorder_parts,
+            missing_parts=missing_parts,
         )
     except Exception as exc:  # noqa: BLE001 - reported as FAILED, never raised
         summary = _failed_summary(spec, output_dir, run, exc)

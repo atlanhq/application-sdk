@@ -15,9 +15,15 @@ budget, so that outcome is not held up.
 Only an app that declares ``App.lineage_coverage`` gets a recorder: the
 activity's type (``<app name>:<task>``) names the app. Any other activity on
 the worker runs as if coverage were off, so its ``coverage.*`` calls do
-nothing and it writes nothing. For an app with a spec, an activity that
-recorded nothing saves nothing, except on a retry: that always saves, so an
-empty part replaces whatever an earlier attempt of the same activity saved.
+nothing and it writes nothing. For an app with a spec, every activity saves
+its part, an empty one if it recorded nothing. A retry's part replaces the
+earlier attempt's.
+
+In workflow code, the interceptor counts each app's activities as they start
+and puts the count on the app's coverage step input (``expected_parts``), so
+the step can tell a lost part (a failed or timed-out save, a cancel) from an
+activity with nothing to say. Counting adds no command, so a run replays the
+same with the flag on or off.
 """
 
 from __future__ import annotations
@@ -25,17 +31,24 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from datetime import UTC, datetime
+from typing import Any
 
 import orjson
-from temporalio import activity
+from temporalio import activity, workflow
 from temporalio.worker import (
     ActivityInboundInterceptor,
     ExecuteActivityInput,
     Interceptor,
+    StartActivityInput,
+    StartLocalActivityInput,
+    WorkflowInboundInterceptor,
+    WorkflowInterceptorClassInput,
+    WorkflowOutboundInterceptor,
 )
 
 from application_sdk import storage
 from application_sdk.app.registry import AppRegistry
+from application_sdk.contracts.lineage_coverage import LineageCoverageInput
 from application_sdk.execution._temporal import activity_utils
 from application_sdk.observability.lineage import _collector
 from application_sdk.observability.lineage._task import part_key
@@ -126,17 +139,14 @@ class _LineageCoverageActivityInboundInterceptor(ActivityInboundInterceptor):
     async def _save_safely(
         self, recorder: CoverageRecorder, *, keep_result: bool
     ) -> None:
-        """Save the part. Never raises. A cancel that lands here is consumed
+        """Save the part, an empty one if nothing was recorded: a missing part
+        then means a lost one. Never raises. A cancel that lands here is consumed
         (``uncancel``), so the caller returns the activity's result or re-raises
         its own exception. ``keep_result``: the activity returned, so the save
         gets the full budget; after an error it gets one second."""
         info = None
         try:
-            if not recorder.has_records():
-                info = activity.info()
-                if info.attempt <= 1:
-                    return
-            info = info or activity.info()
+            info = activity.info()
             budget = _save_budget_seconds(
                 info,
                 datetime.now(UTC),
@@ -183,6 +193,55 @@ class _LineageCoverageActivityInboundInterceptor(ActivityInboundInterceptor):
         await storage.upload_bytes(key, _part_bytes(recorder, info), compute_hash=False)
 
 
+#: The framework task that reads the parts (``App.lineage_coverage_step``).
+_COVERAGE_STEP = "lineage_coverage_step"
+
+
+class _CountingOutbound(WorkflowOutboundInterceptor):
+    """Counts each app's activities as the workflow starts them, and puts the
+    count on that app's coverage step input. Workflow code: it changes only
+    the step's arguments, never a command, and never raises."""
+
+    def __init__(self, next: WorkflowOutboundInterceptor) -> None:
+        super().__init__(next)
+        self._started: dict[str, int] = {}
+
+    def start_activity(self, input: StartActivityInput) -> workflow.ActivityHandle[Any]:
+        self._count(input)
+        return self.next.start_activity(input)
+
+    def start_local_activity(
+        self, input: StartLocalActivityInput
+    ) -> workflow.ActivityHandle[Any]:
+        self._count(input)
+        return self.next.start_local_activity(input)
+
+    def _count(self, input: StartActivityInput | StartLocalActivityInput) -> None:
+        try:
+            app_name, sep, task_name = str(input.activity).partition(":")
+            if not sep:
+                return
+            started = self._started.get(app_name, 0)
+            if task_name == _COVERAGE_STEP:
+                args = list(input.args)
+                first = args[0] if args else None
+                if (
+                    isinstance(first, LineageCoverageInput)
+                    and first.expected_parts is None
+                ):
+                    args[0] = first.model_copy(update={"expected_parts": started})
+                    input.args = args
+            self._started[app_name] = started + 1
+        # conformance: ignore[E004] a count for coverage must never fail the workflow
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+
+class _CountingInbound(WorkflowInboundInterceptor):
+    def init(self, outbound: WorkflowOutboundInterceptor) -> None:
+        super().init(_CountingOutbound(outbound))
+
+
 class LineageCoverageInterceptor(Interceptor):
     """Collects what each activity's lineage code recorded. Opt-in, and not
     accepted via ``create_worker(interceptors=...)``."""
@@ -191,3 +250,8 @@ class LineageCoverageInterceptor(Interceptor):
         self, next: ActivityInboundInterceptor
     ) -> ActivityInboundInterceptor:
         return _LineageCoverageActivityInboundInterceptor(next)
+
+    def workflow_interceptor_class(
+        self, input: WorkflowInterceptorClassInput
+    ) -> type[WorkflowInboundInterceptor] | None:
+        return _CountingInbound
