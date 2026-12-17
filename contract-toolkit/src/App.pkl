@@ -641,11 +641,19 @@ credentialSharedExtraFields: Listing<CredentialFieldEntry> = new Listing {}
 /// The submitted credential body does not change: a hidden field keeps its
 /// value, including its `default`. Neither do the field definitions. Caveat:
 /// the SDK's `/validate` required-field check (`application_sdk.credentials.
-/// requirements`) demands every `required = true` field with no default,
-/// shown or not, and reads only top-level rules. Declare a field that a rule
-/// shows `required = false` and put the requirement in its `validationRules`,
-/// which the frontend runs only while the field is shown. See
-/// [CredentialConfig.rules] for additional configs.
+/// requirements`) demands every `required = true` field with no non-empty
+/// default, shown or not, and reads only top-level rules. Declare such a field
+/// that a rule shows `required = false` and put the requirement in its
+/// `validationRules`, which the frontend runs only while the field is shown.
+///
+/// A field a rule shows may also set `isHidden = true`: the frontend still
+/// shows it whenever a branch matches (it rewrites `ui.hidden` at run time),
+/// while readers of the static JSON, such as the private-link check that looks
+/// for a visible `host`, keep treating it as hidden.
+///
+/// Refused when no primary credential config is emitted (a bundle root, or no
+/// `uiConfig` / `credentialAuthOptions`). See [CredentialConfig.rules] for
+/// additional configs.
 credentialRules: Listing<UIRule> = new Listing {}
 
 /// Where the shared `extra` section (`credentialSharedExtraFields`) sits in the
@@ -661,8 +669,9 @@ credentialRules: Listing<UIRule> = new Listing {}
 ///
 /// Only the key order of `config.properties` changes; the section, its fields,
 /// the stored `extra.*` paths and the generated `_e2e_credential.py` do not.
-/// Refused when `credentialSharedExtraFields` is empty (nothing to place) or
-/// with `credentialUrlGroup` (the JDBC form renders its own `extra` section).
+/// Refused when `credentialSharedExtraFields` is empty (nothing to place), with
+/// `credentialUrlGroup` (the JDBC form renders its own `extra` section), and
+/// when no primary credential config is emitted.
 credentialSharedExtraPosition: SharedExtraPosition = "afterAuthOptions"
 
 /// Auth type options. Each key becomes a radio option.
@@ -7440,6 +7449,19 @@ local _additionalCredentialConfigsCheck: Any =
       + "`connectorDefault` or `namePlaceholder`, which only the hidden identity properties carry. Remove them.")
   else null
 
+/// Refuse primary-form rules or a shared extra position that no primary
+/// credential config would carry: a bundle root, or a contract with no
+/// `uiConfig` / `credentialAuthOptions`, renders none, so they would vanish.
+local _credentialRulesPlacementCheck: Any =
+  let (set = (if (credentialRules.isEmpty) List() else List("credentialRules"))
+    + (if (credentialSharedExtraPosition == "afterAuthOptions") List() else List("credentialSharedExtraPosition")))
+  if (set.isEmpty || primaryConfigmapWritten) null
+  else throw("\(set.join(" and ")) set on a contract that emits no primary credential config "
+    + "(it needs a uiConfig, hasCredentialConfig = true and credentialAuthOptions), so "
+    + (if (set.length == 1) "it" else "they") + " would be dropped. On a bundle, set "
+    + (if (set.length == 1) "it" else "them") + " on each entrypoint contract that renders the "
+    + "credential config; for an additional config use CredentialConfig.rules / sharedExtraPosition.")
+
 hidden _credentialConflictCheck: Any =
   if (!credentialConflictNames.isEmpty)
     throw("App.pkl found credential config filename(s) generated with different content: \(credentialConflictNames.join(", ")). "
@@ -7455,6 +7477,7 @@ output =
   let (_connectorCheck = connectorInvariant)
   let (_credCheck = _credentialConflictCheck)
   let (_addCredCheck = _additionalCredentialConfigsCheck)
+  let (_credRulesPlacementCheck = _credentialRulesPlacementCheck)
   // Forced here because nothing that renders atlan.yaml reads it, so it would
   // otherwise never be evaluated.
   let (_sysAppCheck = _systemAppCheck)

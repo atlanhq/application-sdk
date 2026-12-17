@@ -1924,7 +1924,9 @@ is not `"auth-type"`, a common field or a shared extra field; a rule that shows
 an `extra.<name>` field but tests a field outside the section (split it); a rule
 with no condition or no names; a `ConditionalFieldSpec` (or a `NamedProperty`
 without `ui`) in `required`, which renders no `ui` for the frontend to write
-`ui.hidden` to; any rule together with `credentialUrlGroup`. A `whenInputs`
+`ui.hidden` to; any rule together with `credentialUrlGroup`; top-level
+`credentialRules` on a contract that emits no primary credential config (a
+bundle root, or no `uiConfig` / `credentialAuthOptions`). A `whenInputs`
 value is not checked against the field's options, on purpose: a legacy auth type
 the radio no longer offers is a valid condition.
 
@@ -1932,10 +1934,17 @@ the radio no longer offers is a valid condition.
 hidden field keeps its value and `default`) and `_e2e_credential.py`.
 
 **Caveat: the SDK's `/validate` check.** `application_sdk.credentials.requirements`
-demands every `required = true` field with no default, shown or not, and applies
-only top-level rules. Declare a field that a rule shows `required = false` and
-put the requirement in its `validationRules`, which the frontend runs only while
-the field is shown.
+demands every `required = true` field with no non-empty default, shown or not,
+and applies only top-level rules. Declare such a field that a rule shows
+`required = false` and put the requirement in its `validationRules`, which the
+frontend runs only while the field is shown.
+
+**Starting hidden.** A field a rule shows may also set `isHidden = true`. The
+frontend still shows it whenever a branch matches (`isImplied` rewrites
+`ui.hidden` at run time), while readers of the static JSON keep treating it as
+hidden. One such reader is the private-link workflow
+(`workflowLink.ts` `hasVisibleHost`), which offers a private-link picker only
+for a form whose static JSON shows a `host`.
 
 ### `credentialSharedExtraPosition` / `CredentialConfig.sharedExtraPosition`
 
@@ -1945,8 +1954,9 @@ radio and its panes. `"beforeCommonFields"` places it right after the hidden
 `name` / `connector` / `connectorType` properties, before the common fields, so
 a shared extra toggle sits above the common field a rule reveals. Only the key
 order changes: the section, its stored `extra.*` paths and `_e2e_credential.py`
-are unchanged. Refused with no shared extra fields, and with `credentialUrlGroup`
-(whose `extra` section lives inside `jdbcUrl`).
+are unchanged. Refused with no shared extra fields, with `credentialUrlGroup`
+(whose `extra` section lives inside `jdbcUrl`), and on a contract that emits no
+primary credential config.
 
 The shared section's `ui.label`, `ui.header` and `ui.nestedValue` have no knob:
 the frontend's `nested` widget renders a bare form block and reads none of them.
