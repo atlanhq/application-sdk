@@ -37,6 +37,7 @@ from application_sdk.storage.binding import create_store_from_binding
 from application_sdk.storage.cloud import CloudStore
 from tests.integration.storage.conftest import (
     MINIO_ENDPOINT,
+    assert_list_folders_is_one_level,
     write_dapr_component,
 )
 
@@ -92,3 +93,10 @@ async def test_s3_binding_roundtrip_via_sdk(tmp_path):
     assert not await ops.exists(ops_key, store=cs.store)
 
     await ops.delete(key, store=cs.store)
+
+
+async def test_s3_list_folders_is_one_level(tmp_path):
+    """``list_folders`` on S3: the folder names one level under a prefix."""
+    await assert_list_folders_is_one_level(
+        _s3_cloud_store(tmp_path / "components").store
+    )

@@ -29,6 +29,7 @@ from application_sdk.storage.cloud import CloudStore
 from tests.integration.storage.conftest import (
     AZURITE_ACCOUNT,
     AZURITE_ENDPOINT,
+    assert_list_folders_is_one_level,
     write_dapr_component,
 )
 
@@ -83,3 +84,10 @@ async def test_azure_binding_roundtrip_via_sdk(tmp_path):
     assert not await ops.exists(ops_key, store=cs.store)
 
     await ops.delete(key, store=cs.store)
+
+
+async def test_azure_list_folders_is_one_level(tmp_path):
+    """``list_folders`` on Azure: the folder names one level under a prefix."""
+    await assert_list_folders_is_one_level(
+        _azure_cloud_store(tmp_path / "components").store
+    )
