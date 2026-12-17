@@ -2,6 +2,50 @@
 
 Releases from earlier major versions are archived in [docs/changelog/](https://github.com/atlanhq/application-sdk/tree/main/docs/changelog), one file per major.
 
+## v3.66.0 (December 16, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.65.0...v3.66.0
+
+### Features
+
+- RouteE2ETest signs with a scoped OAuth token and checks which build answers [FND-6348] (#5671) (by @hritika-atlan in [75b99cc](https://github.com/atlanhq/application-sdk/commit/75b99cc))
+
+### Bug Fixes
+
+- hold a reference to the background provisioning task so it cannot be garbage-collected [FND-4187] (#5681) (by @cmgrote in [6046f32](https://github.com/atlanhq/application-sdk/commit/6046f32))
+- give every zip() an explicit strict= and keep Pkl code lines aligned after a form feed in a string [FND-4184] (#5685) (by @cmgrote in [bc86b61](https://github.com/atlanhq/application-sdk/commit/bc86b61))
+- read file content off the event loop in the configmap, UI and config-fallback routes [FND-4185] (#5696) (by @cmgrote in [16803be](https://github.com/atlanhq/application-sdk/commit/16803be))
+- publish CVE floors for anyio and urllib3, raise python-multipart to 0.0.31 (#5670) (by @hritika-atlan in [280182d](https://github.com/atlanhq/application-sdk/commit/280182d))
+
+### Chores
+
+- lock file maintenance (#5655) (by @renovate[bot] in [6ddef16](https://github.com/atlanhq/application-sdk/commit/6ddef16))
+- remove 1 resolved allowlist entry (#5661) (by @atlan-app-fleet[bot] in [4535e03](https://github.com/atlanhq/application-sdk/commit/4535e03))
+- remove 1 resolved allowlist entry (#5659) (by @atlan-app-fleet[bot] in [69c6fc3](https://github.com/atlanhq/application-sdk/commit/69c6fc3))
+- lock file maintenance (#5662) (by @renovate[bot] in [b395677](https://github.com/atlanhq/application-sdk/commit/b395677))
+- lock file maintenance (#5664) (by @renovate[bot] in [ace5ab0](https://github.com/atlanhq/application-sdk/commit/ace5ab0))
+- lock file maintenance (#5665) (by @renovate[bot] in [5862cbd](https://github.com/atlanhq/application-sdk/commit/5862cbd))
+- update ruff to v0.17.7 (#5673) (by @cmgrote in [df07c5e](https://github.com/atlanhq/application-sdk/commit/df07c5e))
+- lock file maintenance (#5669) (by @renovate[bot] in [9591149](https://github.com/atlanhq/application-sdk/commit/9591149))
+- lock file maintenance (#5676) (by @renovate[bot] in [b6402ef](https://github.com/atlanhq/application-sdk/commit/b6402ef))
+- bump opentelemetry to 1.46.1/0.67b1 and fastapi to 0.167, migrating off the deprecated otel _logs modules [FND-6358] (#5674) (by @cmgrote in [318a656](https://github.com/atlanhq/application-sdk/commit/318a656))
+- every app name is derived from the marketplace name, superseding ADR-0025 [FND-6316] (#5678) (by @cmgrote in [8cc64b7](https://github.com/atlanhq/application-sdk/commit/8cc64b7))
+- let the crash guard accept pytest-xdist 3.9 counting the crash twice [FND-6366] (#5679) (by @cmgrote in [4d8b185](https://github.com/atlanhq/application-sdk/commit/4d8b185))
+- lock file maintenance (#5677) (by @renovate[bot] in [ab16067](https://github.com/atlanhq/application-sdk/commit/ab16067))
+- enable ruff bugbear (B) rules in application-sdk and the conformance package [FND-4191] (#5688) (by @cmgrote in [f111812](https://github.com/atlanhq/application-sdk/commit/f111812))
+- clear the in-scope RUF findings (stale noqa, and/or precedence, raises patterns) [FND-4189] (#5689) (by @cmgrote in [ac61705](https://github.com/atlanhq/application-sdk/commit/ac61705))
+- resolve every RUF012 mutable class attribute default [FND-4188] (#5691) (by @cmgrote in [0b45290](https://github.com/atlanhq/application-sdk/commit/0b45290))
+- lock file maintenance (#5693) (by @renovate[bot] in [c01c8cb](https://github.com/atlanhq/application-sdk/commit/c01c8cb))
+- lock file maintenance (#5695) (by @renovate[bot] in [e754562](https://github.com/atlanhq/application-sdk/commit/e754562))
+- clear 1 vulnerability (pyyaml) (#5699) (by @connectivity-ai[bot] in [9b4e480](https://github.com/atlanhq/application-sdk/commit/9b4e480))
+- enable ruff ASYNC, with a reasoned noqa on each remaining one-off [FND-4192] (#5697) (by @cmgrote in [4e51d0f](https://github.com/atlanhq/application-sdk/commit/4e51d0f))
+- update dependency fastapi to >=0.168.0,<0.169.0 (#5698) (by @renovate[bot] in [d9709ff](https://github.com/atlanhq/application-sdk/commit/d9709ff))
+- update github-actions (#5708) (by @cmgrote in [309be92](https://github.com/atlanhq/application-sdk/commit/309be92))
+- update postgres:19.0 docker digest to ffa9a69 (#5714) (by @renovate[bot] in [2ffd766](https://github.com/atlanhq/application-sdk/commit/2ffd766))
+- lock file maintenance (#5709) (by @renovate[bot] in [f615fdb](https://github.com/atlanhq/application-sdk/commit/f615fdb))
+- clear 3 vulnerabilities (urllib3) (#5713) (by @connectivity-ai[bot] in [163e94b](https://github.com/atlanhq/application-sdk/commit/163e94b))
+
+
 ## v3.65.0 (December 13, 2026)
 
 Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.64.0...v3.65.0
