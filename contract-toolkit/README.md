@@ -776,7 +776,9 @@ A `DropDown` with `multiSelect = true` is `list[str]` in both `_input.py` and
 `defaultSelection { "S3Bucket"; "S3Object" }` — the widget needs `default` as a
 JSON-stringified array, and the toolkit generates that string, so assigning
 `default` by hand on a multi-select is rejected, except `default = ""`
-(nothing selected). See `docs/reference.md` and the
+(nothing selected), which also types the `_input.py` field
+`Annotated[list[str], MaxItems(1000)] | Literal[""]`, since the form submits
+`""` for an untouched or cleared field. See `docs/reference.md` and the
 [`full`](examples/full/) example.
 
 `TagsInput` takes optional `placeholderText`, `tokenSeparators`, `enabled`, `byocDisabled`,

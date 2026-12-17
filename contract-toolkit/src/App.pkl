@@ -5313,6 +5313,13 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
     else if (u is Widgets.TagsInput && (u as Widgets.TagsInput).acceptString)
       let (tags = new InputsPkg.ListField { items = new InputsPkg.StringField {} })
         (tags) { pyType = tags.pyType + " | str" }
+    // A multi-select DropDown with the hand-set `default = ""`: the form seeds
+    // (and a CriteriaBuilder row reset writes back) `""` for "nothing selected",
+    // so the field also accepts exactly that string. `defaultSelection` never
+    // renders `""` (an empty selection is `"[]"`), so only that opt-in matches.
+    else if (u is Widgets.DropDown && (u as Widgets.DropDown).multiSelect && (u as Widgets.DropDown).default == "")
+      let (keys = new InputsPkg.ListField { items = new InputsPkg.StringField {} })
+        (keys) { pyType = keys.pyType + " | Literal[\"\"]" }
     else if (u is Widgets.FileUploader)
       new InputsPkg.FileReferenceField { nullable = true }
     else if (u is Widgets.ConnectionCreator)

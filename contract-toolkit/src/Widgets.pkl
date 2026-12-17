@@ -943,6 +943,10 @@ class DropDown extends UIElementWithEnum {
   /// `defaultSelection {}`, which renders `"[]"`, the frontend treats `""` as
   /// empty, which matters where a widget resets a field to its default (a
   /// `CriteriaBuilder` row that is removed). Unset still emits no `default`.
+  /// Because the form then submits `""` for an untouched or cleared field, the
+  /// generated `_input.py` field becomes
+  /// `Annotated[list[str], MaxItems(1000)] | Literal[""]` instead of the list
+  /// type alone; `_e2e_substitutions.py` keeps `list[str]`.
   ///
   /// The constraint may only name properties declared on `DropDown` itself —
   /// inherited ones (`possibleValues`) do not resolve inside a constraint — so

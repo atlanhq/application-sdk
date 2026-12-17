@@ -255,7 +255,7 @@ facts {
       }
     })
     module.catch(() -> forceAll(m)).contains(
-      "CriteriaBuilder 'scope' nests 'asset-type' (nested `Annotated[list[str], MaxItems(1000)]`, top-level `str`), whose nested input submits a different type")
+      "CriteriaBuilder 'scope' nests 'asset-type' (nested `Annotated[list[str], MaxItems(1000)] | Literal[\"\"]`, top-level `str`), whose nested input submits a different type")
   }
 
   ["Control: the same nested multi-select with a hidden multi-select top-level copy generates list[str]"] {
@@ -283,8 +283,17 @@ facts {
     forceAll(m)["app/generated/_input.py"].contains("asset_type: Annotated[list[str], MaxItems(1000)]")
   }
 
-  ["The example's hidden copy of the nested multi-select is typed list[str]"] {
-    exampleInputPy.contains("sync_asset_type_is_one_of: Annotated[list[str], MaxItems(1000)]")
+  ["A multi-select DropDown with default = \"\" also accepts \"\" in _input.py; e2e substitutions stay list[str]"] {
+    exampleInputPy.contains("sync_asset_type_is_one_of: Annotated[list[str], MaxItems(1000)] | Literal[\"\"] = (")
+    exampleInputPy.contains("from typing import Annotated, ClassVar, Literal")
+    exampleSubsPy.contains("sync_asset_type_is_one_of: list[str]")
+  }
+
+  ["Control: a multi-select DropDown without default = \"\" keeps the list type alone"] {
+    local m = appWith(new Mapping {
+      ["kinds"] = new App.DropDown { title = "Kinds"; possibleValues { ["A"] = "A" }; multiSelect = true }
+    })
+    m.output.files["app/generated/_input.py"].text.contains("kinds: Annotated[list[str], MaxItems(1000)] = Field(default_factory=list)")
   }
 
   ["CriteriaBuilder refuses an empty criteria list and a group with no options"] {

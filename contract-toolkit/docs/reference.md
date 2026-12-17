@@ -2599,7 +2599,11 @@ A removed row's field is reset to the nested input's `default`, or `null` when
 it has none, so give each nested input the empty default the app expects. On a
 multi-select `DropDown` that is `default = ""` (the one hand-set default a
 multi-select accepts), not `defaultSelection {}`, which renders `"[]"` and
-reads as a filled row. See the [`setup-form-widgets`](../examples/setup-form-widgets/)
+reads as a filled row. Because the form then submits `""` for an untouched or
+cleared field, `default = ""` types the `_input.py` field
+`Annotated[list[str], MaxItems(1000)] | Literal[""]` (on the nested and the
+top-level copy alike, so the two still match); `_e2e_substitutions.py` keeps
+`list[str]`. See the [`setup-form-widgets`](../examples/setup-form-widgets/)
 example.
 
 #### Computed

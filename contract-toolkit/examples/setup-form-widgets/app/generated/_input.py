@@ -2,7 +2,7 @@
 # To regenerate: pkl eval -m . contract/app.pkl
 from __future__ import annotations
 
-from typing import Annotated, ClassVar
+from typing import Annotated, ClassVar, Literal
 
 from application_sdk.contracts.types import MaxItems
 from application_sdk.templates.contracts import ExtractionInput
@@ -24,8 +24,8 @@ class AppInputContract(ExtractionInput):
         default_factory=list
     )
     enable_sync: bool = False
-    sync_asset_type_is_one_of: Annotated[list[str], MaxItems(1000)] = Field(
-        default_factory=list
+    sync_asset_type_is_one_of: Annotated[list[str], MaxItems(1000)] | Literal[""] = (
+        Field(default_factory=list)
     )
     sync_qualified_name_starts_with: str = ""
     sync_guid_is_one_of: str = ""
