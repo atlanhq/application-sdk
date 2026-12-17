@@ -7450,12 +7450,13 @@ local _additionalCredentialConfigsCheck: Any =
   else null
 
 /// Refuse primary-form rules or a shared extra position that no primary
-/// credential config would carry: a bundle root, or a contract with no
-/// `uiConfig` / `credentialAuthOptions`, renders none, so they would vanish.
+/// credential config would carry: a contract with no `uiConfig` /
+/// `credentialAuthOptions` renders none, and a bundle root only re-exports the
+/// credential configs its entrypoint contracts render, so they would vanish.
 local _credentialRulesPlacementCheck: Any =
   let (set = (if (credentialRules.isEmpty) List() else List("credentialRules"))
     + (if (credentialSharedExtraPosition == "afterAuthOptions") List() else List("credentialSharedExtraPosition")))
-  if (set.isEmpty || primaryConfigmapWritten) null
+  if (set.isEmpty || (entrypoints.isEmpty && primaryConfigmapWritten)) null
   else throw("\(set.join(" and ")) set on a contract that emits no primary credential config "
     + "(it needs a uiConfig, hasCredentialConfig = true and credentialAuthOptions), so "
     + (if (set.length == 1) "it" else "they") + " would be dropped. On a bundle, set "
