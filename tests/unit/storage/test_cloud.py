@@ -8,11 +8,11 @@ permission and authentication failures live in ``test_cloud_auth_errors.py``.
 
 import asyncio
 import base64
-import json
 import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import msgspec
 import pytest
 from obstore.exceptions import PermissionDeniedError
 from obstore.store import LocalStore, MemoryStore
@@ -138,7 +138,7 @@ class TestFromCredentials:
                 "authType": "s3",
                 "username": "AKID",
                 "password": "secret",
-                "extra": json.dumps({"s3_bucket": "test-bucket"}),
+                "extra": msgspec.json.encode({"s3_bucket": "test-bucket"}).decode(),
             }
         )
         assert store.provider == "s3"
@@ -550,7 +550,7 @@ class TestSharedStoreSettings:
         """Keyless GCS on a Workload Identity Federation ADC file gets the
         google-auth provider, as the binding does; obstore can't parse it."""
         adc = tmp_path / "adc.json"
-        adc.write_text(json.dumps({"type": "external_account"}))
+        adc.write_text(msgspec.json.encode({"type": "external_account"}).decode())
         monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(adc))
         kwargs = self._gcs_kwargs({"authType": "gcs", "extra": {"gcs_bucket": "b"}})
         assert kwargs["config"] is None
@@ -558,7 +558,7 @@ class TestSharedStoreSettings:
 
     def test_gcs_with_key_or_plain_adc_gets_no_provider(self, monkeypatch, tmp_path):
         adc = tmp_path / "adc.json"
-        adc.write_text(json.dumps({"type": "external_account"}))
+        adc.write_text(msgspec.json.encode({"type": "external_account"}).decode())
         monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(adc))
         keyed = self._gcs_kwargs(
             {
@@ -569,7 +569,7 @@ class TestSharedStoreSettings:
         )
         assert "credential_provider" not in keyed
 
-        adc.write_text(json.dumps({"type": "service_account"}))
+        adc.write_text(msgspec.json.encode({"type": "service_account"}).decode())
         plain = self._gcs_kwargs({"authType": "gcs", "extra": {"gcs_bucket": "b"}})
         assert "credential_provider" not in plain
 

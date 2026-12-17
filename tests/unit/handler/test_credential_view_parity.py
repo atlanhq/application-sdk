@@ -19,9 +19,9 @@ against a fixed key list, so they hold for any connector layout.
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
+import msgspec
 import pytest
 
 from application_sdk.clients.models import DatabaseConfig
@@ -85,7 +85,7 @@ def extra_shape(request: pytest.FixtureRequest):
     """Both legal storage shapes of `extra`, applied to the same object."""
 
     def apply(extra: dict[str, Any]) -> Any:
-        return extra if request.param == "dict" else json.dumps(extra)
+        return extra if request.param == "dict" else msgspec.json.encode(extra).decode()
 
     return apply
 
@@ -141,7 +141,7 @@ class TestRuntimeAndGateViewsAgree:
             "extra": extra_shape({"port": 1521, "sid": "DB1"}),
         }
         extra = (
-            json.loads(creds["extra"])
+            msgspec.json.decode(creds["extra"])
             if isinstance(creds["extra"], str)
             else creds["extra"]
         )
@@ -173,3 +173,16 @@ class TestGateViewNeverRaises:
         assert flatten_credentials_to_pairs({"username": "u", "extra": extra}) == [
             {"key": "username", "value": "u"}
         ]
+
+
+def test_nested_values_keep_the_existing_json_text_and_strings_stay_literal() -> None:
+    pairs = flatten_credentials_to_pairs(
+        {"label": "café", "extra": {"options": {"tags": ["α", "🌍"], "enabled": True}}}
+    )
+    assert pairs == [
+        {"key": "label", "value": "café"},
+        {
+            "key": "extra.options",
+            "value": r'{"tags": ["\u03b1", "\ud83c\udf0d"], "enabled": true}',
+        },
+    ]

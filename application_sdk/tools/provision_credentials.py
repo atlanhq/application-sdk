@@ -10,7 +10,6 @@ Usage:
 """
 
 import argparse
-import json
 import sys
 
 import httpx
@@ -33,7 +32,7 @@ def main() -> None:
         body = msgspec.json.decode(args.body)
     else:
         with open(args.from_file, encoding="utf-8") as f:
-            body = json.load(f)
+            body = msgspec.json.decode(f.read())
 
     base_url = f"http://localhost:{args.port}"
     resp = httpx.post(

@@ -10,13 +10,13 @@ persistence, and storage checks live in the sibling
 
 from __future__ import annotations
 
-import json
 import warnings
 from contextlib import ExitStack, contextmanager
 from types import SimpleNamespace
 from typing import Any, ClassVar
 from unittest import mock
 
+import msgspec
 import pytest
 
 from application_sdk.app.base import AppContextError
@@ -549,9 +549,9 @@ class TestPreflightGateActivity:
         class _Inp:
             extraction_method = "agent"
             credential_guid = ""
-            agent_json = json.dumps(
+            agent_json = msgspec.json.encode(
                 {"agent-name": "acme", "secret-path": "arn:x", "port": 1521}
-            )
+            ).decode()
             credential_ref = None
 
         gate_input = PreflightGateInput.from_extraction_input(_Inp(), "crawl")

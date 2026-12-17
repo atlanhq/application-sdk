@@ -13,11 +13,11 @@ Also pins the deliberate *absence* of a hook in ``transform_entity``.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, ClassVar
 from unittest.mock import AsyncMock, patch
 
+import msgspec
 import pytest
 
 from application_sdk.templates.contracts.sql_metadata import (
@@ -126,7 +126,10 @@ async def test_transform_deliberately_records_no_progress(
     raw_dir = tmp_path / "raw" / "database"
     raw_dir.mkdir(parents=True)
     (raw_dir / "records.json").write_text(
-        "\n".join(json.dumps({"database_name": f"db{i}"}) for i in range(20)) + "\n"
+        "\n".join(
+            msgspec.json.encode({"database_name": f"db{i}"}).decode() for i in range(20)
+        )
+        + "\n"
     )
     app = _App()
 

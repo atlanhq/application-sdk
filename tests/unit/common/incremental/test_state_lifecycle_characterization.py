@@ -20,13 +20,13 @@ mocked.
 from __future__ import annotations
 
 import asyncio
-import json
 import threading
 import warnings
 from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import msgspec
 import pytest
 from obstore.store import LocalStore
 
@@ -85,7 +85,7 @@ def _table(qn: str, state: str = "NO CHANGE", *, run: str = "") -> dict:
             "schemaName": "EXAMPLE_SCHEMA",
             "lastSyncRun": run,
         },
-        "customAttributes": json.dumps({"incremental_state": state}),
+        "customAttributes": msgspec.json.encode({"incremental_state": state}).decode(),
     }
 
 
@@ -105,7 +105,9 @@ def _column(table_qn: str, name: str, *, run: str = "") -> dict:
 
 def _write_jsonl(path: Path, entities: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(json.dumps(e) for e in entities), encoding="utf-8")
+    path.write_text(
+        "\n".join(msgspec.json.encode(e).decode() for e in entities), encoding="utf-8"
+    )
 
 
 def _tree(root: Path) -> dict[str, bytes]:
@@ -337,7 +339,7 @@ async def test_retry_is_isolated_from_a_live_writer_in_current_state(
         f"retry's state directory holds {len(foreign)} files written by the "
         "abandoned attempt"
     )
-    assert _tree(state_dir) == {"table/chunk-0.json": json.dumps(_table(T1)).encode()}
+    assert _tree(state_dir) == {"table/chunk-0.json": msgspec.json.encode(_table(T1))}
 
 
 # ---------------------------------------------------------------------------
@@ -437,7 +439,7 @@ async def test_write_current_state_diff_includes_backfill_tables(
         )
 
     _require(bool(out.incremental_diff_path), "an incremental diff must be built")
-    metadata = json.loads(
+    metadata = msgspec.json.decode(
         (Path(out.incremental_diff_path) / "metadata.json").read_text(encoding="utf-8")
     )
     assert metadata["tables_backfill"] == 1, (

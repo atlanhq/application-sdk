@@ -11,8 +11,9 @@ references stored under a credential-named key.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
+
+import msgspec
 
 from conformance.suite.checks.security import discover, main, scan_text
 from conformance.suite.checks.security._secret_names import is_credential_value_name
@@ -386,7 +387,7 @@ def test_warn_violation_is_warning_disposition_and_keeps_gate_green(
     )
     # WARN tier: visible/counted but non-blocking.
     assert code == 0
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     dispositions = [derive_disposition(r) for r in report.runs[0].results]
     assert dispositions == [Disposition.WARNING]
 

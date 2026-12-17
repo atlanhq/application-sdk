@@ -26,7 +26,6 @@ Run as a script (pre-commit and CI do; it needs only ruff and the stdlib)::
 from __future__ import annotations
 
 import argparse
-import json
 import shutil
 import subprocess
 import sys
@@ -34,6 +33,8 @@ import tomllib
 from collections import Counter
 from functools import cache
 from pathlib import Path
+
+import msgspec
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 BASELINE = PACKAGE_DIR / "ruff_complexity_baseline.json"
@@ -72,7 +73,7 @@ def measure() -> tuple[Counts, tuple[Violation, ...]]:
         check=True,
     )
     violations: list[Violation] = []
-    for item in json.loads(proc.stdout):
+    for item in msgspec.json.decode(proc.stdout):
         if item["code"] not in RULES:
             continue
         rel = Path(item["filename"]).resolve().relative_to(PACKAGE_DIR).as_posix()
@@ -85,7 +86,7 @@ def measure() -> tuple[Counts, tuple[Violation, ...]]:
 
 
 def load_baseline(text: str | None = None) -> Counts:
-    data = json.loads(BASELINE.read_text() if text is None else text)
+    data = msgspec.json.decode(BASELINE.read_text() if text is None else text)
     return {f: {r: int(n) for r, n in rules.items()} for f, rules in data.items()}
 
 
@@ -212,7 +213,12 @@ def test_raised_over_flags_new_and_grown_counts() -> None:
 
 
 def _dump(counts: Counts) -> str:
-    return json.dumps(counts, indent=2, sort_keys=True) + "\n"
+    return (
+        msgspec.json.format(
+            msgspec.json.encode(counts, order="sorted"), indent=2
+        ).decode()
+        + "\n"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:

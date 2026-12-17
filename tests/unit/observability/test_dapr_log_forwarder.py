@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import msgspec
 import pytest
 
 from application_sdk.observability import dapr_log_forwarder as dlf
@@ -31,14 +31,14 @@ class TestSplitChildCommand:
 
 class TestFormatLine:
     def test_parses_json_and_folds_scope_into_message(self):
-        line = json.dumps(
+        line = msgspec.json.encode(
             {
                 "level": "warning",
                 "msg": "A non-YAML Subscription file ..data was detected",
                 "scope": "dapr.runtime.loader.disk",
                 "type": "log",
             }
-        )
+        ).decode()
         level, message = dlf._format_line(line + "\n")
         assert level == "warning"
         assert message == (
@@ -47,7 +47,9 @@ class TestFormatLine:
         )
 
     def test_json_without_scope(self):
-        level, message = dlf._format_line(json.dumps({"level": "info", "msg": "up"}))
+        level, message = dlf._format_line(
+            msgspec.json.encode({"level": "info", "msg": "up"}).decode()
+        )
         assert (level, message) == ("info", "up")
 
     def test_non_json_line_forwarded_verbatim_at_info(self):
@@ -59,7 +61,7 @@ class TestFormatLine:
         assert (level, message) == ("info", "[1, 2, 3]")
 
     def test_missing_level_defaults_to_info(self):
-        level, _ = dlf._format_line(json.dumps({"msg": "no level"}))
+        level, _ = dlf._format_line(msgspec.json.encode({"msg": "no level"}).decode())
         assert level == "info"
 
 
@@ -388,9 +390,14 @@ class TestRun:
     def test_forwards_each_line_and_returns_child_exit_code(self):
         lines = [
             (
-                json.dumps({"level": "warning", "msg": "w", "scope": "s"}) + "\n"
+                msgspec.json.encode(
+                    {"level": "warning", "msg": "w", "scope": "s"}
+                ).decode()
+                + "\n"
             ).encode(),
-            (json.dumps({"level": "error", "msg": "e"}) + "\n").encode(),
+            (
+                msgspec.json.encode({"level": "error", "msg": "e"}).decode() + "\n"
+            ).encode(),
         ]
         fake_proc = _FakeProc(lines, returncode=0)
         emitted: list[tuple[str, str]] = []
@@ -418,7 +425,9 @@ class TestRun:
         # A line longer than the buffer limit triggers LimitOverrunError.
         # _FakeStdoutOverrun simulates this directly.
         oversized = b"X" * 300 + b"\n"
-        normal = (json.dumps({"level": "info", "msg": "ok"}) + "\n").encode()
+        normal = (
+            msgspec.json.encode({"level": "info", "msg": "ok"}).decode() + "\n"
+        ).encode()
         emitted: list[tuple[str, str]] = []
 
         class _FakeStdoutOverrun:
@@ -493,9 +502,14 @@ class TestRun:
         # exit so the lines actually reach the lakehouse upload buffer.
         lines = [
             (
-                json.dumps({"level": "warning", "msg": "w", "scope": "s"}) + "\n"
+                msgspec.json.encode(
+                    {"level": "warning", "msg": "w", "scope": "s"}
+                ).decode()
+                + "\n"
             ).encode(),
-            (json.dumps({"level": "error", "msg": "e"}) + "\n").encode(),
+            (
+                msgspec.json.encode({"level": "error", "msg": "e"}).decode() + "\n"
+            ).encode(),
         ]
         fake_proc = _FakeProc(lines, returncode=0)
 

@@ -24,12 +24,12 @@ Test Case Summary:
 +------------------------------------------+-------------------------------------------+
 """
 
-import json
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
+import msgspec
 import pytest
 from fastapi.testclient import TestClient
 
@@ -96,7 +96,7 @@ def _sse_json(body: str) -> dict[str, Any]:
     """Extract the JSON-RPC payload from a text/event-stream response."""
     for line in body.splitlines():
         if line.startswith("data: "):
-            return json.loads(line.removeprefix("data: "))
+            return msgspec.json.decode(line.removeprefix("data: "))
     raise AssertionError(f"no SSE data frame in response: {body!r}")
 
 
@@ -133,7 +133,7 @@ class TestMountedMcpRoute:
         assert set(tools) == {"fetch_schemas"}
         schema = tools["fetch_schemas"]["inputSchema"]
         assert set(schema["properties"]) == {"input"}
-        assert "self" not in json.dumps(schema)
+        assert "self" not in msgspec.json.encode(schema).decode()
 
     def test_tools_call_executes_task(
         self, session: McpSession, probe: ProbeApp

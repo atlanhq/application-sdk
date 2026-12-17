@@ -1,8 +1,8 @@
 import glob
-import json
 import os
 from typing import Any
 
+import msgspec
 import pyarrow as pa
 
 from application_sdk.observability.logger_adaptor import get_logger
@@ -47,7 +47,7 @@ def test_transform_metadata_output_validation(
 
         # Read the json file into a pyarrow Table
         with open(json_file) as f:
-            records = [json.loads(line) for line in f if line.strip()]
+            records = [msgspec.json.decode(line) for line in f if line.strip()]
         input_df = pa.Table.from_pylist(records)
 
         # Transform using SQL transformer
@@ -66,7 +66,7 @@ def test_transform_metadata_output_validation(
         expected_transformed_output: list[dict[str, Any]] = []
         with open(json_file.replace("raw", "transformed")) as f:
             for line in f:
-                json_object = json.loads(line)
+                json_object = msgspec.json.decode(line)
                 expected_transformed_output.append(json_object)
 
         # assert that the number of records in the transformed output is the same as the expected output

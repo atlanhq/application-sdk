@@ -9,11 +9,12 @@ re-exports, can read rows without importing it back.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
+
+import msgspec
 
 if TYPE_CHECKING:
     from loguru import Message
@@ -109,7 +110,7 @@ class PreflightOutcomeCapture:
             CHECK_MATRIX_KEY,
         )
 
-        return json.loads(self.one[CHECK_MATRIX_KEY])
+        return msgspec.json.decode(self.one[CHECK_MATRIX_KEY])
 
 
 @contextmanager

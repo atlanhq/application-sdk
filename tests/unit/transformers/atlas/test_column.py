@@ -1,7 +1,7 @@
-import json
 import os
 from typing import Any
 
+import msgspec
 import pytest
 
 from application_sdk.transformers.atlas import AtlasTransformer
@@ -42,13 +42,13 @@ def resources_dir():
 @pytest.fixture
 def raw_data(resources_dir: str) -> dict[str, Any]:
     with open(os.path.join(resources_dir, "raw_columns.json")) as f:
-        return json.load(f)
+        return msgspec.json.decode(f.read())
 
 
 @pytest.fixture
 def expected_data(resources_dir: str) -> dict[str, Any]:
     with open(os.path.join(resources_dir, "transformed_columns.json")) as f:
-        return json.load(f)
+        return msgspec.json.decode(f.read())
 
 
 @pytest.fixture

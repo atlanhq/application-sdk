@@ -7,9 +7,9 @@ are required; the tests use only localhost TCP connections.
 
 import asyncio
 import contextlib
-import json
 import socket
 
+import msgspec
 import pytest
 
 from application_sdk.server.health import WorkerHealthServer, run_health_server
@@ -46,7 +46,7 @@ async def _http_request(
     status_line = response_text.split("\r\n")[0]
     status_code = int(status_line.split(" ")[1])
     body_str = response_text.split("\r\n\r\n", 1)[1]
-    body = json.loads(body_str)
+    body = msgspec.json.decode(body_str)
     return status_code, body
 
 

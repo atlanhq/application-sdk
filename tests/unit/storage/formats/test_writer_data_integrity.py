@@ -15,12 +15,12 @@ Run with:
 
 import glob
 import io
-import json
 import os
 import shutil
 import tempfile
 from unittest.mock import AsyncMock, patch
 
+import msgspec
 import pandas as pd
 import pytest
 
@@ -50,7 +50,7 @@ class TestWriterDataIntegrity:
                 continue
             for line in content:
                 try:
-                    record = json.loads(line)
+                    record = msgspec.json.decode(line)
                     ids.add(record.get("id"))
                 except Exception:  # noqa: S110  # skip non-JSON lines; test assertions validate id completeness
                     pass

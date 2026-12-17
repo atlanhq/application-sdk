@@ -636,12 +636,12 @@ class TestContextSummary:
         assert "moderate" in summary
 
     def test_to_dict_serialisable(self) -> None:
-        import json
+        import msgspec
 
         ctx = self._make_ctx()
         d = ctx.to_dict()
         # Must be JSON-serialisable
-        json.dumps(d)
+        msgspec.json.encode(d).decode()
         assert d["connector_type"] == "sql_metadata"
         assert isinstance(d["classes"], list)
 

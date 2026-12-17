@@ -9,9 +9,9 @@ scenario too early — before the app's SDK covers it — fails here.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.preflight_scenarios import (
@@ -260,7 +260,7 @@ def test_a_defined_app_owned_matrix_clears_the_value_level_f019(
             "--exit-zero",
         ]
     )
-    results = json.loads(output.read_text())["runs"][0]["results"]
+    results = msgspec.json.decode(output.read_text())["runs"][0]["results"]
     assert results == []
     # Below the floor the same app owes hung_probe, but no F019 property is
     # exercised by it: the verdict gap clears on its own scenarios (FND-4108).
@@ -270,10 +270,10 @@ def test_a_defined_app_owned_matrix_clears_the_value_level_f019(
     main(
         ["--repo", str(root), "--rule", "F019", "--output", str(output), "--exit-zero"]
     )
-    assert json.loads(output.read_text())["runs"][0]["results"] == []
+    assert msgspec.json.decode(output.read_text())["runs"][0]["results"] == []
     # Control: without healthy, a scenario the verdict needs, the gap stands.
     (root / "tests" / "unit" / "test_preflight.py").write_text(PRELUDE + HUNG)
     main(
         ["--repo", str(root), "--rule", "F019", "--output", str(output), "--exit-zero"]
     )
-    assert json.loads(output.read_text())["runs"][0]["results"] != []
+    assert msgspec.json.decode(output.read_text())["runs"][0]["results"] != []

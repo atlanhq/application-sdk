@@ -37,10 +37,11 @@ A malformed generated artifact is C002/K005 territory; K016 stays quiet.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+
+import msgspec
 
 ARTIFACT_SCHEMAS_FILENAME = "artifact_schemas.json"
 
@@ -102,8 +103,8 @@ def read_declarations(root: Path, mode: str, wire_name: str | None) -> Declarati
         if not path.is_file():
             continue
         try:
-            data: Any = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            data: Any = msgspec.json.decode(path.read_text(encoding="utf-8"))
+        except (OSError, msgspec.DecodeError, UnicodeDecodeError):
             return Declarations(status="unreadable", path=path)
         schemas = data.get("schemas") if isinstance(data, dict) else None
         if not isinstance(schemas, dict):

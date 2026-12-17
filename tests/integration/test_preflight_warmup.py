@@ -27,12 +27,12 @@ the sandbox, so the worker's workflow calls the wrapper).
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
+import msgspec
 import pytest
 from temporalio import workflow
 from temporalio.api.enums.v1 import EventType
@@ -302,7 +302,7 @@ async def _timers(run: Run) -> list[float]:
 
 def _transitions(row: dict[str, Any]) -> list[str]:
     """The states a row's ``warmup_transitions`` recorded, in order."""
-    return [t["state"] for t in json.loads(row[WARMUP_TRANSITIONS_KEY])]
+    return [t["state"] for t in msgspec.json.decode(row[WARMUP_TRANSITIONS_KEY])]
 
 
 def _gate(app_cls: type[App]) -> str:

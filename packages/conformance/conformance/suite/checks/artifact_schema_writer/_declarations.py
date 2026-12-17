@@ -28,10 +28,11 @@ nothing": a bad JSON blob is C002/K005 territory, not this rule's.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+import msgspec
 
 ARTIFACT_SCHEMAS_FILENAME = "artifact_schemas.json"
 
@@ -73,8 +74,8 @@ def _top_level(name: str) -> str:
 def _read_one(path: Path, root: Path) -> list[ArtifactDeclaration]:
     """Parse one ``artifact_schemas.json``; return ``[]`` for anything unreadable."""
     try:
-        data: Any = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        data: Any = msgspec.json.decode(path.read_text(encoding="utf-8"))
+    except (OSError, msgspec.DecodeError, UnicodeDecodeError):
         return []
     schemas = data.get("schemas") if isinstance(data, dict) else None
     if not isinstance(schemas, dict):

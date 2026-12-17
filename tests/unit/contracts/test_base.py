@@ -867,14 +867,14 @@ class TestSerializableEnum:
         assert Status.COMPLETED == "completed"
 
     def test_is_json_serializable(self) -> None:
-        import json
+        import msgspec
 
         class Status(SerializableEnum):
             OK = "ok"
             FAIL = "fail"
 
-        result = json.dumps({"status": Status.OK})
-        assert result == '{"status": "ok"}'
+        result = msgspec.json.encode({"status": Status.OK}).decode()
+        assert result == '{"status":"ok"}'
 
 
 # =============================================================================

@@ -29,9 +29,10 @@ file that does not parse (see :mod:`._parse`).
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
+
+import msgspec
 
 from ._source_cache import read_text
 
@@ -52,6 +53,6 @@ def safe_read_json(path: Path) -> Any | None:
     if text is None:
         return None
     try:
-        return json.loads(text)
-    except (json.JSONDecodeError, ValueError):
+        return msgspec.json.decode(text)
+    except (msgspec.DecodeError, ValueError):
         return None

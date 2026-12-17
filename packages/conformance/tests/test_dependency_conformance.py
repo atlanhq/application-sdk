@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 import sys
@@ -11,6 +10,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
 
+import msgspec
 import pytest
 
 from conformance.suite.checks import dependency_conformance
@@ -1624,7 +1624,7 @@ def test_main_sarif_output_validates(tmp_path: Path) -> None:
             str(tmp_path / "pyproject.toml"),
         ]
     )
-    payload = json.loads(sarif_file.read_text(encoding="utf-8"))
+    payload = msgspec.json.decode(sarif_file.read_text(encoding="utf-8"))
     report = SarifReport.model_validate(payload)
     validate_sarif(report)
     # exactly one D001 finding (no SDK declared)
@@ -1657,7 +1657,7 @@ def test_self_check_passes_via_main(tmp_path: Path) -> None:
             str(tmp_path / "pyproject.toml"),
         ]
     )
-    payload = json.loads(sarif_file.read_text(encoding="utf-8"))
+    payload = msgspec.json.decode(sarif_file.read_text(encoding="utf-8"))
     report = SarifReport.model_validate(payload)
     assert (report.runs[0].results or []) == []
 

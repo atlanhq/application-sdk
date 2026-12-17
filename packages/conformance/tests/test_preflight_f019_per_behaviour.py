@@ -11,9 +11,9 @@ what the fleet is graded against.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.preflight_scenarios import F016_SCENARIOS, SDK_OWNED_SCENARIOS
@@ -381,7 +381,7 @@ def test_the_sarif_result_names_the_scenarios(tmp_path: Path) -> None:
     main(
         ["--repo", str(root), "--rule", "F019", "--output", str(output), "--exit-zero"]
     )
-    results = json.loads(output.read_text())["runs"][0]["results"]
+    results = msgspec.json.decode(output.read_text())["runs"][0]["results"]
     assert [r["properties"][CLEARED_BY_SCENARIOS] for r in results] == [["healthy"]]
 
 

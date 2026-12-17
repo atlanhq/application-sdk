@@ -13,8 +13,9 @@ function-local).
 
 from __future__ import annotations
 
-import json
 import re
+
+import msgspec
 
 # conformance.yaml's exit-zero mode is rendered as a GitHub Actions expression
 # (`exit-zero: ${{ ... || << exit_zero >> }}`), not a plain `key: "value"` pair
@@ -1533,8 +1534,8 @@ def extract_renovate_automerge(text: str) -> str:
     silently break mode detection.
     """
     try:
-        data = json.loads(text)
-    except (json.JSONDecodeError, TypeError):
+        data = msgspec.json.decode(text)
+    except (msgspec.DecodeError, TypeError):
         return "true"
     return (
         "false" if isinstance(data, dict) and "lockFileMaintenance" in data else "true"

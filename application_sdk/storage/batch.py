@@ -32,7 +32,6 @@ both follow this — the data source is always the first positional argument.
 
 from __future__ import annotations
 
-import json
 import os
 import stat
 from collections.abc import Awaitable, Callable, Iterable
@@ -40,6 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+import msgspec
 import obstore
 
 from application_sdk._deprecation import deprecated
@@ -775,14 +775,14 @@ def _read_sync_index(root: Path) -> _SyncIndex:
     index: _SyncIndex = {}
     try:
         with path.open(encoding="utf-8") as fh:
-            header = json.loads(fh.readline() or "null")
+            header = msgspec.json.decode(fh.readline() or "null")
             if (
                 not isinstance(header, dict)
                 or header.get("version") != _SYNC_INDEX_VERSION
             ):
                 return {}
             for line in fh:
-                row = json.loads(line)
+                row = msgspec.json.decode(line)
                 if (
                     isinstance(row, dict)
                     and isinstance(row.get("path"), str)
@@ -811,7 +811,7 @@ def _write_sync_index(root: Path, index: _SyncIndex) -> None:
     with atomic_write(
         _sync_index_path(root), operation="write sync index", mode="w", encoding="utf-8"
     ) as fh:
-        fh.write(json.dumps({"version": _SYNC_INDEX_VERSION}) + "\n")
+        fh.write(msgspec.json.encode({"version": _SYNC_INDEX_VERSION}).decode() + "\n")
         for rel in sorted(index):
             entry = index[rel]
             row = {
@@ -820,7 +820,7 @@ def _write_sync_index(root: Path, index: _SyncIndex) -> None:
                 "etag": entry.etag,
                 "mtime_ns": entry.mtime_ns,
             }
-            fh.write(json.dumps(row) + "\n")
+            fh.write(msgspec.json.encode(row).decode() + "\n")
 
 
 def _write_downloaded_index(root: Path, pairs: list[tuple[DataObject, str]]) -> None:

@@ -11,8 +11,8 @@ Usage
     from tools.migrate_v3.extract_context import extract_context, context_summary
     ctx = extract_context(Path("../atlan-anaplan-app"))
     print(context_summary(ctx))      # human-readable for LLM prompt
-    import json
-    print(json.dumps(ctx.to_dict())) # machine-readable JSON
+    import msgspec
+    print(msgspec.json.encode(ctx.to_dict()).decode()) # machine-readable JSON
 
 CLI::
 

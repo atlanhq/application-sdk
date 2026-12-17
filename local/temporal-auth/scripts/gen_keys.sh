@@ -20,7 +20,10 @@ echo "Generating JWKS..."
 mkdir -p "$AUTH_DIR/.well-known"
 cd "$REPO_ROOT"
 uv run python - <<'EOF'
-import sys, json, base64
+import base64
+import sys
+
+import msgspec
 from pathlib import Path
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
@@ -36,7 +39,9 @@ def b64url(n):
 
 jwks = {"keys": [{"kty": "RSA", "use": "sig", "alg": "RS256", "kid": "temporal-local-dev",
                    "n": b64url(nums.n), "e": b64url(nums.e)}]}
-(auth_dir / ".well-known" / "jwks.json").write_text(json.dumps(jwks, indent=2))
+(auth_dir / ".well-known" / "jwks.json").write_bytes(
+    msgspec.json.format(msgspec.json.encode(jwks), indent=2)
+)
 print(f"  Written: {auth_dir}/.well-known/jwks.json")
 EOF
 

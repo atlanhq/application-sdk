@@ -9,9 +9,9 @@ negatives are guarded.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite.checks.optimizations import (
@@ -309,7 +309,7 @@ def test_o001_result_is_warning_disposition(tmp_path: Path) -> None:
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     dispositions = [derive_disposition(r) for r in report.runs[0].results]
     assert dispositions == [Disposition.WARNING]
 
@@ -328,7 +328,7 @@ def test_o001_sarif_output_validates(tmp_path: Path) -> None:
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     validate_sarif(report)
 
 
@@ -401,7 +401,7 @@ def test_o001_exact_bytes_site_is_still_reported_and_suppressed_only_with_direct
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     results = report.runs[0].results
     assert [r.rule_id for r in results] == ["O001", "O001"]
     assert [derive_disposition(r) for r in results] == [

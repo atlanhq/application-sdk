@@ -10,11 +10,11 @@ envelope the SDK's own endpoint builds (``handler.service`` serves
 
 from __future__ import annotations
 
-import json
 import shutil
 from pathlib import Path
 from typing import Any
 
+import msgspec
 import pytest
 
 from application_sdk.testing._setup_routes import (
@@ -130,7 +130,9 @@ class TestArtifactReaders:
     def test_fails_when_a_config_has_no_id(self, tmp_path: Path) -> None:
         _write_bundle(tmp_path)
         path = tmp_path / "app" / "generated" / "crawler" / "clickhouse-crawler.json"
-        path.write_text(json.dumps({"config": {"properties": {"a": {}}}}))
+        path.write_text(
+            msgspec.json.encode({"config": {"properties": {"a": {}}}}).decode()
+        )
 
         with pytest.raises(SetupRouteError, match="no top-level 'id'"):
             read_entrypoints(tmp_path)
@@ -221,7 +223,9 @@ class TestServedFormRoundTrip:
         If ``served_form`` read one nesting level too deep or too shallow,
         this fails — which is exactly the mistake the differing depths invite.
         """
-        committed = json.loads(self._copy_rendered_bundle(tmp_path).read_text())
+        committed = msgspec.json.decode(
+            self._copy_rendered_bundle(tmp_path).read_text()
+        )
 
         body = self._serve(tmp_path, "bigquery-crawler")
 
@@ -247,14 +251,14 @@ class TestServedFormRoundTrip:
         serves a form with an input deleted and proves it does.
         """
         path = self._copy_rendered_bundle(tmp_path)
-        committed = json.loads(path.read_text())
+        committed = msgspec.json.decode(path.read_text())
         declared = declared_inputs(committed)
 
         # The deployed image serves a form that predates `extraction-method`
         # being added — i.e. one input short of the committed contract.
-        stale = json.loads(path.read_text())
+        stale = msgspec.json.decode(path.read_text())
         del stale["config"]["properties"]["extraction-method"]
-        path.write_text(json.dumps(stale))
+        path.write_text(msgspec.json.encode(stale).decode())
 
         body = self._serve(tmp_path, "bigquery-crawler")
         reason = form_shortfall(

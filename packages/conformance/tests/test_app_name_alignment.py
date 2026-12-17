@@ -33,10 +33,10 @@ Naming conventions
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from textwrap import dedent
 
+import msgspec
 import pytest
 
 from conformance.suite.checks.app_identity import scan_all
@@ -70,7 +70,7 @@ def _write_repo(
     if manifest_json is not None:
         gen = tmp_path / "app" / "generated"
         gen.mkdir(parents=True, exist_ok=True)
-        (gen / "manifest.json").write_text(json.dumps(manifest_json))
+        (gen / "manifest.json").write_text(msgspec.json.encode(manifest_json).decode())
     return paths
 
 

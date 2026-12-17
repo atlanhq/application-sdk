@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import functools
 import importlib
-import json
 import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -651,7 +650,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
         if target is None:
             return available_configmaps, served_name, None
         with open(target, encoding="utf-8") as f:
-            raw: dict[str, Any] = json.load(f)
+            raw: dict[str, Any] = msgspec.json.decode(f.read())
         return available_configmaps, served_name, raw
 
     @app.get("/workflows/v1/configmap/{config_map_id}")

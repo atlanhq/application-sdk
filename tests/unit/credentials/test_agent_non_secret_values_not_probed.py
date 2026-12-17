@@ -8,8 +8,7 @@ store. Probed as a secret name, the path is rejected by a store that forbids
 under ``extra`` (a compiled URL, a database name) are literals in the same way.
 """
 
-import json
-
+import msgspec
 import pytest
 
 from application_sdk.credentials.agent import resolve_agent_credential
@@ -48,7 +47,7 @@ async def test_mtls_cert_file_ref_is_not_probed() -> None:
 
     assert CERT_REF not in store.get_get_optional_calls()
     assert "KEY_PASSWORD_REF" in store.get_get_optional_calls()
-    rendered = json.dumps(resolved)
+    rendered = msgspec.json.encode(resolved).decode()
     assert CERT_REF in rendered
     assert "resolved-key-password" in rendered
 
@@ -92,7 +91,7 @@ async def test_connection_literal_is_not_probed(
     )
 
     assert literal not in store.get_get_optional_calls()
-    rendered = json.dumps(resolved)
+    rendered = msgspec.json.encode(resolved).decode()
     assert literal in rendered
     assert "resolved-role" in rendered
     assert "resolved-user" in rendered

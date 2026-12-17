@@ -52,11 +52,12 @@ from __future__ import annotations
 
 import importlib
 import importlib.resources as _ir
-import json
 import typing
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+
+import msgspec
 
 _DATA_RELPATH: tuple[str, ...] = ("data", "relationship_directions.json")
 
@@ -418,7 +419,12 @@ def serialize(data: RelationshipData) -> str:
         "other_list_fields": sorted(data.other_list_fields),
         "set_ends": payload,
     }
-    return json.dumps(document, indent=1, sort_keys=True) + "\n"
+    return (
+        msgspec.json.format(
+            msgspec.json.encode(document, order="sorted"), indent=1
+        ).decode()
+        + "\n"
+    )
 
 
 @lru_cache(maxsize=1)
@@ -431,8 +437,8 @@ def load_relationship_data() -> RelationshipData:
     """
     empty = RelationshipData(set_ends={}, other_list_fields=frozenset())
     try:
-        data = json.loads(DATA_PATH.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, ValueError):
+        data = msgspec.json.decode(DATA_PATH.read_text(encoding="utf-8"))
+    except (OSError, msgspec.DecodeError, ValueError):
         return empty
     set_ends = data.get("set_ends") if isinstance(data, dict) else None
     other = data.get("other_list_fields") if isinstance(data, dict) else None

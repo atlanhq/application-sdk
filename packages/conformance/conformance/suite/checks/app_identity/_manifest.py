@@ -22,11 +22,12 @@ Findings anchor on the contract (see :mod:`._anchor`): the manifest is a
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+import msgspec
 
 from conformance.suite.schema.findings import Finding
 
@@ -278,8 +279,8 @@ def check_manifests(root: Path, app: str, anchor: ContractAnchor) -> list[Findin
     findings: list[Finding] = []
     for rel, tile, path in _manifests(root):
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            data = msgspec.json.decode(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, msgspec.DecodeError):
             continue
         for node in _nodes(rel, tile, data):
             foreign, finding = _foreign_finding(app, node, anchor)

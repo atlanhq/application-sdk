@@ -11,12 +11,12 @@ header but ``Authorization`` to another host, and resends a 307 body there
 even over plain HTTP, so any other redirect is returned unfollowed.
 """
 
-import json
 import warnings
 from typing import Any
 from unittest.mock import patch
 
 import httpx
+import msgspec
 import pytest
 
 from application_sdk.clients import base as base_module
@@ -122,7 +122,7 @@ async def test_post_follows_a_redirect_that_keeps_the_body(status: int) -> None:
 
     assert response.status_code == 200
     assert response.json()["method"] == "POST"
-    assert json.loads(response.json()["body"]) == {"grant": "x"}
+    assert msgspec.json.decode(response.json()["body"]) == {"grant": "x"}
     assert [r.status_code for r in response.history] == [status]
 
 
@@ -223,7 +223,7 @@ async def test_http_to_http_is_followed_on_the_same_host_only() -> None:
         other = await _post(client, "http://source.test/old")
 
     assert same.status_code == 200
-    assert json.loads(same.json()["body"]) == {"grant": "x"}
+    assert msgspec.json.decode(same.json()["body"]) == {"grant": "x"}
     assert other.status_code == 307
     assert [str(r.url) for r in source.requests] == [
         "http://source.test/old",
@@ -245,7 +245,7 @@ async def test_both_helpers_follow_an_https_upgrade_on_the_same_host() -> None:
 
     assert got.status_code == 200
     assert posted.status_code == 200
-    assert json.loads(posted.json()["body"]) == {"grant": "x"}
+    assert msgspec.json.decode(posted.json()["body"]) == {"grant": "x"}
     assert posted.json()["authorization"] == "Bearer t"
 
 
@@ -266,7 +266,7 @@ async def test_a_port_change_on_the_same_host_is_followed(
         response = await _post(client, url)
 
     assert response.status_code == 200
-    assert json.loads(response.json()["body"]) == {"grant": "x"}
+    assert msgspec.json.decode(response.json()["body"]) == {"grant": "x"}
     assert str(source.requests[-1].url) == location
 
 

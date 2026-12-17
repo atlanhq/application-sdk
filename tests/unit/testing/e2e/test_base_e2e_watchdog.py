@@ -7,10 +7,10 @@ assertion message and stall diagnostics a failed run reports.
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from application_sdk.testing.e2e._errors import (
@@ -265,7 +265,7 @@ class TestCaptureNodeDispatch:
         """The capture is wired into the real seed build, not only callable."""
         manifest = tmp_path / "manifest.json"
         manifest.write_text(
-            json.dumps(
+            msgspec.json.encode(
                 {
                     "dag": {
                         "publish": {
@@ -274,7 +274,7 @@ class TestCaptureNodeDispatch:
                         }
                     }
                 }
-            )
+            ).decode()
         )
         harness = _ConcreteE2ETest()
         harness.manifest_path = str(manifest)

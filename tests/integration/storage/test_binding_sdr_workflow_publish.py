@@ -30,11 +30,11 @@ Layers:
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 import uuid
 from datetime import timedelta
 
+import msgspec
 import obstore
 import pytest
 from temporalio import activity, workflow
@@ -75,7 +75,7 @@ def _count_records(paths: list) -> int:
     total = 0
     for path in paths:
         with open(path) as fh:
-            total += len(json.load(fh))
+            total += len(msgspec.json.decode(fh.read()))
     return total
 
 
@@ -87,7 +87,7 @@ def _flush_json(batches: list, path: str) -> None:
     raw output shape (``raw/<entity>/records.json``)."""
     records = [rec for batch in batches for rec in batch]
     with open(path, "w") as fh:
-        json.dump(records, fh)
+        fh.write(msgspec.json.encode(records).decode())
 
 
 @activity.defn
@@ -206,7 +206,7 @@ async def _assert_workflow_publish_lands_assets(store, provider: str, tmp_path) 
         for key in landed:
             if not key.endswith(".json"):
                 continue
-            records = json.loads(await cs.get_bytes(key))
+            records = msgspec.json.decode(await cs.get_bytes(key))
             total += len(records)
             assert all(
                 r["qualifiedName"].startswith(_CONNECTION_QN) for r in records

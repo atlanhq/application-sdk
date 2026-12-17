@@ -11,10 +11,10 @@ result, not the preset alone.
 from __future__ import annotations
 
 import fnmatch
-import json
 import re
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.bootstrap.render import render
@@ -104,7 +104,7 @@ def _matches(rule: dict, dep: dict, update_type: str) -> bool:
 
 
 def _effective(repo_json: dict, dep: dict, update_type: str = "minor") -> dict:
-    rules = json.loads(_PRESET.read_text())["packageRules"] + repo_json.get(
+    rules = msgspec.json.decode(_PRESET.read_text())["packageRules"] + repo_json.get(
         "packageRules", []
     )
     config: dict = {}
@@ -122,8 +122,8 @@ def _branch(config: dict, update_type: str = "minor") -> str:
     return f"renovate/{slug}"
 
 
-HARD = json.loads(render("renovate.json"))
-SOFT = json.loads(render("renovate.json", automerge="false"))
+HARD = msgspec.json.decode(render("renovate.json"))
+SOFT = msgspec.json.decode(render("renovate.json", automerge="false"))
 GROUP_BRANCH = "renovate/atlan-framework-dependencies"
 
 

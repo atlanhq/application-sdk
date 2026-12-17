@@ -1,9 +1,9 @@
-import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite.checks.preflight._common import build_registry
@@ -793,7 +793,7 @@ _MONOREPO_ROOT = Path(__file__).resolve().parents[3]
 # mirror tracks, and the mirror must match the SDK it ships beside.
 _GATE_POLICY_PROBE = """
 import inspect
-import json
+import msgspec
 
 from application_sdk.execution._temporal import preflight_gate as gate
 
@@ -813,14 +813,14 @@ renamed_functions = {
     and value.__module__ == gate.__name__
     and "v3.40.0" in (getattr(value, "__deprecated__", None) or "")
 }
-print(json.dumps({
+print(msgspec.json.encode({
     "raisable_transient": sorted(
         c.name
         for c in gate.GATE_RETRIED_CATEGORIES
         | (gate.GATE_NEVER_BLOCKING_CATEGORIES - gate.DEPRECATED_FAIL_OPEN_CATEGORIES)
     ),
     "removed_gate_symbols": sorted(renamed_constants | renamed_functions),
-}))
+}).decode())
 """
 
 
@@ -835,7 +835,7 @@ def sdk_gate_policy() -> dict:
         text=True,
         check=True,
     )
-    return json.loads(probe.stdout)
+    return msgspec.json.decode(probe.stdout)
 
 
 def test_raisable_transient_categories_match_the_gate(sdk_gate_policy: dict):

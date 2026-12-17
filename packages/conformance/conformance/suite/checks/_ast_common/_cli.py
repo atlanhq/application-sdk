@@ -13,11 +13,12 @@ defaults to ``.github`` and walks workflow YAML), not just the AST series.
 from __future__ import annotations
 
 import argparse
-import json
 from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Protocol
+
+import msgspec
 
 from conformance.suite.schema.findings import Finding, findings_to_report
 from conformance.suite.schema.validate import validate_sarif
@@ -139,9 +140,10 @@ def make_cli_main(
         if args.validate:
             validate_sarif(report)
 
-        payload = json.dumps(
-            report.model_dump(by_alias=True, exclude_none=True), indent=2
-        )
+        payload = msgspec.json.format(
+            msgspec.json.encode(report.model_dump(by_alias=True, exclude_none=True)),
+            indent=2,
+        ).decode()
         if args.sarif_output:
             Path(args.sarif_output).write_text(payload, encoding="utf-8")
         else:

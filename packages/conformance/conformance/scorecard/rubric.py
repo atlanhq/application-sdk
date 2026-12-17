@@ -12,11 +12,11 @@ the same reasoning as the vendored ``*-schema-*.json`` files.
 
 from __future__ import annotations
 
-import json
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
 
+import msgspec
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
@@ -109,5 +109,5 @@ class Rubric(BaseModel):
 def load_rubric(version: str = "v1") -> Rubric:
     """Load and validate the bundled rubric for *version* (default ``"v1"``)."""
     path = _RUBRIC_DIR / f"rubric-{version}.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = msgspec.json.decode(path.read_text(encoding="utf-8"))
     return Rubric.model_validate(data)

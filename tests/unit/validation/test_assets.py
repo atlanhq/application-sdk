@@ -432,8 +432,8 @@ def _hive_column_pair():
     (what actually lands in transformed output).
     """
     import copy
-    import json
 
+    import msgspec
     from pyatlan_v9.model.assets.sql_related import RelatedTable
 
     conn = "default/hive/1698426951"
@@ -453,7 +453,7 @@ def _hive_column_pair():
     )
     col.table = RelatedTable(qualified_name=tbl, type_name="Table")
 
-    nested = json.loads(col.to_nested_bytes())
+    nested = msgspec.json.decode(col.to_nested_bytes())
     connector = copy.deepcopy(nested)
     rels = connector.pop("relationshipAttributes", None) or {}
     for key, value in rels.items():
@@ -464,13 +464,13 @@ def _hive_column_pair():
 
 def test_relationships_in_attributes_survive_deserialization():
     """The production shape: relationships moved into ``attributes``."""
-    import json
+    import msgspec
 
     _, connector = _hive_column_pair()
     assert "table" in connector["attributes"], "fixture must exercise the moved shape"
     assert "relationshipAttributes" not in connector
 
-    asset = assets_module._deserialize(json.dumps(connector).encode())
+    asset = assets_module._deserialize(msgspec.json.encode(connector))
 
     # Absent relationships decode to msgspec.UNSET, not None — name the real
     # sentinel or a regression to UNSET slips past this assertion.
@@ -481,12 +481,12 @@ def test_relationships_in_attributes_survive_deserialization():
 
 def test_relationships_in_relationship_attributes_still_work():
     """Widening, not swapping — the unmoved shape must keep decoding."""
-    import json
+    import msgspec
 
     nested, _ = _hive_column_pair()
     assert "table" in nested["relationshipAttributes"]
 
-    asset = assets_module._deserialize(json.dumps(nested).encode())
+    asset = assets_module._deserialize(msgspec.json.encode(nested))
 
     assert asset.table is not msgspec.UNSET
     assert validate_asset(asset) == []
@@ -494,11 +494,11 @@ def test_relationships_in_relationship_attributes_still_work():
 
 def test_both_shapes_agree():
     """The two encodings of one asset must validate identically."""
-    import json
+    import msgspec
 
     nested, connector = _hive_column_pair()
-    a = assets_module._deserialize(json.dumps(nested).encode())
-    b = assets_module._deserialize(json.dumps(connector).encode())
+    a = assets_module._deserialize(msgspec.json.encode(nested))
+    b = assets_module._deserialize(msgspec.json.encode(connector))
 
     assert type(a) is type(b) is Column
     assert validate_asset(a) == validate_asset(b) == []
@@ -508,21 +508,21 @@ def test_both_shapes_agree():
 def test_concrete_type_is_still_resolved():
     """A generic Asset would silently skip every for_creation check, so the
     decoder must still return the concrete class."""
-    import json
+    import msgspec
 
     _, connector = _hive_column_pair()
-    assert type(assets_module._deserialize(json.dumps(connector).encode())) is Column
+    assert type(assets_module._deserialize(msgspec.json.encode(connector))) is Column
 
 
 def test_missing_parent_still_fails():
     """The fix must not blunt the check — a Column with no parent at all still
     has to fail, or the validator stops being worth running."""
-    import json
+    import msgspec
 
     _, connector = _hive_column_pair()
     connector["attributes"].pop("table")
 
-    asset = assets_module._deserialize(json.dumps(connector).encode())
+    asset = assets_module._deserialize(msgspec.json.encode(connector))
     errors = validate_asset(asset)
 
     assert any("table" in e for e in errors), errors
@@ -627,14 +627,14 @@ def _related_class(cls: type, field_name: str) -> type:
 def _as_connector_writes_it(asset) -> bytes:
     """Serialize the way connector apps do — relationships moved into
     ``attributes``. Mirrors ``serialize_entity`` in the connector apps."""
-    import json
+    import msgspec
 
-    data = json.loads(asset.to_nested_bytes())
+    data = msgspec.json.decode(asset.to_nested_bytes())
     rels = data.pop("relationshipAttributes", None) or {}
     for key, value in rels.items():
         if value is not None:
             data.setdefault("attributes", {})[key] = value
-    return json.dumps(data).encode()
+    return msgspec.json.encode(data)
 
 
 @pytest.mark.parametrize(

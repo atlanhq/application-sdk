@@ -1,5 +1,6 @@
-import json
 from pathlib import Path
+
+import msgspec
 
 from conformance.suite.runner import main
 
@@ -11,7 +12,7 @@ HANDLER = (
 
 
 def _f016_messages(report_path: Path) -> list[str]:
-    results = json.loads(report_path.read_text())["runs"][0]["results"]
+    results = msgspec.json.decode(report_path.read_text())["runs"][0]["results"]
     return [r["message"]["text"] for r in results if r["ruleId"] == "F016"]
 
 
@@ -28,7 +29,7 @@ def test_undefined_scenarios_are_reported_statically_at_warn(tmp_path: Path):
     messages = _f016_messages(output)
     assert len(messages) == 13
     assert all("is not registered" in m for m in messages)
-    run = json.loads(output.read_text())["runs"][0]
+    run = msgspec.json.decode(output.read_text())["runs"][0]
     assert {r["level"] for r in run["results"]} == {"warning"}
     assert "atlan/preflightTests" not in run.get("properties", {})
 
@@ -40,7 +41,8 @@ def test_new_static_rule_reaches_sarif(tmp_path: Path):
     output = tmp_path / "report.json"
     main(["--repo", str(tmp_path), "--rule", "F006", "--output", str(output)])
     assert {
-        row["ruleId"] for row in json.loads(output.read_text())["runs"][0]["results"]
+        row["ruleId"]
+        for row in msgspec.json.decode(output.read_text())["runs"][0]["results"]
     } == {"F006"}
 
 
@@ -51,7 +53,7 @@ def test_unresolved_analysis_is_machine_identifiable(tmp_path):
     )
     output = tmp_path / "report.sarif"
     main(["--repo", str(tmp_path), "--rule", "F003,F019", "--output", str(output)])
-    results = json.loads(output.read_text())["runs"][0]["results"]
+    results = msgspec.json.decode(output.read_text())["runs"][0]["results"]
     assert results[0]["ruleId"] == "F019"
     assert results[0]["properties"]["atlan/analysisStatus"] == "unresolved"
 
@@ -86,7 +88,7 @@ def test_typed_failure_errors_preserve_soft_exit_mode(tmp_path):
     args = ["--repo", str(tmp_path), "--rule", "F003", "--output", str(output)]
     assert main(args) == 1
     assert main([*args, "--exit-zero"]) == 0
-    run = json.loads(output.read_text())["runs"][0]
+    run = msgspec.json.decode(output.read_text())["runs"][0]
     assert run["results"][0]["level"] == "error"
     assert run["invocations"][0]["exitCode"] == 1
 

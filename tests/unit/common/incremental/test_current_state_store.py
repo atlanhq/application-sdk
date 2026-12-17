@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime
-import json
 import threading
 import time
 import warnings
@@ -587,7 +586,7 @@ def _table(name: str, state: str) -> dict:
             "databaseName": "DB",
             "schemaName": "SCHEMA",
         },
-        "customAttributes": json.dumps({"incremental_state": state}),
+        "customAttributes": msgspec.json.encode({"incremental_state": state}).decode(),
     }
 
 
@@ -606,7 +605,9 @@ def _column(table: str, name: str) -> dict:
 
 def _jsonl(path: Path, rows: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    path.write_text(
+        "\n".join(msgspec.json.encode(r).decode() for r in rows), encoding="utf-8"
+    )
 
 
 with warnings.catch_warnings():
@@ -780,11 +781,13 @@ class TestTwoRunsEndToEnd:
 
         # The diff carries the deletion and the backfill.
         diff = tmp_path / "run-2" / "incremental" / "diff"
-        metadata = json.loads((diff / "metadata.json").read_text(encoding="utf-8"))
+        metadata = msgspec.json.decode(
+            (diff / "metadata.json").read_text(encoding="utf-8")
+        )
         assert metadata["tables_deleted"] == 1
         assert metadata["tables_backfill"] == 1
         deleted = [
-            json.loads(line)["attributes"]["qualifiedName"]
+            msgspec.json.decode(line)["attributes"]["qualifiedName"]
             for f in (diff / "delete" / "table").glob("*.json")
             for line in f.read_text(encoding="utf-8").splitlines()
             if line.strip()

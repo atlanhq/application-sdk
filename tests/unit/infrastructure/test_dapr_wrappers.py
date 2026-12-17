@@ -1,6 +1,5 @@
 """Unit tests for Dapr wrapper classes."""
 
-import json
 import math
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -93,7 +92,7 @@ class TestDaprStateStore:
         assert exc.value.code == "DEPENDENCY_UNAVAILABLE_STATE_STORE"
 
     async def test_load_returns_data(self):
-        self.client.get_state.return_value = json.dumps({"a": 1})
+        self.client.get_state.return_value = msgspec.json.encode({"a": 1}).decode()
         result = await self.store.load("k1")
         assert result == {"a": 1}
         self.client.get_state.assert_awaited_once_with(store_name="mystate", key="k1")

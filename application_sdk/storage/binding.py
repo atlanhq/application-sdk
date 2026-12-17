@@ -687,10 +687,10 @@ def _adc_is_external_account() -> bool:
     if not path:
         return False
     try:
-        import json  # noqa: PLC0415
+        import msgspec  # noqa: PLC0415
 
         with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
+            data = msgspec.json.decode(fh.read())
         # A creds file that parses to a non-dict (``[]``, ``null``, a scalar) is
         # malformed — treat it as "not external_account" and let obstore's own
         # decoder surface the error, rather than crashing boot with AttributeError.

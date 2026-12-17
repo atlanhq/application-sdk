@@ -13,10 +13,11 @@ Example::
 
 from __future__ import annotations
 
-import json
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+import msgspec
 
 # jsonschema is imported lazily so that importing suite.schema in a context
 # without the conformance dep-group installed does not hard-fail at import
@@ -26,7 +27,7 @@ _SCHEMA_PATH = Path(__file__).parent / "sarif-schema-2.1.0.json"
 
 @lru_cache(maxsize=None)
 def _load_schema(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    return msgspec.json.decode(path.read_text(encoding="utf-8"))
 
 
 def validate_against_schema(

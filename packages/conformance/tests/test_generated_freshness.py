@@ -7,10 +7,10 @@ paths, and asserts on the returned findings by ``rule_id``.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from textwrap import dedent
 
+import msgspec
 import pytest
 
 from conformance.suite.checks import generated_freshness
@@ -71,7 +71,11 @@ def _deps_json(
             "checksums": {"sha256": "deadbeef"},
         }
     return (
-        json.dumps({"schemaVersion": 1, "resolvedDependencies": deps}, indent=2) + "\n"
+        msgspec.json.format(
+            msgspec.json.encode({"schemaVersion": 1, "resolvedDependencies": deps}),
+            indent=2,
+        ).decode()
+        + "\n"
     )
 
 

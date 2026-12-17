@@ -13,9 +13,9 @@ template contract, fail CI until the table is regenerated in the same PR:
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite.checks import _sdk_contract_mixins as mixins
@@ -59,7 +59,7 @@ def test_check_reports_stale_table(
 
 
 def _valid_table() -> dict[str, object]:
-    return json.loads(mixins.DATA_PATH.read_text(encoding="utf-8"))
+    return msgspec.json.decode(mixins.DATA_PATH.read_text(encoding="utf-8"))
 
 
 def test_loader_accepts_the_committed_table() -> None:
@@ -84,7 +84,7 @@ def test_loader_rejects_an_empty_section(tmp_path: Path, section: str) -> None:
     table = _valid_table()
     table[section] = {}
     path = tmp_path / "empty.json"
-    path.write_text(json.dumps(table), encoding="utf-8")
+    path.write_text(msgspec.json.encode(table).decode(), encoding="utf-8")
     with pytest.raises(mixins.SdkContractTableError, match=section):
         mixins.load_table(path)
 
@@ -95,7 +95,7 @@ def test_loader_rejects_a_table_missing_a_contract_root(tmp_path: Path) -> None:
     assert isinstance(base_fields, dict)
     del base_fields["PublishInputMixin"]
     path = tmp_path / "rootless.json"
-    path.write_text(json.dumps(table), encoding="utf-8")
+    path.write_text(msgspec.json.encode(table).decode(), encoding="utf-8")
     with pytest.raises(mixins.SdkContractTableError, match="PublishInputMixin"):
         mixins.load_table(path)
 

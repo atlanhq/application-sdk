@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 
 import httpx
+import msgspec
 import pytest
 
 from application_sdk.testing.e2e import (
@@ -580,7 +580,7 @@ async def test_post_event_sends_json_with_the_run_api_key(
     (request,) = seen
     assert str(request.url) == "https://test.example.invalid/events/example/api/v1/x"
     assert request.headers["authorization"] == "Bearer test-token"
-    assert json.loads(request.content) == {"id": "e-1"}
+    assert msgspec.json.decode(request.content) == {"id": "e-1"}
 
 
 async def test_post_event_headers_override_the_default_authorization(

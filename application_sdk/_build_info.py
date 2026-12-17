@@ -8,8 +8,9 @@ API host's core install does not carry.
 
 from __future__ import annotations
 
-import json
 import os
+
+import msgspec
 
 from application_sdk._env import env_str
 
@@ -52,7 +53,7 @@ def load_build_info(path: str | None = None) -> dict[str, str]:
     for candidate in candidates:
         try:
             with open(candidate, encoding="utf-8") as fh:
-                data = json.load(fh)
+                data = msgspec.json.decode(fh.read())
         except (OSError, ValueError):
             continue
         if isinstance(data, dict):

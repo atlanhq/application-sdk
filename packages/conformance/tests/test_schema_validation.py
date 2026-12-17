@@ -6,10 +6,10 @@ Covers:
 - A deliberately malformed document raises jsonschema.ValidationError
 """
 
-import json
 from pathlib import Path
 
 import jsonschema
+import msgspec
 import pytest
 
 from conformance.suite.schema import ReportBuilder, load_catalog, validate_sarif
@@ -25,7 +25,7 @@ _FIXTURES = Path(__file__).parent / "fixtures"
 
 def test_golden_example_validates() -> None:
     """The committed golden fixture must pass SARIF 2.1.0 schema validation."""
-    golden = json.loads(
+    golden = msgspec.json.decode(
         (_FIXTURES / "golden_four_dispositions.sarif.json").read_text(encoding="utf-8")
     )
     # Should not raise
@@ -36,7 +36,7 @@ def test_golden_example_has_four_dispositions() -> None:
     """The golden fixture must contain exactly the four expected dispositions."""
     from conformance.suite.schema import Disposition, SarifReport, derive_disposition
 
-    data = json.loads(
+    data = msgspec.json.decode(
         (_FIXTURES / "golden_four_dispositions.sarif.json").read_text(encoding="utf-8")
     )
     report = SarifReport.model_validate(data)
@@ -51,7 +51,7 @@ def test_golden_example_has_four_dispositions() -> None:
 
 def test_golden_example_exit_code() -> None:
     """The golden fixture has exitCode=1 because it contains a FAILING result."""
-    data = json.loads(
+    data = msgspec.json.decode(
         (_FIXTURES / "golden_four_dispositions.sarif.json").read_text(encoding="utf-8")
     )
     invocations = data["runs"][0]["invocations"]
@@ -60,7 +60,7 @@ def test_golden_example_exit_code() -> None:
 
 def test_golden_example_summary() -> None:
     """The golden fixture summary counts match the four dispositions."""
-    data = json.loads(
+    data = msgspec.json.decode(
         (_FIXTURES / "golden_four_dispositions.sarif.json").read_text(encoding="utf-8")
     )
     summary = data["runs"][0]["properties"]["atlan/summary"]

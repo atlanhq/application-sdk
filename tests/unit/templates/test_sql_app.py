@@ -7,7 +7,6 @@ prefix derivation, deprecated re-exports and the per-entity engine names.
 
 from __future__ import annotations
 
-import json
 from decimal import Decimal
 from typing import Any, ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -177,7 +176,7 @@ class TestExtractTasks:
         lines = raw_file.read_text().strip().split("\n")
         assert len(lines) == 2
         # Raw JSONL contains the verbatim SQL row dicts — no asset wrapping
-        assert json.loads(lines[0]) == {"database_name": "db1"}
+        assert msgspec.json.decode(lines[0]) == {"database_name": "db1"}
 
     async def test_extract_keeps_decimal_digits_and_non_finite_values(
         self, app, tmp_path
@@ -335,7 +334,7 @@ class TestTransformTasks:
         assert result.total_record_count == 1
         assert result.typename == "database"
         out = (tmp_path / "transformed" / "database" / "entities.json").read_text()
-        entity = json.loads(out.strip())
+        entity = msgspec.json.decode(out.strip())
         assert entity["typeName"] == "Database"
         assert entity["qualifiedName"].endswith("/db1")
 
@@ -358,7 +357,7 @@ class TestTransformTasks:
         )
         assert len(lines) == 3
         for line in lines:
-            assert json.loads(line)["typeName"] == "Table"
+            assert msgspec.json.decode(line)["typeName"] == "Table"
 
     async def test_transform_views_uses_map_table(self, app, tmp_path):
         """Views go through map_table — Atlan models View as a Table specialisation."""
@@ -369,7 +368,7 @@ class TestTransformTasks:
 
         assert result.total_record_count == 2
         out = (tmp_path / "transformed" / "view" / "entities.json").read_text()
-        assert json.loads(out.split("\n")[0])["typeName"] == "Table"
+        assert msgspec.json.decode(out.split("\n")[0])["typeName"] == "Table"
 
     async def test_transform_no_raw_file_returns_zero(self, app, tmp_path):
         """When extract didn't run (no raw file), transform is a no-op."""

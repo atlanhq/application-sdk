@@ -5,9 +5,9 @@ Uses real DuckDB on tiny tmp_path JSON files. No real I/O outside tmp_path.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from application_sdk.common.incremental.column_extraction.analysis import (
@@ -41,7 +41,7 @@ def _write_table_json(out: Path, name: str, qualified_name: str, state: str) -> 
         },
         "customAttributes": {"incremental_state": state},
     }
-    out.write_text(json.dumps(record))
+    out.write_text(msgspec.json.encode(record).decode())
 
 
 # ---------------------------------------------------------------------------

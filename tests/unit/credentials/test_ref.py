@@ -143,7 +143,7 @@ class TestTemporalSerialization:
     """CredentialRef must survive Temporal's JSON serialization roundtrip."""
 
     def test_roundtrip_via_dict(self):
-        import json
+        import msgspec
 
         ref = CredentialRef(
             name="prod-key",
@@ -152,17 +152,17 @@ class TestTemporalSerialization:
             credential_guid="",
         )
         # Simulate Temporal's JSON serialization
-        serialized = json.dumps(ref.model_dump())
-        data = json.loads(serialized)
+        serialized = msgspec.json.encode(ref.model_dump()).decode()
+        data = msgspec.json.decode(serialized)
         restored = CredentialRef(**data)
         assert restored == ref
 
     def test_legacy_ref_roundtrip(self):
-        import json
+        import msgspec
 
         ref = _guid_credential_ref("abc-123", "basic")
-        serialized = json.dumps(ref.model_dump())
-        data = json.loads(serialized)
+        serialized = msgspec.json.encode(ref.model_dump()).decode()
+        data = msgspec.json.decode(serialized)
         restored = CredentialRef(**data)
         assert restored == ref
         assert restored.credential_guid == "abc-123"

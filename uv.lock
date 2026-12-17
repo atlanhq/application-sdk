@@ -534,6 +534,7 @@ source = { editable = "packages/conformance" }
 dependencies = [
     { name = "jinja2" },
     { name = "jsonschema" },
+    { name = "msgspec" },
     { name = "packaging" },
     { name = "pydantic" },
 ]
@@ -556,6 +557,7 @@ requires-dist = [
     { name = "atlan-application-sdk", extras = ["sql"], marker = "extra == 'test'", editable = "." },
     { name = "jinja2", specifier = ">=3.1.0,<4.0.0" },
     { name = "jsonschema", specifier = ">=4.23.0,<5.0.0" },
+    { name = "msgspec", specifier = ">=0.21.1,<0.24" },
     { name = "packaging", specifier = ">=24.0" },
     { name = "pydantic", specifier = ">=2.10.6,<3.0.0" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3.3,<10.0.0" },

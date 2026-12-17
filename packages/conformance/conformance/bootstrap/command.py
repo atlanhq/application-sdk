@@ -11,13 +11,14 @@ the actual write-phase helpers (``_bootstrap_file``, the self-guard, and the
 
 from __future__ import annotations
 
-import json
 import os
 import pathlib
 import sys
 import tomllib
 from collections.abc import Callable
 from typing import NamedTuple
+
+import msgspec
 
 from conformance.bootstrap.args import BOOTSTRAP_USAGE, parse_bootstrap_args
 from conformance.bootstrap.autodetect import apply_bootstrap_autodetection
@@ -225,8 +226,8 @@ def _renovate_json_resync_params(text: str) -> dict[str, str] | None:
     a structural catch-up.  Only resync when the mode is genuinely read.
     """
     try:
-        json.loads(text)
-    except (json.JSONDecodeError, TypeError):
+        msgspec.json.decode(text)
+    except (msgspec.DecodeError, TypeError):
         return None
     return {"automerge": extract_renovate_automerge(text)}
 
@@ -504,8 +505,8 @@ def _prune_review_hooks(hooks: dict[str, object]) -> bool:
 def _read_settings(dest: pathlib.Path) -> dict[str, object] | None:
     """Return the parsed settings file, or ``None`` when it is not an object."""
     try:
-        loaded = json.loads(dest.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        loaded = msgspec.json.decode(dest.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, msgspec.DecodeError) as error:
         raise ConnectorReviewMergeError(dest, str(error)) from error
     return loaded if isinstance(loaded, dict) else None
 
@@ -536,7 +537,11 @@ def _retire_connector_review_hooks(dest: pathlib.Path) -> str | None:
         return None
     if not hooks:
         del settings["hooks"]
-    return json.dumps(settings, indent=2) + "\n" if settings else ""
+    return (
+        msgspec.json.format(msgspec.json.encode(settings), indent=2).decode() + "\n"
+        if settings
+        else ""
+    )
 
 
 def _merge_connector_review_block(dest: pathlib.Path) -> str:
@@ -839,7 +844,11 @@ def main(argv: list[str]) -> int:
             " hand-maintained, not bootstrap-managed)"
         )
         if emit_json:
-            print(json.dumps({"skipped": True, "touched": [], "unchanged": []}))
+            print(
+                msgspec.json.encode(
+                    {"skipped": True, "touched": [], "unchanged": []}
+                ).decode()
+            )
         return 0
 
     # force_renovate must reflect only an *explicit* flag on this invocation,
@@ -980,7 +989,9 @@ def main(argv: list[str]) -> int:
 
     if emit_json:
         print(
-            json.dumps({"skipped": False, "touched": touched, "unchanged": unchanged})
+            msgspec.json.encode(
+                {"skipped": False, "touched": touched, "unchanged": unchanged}
+            ).decode()
         )
 
     return 0

@@ -1316,14 +1316,14 @@ class TestEventId:
         an ``event_id`` key. A retry of that activity on this SDK must still
         reconstruct the event and send one stable id on every attempt.
         """
-        import json
-
         import msgspec
 
         from application_sdk.contracts.events import EventMetadata
         from application_sdk.infrastructure.context import InfrastructureContext
 
-        old_metadata = json.loads(json.dumps(EventMetadata().model_dump(mode="json")))
+        old_metadata = msgspec.json.decode(
+            msgspec.json.encode(EventMetadata().model_dump(mode="json")).decode()
+        )
         old_metadata.pop("event_id")
         old_payload = {
             "event_type": EventTypes.APPLICATION_EVENT.value,

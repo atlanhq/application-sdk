@@ -12,11 +12,11 @@ Every test defines its App class *inside* the test body: the guard runs from
 
 from __future__ import annotations
 
-import json
 import warnings
 from pathlib import Path, PureWindowsPath
 from typing import Annotated
 
+import msgspec
 import pytest
 from pydantic import Field
 
@@ -79,7 +79,7 @@ def _write_declarations(directory: Path, *field_names: str) -> None:
     """
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "artifact_schemas.json").write_text(
-        json.dumps(
+        msgspec.json.encode(
             {
                 "version": 1,
                 "schemas": {
@@ -97,7 +97,7 @@ def _write_declarations(directory: Path, *field_names: str) -> None:
                     for name in field_names
                 },
             }
-        ),
+        ).decode(),
         encoding="utf-8",
     )
 
@@ -112,7 +112,9 @@ def _write_manifest(directory: Path) -> None:
     classify.
     """
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "manifest.json").write_text(json.dumps({"dag": {}}), encoding="utf-8")
+    (directory / "manifest.json").write_text(
+        msgspec.json.encode({"dag": {}}).decode(), encoding="utf-8"
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -544,12 +546,17 @@ class TestDegradesRatherThanRaises:
         ("body", "case"),
         [
             ("{not json at all", "malformed JSON"),
-            (json.dumps({"version": 1}), "envelope without a schemas object"),
             (
-                json.dumps({"version": 1, "schemas": ["raw_queries"]}),
+                msgspec.json.encode({"version": 1}).decode(),
+                "envelope without a schemas object",
+            ),
+            (
+                msgspec.json.encode(
+                    {"version": 1, "schemas": ["raw_queries"]}
+                ).decode(),
                 "schemas is a list",
             ),
-            (json.dumps([]), "envelope is not an object"),
+            (msgspec.json.encode([]).decode(), "envelope is not an object"),
         ],
     )
     def test_unreadable_declarations_report_unknown_not_undeclared(

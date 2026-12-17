@@ -8,7 +8,6 @@ noticed) and fails it with the rule set named.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import msgspec
@@ -59,12 +58,12 @@ def _bare(cls: type, qualified_name: str):
 def _as_connector_writes_it(asset) -> bytes:
     """Serialize the way connector apps do — relationships moved into
     ``attributes``. Mirrors the helper in ``test_assets.py``."""
-    data = json.loads(asset.to_nested_bytes())
+    data = msgspec.json.decode(asset.to_nested_bytes())
     rels = data.pop("relationshipAttributes", None) or {}
     for key, value in rels.items():
         if value is not None:
             data.setdefault("attributes", {})[key] = value
-    return json.dumps(data).encode()
+    return msgspec.json.encode(data)
 
 
 def _write(base: Path, entity: str, assets: list) -> None:
@@ -237,7 +236,7 @@ def test_summary_keys_rule_messages_per_field(tmp_path: Path) -> None:
     )
     details = {
         row["detail"]
-        for row in json.loads(asset_validation_summary_json(report))
+        for row in msgspec.json.decode(asset_validation_summary_json(report))
         if row["type_name"] == "Table"
     }
     assert {

@@ -15,9 +15,9 @@ contracts/``) and the SDK contract bases ``Input``, ``Output`` and
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite.checks._sdk_contract_mixins import SDK_CONTRACT_BASE_FIELDS
@@ -117,7 +117,7 @@ def test_installed_package_ships_the_root_ledger_byte_identical(
         dist = metadata.distribution("atlan-application-sdk-conformance")
     except metadata.PackageNotFoundError:
         pytest.skip("atlan-application-sdk-conformance is not installed")
-    direct_url = json.loads(dist.read_text("direct_url.json") or "{}")
+    direct_url = msgspec.json.decode(dist.read_text("direct_url.json") or "{}")
     if direct_url.get("dir_info", {}).get("editable"):
         pytest.skip(
             "conformance is an editable install; only a built install carries "
@@ -230,7 +230,9 @@ def test_load_ledger_repo_root_picks_up_committed_file(tmp_path: Path) -> None:
         "version": LEDGER_VERSION,
         "fields": [{"contract": "R", "field": "r", "type": "str", "status": "active"}],
     }
-    (tmp_path / _LEDGER_NAME).write_text(json.dumps(ledger_data), encoding="utf-8")
+    (tmp_path / _LEDGER_NAME).write_text(
+        msgspec.json.encode(ledger_data).decode(), encoding="utf-8"
+    )
     ledger = load_ledger(repo_root=tmp_path)
     assert [f.contract for f in ledger.fields] == ["R"]
 
@@ -241,7 +243,9 @@ def test_load_ledger_reads_a_null_status_as_active(tmp_path: Path) -> None:
         "version": LEDGER_VERSION,
         "fields": [{"contract": "R", "field": "r", "type": "str", "status": None}],
     }
-    (tmp_path / _LEDGER_NAME).write_text(json.dumps(ledger_data), encoding="utf-8")
+    (tmp_path / _LEDGER_NAME).write_text(
+        msgspec.json.encode(ledger_data).decode(), encoding="utf-8"
+    )
     assert [f.status for f in load_ledger(repo_root=tmp_path).fields] == ["active"]
 
 
@@ -265,11 +269,11 @@ def test_load_ledger_env_override_takes_priority_over_repo_root(
             {"contract": "Env", "field": "x", "type": "str", "status": "active"}
         ],
     }
-    env_file.write_text(json.dumps(env_data), encoding="utf-8")
+    env_file.write_text(msgspec.json.encode(env_data).decode(), encoding="utf-8")
 
     repo_file = tmp_path / "contract_schema.lock.json"
     repo_data = {"version": LEDGER_VERSION, "fields": []}
-    repo_file.write_text(json.dumps(repo_data), encoding="utf-8")
+    repo_file.write_text(msgspec.json.encode(repo_data).decode(), encoding="utf-8")
 
     monkeypatch.setenv("ATLAN_CONTRACT_LEDGER_PATH", str(env_file))
     ledger = load_ledger(repo_root=tmp_path)
@@ -288,11 +292,14 @@ def test_load_ledger_explicit_path_takes_priority_over_repo_root(
             {"contract": "Explicit", "field": "y", "type": "int", "status": "active"}
         ],
     }
-    explicit_file.write_text(json.dumps(explicit_data), encoding="utf-8")
+    explicit_file.write_text(
+        msgspec.json.encode(explicit_data).decode(), encoding="utf-8"
+    )
 
     repo_file = tmp_path / "contract_schema.lock.json"
     repo_file.write_text(
-        json.dumps({"version": LEDGER_VERSION, "fields": []}), encoding="utf-8"
+        msgspec.json.encode({"version": LEDGER_VERSION, "fields": []}).decode(),
+        encoding="utf-8",
     )
 
     ledger = load_ledger(path=explicit_file, repo_root=tmp_path)
@@ -422,9 +429,9 @@ def test_new_consumer_ledger_is_not_seeded_from_the_sdk_ledger(
     out = tmp_path / "contract_schema.lock.json"
     main(["--repo", str(tmp_path), "--outfile", str(out)])
 
-    import json
+    import msgspec
 
-    contracts = {f["contract"] for f in json.loads(out.read_text())["fields"]}
+    contracts = {f["contract"] for f in msgspec.json.decode(out.read_text())["fields"]}
     assert contracts == {"MyInput"}
     # The SDK's own template contracts must not have leaked in.
     assert "QueryExtractionInput" not in contracts
@@ -468,10 +475,11 @@ def test_generator_records_a_contract_exposed_under_a_module_alias(
     out = tmp_path / "contract_schema.lock.json"
     main(["--repo", str(tmp_path), "--outfile", str(out)])
 
-    import json
+    import msgspec
 
     recorded = {
-        (f["contract"], f["field"]) for f in json.loads(out.read_text())["fields"]
+        (f["contract"], f["field"])
+        for f in msgspec.json.decode(out.read_text())["fields"]
     }
     assert ("AppInputContract", "include_database_regex") in recorded
     assert ("AppInputContract", "app_name") in recorded
@@ -627,7 +635,9 @@ def test_load_ledger_reads_a_non_boolean_required_as_unknown(tmp_path: Path) -> 
         ]
         + [{"contract": "R", "field": "e", "type": "str"}],
     }
-    (tmp_path / _LEDGER_NAME).write_text(json.dumps(ledger_data), encoding="utf-8")
+    (tmp_path / _LEDGER_NAME).write_text(
+        msgspec.json.encode(ledger_data).decode(), encoding="utf-8"
+    )
     assert [f.required for f in load_ledger(repo_root=tmp_path).fields] == [
         True,
         False,

@@ -583,7 +583,7 @@ class DaprSecretStore:
           — returns the JSON string value directly.
         * **Multi-key** (``multiValued: true`` in Dapr component config):
           ``{"user": "u", "pass": "p"}`` — serialises the dict as a JSON
-          string so callers can ``json.loads`` it uniformly.
+          string so callers can ``msgspec.json.decode`` it uniformly.
 
         This mirrors v2's ``SecretStore._process_secret_data`` which
         handled both formats transparently.

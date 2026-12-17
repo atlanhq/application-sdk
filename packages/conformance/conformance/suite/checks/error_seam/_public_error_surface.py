@@ -30,9 +30,10 @@ from __future__ import annotations
 
 import ast
 import importlib.resources as _ir
-import json
 from functools import lru_cache
 from pathlib import Path
+
+import msgspec
 
 from conformance.suite.checks._ast_common import safe_read_text
 
@@ -96,7 +97,11 @@ def build_allowlist(sdk_root: Path) -> tuple[str, ...]:
 def serialize(names: tuple[str, ...]) -> str:
     """Deterministic JSON so ``--check`` is a stable staleness gate."""
     return (
-        json.dumps({"public_error_names": list(names)}, indent=2, sort_keys=True) + "\n"
+        msgspec.json.format(
+            msgspec.json.encode({"public_error_names": list(names)}, order="sorted"),
+            indent=2,
+        ).decode()
+        + "\n"
     )
 
 
@@ -110,8 +115,8 @@ def load_allowlist() -> frozenset[str]:
     empty set degrades the message and nothing else.
     """
     try:
-        data = json.loads(ALLOWLIST_PATH.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, ValueError):
+        data = msgspec.json.decode(ALLOWLIST_PATH.read_text(encoding="utf-8"))
+    except (OSError, msgspec.DecodeError, ValueError):
         return frozenset()
     if not isinstance(data, dict):
         return frozenset()

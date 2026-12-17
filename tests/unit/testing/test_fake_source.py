@@ -20,7 +20,6 @@ import errno
 import http.client
 import http.server
 import ipaddress
-import json
 import socket
 import ssl
 import threading
@@ -31,6 +30,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import msgspec
 import pytest
 
 from application_sdk.testing import fake_source
@@ -134,7 +134,7 @@ def _request(
 
 def _json(url: str, **kwargs: Any) -> tuple[int, Any]:
     status, body, _ = _request(url, **kwargs)
-    return status, json.loads(body) if body else None
+    return status, msgspec.json.decode(body) if body else None
 
 
 def _connect(source: HttpFakeSource) -> http.client.HTTPConnection:
@@ -158,7 +158,7 @@ def _headers_only_request(
         connection.endheaders()
         response = connection.getresponse()
         body = response.read()
-        return response.status, json.loads(body) if body else None
+        return response.status, msgspec.json.decode(body) if body else None
     finally:
         if conn is None:
             connection.close()
@@ -183,7 +183,7 @@ def _chunked_request(
             connection.sock.shutdown(socket.SHUT_WR)
         response = connection.getresponse()
         body = response.read()
-        return response.status, json.loads(body) if body else None
+        return response.status, msgspec.json.decode(body) if body else None
     finally:
         connection.close()
 
@@ -307,7 +307,7 @@ class TestLifecycle:
             assert "0.0.0.0" not in source.base_url
             assert source.base_url == f"http://127.0.0.1:{source.port}"
             with urllib.request.urlopen(f"{source.base_url}/ping", timeout=5) as resp:
-                assert json.loads(resp.read()) == {"ok": True}
+                assert msgspec.json.decode(resp.read()) == {"ok": True}
 
     @pytest.mark.parametrize("bind_host", ["127.0.0.1", "0.0.0.0"])  # noqa: S104 — the wildcard case is under test
     def test_starting_never_resolves_the_bound_address(self, bind_host: str) -> None:
@@ -357,7 +357,7 @@ class TestLifecycle:
                 conn.request("GET", "/ping")
                 resp = conn.getresponse()
                 assert resp.status == 200
-                assert json.loads(resp.read()) == {"ok": True}
+                assert msgspec.json.decode(resp.read()) == {"ok": True}
 
     def test_plain_http_stays_the_default(self) -> None:
         """No ssl_context means no behaviour change for every existing caller."""
@@ -587,7 +587,7 @@ class TestRequestBodyFraming:
             conn.request("POST", "/api/echo", body=iter([b"one-", b"two-", b"three"]))
             response = conn.getresponse()
             assert response.status == 200
-            assert json.loads(response.read()) == {"body": "one-two-three"}
+            assert msgspec.json.decode(response.read()) == {"body": "one-two-three"}
         finally:
             conn.close()
 
@@ -599,11 +599,11 @@ class TestRequestBodyFraming:
             conn.request("POST", "/api/echo", body=iter([b"payload"]))
             # Decoded, not byte-compared: the server owns response framing and
             # its JSON writer's whitespace is not part of the contract.
-            assert json.loads(conn.getresponse().read()) == {"body": "payload"}
+            assert msgspec.json.decode(conn.getresponse().read()) == {"body": "payload"}
             conn.request("GET", "/api/objects")
             following = conn.getresponse()
             assert following.status == 200
-            assert json.loads(following.read()) == {"items": OBJECTS}
+            assert msgspec.json.decode(following.read()) == {"items": OBJECTS}
         finally:
             conn.close()
 
@@ -611,7 +611,7 @@ class TestRequestBodyFraming:
         conn = _connect(echo)
         try:
             conn.request("POST", "/api/echo", body=iter([]))
-            assert json.loads(conn.getresponse().read()) == {"body": ""}
+            assert msgspec.json.decode(conn.getresponse().read()) == {"body": ""}
         finally:
             conn.close()
 

@@ -62,10 +62,11 @@ ignore[...] <reason>`` form (both ``.yaml`` and ``.py`` use ``#``).
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path
+
+import msgspec
 
 from conformance.suite.checks._ast_common import (
     TOOL_VERSION,
@@ -302,8 +303,8 @@ def _parse_deps_lock(text: str) -> dict[str, str] | None:
     """Return ``{base: resolved_version}`` from a ``PklProject.deps.json`` lock,
     or ``None`` when the file is not valid JSON (compare is then skipped)."""
     try:
-        data = json.loads(text)
-    except (json.JSONDecodeError, ValueError):
+        data = msgspec.json.decode(text)
+    except (msgspec.DecodeError, ValueError):
         return None
     if not isinstance(data, dict):
         return None

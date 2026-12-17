@@ -481,7 +481,7 @@ def test_p053_skips_test_files(tmp_path: Path) -> None:
 
 def test_p053_reaches_the_runner(tmp_path: Path) -> None:
     """End to end: registered with the runner, reported for an app on >= 3.40.0."""
-    import json
+    import msgspec
 
     from conformance.suite.runner import main as runner_main
 
@@ -489,5 +489,5 @@ def test_p053_reaches_the_runner(tmp_path: Path) -> None:
     (root / "atlan.yaml").write_text("name: example\n", encoding="utf-8")
     out = tmp_path / "report.sarif"
     runner_main(["--repo", str(root), "--series", "P", "--output", str(out)])
-    results = json.loads(out.read_text(encoding="utf-8"))["runs"][0]["results"]
+    results = msgspec.json.decode(out.read_text(encoding="utf-8"))["runs"][0]["results"]
     assert any(r["ruleId"] == "P053" for r in results)

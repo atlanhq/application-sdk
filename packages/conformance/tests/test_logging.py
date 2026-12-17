@@ -8,9 +8,9 @@ and stay silent otherwise: both false positives and false negatives are guarded.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite.checks.logging import scan_all, scan_path, scan_text
@@ -2354,8 +2354,10 @@ def test_sarif_roundtrip(tmp_path: Path) -> None:
     except ImportError:
         pytest.skip("jsonschema not installed — run: uv sync --group conformance")
 
-    payload = json.dumps(report.model_dump(by_alias=True, exclude_none=True))
-    loaded = SarifReport.model_validate(json.loads(payload))
+    payload = msgspec.json.encode(
+        report.model_dump(by_alias=True, exclude_none=True)
+    ).decode()
+    loaded = SarifReport.model_validate(msgspec.json.decode(payload))
     assert loaded.runs
 
     run = loaded.runs[0]

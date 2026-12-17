@@ -55,7 +55,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import json
 import re
 import threading
 import time
@@ -73,6 +72,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, cast
+
+import msgspec
 
 from application_sdk.credentials.extra import parse_credentials_extra
 from application_sdk.credentials.ref import CredentialRef
@@ -359,7 +360,9 @@ def _wrong_secrets(credentials: Mapping[str, Any]) -> dict[str, Any]:
     if "extra" in credentials:
         extra = _swap(parse_credentials_extra(dict(credentials), strict=False))
         raw_extra = credentials["extra"]
-        wrong["extra"] = json.dumps(extra) if isinstance(raw_extra, str) else extra
+        wrong["extra"] = (
+            msgspec.json.encode(extra).decode() if isinstance(raw_extra, str) else extra
+        )
     if not replaced:
         raise ValueError(
             "auth_failure needs a credential to get wrong, and credentials has "
@@ -402,7 +405,7 @@ def _strings(value: object) -> Iterator[str]:
         yield value
         if value[:1] in ("{", "["):
             try:
-                decoded = json.loads(value)
+                decoded = msgspec.json.decode(value)
             except ValueError:
                 return
             yield from _strings(decoded)
@@ -501,7 +504,9 @@ def _secret_store_holding(credentials: Mapping[str, Any]) -> Iterator[None]:
     """
 
     previous = get_infrastructure()
-    store = MockSecretStore({HARNESS_SECRET_KEY: json.dumps(dict(credentials))})
+    store = MockSecretStore(
+        {HARNESS_SECRET_KEY: msgspec.json.encode(dict(credentials)).decode()}
+    )
     set_infrastructure(
         dataclasses.replace(previous or InfrastructureContext(), secret_store=store)
     )

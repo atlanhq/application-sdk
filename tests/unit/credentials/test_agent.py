@@ -12,9 +12,9 @@ routing in ``test_agent_resolver.py``.
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
+import msgspec
 import pytest
 
 from application_sdk import constants
@@ -64,7 +64,7 @@ class TestAgentCredentialSpec:
         assert spec.connect_by == "host"
 
     def test_parse_from_dict(self) -> None:
-        d = json.loads(CLOUDSQL_POSTGRES_AGENT_JSON)
+        d = msgspec.json.decode(CLOUDSQL_POSTGRES_AGENT_JSON)
         spec = AgentCredentialSpec.model_validate(d)
         assert spec.agent_name == "cloudsql-postgres-agent"
         assert spec.secret_path == "atlan/dev/cloudsql"
@@ -163,7 +163,7 @@ class TestAgentCredentialSpec:
         import pytest
 
         with pytest.raises(CredentialParseError, match="must be a JSON object"):
-            AgentCredentialSpec.model_validate(json.dumps(["a", "b"]))
+            AgentCredentialSpec.model_validate(msgspec.json.encode(["a", "b"]).decode())
 
     def test_secret_path_strips_whitespace_from_dict(self) -> None:
         spec = AgentCredentialSpec.model_validate({"secret-path": "  atlan/dev/foo  "})
@@ -227,7 +227,7 @@ class TestResolveAgentJsonHappyPath:
         """Root-level ``extra.*`` and auth-section ``extra`` must
         deep-merge into a single ``extra`` dict (GCP-WIF pattern).
         """
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "bq-agent",
                 "secret-path": "p",
@@ -236,7 +236,7 @@ class TestResolveAgentJsonHappyPath:
                 "gcp-wif.extra.project_id": "my-project",
                 "gcp-wif.extra.service_account_email": "sa@gcp.iam",
             }
-        )
+        ).decode()
         store = _store_with(p=_bundle())
         r = await resolve_agent_json(agent_json, store)
 
@@ -251,7 +251,7 @@ class TestResolveAgentJsonHappyPath:
         """``host``/``port``/``aws-region`` are literals. If a bundle
         happens to carry a key of the same string, the literal wins.
         """
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "auth-type": "basic",
@@ -261,7 +261,7 @@ class TestResolveAgentJsonHappyPath:
                 "aws-region": "ap-south-1",
                 "basic.username": "username",
             }
-        )
+        ).decode()
         # Bundle contains a key `literal.example.com` — but ``host`` is
         # in _LITERAL_KEYS so it should never be treated as a ref.
         store = _store_with(
@@ -285,7 +285,7 @@ class TestResolveAgentJsonHappyPath:
         placeholder in place rather than raising. Downstream SQL connect
         will surface a meaningful error.
         """
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "auth-type": "basic",
@@ -294,7 +294,7 @@ class TestResolveAgentJsonHappyPath:
                 "basic.username": "username",  # present in bundle
                 "basic.password": "password",  # MISSING from bundle
             }
-        )
+        ).decode()
         store = _store_with(bundle=_bundle(username="real_user"))
 
         resolved = await resolve_agent_json(agent_json, store)
@@ -307,7 +307,7 @@ class TestResolveAgentJsonHappyPath:
         """Backward compat: if the upstream emits v2-style nested
         ``extra: {k: ref}``, those refs are also substituted.
         """
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "secret-path": "bundle",
@@ -320,7 +320,7 @@ class TestResolveAgentJsonHappyPath:
                     "compiled_url": "postgresql+asyncpg://...",
                 },
             }
-        )
+        ).decode()
         store = _store_with(
             bundle=_bundle(user_ref="real_user", pass_ref="real_pw", db_ref="real_db")
         )
@@ -342,14 +342,14 @@ class TestResolveAgentJsonHappyPath:
             async def get(self, name: str) -> Any:
                 return {"user_ref": "real_user"}
 
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "auth-type": "basic",
                 "secret-path": "bundle",
                 "basic.username": "user_ref",
             }
-        )
+        ).decode()
         resolved = await resolve_agent_json(agent_json, DictReturningStore())  # type: ignore[arg-type]
         assert resolved["username"] == "real_user"
 
@@ -372,26 +372,26 @@ class TestResolveAgentJsonErrorPaths:
 
         store = _store_with()
         with pytest.raises(CredentialParseError, match="must be a JSON object"):
-            await resolve_agent_json(json.dumps(["a", "b"]), store)
+            await resolve_agent_json(msgspec.json.encode(["a", "b"]).decode(), store)
 
     async def test_missing_secret_path_skips_bundle_fetch(self) -> None:
         store = _store_with()
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {"agent-name": "test", "host": "h", "basic.username": "u"}
-        )
+        ).decode()
         result = await resolve_agent_json(agent_json, store)
         assert result["host"] == "h"
 
     async def test_empty_secret_path_skips_bundle_fetch(self) -> None:
         store = _store_with()
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test",
                 "auth-type": "basic",
                 "secret-path": "",
                 "basic.username": "u",
             }
-        )
+        ).decode()
         result = await resolve_agent_json(agent_json, store)
         assert result["username"] == "u"
 
@@ -399,9 +399,9 @@ class TestResolveAgentJsonErrorPaths:
         import pytest
 
         store = _store_with()  # empty — no bundle at the path
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {"agent-name": "test", "secret-path": "missing/path", "basic.username": "u"}
-        )
+        ).decode()
         with pytest.raises(CredentialNotFoundError):
             await resolve_agent_json(agent_json, store)
 
@@ -427,9 +427,9 @@ class TestResolveAgentJsonErrorPaths:
             async def get(self, name: str) -> str:
                 raise SecretStoreError("upstream dapr outage")
 
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {"agent-name": "test", "secret-path": "p", "basic.username": "u"}
-        )
+        ).decode()
         # The clean, customer-facing message is raised; the raw backend detail
         # ("dapr outage") is logged (scrubbed), not embedded in the message.
         with pytest.raises(SecretStoreError, match="Secret store failed") as exc_info:
@@ -459,9 +459,9 @@ class TestResolveAgentJsonErrorPaths:
             async def get(self, name: str) -> str:
                 raise SecretStoreError("bad binding", secret_name=name, retryable=False)
 
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {"agent-name": "test", "secret-path": "p", "basic.username": "u"}
-        )
+        ).decode()
         with pytest.raises(SecretStoreError) as throttled:
             await resolve_agent_json(agent_json, ThrottledStore())  # type: ignore[arg-type]
         assert throttled.value.effective_retryable is True
@@ -474,19 +474,19 @@ class TestResolveAgentJsonErrorPaths:
         import pytest
 
         store = _store_with(bundle="not-json-at-all")
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {"agent-name": "test", "secret-path": "bundle", "basic.username": "u"}
-        )
+        ).decode()
         with pytest.raises(CredentialParseError, match="not valid JSON"):
             await resolve_agent_json(agent_json, store)
 
     async def test_bundle_not_a_dict_raises_parse_error(self) -> None:
         import pytest
 
-        store = _store_with(bundle=json.dumps(["a", "b"]))
-        agent_json = json.dumps(
+        store = _store_with(bundle=msgspec.json.encode(["a", "b"]).decode())
+        agent_json = msgspec.json.encode(
             {"agent-name": "test", "secret-path": "bundle", "basic.username": "u"}
-        )
+        ).decode()
         with pytest.raises(CredentialParseError, match="must be a JSON object"):
             await resolve_agent_json(agent_json, store)
 
@@ -500,14 +500,14 @@ class TestBundleFetchReadinessRetry:
     """The agent bundle fetch rides out a cold Dapr sidecar (transient fetch
     failures) but never retries a genuine missing secret."""
 
-    _AGENT_JSON = json.dumps(
+    _AGENT_JSON = msgspec.json.encode(
         {
             "agent-name": "t",
             "auth-type": "basic",
             "secret-path": "p",
             "basic.username": "u",
         }
-    )
+    ).decode()
 
     async def test_retries_transient_failure_then_succeeds(
         self, fast_dapr_cold_start_retry

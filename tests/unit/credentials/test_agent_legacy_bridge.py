@@ -11,9 +11,9 @@ deprecation notice. Each test below replays a failure class from the
 
 from __future__ import annotations
 
-import json
 from unittest.mock import patch
 
+import msgspec
 import pytest
 
 from application_sdk.credentials.agent import (
@@ -106,9 +106,9 @@ class TestCensusClassesKeepTheirValues:
         resolved = await resolve_agent_credential(spec, store)  # type: ignore[arg-type]
 
         assert resolved["password"] == "s3cret"
-        flat = json.dumps(resolved)
+        flat = msgspec.json.encode(resolved).decode()
         for value in fields.values():
-            assert json.dumps(value) in flat
+            assert msgspec.json.encode(value).decode() in flat
 
     @pytest.mark.parametrize("answer,fields", CENSUS_CLASSES)
     async def test_preflight_row_is_not_fatal(
@@ -173,7 +173,7 @@ class TestDeprecationNotice:
     async def test_legacy_multi_key_logs_the_deprecation(self) -> None:
         class BundleStore:
             async def get(self, name: str) -> str:
-                return json.dumps({"user_ref": "svc_reader"})
+                return msgspec.json.encode({"user_ref": "svc_reader"}).decode()
 
         spec = AgentCredentialSpec.model_validate(
             {

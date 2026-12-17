@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 from fastapi.testclient import TestClient
 
@@ -93,7 +93,7 @@ class TestComputeManifestHook:
         ep_dir = contract_dir / "hook-ep"
         ep_dir.mkdir(parents=True)
         (ep_dir / "manifest.json").write_text(
-            json.dumps({"dag": {"extract": {"static": True}}})
+            msgspec.json.encode({"dag": {"extract": {"static": True}}}).decode()
         )
 
         captured: dict[str, object] = {}
@@ -112,7 +112,10 @@ class TestComputeManifestHook:
             payload = {"foo": "bar"}
             response = client.get(
                 "/workflows/v1/manifest",
-                params={"entrypoint": "hook-ep", "fe_inputs": json.dumps(payload)},
+                params={
+                    "entrypoint": "hook-ep",
+                    "fe_inputs": msgspec.json.encode(payload).decode(),
+                },
             )
             assert response.status_code == 200
             assert (
@@ -143,7 +146,7 @@ class TestComputeManifestHook:
         contract_dir = tmp_path / "generated"
         ep_dir = contract_dir / "hook-ep"
         ep_dir.mkdir(parents=True)
-        (ep_dir / "manifest.json").write_text(json.dumps({"dag": {}}))
+        (ep_dir / "manifest.json").write_text(msgspec.json.encode({"dag": {}}).decode())
 
         async def compute_manifest(manifest: dict, fe_inputs: dict) -> dict:
             # A per-submission DAG built at request time, carrying the un-baked
@@ -195,7 +198,7 @@ class TestComputeManifestHook:
         contract_dir = tmp_path / "generated"
         ep_dir = contract_dir / "hook-ep"
         ep_dir.mkdir(parents=True)
-        (ep_dir / "manifest.json").write_text(json.dumps({"dag": {}}))
+        (ep_dir / "manifest.json").write_text(msgspec.json.encode({"dag": {}}).decode())
 
         async def compute_manifest(manifest: dict, fe_inputs: dict) -> dict:
             return {
@@ -238,7 +241,7 @@ class TestComputeManifestHook:
         contract_dir = tmp_path / "generated"
         ep_dir = contract_dir / "hook-ep"
         ep_dir.mkdir(parents=True)
-        (ep_dir / "manifest.json").write_text(json.dumps({"dag": {}}))
+        (ep_dir / "manifest.json").write_text(msgspec.json.encode({"dag": {}}).decode())
 
         async def compute_manifest(manifest: dict, fe_inputs: dict) -> dict:
             return {"dag": {"computed": "async", "echo": fe_inputs}}
@@ -251,7 +254,10 @@ class TestComputeManifestHook:
             client = _make_client()
             response = client.get(
                 "/workflows/v1/manifest",
-                params={"entrypoint": "hook-ep", "fe_inputs": json.dumps({"k": "v"})},
+                params={
+                    "entrypoint": "hook-ep",
+                    "fe_inputs": msgspec.json.encode({"k": "v"}).decode(),
+                },
             )
             assert response.status_code == 200
             assert response.json() == {"dag": {"computed": "async", "echo": {"k": "v"}}}
@@ -266,7 +272,9 @@ class TestComputeManifestHook:
         ep_dir = contract_dir / "no-hook"
         ep_dir.mkdir(parents=True)
         manifest_data = {"dag": {"extract": {"static": True}}}
-        (ep_dir / "manifest.json").write_text(json.dumps(manifest_data))
+        (ep_dir / "manifest.json").write_text(
+            msgspec.json.encode(manifest_data).decode()
+        )
 
         original = svc_module.CONTRACT_GENERATED_DIR
         svc_module.CONTRACT_GENERATED_DIR = contract_dir
@@ -289,7 +297,9 @@ class TestComputeManifestHook:
         ep_dir = contract_dir / "bad-hook"
         ep_dir.mkdir(parents=True)
         manifest_data = {"dag": {"static": True}}
-        (ep_dir / "manifest.json").write_text(json.dumps(manifest_data))
+        (ep_dir / "manifest.json").write_text(
+            msgspec.json.encode(manifest_data).decode()
+        )
 
         # Not callable — a plain dict assigned to the attribute name.
         self._install_fake_core(monkeypatch, "bad-hook", {"not": "callable"})
@@ -316,7 +326,9 @@ class TestComputeManifestHook:
         ep_dir = contract_dir / "sync-hook"
         ep_dir.mkdir(parents=True)
         manifest_data = {"dag": {"static": True}}
-        (ep_dir / "manifest.json").write_text(json.dumps(manifest_data))
+        (ep_dir / "manifest.json").write_text(
+            msgspec.json.encode(manifest_data).decode()
+        )
 
         # Sync def — must be ignored under the async-only contract.
         def compute_manifest(manifest: dict, fe_inputs: dict) -> dict:
@@ -342,7 +354,7 @@ class TestComputeManifestHook:
         contract_dir = tmp_path / "generated"
         ep_dir = contract_dir / "default-form"
         ep_dir.mkdir(parents=True)
-        (ep_dir / "manifest.json").write_text(json.dumps({"k": "v"}))
+        (ep_dir / "manifest.json").write_text(msgspec.json.encode({"k": "v"}).decode())
 
         captured: dict[str, object] = {}
 
@@ -409,7 +421,9 @@ class TestComputeManifestHook:
         self._install_fake_core(monkeypatch, "big-form", compute_manifest)
 
         # Valid JSON, but larger than the cap.
-        huge = json.dumps({"x": "a" * (svc_module._MAX_FE_INPUTS_BYTES + 100)})
+        huge = msgspec.json.encode(
+            {"x": "a" * (svc_module._MAX_FE_INPUTS_BYTES + 100)}
+        ).decode()
         assert len(huge.encode("utf-8")) > svc_module._MAX_FE_INPUTS_BYTES
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -508,8 +522,10 @@ class TestComputeManifestHook:
 
         self._install_fake_core(monkeypatch, "at-cap", compute_manifest)
 
-        overhead = len(json.dumps({"x": ""}).encode("utf-8"))
-        at_cap = json.dumps({"x": "a" * (svc_module._MAX_FE_INPUTS_BYTES - overhead)})
+        overhead = len(msgspec.json.encode({"x": ""}))
+        at_cap = msgspec.json.encode(
+            {"x": "a" * (svc_module._MAX_FE_INPUTS_BYTES - overhead)}
+        ).decode()
         assert len(at_cap.encode("utf-8")) == svc_module._MAX_FE_INPUTS_BYTES
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -540,8 +556,10 @@ class TestComputeManifestHook:
 
         self._install_fake_core(monkeypatch, "over-cap", compute_manifest)
 
-        overhead = len(json.dumps({"x": ""}).encode("utf-8"))
-        over = json.dumps({"x": "a" * (svc_module._MAX_FE_INPUTS_BYTES - overhead + 1)})
+        overhead = len(msgspec.json.encode({"x": ""}))
+        over = msgspec.json.encode(
+            {"x": "a" * (svc_module._MAX_FE_INPUTS_BYTES - overhead + 1)}
+        ).decode()
         assert len(over.encode("utf-8")) == svc_module._MAX_FE_INPUTS_BYTES + 1
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -564,7 +582,9 @@ class TestComputeManifestHook:
         contract_dir = tmp_path / "generated"
         ep_dir = contract_dir / "legacy-ep"
         ep_dir.mkdir(parents=True)
-        (ep_dir / "manifest.json").write_text(json.dumps({"orig": True}))
+        (ep_dir / "manifest.json").write_text(
+            msgspec.json.encode({"orig": True}).decode()
+        )
 
         async def compute_manifest(manifest: dict, fe_inputs: dict) -> dict:
             return {**manifest, "fe": fe_inputs}
@@ -577,7 +597,10 @@ class TestComputeManifestHook:
             client = _make_client()
             response = client.get(
                 "/manifest",
-                params={"entrypoint": "legacy-ep", "fe_inputs": json.dumps({"x": 1})},
+                params={
+                    "entrypoint": "legacy-ep",
+                    "fe_inputs": msgspec.json.encode({"x": 1}).decode(),
+                },
             )
             assert response.status_code == 200
             assert response.json() == {"orig": True, "fe": {"x": 1}}
@@ -593,7 +616,9 @@ class TestComputeManifestHook:
         contract_dir = tmp_path / "generated"
         ep_dir = contract_dir / "csa-hello-a"  # kebab on disk
         ep_dir.mkdir(parents=True)
-        (ep_dir / "manifest.json").write_text(json.dumps({"static": True}))
+        (ep_dir / "manifest.json").write_text(
+            msgspec.json.encode({"static": True}).decode()
+        )
 
         async def compute_manifest(manifest: dict, fe_inputs: dict) -> dict:
             return {"computed": True}

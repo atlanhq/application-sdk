@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
-import json
 import os
 import shutil
 import tempfile
@@ -576,7 +575,7 @@ def warn_on_warmup_flag_drift(
         if target is None:
             continue
         with open(target, encoding="utf-8") as f:
-            form = json.load(f)
+            form = msgspec.json.decode(f.read())
         declared = sagev2_warmup_flag(form) if isinstance(form, dict) else None
         if declared is None:
             continue

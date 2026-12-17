@@ -6,10 +6,10 @@ agent branch of ``CredentialResolver`` resolving it against a secret store.
 
 from __future__ import annotations
 
-import json
 from typing import Any
 from unittest.mock import AsyncMock
 
+import msgspec
 import pytest
 
 from application_sdk.credentials.errors import (
@@ -34,13 +34,13 @@ class TestCredentialRefFromWorkflowArgs:
     def test_agent_method_and_populated_agent_json_makes_agent_ref(self) -> None:
         from application_sdk.credentials.ref import CredentialRef
 
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "secret-path": "atlan/dev/cloudsql",
                 "basic.username": "u",
             }
-        )
+        ).decode()
         ref = CredentialRef.from_workflow_args(
             {
                 "extraction_method": "agent",
@@ -84,7 +84,9 @@ class TestCredentialRefFromWorkflowArgs:
     def test_agent_method_case_insensitive_and_trimmed(self) -> None:
         from application_sdk.credentials.ref import CredentialRef
 
-        agent_json = json.dumps({"agent-name": "test", "secret-path": "p"})
+        agent_json = msgspec.json.encode(
+            {"agent-name": "test", "secret-path": "p"}
+        ).decode()
         for method in ("AGENT", "Agent", " agent ", "agent"):
             ref = CredentialRef.from_workflow_args(
                 {"extraction_method": method, "agent_json": agent_json}
@@ -100,7 +102,9 @@ class TestCredentialRefFromWorkflowArgs:
         ref = CredentialRef.from_workflow_args(
             {
                 # No extraction_method.
-                "agent_json": json.dumps({"agent-name": "test", "secret-path": "p"}),
+                "agent_json": msgspec.json.encode(
+                    {"agent-name": "test", "secret-path": "p"}
+                ).decode(),
                 "credential_guid": "my-guid-123",
             }
         )
@@ -181,13 +185,13 @@ class TestCredentialRefFromWorkflowArgs:
             pytest.param(
                 {
                     "extraction_method": "agent",
-                    "agent_json": json.dumps(
+                    "agent_json": msgspec.json.encode(
                         {
                             "agent-name": "a",
                             "secret-path": "p",
                             "basic.username": "u",
                         }
-                    ),
+                    ).decode(),
                     "credential_guid": "",
                 },
                 id="agent-json-string",
@@ -320,7 +324,7 @@ class TestCredentialResolverAgentBranch:
         from application_sdk.credentials.types import BasicCredential
 
         store = _store_with(p=_bundle(username="real_user", password="real_pw"))
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "secret-path": "p",
@@ -328,7 +332,7 @@ class TestCredentialResolverAgentBranch:
                 "basic.username": "username",
                 "basic.password": "password",
             }
-        )
+        ).decode()
         ref = CredentialRef.from_workflow_args(
             {"extraction_method": "agent", "agent_json": agent_json}
         )
