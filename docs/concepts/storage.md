@@ -117,6 +117,12 @@ keys inside the folders; use it instead of deriving folder names from
 prefix is not a folder, and a prefix that does not exist returns `[]`. It takes
 the same `store` and `normalize` keywords as `list_keys`.
 
+An empty "folder" object (an S3 `folder/` key, a GCS console folder) or an empty
+local directory counts as a folder, but `list_keys` skips those markers, so
+`list_keys` on a folder that `list_folders` named can return `[]`. If the store,
+or a proxy in front of it, ignores the delimiter and sends back nested keys,
+`list_folders` raises `StorageError` rather than returning `[]`.
+
 `delete_prefix(prefix)` removes every object under a prefix and returns the
 number of objects this call actually removed. A key that vanishes between the
 listing and the delete — a concurrent writer removed it first — is benign (the

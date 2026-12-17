@@ -20,6 +20,7 @@ from obstore.store import MemoryStore, S3Store
 
 from application_sdk import constants
 from application_sdk.storage import list_folders, list_keys
+from application_sdk.storage.batch import _first_nested_object
 from application_sdk.storage.errors import (
     ObjectStoreNotProvidedError,
     StorageError,
@@ -176,7 +177,9 @@ class _FakeS3:
 
     ``requests`` holds the query of each listing request and ``served_keys``
     every object key the bucket sent back. ``failures`` are ``(status, body)``
-    answers given, in order, before the bucket starts to list.
+    answers given, in order, before the bucket starts to list. With
+    ``ignore_delimiter`` it answers as a proxy that drops the ``delimiter``
+    parameter would: every key below the prefix, and no common prefixes.
     """
 
     def __init__(self, keys: list[str], page_size: int) -> None:
@@ -185,6 +188,7 @@ class _FakeS3:
         self.requests: list[dict[str, str]] = []
         self.served_keys: list[str] = []
         self.failures: list[tuple[int, bytes]] = []
+        self.ignore_delimiter = False
 
     def _entries(self, prefix: str, delimiter: str) -> list[tuple[str, str]]:
         entries: dict[str, str] = {}
@@ -202,7 +206,8 @@ class _FakeS3:
         self.requests.append(query)
         if self.failures:
             return self.failures.pop(0)
-        entries = self._entries(query.get("prefix", ""), query.get("delimiter", ""))
+        delimiter = "" if self.ignore_delimiter else query.get("delimiter", "")
+        entries = self._entries(query.get("prefix", ""), delimiter)
         start = int(query.get("continuation-token", "0"))
         page = entries[start : start + self.page_size]
         truncated = start + self.page_size < len(entries)
@@ -328,3 +333,48 @@ class TestListFoldersOnS3:
 
         with pytest.raises(StorageError, match="Failed to list folders"):
             await list_folders(_CONNECTOR, store=store)
+
+    async def test_a_store_that_ignores_the_delimiter_is_a_storage_error(
+        self, s3
+    ) -> None:
+        """A proxy that drops ``delimiter`` returns every key and no folders:
+        that is raised, not read as a prefix with no folders."""
+        bucket, store = s3
+        bucket.ignore_delimiter = True
+
+        with pytest.raises(StorageError, match="ignored the '/' delimiter"):
+            await list_folders(_CONNECTOR, store=store)
+
+    async def test_an_unnormalised_bare_prefix_stays_segment_bounded(self, s3) -> None:
+        """With ``normalize=False`` and no trailing slash, obstore still sends
+        the prefix with its ``/``, so a sibling that shares the text
+        (``snowflake_old``) is not listed and no empty name appears."""
+        bucket, store = s3
+        bucket.keys = sorted(
+            [f"{_CONNECTOR}1/a.json", "state/default/snowflake_old/9/b.json"]
+        )
+
+        names = await list_folders(_CONNECTOR.rstrip("/"), store=store, normalize=False)
+
+        assert names == ["1"]
+        assert {request["prefix"] for request in bucket.requests} == {_CONNECTOR}
+
+
+class TestFirstNestedObject:
+    def test_keys_directly_under_the_prefix_are_not_nested(self) -> None:
+        assert _first_nested_object("a/b/", ["a/b/x.json", "a/b/y"]) is None
+
+    def test_a_key_two_levels_down_is_nested(self) -> None:
+        assert _first_nested_object("a/b/", ["a/b/x.json", "a/b/c/d"]) == "a/b/c/d"
+
+    def test_a_prefix_without_its_slash_matches_whole_segments(self) -> None:
+        assert _first_nested_object("a/b", ["a/b/c/d"]) == "a/b/c/d"
+        assert _first_nested_object("a/b", ["a/bc/d"]) is None
+
+    def test_the_marker_for_the_prefix_itself_is_not_evidence(self) -> None:
+        """An S3 ``a/b/`` marker lists as ``a/b``, outside the prefix."""
+        assert _first_nested_object("a/b/", ["a/b"]) is None
+
+    def test_an_empty_prefix_checks_from_the_root(self) -> None:
+        assert _first_nested_object("", ["top.json"]) is None
+        assert _first_nested_object("", ["a/top.json"]) == "a/top.json"

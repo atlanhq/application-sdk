@@ -57,7 +57,7 @@ from application_sdk.storage import _settings
 from application_sdk.storage._concurrency import _run_bounded, _run_drained
 from application_sdk.storage._ops_seam import _past_gateway_no_route
 from application_sdk.storage._positional import keyword_only_after
-from application_sdk.storage.errors import StorageConfigError
+from application_sdk.storage.errors import StorageConfigError, StorageError
 
 # Sidecar naming is owned by ``storage.integrity`` — the module that also reads
 # and writes them. Re-exported here (``batch.SIDECAR_SUFFIX`` /
@@ -233,10 +233,13 @@ async def list_folders(
         Sorted folder names: the last path segment of each, with no slash.
         Empty when *prefix* does not exist or holds only keys. An S3
         ``folder/`` or GCS console marker counts as a folder, and so does an
-        empty directory on the local store.
+        empty directory on the local store. :func:`list_keys` skips those
+        markers, so it can return ``[]`` for a folder named here.
 
     Raises:
-        StorageError: If the listing fails.
+        StorageError: If the listing fails, or if the store (or a proxy in
+            front of it) ignored the delimiter and returned keys nested below
+            *prefix*, instead of returning ``[]`` as if there were no folders.
         ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
     """
     resolved = _resolve_store(store)
@@ -253,7 +256,36 @@ async def list_folders(
         raise _storage_error_for(
             exc, prefix, f"Failed to list folders with prefix '{prefix}'", resolved
         ) from exc
+    nested = _first_nested_object(prefix, (obj["path"] for obj in listing["objects"]))
+    if nested is not None:
+        # A store, or a proxy in front of it, that drops the delimiter answers
+        # with every key below the prefix and no folders at all; returning
+        # that as "no folders" would be indistinguishable from an empty prefix.
+        raise StorageError(
+            f"Failed to list folders with prefix '{prefix}': the store ignored "
+            f"the '/' delimiter and returned the nested key '{nested}'",
+            key=prefix,
+            suggested_action=(
+                "Check that every proxy between the app and the object store "
+                "forwards the listing's delimiter parameter"
+            ),
+        )
     return sorted(path.rpartition("/")[2] for path in listing["common_prefixes"])
+
+
+def _first_nested_object(prefix: str, paths: Iterable[str]) -> str | None:
+    """The first of *paths* that sits more than one level below *prefix*, if any.
+
+    A delimiter listing returns only the keys directly under *prefix* as
+    objects, so any object with a further ``/`` after it means the delimiter
+    was not applied. A path outside *prefix* (an S3 marker for the prefix
+    itself, listed without its slash) is not evidence either way.
+    """
+    base = prefix.rstrip("/") + "/" if prefix else ""
+    for path in paths:
+        if path.startswith(base) and "/" in path[len(base) :]:
+            return path
+    return None
 
 
 @keyword_only_after("prefix")
