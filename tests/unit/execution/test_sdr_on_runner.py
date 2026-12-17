@@ -164,7 +164,11 @@ class TestSdrStorageCheckStaysInTheBudget:
             return []
 
         result = PreflightOutput(status=PreflightStatus.READY)
-        budget = RunBudget(seconds=0.2, started=time.monotonic())
+        # A clock that never advances: the probe always starts with the whole
+        # 0.2s, however long the runner takes to reach it. On the real clock a
+        # slow runner spends the budget first, the probe is never started, and
+        # ``cancelled`` is never set. The 0.2s wait itself is a relative timeout.
+        budget = RunBudget(seconds=0.2, started=0.0, clock=lambda: 0.0)
         with (
             mock.patch.object(sdr, "check_object_store_access", _hang),
             mock.patch.object(sdr, "get_infrastructure", return_value=None),
