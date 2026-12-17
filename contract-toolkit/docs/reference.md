@@ -1462,13 +1462,21 @@ app/generated/
 │   ├── {name}.json
 │   ├── manifest.json
 │   └── _input.py
-└── {entrypoint2}/
-    └── ...
+├── {entrypoint2}/
+│   └── ...
+├── {hyphenated-entrypoint}/            # a name with a hyphen: wire-name dir
+│   ├── {name}.json
+│   └── manifest.json
+└── {hyphenated_entrypoint}/            # and its importable input package
+    ├── __init__.py
+    └── _input.py
 ```
+
+**Importable input package:** an entrypoint's `_input.py` and its `__init__.py` are written to `app/generated/<entrypoint_snake>/` (`usage-stats` → `usage_stats`), so `from app.generated.usage_stats._input import UsageStatsAppInputContract` imports. Every other file (`manifest.json`, the setup form, `_e2e_base.py`) stays under `app/generated/<entrypoint>/`, the wire name the SDK reads them under. For a name with no hyphen the two directories are the same one, so nothing changes. Do not copy or move `_input.py` to another package: the SDK serves the published input contract from `app.generated.<entrypoint_snake>._input`.
 
 Credential files are hoisted by matching `connectorConfigName`, which every entrypoint shares: the bundle's `atlan-connectors-{app}`. If two entrypoints produce the same filename with different content, generation fails; declare a genuinely different credential with `additionalCredentialConfigs`.
 
-**Per-entrypoint input class names:** in a bundle, each entrypoint's `_input.py` declares its class as `<PascalCase(entrypoint name)>AppInputContract` (`crawler` → `CrawlerAppInputContract`, `query-miner` → `QueryMinerAppInputContract`; `-` and `_` both split words) and ends with `AppInputContract = <that class>`, so existing `from app.generated.<entrypoint>._input import AppInputContract` imports keep working. Give each entrypoint a distinct class name so tools that key contracts by class name (the conformance contract ledger) do not conflate them; import the unique name in new code. Generation fails when two entrypoints map to the same class name (`foo-bar` and `foo_bar`) or a name does not start with a letter. Single-entrypoint contracts are unchanged: `app/generated/_input.py` still declares `class AppInputContract` and emits no alias.
+**Per-entrypoint input class names:** in a bundle, each entrypoint's `_input.py` declares its class as `<PascalCase(entrypoint name)>AppInputContract` (`crawler` → `CrawlerAppInputContract`, `query-miner` → `QueryMinerAppInputContract`; `-` and `_` both split words) and ends with `AppInputContract = <that class>`, so existing `from app.generated.<entrypoint_snake>._input import AppInputContract` imports keep working (`<entrypoint_snake>` is the name with `-` replaced by `_`, the input package directory above; for a hyphen-free name it is the name itself). Give each entrypoint a distinct class name so tools that key contracts by class name (the conformance contract ledger) do not conflate them; import the unique name in new code. Generation fails when two entrypoints map to the same class name (`foo-bar` and `foo_bar`) or a name does not start with a letter. Single-entrypoint contracts are unchanged: `app/generated/_input.py` still declares `class AppInputContract` and emits no alias.
 
 **System bundles (FND-3563):** a bundle entrypoint is a *UI-less system entrypoint* when its contract (or the bundle root) sets `type = "system"` and the contract declares no `uiConfig`. Only these entrypoints change layout; every other entrypoint renders byte-for-byte as before.
 

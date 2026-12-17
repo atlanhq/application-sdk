@@ -1,0 +1,37 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "extract": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Extract Lineage Metadata",
+      "app_name": "hyphenated-entrypoint-lineage",
+      "inputs": {
+        "workflow_type": "hyphenated-entrypoint:lineage",
+        "app_name": "hyphenated-entrypoint-lineage",
+        "app_id": "",
+        "argo_workflow_slug": "",
+        "task_queue": "atlan-hyphenated-entrypoint-{deployment_name}",
+        "args": {
+          "app_name": "hyphenated-entrypoint-lineage",
+          "credential": "{{credential}}",
+          "agent_json": "{{agent-json}}",
+          "extraction_method": "{{extraction-method}}",
+          "target": "{{target}}"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    }
+  },
+  "names": {
+    "app": "hyphenated-entrypoint",
+    "registered_app_name": "hyphenated-entrypoint",
+    "entrypoint": "lineage",
+    "step_name": "hyphenated-entrypoint-lineage",
+    "workflow_type": "hyphenated-entrypoint:lineage",
+    "task_queue_prefix": "atlan-hyphenated-entrypoint",
+    "connector_config_name": "atlan-connectors-hyphenated-entrypoint",
+    "persistent_name": "hyphenated-entrypoint"
+  }
+}

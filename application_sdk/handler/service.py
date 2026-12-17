@@ -856,11 +856,11 @@ def _marketplace_entrypoint_contract(
     fine. This gives the input-contract route the same filesystem authority.
 
     The contract toolkit emits each bundle entry point's ``AppInputContract``
-    as ``_input.py``; because the kebab-named generated dir is not a Python
-    package, the bundle regen convention relocates it to
-    ``app/<entrypoint_snake>/_input.py``. Check the in-place generated path
-    first (parity with ``_published_input_contract``), then the relocation
-    path.
+    as ``app/generated/<entrypoint_snake>/_input.py``, which imports. An older
+    toolkit wrote it under the kebab-named generated dir, which is not a Python
+    package, so apps relocated it to ``app/<entrypoint_snake>/_input.py``.
+    Check the generated path first (parity with ``_published_input_contract``),
+    then that legacy relocation path.
 
     Returns ``None`` when the entry point has no generated contract dir or no
     ``AppInputContract`` module — callers fall back to their existing

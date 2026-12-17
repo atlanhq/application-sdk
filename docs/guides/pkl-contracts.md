@@ -191,7 +191,10 @@ uv run poe generate
 
 Run it from the repo root. `--project-dir contract` is required: pkl looks
 for `PklProject` in the current directory, not next to the module. Do not
-move `_input.py` out of `app/generated/` afterwards.
+move `_input.py` out of `app/generated/` afterwards. In a multi-entrypoint
+app each entry point's `_input.py` is generated into
+`app/generated/<entrypoint_snake>/` (`usage-stats` → `usage_stats`), which
+Python can import, so no copy in another package is needed.
 
 ## Generated Python Is Lint-Clean
 

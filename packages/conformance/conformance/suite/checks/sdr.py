@@ -1275,12 +1275,26 @@ def _check_p039(manifests: list[Path], root: Path) -> list[Finding]:
     findings: list[Finding] = []
     inspected: set[Path] = set()
     for manifest_path in agent_manifests:
-        sibling = manifest_path.parent / "_input.py"
-        candidates = (
-            [sibling]
-            if sibling.is_file()
-            else sorted((root / "app").rglob("_input.py"))
-        )
+        # The manifest's own contract: beside it, or, for a hyphenated bundle
+        # entrypoint, in the snake_case input package dir next to its wire-name
+        # dir (``app/generated/usage-stats/manifest.json`` →
+        # ``app/generated/usage_stats/_input.py``).  Without the second lookup
+        # such an entrypoint fell through to every ``_input.py`` in the app,
+        # including other entrypoints' and hand-written ones.  When both exist
+        # (an app part-way through regenerating), both are inspected: the
+        # snake_case one is what imports, and a stale wire-name copy must not
+        # hide it.  For a hyphen-free name the two paths are the same file,
+        # which ``inspected`` deduplicates.
+        entry_dir = manifest_path.parent
+        own = [
+            p
+            for p in (
+                entry_dir / "_input.py",
+                entry_dir.parent / entry_dir.name.replace("-", "_") / "_input.py",
+            )
+            if p.is_file()
+        ]
+        candidates = own or sorted((root / "app").rglob("_input.py"))
         for input_py in candidates:
             if input_py in inspected:
                 continue
