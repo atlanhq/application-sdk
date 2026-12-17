@@ -108,6 +108,15 @@ found = await exists("artifacts/my-app/output.json")
 keys = await list_keys("artifacts/my-app/")  # returns list[str]
 ```
 
+`list_folders(prefix)` returns the names of the folders directly under a
+prefix, one level deep and sorted: with `state/snowflake/1/a.parquet` and
+`state/snowflake/2/x/b.parquet` in the store, `list_folders("state/snowflake/")`
+returns `["1", "2"]`. It is a delimiter listing, so the store never sends the
+keys inside the folders; use it instead of deriving folder names from
+`list_keys`, which lists every key below the prefix. A key directly under the
+prefix is not a folder, and a prefix that does not exist returns `[]`. It takes
+the same `store` and `normalize` keywords as `list_keys`.
+
 `delete_prefix(prefix)` removes every object under a prefix and returns the
 number of objects this call actually removed. A key that vanishes between the
 listing and the delete — a concurrent writer removed it first — is benign (the

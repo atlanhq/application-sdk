@@ -10,6 +10,7 @@ Batch upload/download
 * ``upload_file_from_bytes(key, content)``  — deprecated; use ``ops.upload_bytes``
 * ``delete_prefix(prefix)``                — delete all objects under prefix
 * ``list_keys(prefix)``                    — list object keys under prefix
+* ``list_folders(prefix)``                 — list folder names one level under prefix
 
 These two are deliberately not on the ``FileReference`` engines that
 ``persist`` / ``transfer.upload`` and ``materialize`` / ``transfer.download``
@@ -54,6 +55,7 @@ from application_sdk.common.atomic import atomic_write
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.storage import _settings
 from application_sdk.storage._concurrency import _run_bounded, _run_drained
+from application_sdk.storage._ops_seam import _past_gateway_no_route
 from application_sdk.storage._positional import keyword_only_after
 from application_sdk.storage.errors import StorageConfigError
 
@@ -94,6 +96,7 @@ __all__ = [
     "list_data_keys",
     "list_data_keys_with_meta",
     "list_data_objects",
+    "list_folders",
     "list_keys",
     "list_keys_with_meta",
     "upload_file",
@@ -194,6 +197,63 @@ async def list_keys(
         raise _storage_error_for(
             exc, prefix, f"Failed to list keys with prefix '{prefix}'", resolved
         ) from exc
+
+
+async def list_folders(
+    prefix: str = "",
+    *,
+    store: BoundStore | ObjectStore | None = None,
+    normalize: bool = True,
+) -> list[str]:
+    """List the names of the folders directly under *prefix*, one level deep.
+
+    A folder is a path segment that has at least one key below it:
+    ``"state/snowflake/"`` holding ``1/a.parquet`` and ``2/x/b.parquet`` gives
+    ``["1", "2"]``. A key that sits directly under *prefix* is not a folder.
+
+    This is a delimiter listing: the store answers with the folder names and
+    never with the keys inside them, so the cost follows the number of entries
+    directly under *prefix*, not the number of keys below it. Use it instead
+    of deriving folder names from :func:`list_keys`.
+
+    When *store* is omitted the store is resolved from the current
+    infrastructure context (see :func:`~storage.ops._resolve_store`).
+
+    Args:
+        prefix: Key prefix to look under. Empty string lists the top-level
+            folders. Normalised by default (see :func:`normalize_key`). A
+            prefix matches whole path segments with or without a trailing
+            ``/``, so ``"state/snow"`` never matches ``"state/snowflake/"``.
+        store: An obstore-compatible store instance, or ``None`` to use the
+            store from the current infrastructure context.
+        normalize: When ``True`` (default), normalise *prefix* before use.
+            Pass ``False`` to use *prefix* exactly as supplied.
+
+    Returns:
+        Sorted folder names: the last path segment of each, with no slash.
+        Empty when *prefix* does not exist or holds only keys. An S3
+        ``folder/`` or GCS console marker counts as a folder, and so does an
+        empty directory on the local store.
+
+    Raises:
+        StorageError: If the listing fails.
+        ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
+    """
+    resolved = _resolve_store(store)
+    prefix = _normalize_listing_prefix(prefix, normalize)
+
+    try:
+        listing = await _past_gateway_no_route(
+            "list",
+            prefix,
+            lambda: obstore.list_with_delimiter_async(resolved, prefix=prefix or None),
+        )
+    # conformance: ignore[E004] always re-raises as StorageError; no logging needed at this layer
+    except Exception as exc:
+        raise _storage_error_for(
+            exc, prefix, f"Failed to list folders with prefix '{prefix}'", resolved
+        ) from exc
+    return sorted(path.rpartition("/")[2] for path in listing["common_prefixes"])
 
 
 @keyword_only_after("prefix")
