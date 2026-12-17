@@ -103,6 +103,14 @@ typealias InputRepeater = Widgets.InputRepeater
 typealias Repeater = Widgets.Repeater
 typealias Schedule = Widgets.Schedule
 typealias CustomWidget = Widgets.CustomWidget
+typealias Header = Widgets.Header
+typealias TextAreaAutoSize = Widgets.TextAreaAutoSize
+typealias AssetSelection = Widgets.AssetSelection
+typealias AssetSelectionCondition = Widgets.AssetSelectionCondition
+typealias AssetSelectionSlot = Widgets.AssetSelectionSlot
+typealias CriteriaBuilder = Widgets.CriteriaBuilder
+typealias CriteriaGroup = Widgets.CriteriaGroup
+typealias CriteriaOption = Widgets.CriteriaOption
 
 // ── DEPLOYMENT TYPE RE-EXPORTS ────────────────────────────────────────────────
 // Typealiases so amending contracts write `new DeployConfig { }`, `new KedaConfig { }`, etc.
@@ -5299,6 +5307,12 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
       }
     else if (u is Widgets.DateInput)
       new InputsPkg.IntField { default = 0 }
+    // `TagsInput.acceptString`: the plain TagsInput type below plus a `str` arm.
+    // Widget-only, so `inputs` (and the caller node InputContract renders from
+    // them) gain no union type.
+    else if (u is Widgets.TagsInput && (u as Widgets.TagsInput).acceptString)
+      let (tags = new InputsPkg.ListField { items = new InputsPkg.StringField {} })
+        (tags) { pyType = tags.pyType + " | str" }
     else if (u is Widgets.FileUploader)
       new InputsPkg.FileReferenceField { nullable = true }
     else if (u is Widgets.ConnectionCreator)
@@ -7141,6 +7155,96 @@ local _stringMapWidgetCheck: Any =
       + "they declare conflicting types (dict[str, str] vs TreeSelection). Set only one.")
   else null
 
+// The form properties AssetSelection draws, by their unmapped slot names. The
+// `include-regex` / `exclude-regex` slots name rows, not properties.
+local const assetSelectionPropertySlots: List<String> = List(
+  "include-filter", "exclude-filter",
+  "include-database-regex", "include-schema-regex", "include-table-regex",
+  "exclude-database-regex", "exclude-schema-regex", "temp-table-regex"
+)
+
+local function quotedKeys(keys: Collection<String>): String =
+  keys.toList().sort().map((k) -> "'\(k)'").join(", ")
+
+// The problems with one nested-input widget (AssetSelection / CriteriaBuilder),
+// each a full sentence. `topKeys` is every top-level form property.
+local function nestedFormWidgetProblems(k: String, u: Widgets.UIElement, topKeys: Set<String>): List<String> =
+  let (kind = if (u is Widgets.AssetSelection) "AssetSelection" else "CriteriaBuilder")
+  let (nested: Map<String, Widgets.UIElement> =
+    if (u is Widgets.AssetSelection)
+      let (a = u as Widgets.AssetSelection)
+      if (a.conditions != null) a.conditions!!.toList().fold(Map(), (acc: Map<String, Widgets.UIElement>, c) -> acc + c.inputs.toMap())
+      else a.inputs.toMap()
+    else (u as Widgets.CriteriaBuilder).inputs.toMap())
+  let (shape =
+    if (u is Widgets.AssetSelection)
+      let (a = u as Widgets.AssetSelection)
+      if (a.conditions != null && !a.inputs.isEmpty)
+        List("AssetSelection '\(k)' sets both `inputs` and `conditions`; declare its nested inputs in exactly one of them.")
+      else if (a.conditions == null && a.inputs.isEmpty || a.conditions != null && a.conditions!!.isEmpty)
+        List("AssetSelection '\(k)' declares no nested inputs; set `inputs`, or `conditions` with at least one branch.")
+      else List()
+    else List())
+  let (unknownSlots =
+    if (u is Widgets.AssetSelection)
+      let (mappings = (u as Widgets.AssetSelection).fieldMappings?.toMap() ?? Map())
+      let (drawn = assetSelectionPropertySlots.map((s) -> mappings.getOrNull(s) ?? s))
+      nested.keys.filter((n) -> !drawn.contains(n))
+    else Set())
+  let (slotProblem =
+    if (unknownSlots.isEmpty) List()
+    else
+      let (mappings = (u as Widgets.AssetSelection).fieldMappings?.toMap() ?? Map())
+      let (drawn = assetSelectionPropertySlots.map((s) -> mappings.getOrNull(s) ?? s))
+      List("AssetSelection '\(k)' nests \(quotedKeys(unknownSlots)), which the widget never draws. "
+        + "A nested key must be one of the keys it looks up (\(quotedKeys(drawn))); "
+        + "rename a slot to the app's key with `fieldMappings`."))
+  let (unknownFields =
+    if (u is Widgets.CriteriaBuilder)
+      (u as Widgets.CriteriaBuilder).criteria.toList()
+        .flatMap((g) -> g.options.toList().map((o) -> o.field))
+        .filter((f) -> !nested.containsKey(f))
+        .toSet()
+    else Set())
+  let (fieldProblem =
+    if (unknownFields.isEmpty) List()
+    else List("CriteriaBuilder '\(k)' has option field(s) \(quotedKeys(unknownFields)) that are not among its `inputs`; "
+      + "an option draws the `inputs` entry its `field` names."))
+  let (notTop = nested.keys.filter((n) -> !topKeys.contains(n)))
+  let (topProblem =
+    if (notTop.isEmpty) List()
+    else List("\(kind) '\(k)' nests \(quotedKeys(notTop)), which the form does not declare as top-level properties. "
+      + "The form saves the value under the nested key, and the toolkit emits a manifest arg and an `_input.py` "
+      + "field only for top-level properties, so declare each one at the top level too (usually with `hide = true`)."))
+  let (hiddenNested = nested.filter((_, el) -> el.hide).keys)
+  let (hiddenProblem =
+    if (hiddenNested.isEmpty) List()
+    else List("\(kind) '\(k)' nests hidden input(s) \(quotedKeys(hiddenNested)); the widget draws a nested input "
+      + "only when it is not hidden. Keep the top-level copy hidden and set `hide = false` on the nested one."))
+  shape + slotProblem + fieldProblem + topProblem + hiddenProblem
+
+// AssetSelection and CriteriaBuilder draw nested inputs whose values the form
+// saves under their own keys; a nested key the form does not also declare at
+// the top level is never saved or passed to the app. SageV2.cred names the
+// property the widget reads the credential GUID from. Checked over every
+// uiConfig property, so a wrong key fails generation instead of rendering a
+// widget that silently does nothing.
+local _nestedFormWidgetCheck: Any =
+  let (props = uiConfig?.properties ?? Map())
+  let (topKeys = props.keys)
+  let (nestedProblems = props
+    .filter((_, u) -> u is Widgets.AssetSelection || u is Widgets.CriteriaBuilder)
+    .fold(List(), (acc: List<String>, k: String, u: Widgets.UIElement) -> acc + nestedFormWidgetProblems(k, u, topKeys)))
+  let (credProblems = props
+    .filter((_, u) -> u is Widgets.SageV2 && (u as Widgets.SageV2).cred != null
+      && !topKeys.contains((u as Widgets.SageV2).cred!!))
+    .map((k, u) -> Pair(k, "SageV2 '\(k)' sets cred = \"\((u as Widgets.SageV2).cred!!)\", which is not a property of the form; "
+      + "the widget would read no credential GUID from it."))
+    .values.toList())
+  let (problems = nestedProblems + credProblems)
+  if (problems.isEmpty) null
+  else throw(problems.join(" "))
+
 local _treeFilterModeCheck: Any =
   let (bad = filterWidgets
     .filter((_, u) -> !(isTreeWidget(u) && setsTreeSelection(u)) && !(u is Widgets.TextInput))
@@ -7282,6 +7386,7 @@ output =
   let (_treeSelectionCheck = _treeSelectionWidgetCheck)
   let (_stringMapCheck = _stringMapWidgetCheck)
   let (_treeFilterCheck = _treeFilterModeCheck)
+  let (_nestedWidgetCheck = _nestedFormWidgetCheck)
   let (_e2eCredOutput = generateE2ECredentialPy())
   let (_e2eSubsOutput = generateE2ESubstitutionsPy())
   new ModuleOutput {

@@ -1,0 +1,580 @@
+{
+  "id": "setup-form-widgets",
+  "name": "Setup Form Widgets Example",
+  "logo": "https://assets.atlan.com/assets/fullscreen-exit.svg",
+  "config": {
+    "properties": {
+      "credential-guid": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "credential",
+          "label": "",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "credentialType": "atlan-connectors-setup-form-widgets",
+          "isTestAuthenticationDisabled": false
+        }
+      },
+      "extraction-method": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "radio",
+          "label": "Extraction method",
+          "hidden": false,
+          "help": "",
+          "grid": 8
+        },
+        "default": "direct",
+        "enum": [
+          "direct",
+          "agent"
+        ],
+        "enumNames": [
+          "Direct",
+          "Agent"
+        ]
+      },
+      "preflight-check": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "sageV2",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "credential": "credential-guid",
+          "config": [
+            {
+              "id": 1,
+              "name": "databasesCheck",
+              "title": "Access to databases"
+            }
+          ]
+        }
+      },
+      "asset-selection": {
+        "type": "conditional",
+        "required": false,
+        "ui": {
+          "widget": "AssetSelection",
+          "label": "Asset selection",
+          "hidden": false,
+          "help": "Select the assets you want to crawl, or filter out the ones you don't.",
+          "grid": 8,
+          "fieldMappings": {
+            "include-database-regex": "catalog-include-regex"
+          }
+        },
+        "conditions": [
+          {
+            "property": "extraction-method",
+            "value": "direct",
+            "properties": {
+              "include-filter": {
+                "type": "object",
+                "required": false,
+                "ui": {
+                  "widget": "sqltree",
+                  "hidden": false,
+                  "help": "",
+                  "grid": 8,
+                  "credential": "credential-guid",
+                  "sql": "show atlan schemas",
+                  "additionalPropertiesToIncludeInCredentialBody": [
+                    "extraction-method"
+                  ],
+                  "shouldKeepSelectionOnExtraChange": true
+                },
+                "additionalProperties": {
+                  "type": "array"
+                }
+              },
+              "exclude-filter": {
+                "type": "object",
+                "required": false,
+                "ui": {
+                  "widget": "sqltree",
+                  "hidden": false,
+                  "help": "",
+                  "grid": 8,
+                  "credential": "credential-guid",
+                  "sql": "show atlan schemas",
+                  "additionalPropertiesToIncludeInCredentialBody": [
+                    "extraction-method"
+                  ],
+                  "shouldKeepSelectionOnExtraChange": true
+                },
+                "additionalProperties": {
+                  "type": "array"
+                }
+              },
+              "catalog-include-regex": {
+                "type": "string",
+                "required": false,
+                "ui": {
+                  "widget": "input",
+                  "hidden": false,
+                  "help": "",
+                  "placeholder": ".*_TMP|.*_TEMP",
+                  "grid": 8,
+                  "rules": [
+                    {
+                      "type": "regexp"
+                    }
+                  ],
+                  "feedback": true
+                },
+                "default": ""
+              },
+              "include-schema-regex": {
+                "type": "string",
+                "required": false,
+                "ui": {
+                  "widget": "input",
+                  "hidden": false,
+                  "help": "",
+                  "placeholder": ".*_TMP|.*_TEMP",
+                  "grid": 8,
+                  "rules": [
+                    {
+                      "type": "regexp"
+                    }
+                  ],
+                  "feedback": true
+                },
+                "default": ""
+              },
+              "temp-table-regex": {
+                "type": "string",
+                "required": false,
+                "ui": {
+                  "widget": "input",
+                  "hidden": false,
+                  "help": "",
+                  "placeholder": ".*_TMP|.*_TEMP",
+                  "grid": 8,
+                  "rules": [
+                    {
+                      "type": "regexp"
+                    }
+                  ],
+                  "feedback": true
+                },
+                "default": ""
+              }
+            }
+          },
+          {
+            "property": "extraction-method",
+            "value": "agent",
+            "properties": {
+              "include-filter": {
+                "type": "string",
+                "required": false,
+                "ui": {
+                  "widget": "input",
+                  "hidden": false,
+                  "help": "",
+                  "placeholder": "{\"^DB1$\": [\"^SCHEMA1$\"]}",
+                  "grid": 8
+                }
+              },
+              "exclude-filter": {
+                "type": "string",
+                "required": false,
+                "ui": {
+                  "widget": "input",
+                  "hidden": false,
+                  "help": "",
+                  "placeholder": "{\"^DB1$\": [\"^SCHEMA1$\"]}",
+                  "grid": 8
+                }
+              },
+              "catalog-include-regex": {
+                "type": "string",
+                "required": false,
+                "ui": {
+                  "widget": "input",
+                  "hidden": false,
+                  "help": "",
+                  "placeholder": ".*_TMP|.*_TEMP",
+                  "grid": 8,
+                  "rules": [
+                    {
+                      "type": "regexp"
+                    }
+                  ],
+                  "feedback": true
+                },
+                "default": ""
+              },
+              "include-schema-regex": {
+                "type": "string",
+                "required": false,
+                "ui": {
+                  "widget": "input",
+                  "hidden": false,
+                  "help": "",
+                  "placeholder": ".*_TMP|.*_TEMP",
+                  "grid": 8,
+                  "rules": [
+                    {
+                      "type": "regexp"
+                    }
+                  ],
+                  "feedback": true
+                },
+                "default": ""
+              },
+              "temp-table-regex": {
+                "type": "string",
+                "required": false,
+                "ui": {
+                  "widget": "input",
+                  "hidden": false,
+                  "help": "",
+                  "placeholder": ".*_TMP|.*_TEMP",
+                  "grid": 8,
+                  "rules": [
+                    {
+                      "type": "regexp"
+                    }
+                  ],
+                  "feedback": true
+                },
+                "default": ""
+              }
+            }
+          }
+        ]
+      },
+      "include-filter": {
+        "type": "object",
+        "required": false,
+        "ui": {
+          "widget": "apitree",
+          "label": "Include filter",
+          "hidden": true,
+          "help": "",
+          "grid": 8,
+          "connectorConfigName": "atlan-connectors-setup-form-widgets",
+          "credential": "credential-guid"
+        },
+        "additionalProperties": {
+          "type": "array"
+        },
+        "default": "{}"
+      },
+      "exclude-filter": {
+        "type": "object",
+        "required": false,
+        "ui": {
+          "widget": "apitree",
+          "label": "Exclude filter",
+          "hidden": true,
+          "help": "",
+          "grid": 8,
+          "connectorConfigName": "atlan-connectors-setup-form-widgets",
+          "credential": "credential-guid"
+        },
+        "additionalProperties": {
+          "type": "array"
+        },
+        "default": "{}"
+      },
+      "catalog-include-regex": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "input",
+          "label": "Include databases",
+          "hidden": true,
+          "help": "",
+          "placeholder": ".*_TMP|.*_TEMP",
+          "grid": 8,
+          "rules": [
+            {
+              "type": "regexp"
+            }
+          ],
+          "feedback": true
+        },
+        "default": ""
+      },
+      "include-schema-regex": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "input",
+          "label": "Include schemas",
+          "hidden": true,
+          "help": "",
+          "placeholder": ".*_TMP|.*_TEMP",
+          "grid": 8,
+          "rules": [
+            {
+              "type": "regexp"
+            }
+          ],
+          "feedback": true
+        },
+        "default": ""
+      },
+      "temp-table-regex": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "input",
+          "label": "Exclude tables",
+          "hidden": true,
+          "help": "",
+          "placeholder": ".*_TMP|.*_TEMP",
+          "grid": 8,
+          "rules": [
+            {
+              "type": "regexp"
+            }
+          ],
+          "feedback": true
+        },
+        "default": ""
+      },
+      "exclude-users": {
+        "type": "array",
+        "required": false,
+        "ui": {
+          "widget": "select",
+          "label": "Exclude users",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "mode": "tags",
+          "open": false
+        }
+      },
+      "enable-sync": {
+        "type": "boolean",
+        "required": false,
+        "ui": {
+          "widget": "boolean",
+          "label": "Sync descriptions",
+          "hidden": false,
+          "help": "",
+          "grid": 8
+        },
+        "default": false
+      },
+      "sync-scope": {
+        "type": "object",
+        "required": false,
+        "ui": {
+          "widget": "CriteriaBuilder",
+          "label": "Sync scope",
+          "hidden": false,
+          "help": "Only assets that match every row are synced.",
+          "grid": 8,
+          "criteria": [
+            {
+              "label": "Asset type",
+              "options": [
+                {
+                  "label": "Is one of",
+                  "field": "sync-asset-type-is-one-of"
+                }
+              ]
+            },
+            {
+              "label": "Qualified name",
+              "options": [
+                {
+                  "label": "Starts with",
+                  "field": "sync-qualified-name-starts-with"
+                }
+              ]
+            },
+            {
+              "label": "GUID",
+              "options": [
+                {
+                  "label": "Is one of",
+                  "field": "sync-guid-is-one-of"
+                }
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "sync-asset-type-is-one-of": {
+            "type": "string",
+            "required": false,
+            "ui": {
+              "widget": "select",
+              "hidden": false,
+              "help": "",
+              "grid": 8,
+              "mode": "multiple"
+            },
+            "default": "",
+            "enum": [
+              "Table",
+              "View"
+            ],
+            "enumNames": [
+              "Table",
+              "View"
+            ]
+          },
+          "sync-qualified-name-starts-with": {
+            "type": "string",
+            "required": false,
+            "ui": {
+              "widget": "input",
+              "hidden": false,
+              "help": "",
+              "placeholder": "",
+              "grid": 8
+            },
+            "default": ""
+          },
+          "sync-guid-is-one-of": {
+            "type": "string",
+            "required": false,
+            "ui": {
+              "widget": "TextInput",
+              "hidden": false,
+              "help": "",
+              "placeholder": "One GUID per line",
+              "grid": 8,
+              "autoSize": {
+                "minRows": 1,
+                "maxRows": 8
+              }
+            },
+            "default": ""
+          }
+        }
+      },
+      "sync-asset-type-is-one-of": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "input",
+          "label": "Asset type is one of",
+          "hidden": true,
+          "help": "",
+          "placeholder": "",
+          "grid": 8
+        },
+        "default": ""
+      },
+      "sync-qualified-name-starts-with": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "input",
+          "label": "Qualified name starts with",
+          "hidden": true,
+          "help": "",
+          "placeholder": "",
+          "grid": 8
+        },
+        "default": ""
+      },
+      "sync-guid-is-one-of": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "input",
+          "label": "GUID is one of",
+          "hidden": true,
+          "help": "",
+          "placeholder": "",
+          "grid": 8
+        },
+        "default": ""
+      },
+      "sync-audit-trail": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "header",
+          "label": "Audit trail",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "class": "text-sm font-bold text-new-gray-800 mb-2"
+        }
+      },
+      "sync-audit-database": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "input",
+          "label": "Audit database",
+          "hidden": false,
+          "help": "",
+          "placeholder": "",
+          "grid": 8
+        },
+        "default": ""
+      }
+    },
+    "anyOf": [
+      {
+        "properties": {
+          "enable-sync": {
+            "const": "true"
+          }
+        },
+        "required": [
+          "sync-scope",
+          "sync-audit-trail",
+          "sync-audit-database"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "title": "Connection",
+        "description": "",
+        "id": "connection",
+        "properties": [
+          "credential-guid",
+          "extraction-method",
+          "preflight-check"
+        ]
+      },
+      {
+        "title": "Metadata",
+        "description": "",
+        "id": "metadata",
+        "properties": [
+          "asset-selection",
+          "include-filter",
+          "exclude-filter",
+          "catalog-include-regex",
+          "include-schema-regex",
+          "temp-table-regex",
+          "exclude-users"
+        ]
+      },
+      {
+        "title": "Sync",
+        "description": "",
+        "id": "sync",
+        "properties": [
+          "enable-sync",
+          "sync-scope",
+          "sync-asset-type-is-one-of",
+          "sync-qualified-name-starts-with",
+          "sync-guid-is-one-of",
+          "sync-audit-trail",
+          "sync-audit-database"
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,271 @@
+// Tests for the setup-form widgets apps used to splice into the generated form
+// by hand: AssetSelection, CriteriaBuilder and Header, plus the widget settings
+// SageV2.cred, APITree.stringDefault, SqlTree.keepSelectionOnExtraChange,
+// TextBoxInput.autoSize and TagsInput.acceptString. Each is opt-in: the
+// control facts show a widget that does not set it renders as before.
+
+amends "pkl:test"
+
+import "pkl:json"
+import "../src/App.pkl" as App
+import "../examples/setup-form-widgets/app.pkl" as example
+
+local parser = new json.Parser { useMapping = true }
+
+local exampleProps = parser.parse(
+  example.output.files["app/generated/setup-form-widgets.json"].text
+)["config"]["properties"]
+
+local exampleArgs = parser.parse(
+  example.output.files["app/generated/manifest.json"].text
+)["dag"]["extract"]["inputs"]["args"]
+
+local exampleInputPy: String = example.output.files["app/generated/_input.py"].text
+local exampleSubsPy: String = example.output.files["app/generated/_e2e_substitutions.py"].text
+
+local function forceAll(m: Module): Map<String, String> =
+  m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local function regex(isHidden: Boolean): App.TextInput = new App.TextInput {
+  title = "Regex"
+  defaultValue = ""
+  hide = isHidden
+}
+
+// A contract whose form declares `include-filter` and `include-schema-regex`
+// at the top level (hidden), plus `extra`.
+local function appWith(extra: Mapping<String, App.UIElement>): App = (App) {
+  name = "nested-widgets-test"
+  displayName = "Nested Widgets Test"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  pipeline { publish = null }
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Metadata"] {
+        inputs {
+          ["include-filter"] = regex(true)
+          ["include-schema-regex"] = regex(true)
+          ["credential-guid"] = new App.CredentialInput { credType = "atlan-connectors-x" }
+          ...extra
+        }
+      }
+    }
+  }
+}
+
+local function selection(nested: Mapping<String, App.UIElement>): App.AssetSelection = new App.AssetSelection {
+  title = "Asset selection"
+  inputs = nested
+}
+
+local okSelection = appWith(new Mapping {
+  ["asset-selection"] = selection(new Mapping {
+    ["include-filter"] = regex(false)
+    ["include-schema-regex"] = regex(false)
+  })
+})
+
+local okSelectionProps = parser.parse(
+  okSelection.output.files["app/generated/nested-widgets-test.json"].text
+)["config"]["properties"]
+
+local criteriaOn = new App.CriteriaBuilder {
+  title = "Scope"
+  inputs { ["include-schema-regex"] = regex(false) }
+  criteria { new { label = "Schema"; options { new { label = "Matches"; field = "include-schema-regex" } } } }
+}
+
+facts {
+  // ── AssetSelection ─────────────────────────────────────────────────────────
+  ["A conditional AssetSelection renders each branch's inputs as its properties"] {
+    local a = exampleProps["asset-selection"]
+    a["type"] == "conditional"
+    a["ui"]["widget"] == "AssetSelection"
+    a["ui"]["label"] == "Asset selection"
+    a["ui"]["fieldMappings"]["include-database-regex"] == "catalog-include-regex"
+    a["conditions"].toList().map((c) -> c["value"]) == List("direct", "agent")
+    a["conditions"][0]["property"] == "extraction-method"
+    a["conditions"][0]["properties"]["include-filter"]["ui"]["widget"] == "sqltree"
+    a["conditions"][1]["properties"]["include-filter"]["ui"]["widget"] == "input"
+    a["conditions"][0]["properties"]["catalog-include-regex"]["ui"]["hidden"] == false
+    a["conditions"][0]["properties"]["catalog-include-regex"]["ui"].getOrNull("label") == null
+    a.getOrNull("properties") == null
+  }
+
+  ["An AssetSelection with inputs renders type object and its properties"] {
+    local a = okSelectionProps["asset-selection"]
+    a["type"] == "object"
+    a["properties"].keys == Set("include-filter", "include-schema-regex")
+    a.getOrNull("conditions") == null
+    a["ui"].getOrNull("fieldMappings") == null
+  }
+
+  ["The nested-input widgets and Header add no manifest arg and no _input.py field"] {
+    exampleArgs.getOrNull("asset_selection") == null
+    exampleArgs.getOrNull("sync_scope") == null
+    exampleArgs.getOrNull("sync_audit_trail") == null
+    !exampleInputPy.contains("asset_selection")
+    !exampleInputPy.contains("sync_scope:")
+    !exampleInputPy.contains("sync_audit_trail")
+    // The top-level copies carry the values.
+    exampleArgs["catalog_include_regex"] == "{{catalog-include-regex}}"
+    exampleArgs["sync_guid_is_one_of"] == "{{sync-guid-is-one-of}}"
+  }
+
+  ["AssetSelection refuses a nested key the form does not declare at the top level"] {
+    local m = appWith(new Mapping {
+      ["asset-selection"] = selection(new Mapping { ["exclude-schema-regex"] = regex(false) })
+    })
+    module.catch(() -> forceAll(m)).contains(
+      "AssetSelection 'asset-selection' nests 'exclude-schema-regex', which the form does not declare as top-level properties.")
+  }
+
+  ["AssetSelection refuses a nested key that is not one of its slots"] {
+    // `credential-guid` is declared at the top level, so only the slot rule fails.
+    local m = appWith(new Mapping {
+      ["asset-selection"] = selection(new Mapping { ["credential-guid"] = regex(false) })
+    })
+    module.catch(() -> forceAll(m)).contains(
+      "AssetSelection 'asset-selection' nests 'credential-guid', which the widget never draws.")
+  }
+
+  ["AssetSelection refuses a hidden nested input"] {
+    local m = appWith(new Mapping {
+      ["asset-selection"] = selection(new Mapping { ["include-filter"] = regex(true) })
+    })
+    module.catch(() -> forceAll(m)).contains(
+      "AssetSelection 'asset-selection' nests hidden input(s) 'include-filter'")
+  }
+
+  ["AssetSelection refuses both inputs and conditions, and neither"] {
+    local both = appWith(new Mapping {
+      ["asset-selection"] = (selection(new Mapping { ["include-filter"] = regex(false) })) {
+        conditions { new { property = "extraction-method"; value = "direct"; inputs { ["include-filter"] = regex(false) } } }
+      }
+    })
+    local neither = appWith(new Mapping { ["asset-selection"] = new App.AssetSelection { title = "x" } })
+    module.catch(() -> forceAll(both)).contains("AssetSelection 'asset-selection' sets both `inputs` and `conditions`")
+    module.catch(() -> forceAll(neither)).contains("AssetSelection 'asset-selection' declares no nested inputs")
+  }
+
+  ["AssetSelection fieldMappings refuses a key the widget never looks up"] {
+    module.catch(() ->
+      new App.AssetSelection { title = "x"; fieldMappings { ["exclude-table-regex"] = "y" } }.ui.fieldMappings
+    ).contains("Expected value of type")
+  }
+
+  ["A multi-select DropDown accepts default = \"\" and still refuses any other hand-set default"] {
+    new App.DropDown { title = "x"; possibleValues { ["A"] = "A" }; multiSelect = true; default = "" }.default == ""
+    module.catch(() ->
+      new App.DropDown { title = "x"; possibleValues { ["A"] = "A" }; multiSelect = true; default = "A" }.default
+    ).contains("DropDown `default` cannot be set by hand when `multiSelect` is true")
+  }
+
+  ["Control: the same contract with every nested key declared at the top level generates"] {
+    forceAll(okSelection).containsKey("app/generated/nested-widgets-test.json")
+  }
+
+  // ── CriteriaBuilder and Header ─────────────────────────────────────────────
+  ["CriteriaBuilder renders type object, its inputs as properties, and ui.criteria"] {
+    local c = exampleProps["sync-scope"]
+    c["type"] == "object"
+    c["ui"]["widget"] == "CriteriaBuilder"
+    c["properties"].keys == Set("sync-asset-type-is-one-of", "sync-qualified-name-starts-with", "sync-guid-is-one-of")
+    c["ui"]["criteria"].toList().map((g) -> g["label"]) == List("Asset type", "Qualified name", "GUID")
+    c["ui"]["criteria"][0]["options"][0]["field"] == "sync-asset-type-is-one-of"
+    // A multi-select may hand-set the empty default.
+    c["properties"]["sync-asset-type-is-one-of"]["default"] == ""
+  }
+
+  ["CriteriaBuilder refuses an option field that is not among its inputs"] {
+    local m = appWith(new Mapping {
+      ["scope"] = (criteriaOn) {
+        criteria { new { label = "Filter"; options { new { label = "Is"; field = "include-filter" } } } }
+      }
+    })
+    module.catch(() -> forceAll(m)).contains(
+      "CriteriaBuilder 'scope' has option field(s) 'include-filter' that are not among its `inputs`")
+  }
+
+  ["CriteriaBuilder refuses a nested key the form does not declare at the top level"] {
+    local m = appWith(new Mapping {
+      ["scope"] = (criteriaOn) { inputs { ["guid-is-one-of"] = regex(false) } }
+    })
+    module.catch(() -> forceAll(m)).contains(
+      "CriteriaBuilder 'scope' nests 'guid-is-one-of', which the form does not declare as top-level properties.")
+  }
+
+  ["CriteriaBuilder refuses an empty criteria list and a group with no options"] {
+    module.catch(() -> new App.CriteriaBuilder { title = "x"; inputs {}; criteria {} }.ui.criteria).contains("Type constraint `!isEmpty` violated")
+    module.catch(() -> new App.CriteriaGroup { label = "x"; options {} }.options).contains("Type constraint `!isEmpty` violated")
+  }
+
+  ["Control: a CriteriaBuilder whose option fields and nested keys are declared generates"] {
+    forceAll(appWith(new Mapping { ["scope"] = criteriaOn })).containsKey("app/generated/nested-widgets-test.json")
+  }
+
+  ["Header renders a header widget with its label and class"] {
+    local h = exampleProps["sync-audit-trail"]
+    h["type"] == "string"
+    h["ui"]["widget"] == "header"
+    h["ui"]["label"] == "Audit trail"
+    h["ui"]["class"] == "text-sm font-bold text-new-gray-800 mb-2"
+  }
+
+  // ── Widget settings ────────────────────────────────────────────────────────
+  ["SageV2 cred renders ui.credential, and is unset by default"] {
+    exampleProps["preflight-check"]["ui"]["credential"] == "credential-guid"
+    new App.SageV2 { title = "x" }.ui.credential == null
+  }
+
+  ["SageV2 refuses a cred that is not a property of the form"] {
+    local m = appWith(new Mapping { ["check"] = new App.SageV2 { title = "x"; cred = "api-credential-guid" } })
+    module.catch(() -> forceAll(m)).contains(
+      "SageV2 'check' sets cred = \"api-credential-guid\", which is not a property of the form")
+  }
+
+  ["Control: a SageV2 whose cred names a form property generates"] {
+    forceAll(appWith(new Mapping { ["check"] = new App.SageV2 { title = "x"; cred = "credential-guid" } }))
+      .containsKey("app/generated/nested-widgets-test.json")
+  }
+
+  ["APITree stringDefault renders the default as the string \"{}\"; the default stays the object {}"] {
+    exampleProps["include-filter"]["default"] == "{}"
+    exampleProps["include-filter"]["type"] == "object"
+    new App.APITree { title = "x"; credentialType = "c" }.default is Mapping
+    new App.APITree { title = "x"; credentialType = "c"; stringDefault = true }.default == "{}"
+  }
+
+  ["SqlTree keepSelectionOnExtraChange renders ui.shouldKeepSelectionOnExtraChange, unset by default"] {
+    exampleProps["asset-selection"]["conditions"][0]["properties"]["include-filter"]["ui"]["shouldKeepSelectionOnExtraChange"] == true
+    new App.SqlTree { title = "x" }.ui.shouldKeepSelectionOnExtraChange == null
+  }
+
+  ["TextBoxInput autoSize renders ui.autoSize, unset by default"] {
+    local ui = exampleProps["sync-scope"]["properties"]["sync-guid-is-one-of"]["ui"]
+    ui["autoSize"]["minRows"] == 1
+    ui["autoSize"]["maxRows"] == 8
+    new App.TextBoxInput { title = "x" }.ui.autoSize == null
+  }
+
+  ["TextBoxInput defaultValue renders default, unset by default"] {
+    exampleProps["sync-scope"]["properties"]["sync-guid-is-one-of"]["default"] == ""
+    new App.TextBoxInput { title = "x" }.default == null
+  }
+
+  ["TextBoxInput autoSize refuses a row bound below 1"] {
+    module.catch(() -> new App.TextBoxInput { title = "x"; autoSize { minRows = 0 } }.ui.autoSize.minRows).contains("Type constraint `this > 0` violated")
+    module.catch(() -> new App.TextBoxInput { title = "x"; autoSize { maxRows = 0 } }.ui.autoSize.maxRows).contains("Type constraint `this > 0` violated")
+  }
+
+  ["TagsInput acceptString types _input.py list[str] | str; _e2e_substitutions.py stays list[str]"] {
+    exampleInputPy.contains("exclude_users: Annotated[list[str], MaxItems(1000)] | str = Field(")
+    exampleSubsPy.contains("exclude_users: list[str]")
+  }
+
+  ["Control: a TagsInput without acceptString keeps list[str] alone"] {
+    local m = appWith(new Mapping { ["tags"] = new App.TagsInput { title = "Tags" } })
+    m.output.files["app/generated/_input.py"].text.contains("tags: Annotated[list[str], MaxItems(1000)] = Field(default_factory=list)")
+  }
+}
