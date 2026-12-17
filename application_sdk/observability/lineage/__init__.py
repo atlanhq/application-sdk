@@ -82,10 +82,10 @@ from application_sdk.observability.lineage.taxonomy import (
     TemplatedSqlUnresolved,
     UninstrumentedPath,
     UnsupportedSourceFeature,
+    UpstreamFiltered,
     UpstreamIdentityTooSparse,
     UpstreamNotInAtlan,
     UpstreamTableNameMissing,
-    UpstreamTypeNotRequested,
     Verdict,
 )
 
@@ -139,10 +139,10 @@ __all__ = [
     "TemplatedSqlUnresolved",
     "UninstrumentedPath",
     "UnsupportedSourceFeature",
+    "UpstreamFiltered",
     "UpstreamIdentityTooSparse",
     "UpstreamNotInAtlan",
     "UpstreamTableNameMissing",
-    "UpstreamTypeNotRequested",
     "Verdict",
     "assess",
     "classify",

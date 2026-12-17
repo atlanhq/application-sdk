@@ -17,9 +17,9 @@ from application_sdk.observability.lineage import (
     Verdict,
     assess,
 )
-from application_sdk.observability.lineage._lookup import RefOutcome, settle
+from application_sdk.observability.lineage._lookup import RefOutcome, RefResult, settle
 
-M, X, A = RefOutcome.MATCHED, RefOutcome.MISSED, RefOutcome.AMBIGUOUS
+M, X, A = RefOutcome.HIT, RefOutcome.NOT_FOUND, RefResult(RefOutcome.HIT, candidates=2)
 
 
 def test_has_lineage_is_valid_with_no_gap():
@@ -130,7 +130,7 @@ def test_coverage_rate_is_none_with_nothing_settled():
 
 def test_settle_keeps_the_apps_reason_when_the_lookup_takes_the_slot():
     pending = assess(LineageStatus.PENDING, UpstreamIdentityTooSparse)
-    result = settle(pending, [RefOutcome.MATCHED, RefOutcome.MISSED])
+    result = settle(pending, [RefOutcome.HIT, RefOutcome.NOT_FOUND])
     assert result.verdict is Verdict.INVALID
     assert result.reason is UpstreamNotInAtlan
     assert result.app_reason is UpstreamIdentityTooSparse

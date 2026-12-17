@@ -73,10 +73,10 @@ __all__ = [
     "TemplatedSqlUnresolved",
     "UninstrumentedPath",
     "UnsupportedSourceFeature",
+    "UpstreamFiltered",
     "UpstreamIdentityTooSparse",
     "UpstreamNotInAtlan",
     "UpstreamTableNameMissing",
-    "UpstreamTypeNotRequested",
     "Verdict",
 ]
 
@@ -361,16 +361,19 @@ class UpstreamNotInAtlan(LookupMiss):
     )
 
 
-class UpstreamTypeNotRequested(LookupMiss):
-    code = "UPSTREAM_TYPE_NOT_REQUESTED"
+class UpstreamFiltered(LookupMiss):
+    code = "UPSTREAM_FILTERED"
+    # JoeStar's ``filtered`` miss: the path exists, but not as a type the ref
+    # asked for (its matchTypeNames) or not inside the lookup's scope. Either way
+    # the fix is in how the app asks, not a crawl.
     gap = GapCategory.PROCESSING
     description = (
-        "The upstream is in Atlan, but under an asset type the ref did not ask the "
-        "lookup for (its matchTypeNames), so the lookup dropped it"
+        "The upstream is in Atlan, but the lookup filtered it out: it is under an "
+        "asset type the ref did not ask for, or outside the lookup's scope"
     )
     customer_message = (
-        "The upstream is in Atlan, but the connector looked it up as the wrong "
-        "kind of asset. This needs a connector fix; crawling won't help."
+        "The upstream is in Atlan, but the connector's lookup excluded it. This "
+        "needs a connector fix; crawling won't help."
     )
 
 
@@ -480,7 +483,7 @@ SDK_REASONS: tuple[type[LineageReason], ...] = (
     NonSqlSource,
     GenericConnectionType,
     UpstreamNotInAtlan,
-    UpstreamTypeNotRequested,
+    UpstreamFiltered,
     BiDefinitionUnavailable,
     BiUpstreamNotExtracted,
     BiUpstreamExcludedByFilter,
