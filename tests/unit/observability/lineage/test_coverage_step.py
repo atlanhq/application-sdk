@@ -1332,12 +1332,19 @@ def test_field_misses_make_an_asset_with_refs_invalid(run_files, tmp_path):
     )
 
 
-def test_field_misses_make_an_asset_with_lineage_invalid(run_files, tmp_path):
+def test_field_misses_leave_a_valid_asset_valid(run_files, tmp_path):
+    """Only an asset that would stay PENDING takes a field reason. One the
+    output already shows VALID keeps its verdict whatever its fields say."""
+
     def record(recorder: CoverageRecorder) -> None:
         recorder.field_missing(f"{CONN}/internal", NoUpstreamData, 2)
 
     row = _field_rows(run_files, tmp_path, record)["internal"]
-    assert (row["verdict"], row["reasonCode"]) == ("INVALID", "NO_UPSTREAM_DATA")
+    assert (row["verdict"], row["reasonCode"], row["funnelBucket"]) == (
+        "VALID",
+        None,
+        None,
+    )
 
 
 def test_with_no_field_misses_nothing_changes(run_files, tmp_path):
@@ -1389,11 +1396,11 @@ def test_a_tie_between_field_reasons_goes_to_the_first_recorded(run_files, tmp_p
 
 def test_an_asset_level_partial_still_comes_first(run_files, tmp_path):
     def record(recorder: CoverageRecorder) -> None:
-        recorder.partial(f"{CONN}/internal", CustomSqlParserFailure)
-        recorder.field_missing(f"{CONN}/internal", NoUpstreamData, 9)
+        recorder.partial(f"{CONN}/pending", CustomSqlParserFailure)
+        recorder.field_missing(f"{CONN}/pending", NoUpstreamData, 9)
 
-    row = _field_rows(run_files, tmp_path, record)["internal"]
+    row = _field_rows(run_files, tmp_path, record)["pending"]
     assert (row["verdict"], row["reasonCode"]) == (
-        "INVALID",
+        "PENDING",
         "CUSTOM_SQL_PARSER_FAILURE",
     )
