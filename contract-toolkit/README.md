@@ -795,14 +795,17 @@ placeholders when migrating it. See `docs/reference.md`.
 | Class | Widget | Python Type |
 |---|---|---|
 | `Widgets.ConnectionCreator` | `connection` | `Connection \| None` |
-| `Widgets.ConnectionSelector` | `connectionSelector` | `str`; `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` |
+| `Widgets.ConnectionSelector` | `connectionSelector` | `str`; `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` (and `emitMode`, the default) |
 | `Widgets.ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` |
 | `Widgets.ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` |
 | `Widgets.CredentialInput` | `credential` | `str` |
 | `Widgets.APITokenSelector` | `apiTokenSelect` | `str` |
 
-A multi-select `ConnectionSelector` (`multiSelect = true`) generates
-`str | Annotated[list[str], MaxItems(1000)] = ""`; single select stays `str`.
+A multi-select `ConnectionSelector` (`multiSelect = true` with the default
+`emitMode = true`, which renders `ui.mode: "multiple"`) generates
+`str | Annotated[list[str], MaxItems(1000)] = ""`. Single select, and a
+`multiSelect` with `emitMode = false` (no `mode` key, so the frontend renders
+a single select), stay `str`.
 The form posts the picked qualified names as a JSON array and Heracles decodes
 it, so the app receives a list (`[]` when nothing is picked); the `str` arm
 keeps a `/v1/app` caller that sends the JSON-encoded string valid, because
