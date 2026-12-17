@@ -106,7 +106,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/minimal/`](examples/minimal/) — smallest possible contract; uses all defaults. Start here.
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
-- [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap with show-when `credentialRules` and a shared `extra` section placed above the common fields; per-entrypoint artifact subfolders.
+- [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
 - [`examples/card-split/`](examples/card-split/) — two entrypoints where only one is a visible tile: `extract` pins its ID with `packageId`, `extract-lineage` sets `marketplaceCard = false` and stays routable.
 - [`examples/hyphenated-entrypoint/`](examples/hyphenated-entrypoint/) — a bundle with a hyphenated entrypoint (`usage-stats`): `_input.py` and its `__init__.py` are written to the importable `app/generated/usage_stats/`, while the manifest and setup form stay under `app/generated/usage-stats/`. A hyphen-free entrypoint (`lineage`) keeps everything in one directory.
@@ -192,7 +192,8 @@ paths and `_e2e_credential.py` do not change. On a `credentialUrlGroup`,
 `urlAddonBeforeInValue = true` renders `ui.shouldOmitAddOnBeforeFromValue` on
 both `extra.compiled_url` conditions: the frontend then saves the URL typed in
 URL mode with `urlAddonBefore` in front and shows it without the prefix. All
-three default to today's output. See
+three default to today's output; the `bundle` example's crawler uses the first
+two and the `full` example the third. See
 [Credential show-when rules](docs/reference.md#credential-show-when-rules-and-shared-extra-position).
 
 ### Manifest (`app/generated/manifest.json`)
