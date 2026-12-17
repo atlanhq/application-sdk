@@ -4466,6 +4466,11 @@ class EventTriggerConfig {
   /// follows a blocked one); the AE watchdog backstop has no rate limit. Nothing
   /// else in the manifest changes.
   ///
+  /// Caveat: the Local Marketplace reconciler's drift check does not compare this
+  /// key, so changing only this value on an already-published workflow does not
+  /// republish it; the value reaches AE with the next republish another trigger
+  /// change causes. A new workflow gets it on creation.
+  ///
   /// Refused together with `streaming.enabled = true`: AE routes a streaming
   /// trigger's batches around the debounce entirely (the streaming shell is
   /// already open), so the value would be a declared setting AE never reads. Unlike

@@ -566,6 +566,12 @@ renders
   with `streaming.enabled = true` (AE routes streaming batches around the debounce).
 - **What it does not change:** only push-fire reads it. AE's watchdog backstop has no
   rate limit, and nothing else in the manifest changes.
+- **Caveat, changing it on a deployed workflow:** the Local Marketplace reconciler sends
+  the whole `trigger_config` when it creates or republishes a workflow, but its
+  "triggers drifted" check compares only `name`, `source`, `max_retries`, `ack_paths`,
+  `filter_rules` and `status`. A release that changes nothing but
+  `minIntervalSeconds` on an already-published workflow is therefore not republished;
+  the new value reaches AE with the next republish that another trigger change causes.
 
 ### Legacy Workflow Type Aliases
 
