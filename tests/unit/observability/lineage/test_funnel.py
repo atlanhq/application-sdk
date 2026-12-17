@@ -98,7 +98,7 @@ def test_bi_internal_sub_reasons():
 
 def test_settle_ignores_refs_not_expected_to_resolve():
     pending = Assessment(Verdict.PENDING)
-    mixed = [RefOutcome.MATCHED, RefOutcome.NOT_EXPECTED, RefOutcome.NOT_EXPECTED]
+    mixed = [RefOutcome.HIT, RefOutcome.NOT_EXPECTED, RefOutcome.NOT_EXPECTED]
     assert settle(pending, mixed).verdict is Verdict.VALID
 
 
@@ -113,26 +113,32 @@ def test_settle_still_waits_for_unreported_refs():
     assert settle(pending, [RefOutcome.NOT_EXPECTED, None]).verdict is Verdict.PENDING
 
 
-def test_settle_names_a_type_filtered_miss_when_every_miss_is_one():
-    from application_sdk.observability.lineage import UpstreamTypeNotRequested
+def test_settle_names_a_filtered_miss_when_every_miss_is_one():
+    from application_sdk.observability.lineage import UpstreamFiltered
 
     pending = Assessment(Verdict.PENDING)
-    settled = settle(pending, [RefOutcome.TYPE_NOT_REQUESTED])
+    settled = settle(pending, [RefOutcome.FILTERED])
     assert (settled.verdict, settled.reason) == (
         Verdict.MISSING,
-        UpstreamTypeNotRequested,
+        UpstreamFiltered,
     )
     assert settled.gap.value == "PROCESSING"
-    partial = settle(pending, [RefOutcome.MATCHED, RefOutcome.TYPE_NOT_REQUESTED])
+    partial = settle(pending, [RefOutcome.HIT, RefOutcome.FILTERED])
     assert (partial.verdict, partial.reason) == (
         Verdict.INVALID,
-        UpstreamTypeNotRequested,
+        UpstreamFiltered,
     )
 
 
-def test_a_plain_miss_outranks_a_type_filtered_one():
+def test_a_plain_miss_outranks_a_filtered_one():
     pending = Assessment(Verdict.PENDING)
-    settled = settle(pending, [RefOutcome.MISSED, RefOutcome.TYPE_NOT_REQUESTED])
+    settled = settle(pending, [RefOutcome.NOT_FOUND, RefOutcome.FILTERED])
+    assert (settled.verdict, settled.reason) == (Verdict.MISSING, UpstreamNotInAtlan)
+
+
+def test_no_matching_connection_reads_as_not_in_atlan():
+    pending = Assessment(Verdict.PENDING)
+    settled = settle(pending, [RefOutcome.NO_MATCHING_CONNECTION, RefOutcome.FILTERED])
     assert (settled.verdict, settled.reason) == (Verdict.MISSING, UpstreamNotInAtlan)
 
 

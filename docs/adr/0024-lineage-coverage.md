@@ -70,8 +70,9 @@ names it on every run, whichever asset was picked.
 ### Verdicts
 
 `assess(status, reason)` gives the app-side verdict. Then `settle(assessment, outcomes)` folds in
-the lookup's per-ref outcomes (`MATCHED`, `MISSED`, `AMBIGUOUS`, `TYPE_NOT_REQUESTED`). An asset
-stays `PENDING` until every ref has an outcome.
+the lookup's per-ref outcomes. They follow JoeStar, the resolver every lookup goes through: `HIT`
+(with a candidate count), or a miss as `NOT_FOUND`, `FILTERED` or `NO_MATCHING_CONNECTION`. An
+asset stays `PENDING` until every ref has an outcome.
 
 `settle` and `RefOutcome` are in the private module `_lookup` for now. Nothing calls them: neither
 lookup reports an outcome per ref, and how it will is the lookup owners' design. The table below
@@ -80,10 +81,10 @@ is the proposed rule, not a released one.
 | Ref outcomes | Settled verdict |
 | --- | --- |
 | All matched | `VALID`, or `INVALID` if the app already had a partial failure |
-| Some missed | `INVALID` / `UPSTREAM_NOT_IN_ATLAN` |
+| Some missed (`NOT_FOUND` or `NO_MATCHING_CONNECTION`) | `INVALID` / `UPSTREAM_NOT_IN_ATLAN` |
 | None matched | `MISSING` / `UPSTREAM_NOT_IN_ATLAN`; `INVALID` if the asset has lineage besides its refs (`otherLineage` on the row) |
-| Every miss is in Atlan under a type the ref didn't request (`matchTypeNames`) | `INVALID` or `MISSING` / `UPSTREAM_TYPE_NOT_REQUESTED`, gap `PROCESSING`: the fix is the app's type list, not a crawl |
-| Matched, but at least one was ambiguous (several candidates, the lookup picked one) | `VALID`, with `ambiguousRefCount` on the row. A miss or an app-side partial failure on the same asset still decides the verdict |
+| Every miss is `FILTERED`: in Atlan, but under a type the ref didn't request (`matchTypeNames`) or outside the lookup's scope | `INVALID` or `MISSING` / `UPSTREAM_FILTERED`, gap `PROCESSING`: the fix is how the app asks, not a crawl |
+| Matched, but at least one hit had several candidates (the lookup picked one) | `VALID`, with `ambiguousRefCount` on the row. A miss or an app-side partial failure on the same asset still decides the verdict |
 | A ref the app marked as not expected to resolve (`NOT_EXPECTED`, e.g. a file source) | Ignored; all of them: `VALID_NONE` |
 
 The coverage rate is `VALID / (VALID + INVALID + MISSING)`. `PENDING` and `VALID_NONE` stay out of
@@ -101,10 +102,9 @@ componentsHash)`:
 | Field | Meaning |
 | --- | --- |
 | `processQualifiedName`, `componentsHash` | Join key (identity v2) |
-| `outcome` | `MATCHED`, `MISSED`, `AMBIGUOUS` or `TYPE_NOT_REQUESTED` |
-| `candidateCount` | Catalog candidates the ref matched; `AMBIGUOUS` when more than 1 |
+| `outcome` | `HIT`, `NOT_FOUND`, `FILTERED` or `NO_MATCHING_CONNECTION` (JoeStar's hit and `MissReason`) |
+| `candidateCount` | Catalog candidates the ref matched; more than 1 on a hit means the lookup picked one |
 | `resolvedQualifiedName`, `connector` | What the lookup picked |
-| `missReason` | Why it missed, when the lookup knows (absent, filtered, no searchable connector) |
 
 Publish already computes the outcome per ref (its edge resolve keeps the best candidate per ref and
 leaves unmatched refs with no resolved name); it doesn't export it, and the candidate count is lost
@@ -258,7 +258,7 @@ label. Six closed BI tickets were scored with a rule written before scoring (the
 the last run before the ticket, no judgment after the row is found): one match (seen before the
 rule, so not blind), one mismatch and four with no row. The mismatch was a ref whose table exists
 in Atlan under a type the ref didn't request; a two-step lookup check named that cause, which led
-to `UPSTREAM_TYPE_NOT_REQUESTED`. The four with no row are Power BI report, page and visual-field
+to the type-filter case of `UPSTREAM_FILTERED`. The four with no row are Power BI report, page and visual-field
 lineage, which records no outcome at all. Six is too few for a rate. What it showed is that the
 gaps are reach, not wrong verdicts: where an app records nothing for a stage, coverage has nothing
 to say. So each app's rollout starts with an instrumentation map (stage, what is recorded, which

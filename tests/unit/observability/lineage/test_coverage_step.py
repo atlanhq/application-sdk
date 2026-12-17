@@ -867,9 +867,9 @@ def test_a_lookup_miss_on_an_asset_with_other_lineage_is_partial_not_missing(
     )
     pending = classify(mixed, None, SPEC, REGISTRY)
     assert pending.verdict is Verdict.PENDING and pending.other_lineage
-    assert settle(pending, [RefOutcome.MISSED]).verdict is Verdict.INVALID
+    assert settle(pending, [RefOutcome.NOT_FOUND]).verdict is Verdict.INVALID
     alone = classify(refs_only, None, SPEC, REGISTRY)
-    assert settle(alone, [RefOutcome.MISSED]).verdict is Verdict.MISSING
+    assert settle(alone, [RefOutcome.NOT_FOUND]).verdict is Verdict.MISSING
 
 
 def test_a_column_process_with_no_inputs_is_not_field_lineage(tmp_path):

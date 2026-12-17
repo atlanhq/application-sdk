@@ -8602,6 +8602,14 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
 
+#### `UpstreamFiltered`
+
+- **Import:** `from application_sdk.observability.lineage import UpstreamFiltered`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
+- **Signature:** `class UpstreamFiltered`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
+
 #### `UpstreamIdentityTooSparse`
 
 - **Import:** `from application_sdk.observability.lineage import UpstreamIdentityTooSparse`
@@ -8623,14 +8631,6 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Import:** `from application_sdk.observability.lineage import UpstreamTableNameMissing`
 - **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class UpstreamTableNameMissing`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
-
-#### `UpstreamTypeNotRequested`
-
-- **Import:** `from application_sdk.observability.lineage import UpstreamTypeNotRequested`
-- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
-- **Signature:** `class UpstreamTypeNotRequested`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
 
