@@ -106,7 +106,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/minimal/`](examples/minimal/) — smallest possible contract; uses all defaults. Start here.
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
-- [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders.
+- [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap with show-when `credentialRules` and a shared `extra` section placed above the common fields; per-entrypoint artifact subfolders.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
 - [`examples/card-split/`](examples/card-split/) — two entrypoints where only one is a visible tile: `extract` pins its ID with `packageId`, `extract-lineage` sets `marketplaceCard = false` and stays routable.
 - [`examples/hyphenated-entrypoint/`](examples/hyphenated-entrypoint/) — a bundle with a hyphenated entrypoint (`usage-stats`): `_input.py` and its `__init__.py` are written to the importable `app/generated/usage_stats/`, while the manifest and setup form stay under `app/generated/usage-stats/`. A hyphen-free entrypoint (`lineage`) keeps everything in one directory.
@@ -171,6 +171,29 @@ and every per-mode/per-auth condition, and the frontend's
 `AdvancedJDBCUrlGroup.vue` rewrites the separators before parsing the URL. The
 flag is opt-in, defaults to `false`, and is omitted (not emitted as `false`)
 when unset, so existing generated output is unchanged.
+
+`credentialRules` (and `CredentialConfig.rules` on an additional config) shows
+fields only while other fields have given values. Each rule is a `UIRule`
+whose paths name the credential body: `"auth-type"`, a common field, an auth
+option key, or `"extra.<name>"` for a `credentialSharedExtraFields` field. It
+renders as one `anyOf` branch, which the frontend reads as visibility (a hidden
+field is not rendered, so its rules do not run). A rule over shared extra fields
+only goes on the `extra` section's own `anyOf`; any other rule is appended to the
+top-level `anyOf` after the auth-type branches. Values are not checked against
+options, so a rule can keep a pane visible for a legacy auth type. Names that are
+not properties at that level, a mixed rule, a `ConditionalFieldSpec` target and
+`credentialUrlGroup` are refused at eval time. Declare a field a rule shows
+`required = false` with its requirement in `validationRules`: the SDK's
+`/validate` check demands every `required = true` field with no default.
+`credentialSharedExtraPosition = "beforeCommonFields"` moves the shared `extra`
+section above the common fields and the auth radio (default
+`"afterAuthOptions"`), so a toggle can sit above the field it reveals; stored
+paths and `_e2e_credential.py` do not change. On a `credentialUrlGroup`,
+`urlAddonBeforeInValue = true` renders `ui.shouldOmitAddOnBeforeFromValue` on
+both `extra.compiled_url` conditions: the frontend then saves the URL typed in
+URL mode with `urlAddonBefore` in front and shows it without the prefix. All
+three default to today's output. See
+[Credential show-when rules](docs/reference.md#credential-show-when-rules-and-shared-extra-position).
 
 ### Manifest (`app/generated/manifest.json`)
 

@@ -90,6 +90,9 @@ pipeline {
 credentialUrlGroup = new AdvancedJDBCUrlGroup {
   protocol = ""
   urlAddonBefore = "jdbc:postgresql://"
+  // Save what the user types in URL mode with the prefix in front of it
+  // (`ui.shouldOmitAddOnBeforeFromValue`).
+  urlAddonBeforeInValue = true
   hostField = new FieldSpec {
     name = "host"
     displayName = "Host"

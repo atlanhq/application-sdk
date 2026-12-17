@@ -1021,6 +1021,8 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialConnectorType` | String | `"rest"` | Default connector type (`"jdbc"`, `"rest"`). |
 | `credentialCommonFields` | Listing<CredentialFieldEntry> | `[]` | Fields shared across all auth types. |
 | `credentialSharedExtraFields` | Listing<CredentialFieldEntry> | `[]` | Fields under shared top-level `extra`. |
+| `credentialRules` | Listing<UIRule> | `[]` | Show-when rules: show the `required` names only while every `whenInputs` field has its value. Rendered as `anyOf` branches on the level that holds the shown fields. See [Credential show-when rules](#credential-show-when-rules-and-shared-extra-position). |
+| `credentialSharedExtraPosition` | `"afterAuthOptions"`\|`"beforeCommonFields"` | `"afterAuthOptions"` | Where the shared `extra` section sits in `config.properties`. See [Credential show-when rules](#credential-show-when-rules-and-shared-extra-position). |
 | `credentialAuthOptions` | Mapping<String, AuthOption>? | null | Auth type options. |
 | `credentialAuthTitle` | String | `"Authentication"` | Auth radio label. |
 | `credentialAuthDefault` | String? | null | Default auth type (defaults to first key). |
@@ -1864,6 +1866,105 @@ credentialAuthOptions {
 
 ---
 
+## Credential show-when rules and shared extra position
+
+Three opt-in credential-form properties. Each defaults to today's output.
+
+### `credentialRules` / `CredentialConfig.rules`
+
+Show a field only while other fields have given values: a private-link field
+only for a private network, `host` only for a private endpoint, or a pane for a
+legacy auth type that saved credentials still carry.
+
+```pkl
+credentialSharedExtraFields {
+  new FieldSpec { name = "network_config"; fieldType = "select"; options { "public_endpoint"; "private_link" }; defaultValue = "public_endpoint" }
+  new FieldSpec { name = "private_link"; required = false; validationRules { new { required = true; message = "Enter a private link" } } }
+}
+credentialRules {
+  // Section rule: every path is a shared extra field
+  new UIRule { whenInputs { ["extra.network_config"] = "private_link" }; required { "extra.private_link" } }
+  // Top-level rule: shows a common field, tested on a shared extra field
+  new UIRule { whenInputs { ["extra.connect_type"] = "private" }; required { "host" } }
+}
+
+additionalCredentialConfigs {
+  new CredentialConfig {
+    name = "atlan-connectors-example-api"
+    authOptions { ["api"] = new AuthOption { label = "API"; fields { … } } }
+    // Saved credentials of the retired `token` auth type still open the `api` pane
+    rules { new UIRule { whenInputs { ["auth-type"] = "token" }; required { "api" } } }
+  }
+}
+```
+
+Each rule is the same [`UIRule`](#uirule--conditional-visibility) the setup form uses, with paths in the
+credential body: `"auth-type"`, a common field name, an auth option key, or
+`"extra.<name>"` for a shared extra field. It renders as one `anyOf` branch,
+`{"properties": {<path>: {"const": <value>}}, "required": [<names>]}`.
+
+**What the frontend does with it.** `formBlock.vue` (`isImplied`) reads a
+credential form's `anyOf` as visibility, not validation: it hides every property
+any branch names, then shows the names of each branch whose `const`s all match
+the form state. It works on one level at a time: the shared `extra` section is
+rendered by its own form block, which reads only the section's own `anyOf` and
+can hide only the section's fields. A hidden field is not rendered, so its own
+`required` flag and `ui.rules` do not run.
+
+**Where a rule goes.**
+
+| Rule paths | Rendered on | Paths in the output |
+|---|---|---|
+| every `whenInputs` key and `required` name is `extra.<name>` of a shared extra field | the `extra` section's `anyOf` (added only when non-empty) | without `extra.` |
+| anything else | top-level `config.anyOf`, after the auth-type branches | as written |
+
+**Refused at evaluation** (each names the config): a `required` name that is not
+a property at that level (the frontend would ignore it); a `whenInputs` key that
+is not `"auth-type"`, a common field or a shared extra field; a rule that shows
+an `extra.<name>` field but tests a field outside the section (split it); a rule
+with no condition or no names; a `ConditionalFieldSpec` (or a `NamedProperty`
+without `ui`) in `required`, which renders no `ui` for the frontend to write
+`ui.hidden` to; any rule together with `credentialUrlGroup`. A `whenInputs`
+value is not checked against the field's options, on purpose: a legacy auth type
+the radio no longer offers is a valid condition.
+
+**What does not change.** Field definitions, the stored credential body (a
+hidden field keeps its value and `default`) and `_e2e_credential.py`.
+
+**Caveat: the SDK's `/validate` check.** `application_sdk.credentials.requirements`
+demands every `required = true` field with no default, shown or not, and applies
+only top-level rules. Declare a field that a rule shows `required = false` and
+put the requirement in its `validationRules`, which the frontend runs only while
+the field is shown.
+
+### `credentialSharedExtraPosition` / `CredentialConfig.sharedExtraPosition`
+
+The frontend renders `config.properties` in declaration order.
+`"afterAuthOptions"` (default) keeps the shared `extra` section after the auth
+radio and its panes. `"beforeCommonFields"` places it right after the hidden
+`name` / `connector` / `connectorType` properties, before the common fields, so
+a shared extra toggle sits above the common field a rule reveals. Only the key
+order changes: the section, its stored `extra.*` paths and `_e2e_credential.py`
+are unchanged. Refused with no shared extra fields, and with `credentialUrlGroup`
+(whose `extra` section lives inside `jdbcUrl`).
+
+The shared section's `ui.label`, `ui.header` and `ui.nestedValue` have no knob:
+the frontend's `nested` widget renders a bare form block and reads none of them.
+
+### `AdvancedJDBCUrlGroup.urlAddonBeforeInValue`
+
+Renders `ui.shouldOmitAddOnBeforeFromValue: true` on both conditions of
+`jdbcUrl.properties["extra.compiled_url"]`. Despite the key's name, the
+frontend's `input.vue` uses it to *add* the prefix to the stored value: in URL
+mode it saves `urlAddonBefore` + what the user typed (a prefix the user also
+typed is not doubled) and shows the stored value without the prefix. Without it,
+`extra.compiled_url` holds exactly what was typed. Use it when the app parses
+`extra.compiled_url` as a URL that starts with the driver prefix. In Host mode
+the widget builds the URL from `protocol` either way; the flag only hides the
+prefix in the disabled URL box. Nothing else in the form changes.
+
+---
+
 ## CredentialConfig — Additional Credential Configmaps
 
 Each contract emits at most one primary credential configmap,
@@ -1884,6 +1985,8 @@ class CredentialConfig {
   authOptions: Mapping<String, AuthOption>      // Radio options + nested panes + anyOf rules
   commonFields: Listing<CredentialFieldEntry> = []
   sharedExtraFields: Listing<CredentialFieldEntry> = []
+  rules: Listing<UIRule> = []                   // Show-when rules; see credentialRules
+  sharedExtraPosition: "afterAuthOptions"|"beforeCommonFields" = "afterAuthOptions"
   authTitle: String = "Authentication"
   authDefault: String?                          // Defaults to the first authOptions key
   authRules: Listing<Dynamic>?; authPlaceholder: String?; authWidth: Int?
@@ -2006,6 +2109,7 @@ class AdvancedJDBCUrlGroup {
   connectByDefault: "host"|"url" = "host"    // Initial radio value
   urlLabel: String = "SQLAlchemy Connection URL"
   isDelimitedBySemicolons: Boolean = false   // For `;`-delimited JDBC URLs (e.g. Hive `jdbc:hive2://host:port/db;k=v`); emits `ui.isDelimitedBySemicolons` on the base block + every condition. Omitted (not `false`) when unset.
+  urlAddonBeforeInValue: Boolean = false     // Save the URL typed in URL mode as urlAddonBefore + input; emits `ui.shouldOmitAddOnBeforeFromValue: true` on both `extra.compiled_url` conditions. Omitted when unset. See below.
   urlHelp: String?
   urlPlaceholder: String?
   hostField: FieldSpec                       // Shared host row (FieldSpec re-used across auth-types)
