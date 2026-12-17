@@ -461,14 +461,22 @@
         "type": "string",
         "required": false,
         "ui": {
-          "widget": "input",
+          "widget": "select",
           "label": "Asset type is one of",
           "hidden": true,
           "help": "",
-          "placeholder": "",
-          "grid": 8
+          "grid": 8,
+          "mode": "multiple"
         },
-        "default": ""
+        "default": "",
+        "enum": [
+          "Table",
+          "View"
+        ],
+        "enumNames": [
+          "Table",
+          "View"
+        ]
       },
       "sync-qualified-name-starts-with": {
         "type": "string",

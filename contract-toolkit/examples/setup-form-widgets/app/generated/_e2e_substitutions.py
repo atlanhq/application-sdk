@@ -27,8 +27,8 @@ class SetupFormWidgetsMustacheSubstitutions(MustacheSubstitutions):
     temp_table_regex: str = Field(default="", alias="{{temp-table-regex}}")
     exclude_users: list[str] = Field(default_factory=list, alias="{{exclude-users}}")
     enable_sync: bool = Field(default=False, alias="{{enable-sync}}")
-    sync_asset_type_is_one_of: str = Field(
-        default="",
+    sync_asset_type_is_one_of: list[str] = Field(
+        default_factory=list,
         alias="{{sync-asset-type-is-one-of}}",
     )
     sync_qualified_name_starts_with: str = Field(

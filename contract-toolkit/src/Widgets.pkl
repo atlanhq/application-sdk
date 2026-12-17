@@ -1932,6 +1932,9 @@ typealias AssetSelectionSlot =
 /// equals [value], the widget draws [inputs].
 class AssetSelectionCondition {
   /// The form property the branch is keyed on, e.g. `extraction-method`.
+  /// Evaluation fails unless it is a top-level form property (or starts with
+  /// `labFlag` / `featureFlag`, which the form reads as a flag named by
+  /// [value]): a branch keyed on anything else never matches.
   property: String
 
   /// The value that selects this branch. The form compares it with `===`, so
@@ -1967,8 +1970,11 @@ class AssetSelectionCondition {
 /// `properties` block, not inside conditional branches, and the toolkit emits a
 /// manifest arg and an `_input.py` field only for top-level properties.
 /// Evaluation fails otherwise. The nested copy is what the user sees, so it
-/// must not be hidden (that is refused too), and it usually sets
-/// `emitUiLabel = false` because the row already names the input.
+/// must not be hidden in any branch (that is refused too), it must generate
+/// the same `_input.py` type as the top-level copy (the submitted value is
+/// validated against that field), and it usually sets `emitUiLabel = false`
+/// because the row already names the input. Each branch is checked on its
+/// own, and a branch's `property` must be a form property.
 ///
 /// The widget itself holds no value: `includeInManifest` and `includeInInput`
 /// default to `false`.
@@ -2030,8 +2036,10 @@ class CriteriaGroup {
 /// toolkit emits a manifest arg and an `_input.py` field only for top-level
 /// properties, so every nested key must also be declared as a top-level
 /// (usually hidden) form property; evaluation fails otherwise. Every option's
-/// `field` must name an entry of [inputs], and a nested input must not be
-/// hidden, since the row would then draw nothing.
+/// `field` must name an entry of [inputs], a nested input must not be hidden
+/// (the row would then draw nothing), and it must generate the same
+/// `_input.py` type as its top-level copy: for a nested multi-select
+/// `DropDown`, make the top-level copy a hidden multi-select `DropDown`.
 ///
 /// The widget itself holds no value: `includeInManifest` and `includeInInput`
 /// default to `false`. A removed row's field is reset to the nested input's

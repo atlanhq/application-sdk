@@ -137,7 +137,14 @@ uiConfig = new UIConfig {
             new { label = "GUID"; options { new { label = "Is one of"; field = "sync-guid-is-one-of" } } }
           }
         }
-        ["sync-asset-type-is-one-of"] = new TextInput { title = "Asset type is one of"; hide = true; defaultValue = "" }
+        // Same kind of widget as the nested copy, so `_input.py` types it list[str].
+        ["sync-asset-type-is-one-of"] = new DropDown {
+          title = "Asset type is one of"
+          hide = true
+          possibleValues { ["Table"] = "Table"; ["View"] = "View" }
+          multiSelect = true
+          default = ""
+        }
         ["sync-qualified-name-starts-with"] = new TextInput { title = "Qualified name starts with"; hide = true; defaultValue = "" }
         ["sync-guid-is-one-of"] = new TextInput { title = "GUID is one of"; hide = true; defaultValue = "" }
         ["sync-audit-trail"] = new Header {

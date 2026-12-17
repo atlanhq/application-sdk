@@ -7166,16 +7166,28 @@ local const assetSelectionPropertySlots: List<String> = List(
 local function quotedKeys(keys: Collection<String>): String =
   keys.toList().sort().map((k) -> "'\(k)'").join(", ")
 
+// The `_input.py` type a widget's value is declared with, or null when the
+// widget renders no field (includeInInput = false, or a base-provided field).
+local function nestedInputPyType(k: String, u: Widgets.UIElement): String? =
+  if (!u.includeInInput || inputBaseProvidedFields.contains(toPyFieldName(k))) null
+  else
+    let (f = widgetInputField(u))
+    if (f.nullable) "\(f.pyType) | None" else f.pyType
+
 // The problems with one nested-input widget (AssetSelection / CriteriaBuilder),
-// each a full sentence. `topKeys` is every top-level form property.
-local function nestedFormWidgetProblems(k: String, u: Widgets.UIElement, topKeys: Set<String>): List<String> =
+// each a full sentence. `props` is every top-level form property. Each
+// AssetSelection branch is checked on its own, so a key one branch hides or
+// types differently is not masked by another branch declaring the same key.
+local function nestedFormWidgetProblems(k: String, u: Widgets.UIElement, props: Map<String, Widgets.UIElement>): List<String> =
   let (kind = if (u is Widgets.AssetSelection) "AssetSelection" else "CriteriaBuilder")
-  let (nested: Map<String, Widgets.UIElement> =
+  let (topKeys = props.keys)
+  let (branches: List<Map<String, Widgets.UIElement>> =
     if (u is Widgets.AssetSelection)
       let (a = u as Widgets.AssetSelection)
-      if (a.conditions != null) a.conditions!!.toList().fold(Map(), (acc: Map<String, Widgets.UIElement>, c) -> acc + c.inputs.toMap())
-      else a.inputs.toMap()
-    else (u as Widgets.CriteriaBuilder).inputs.toMap())
+      if (a.conditions != null) a.conditions!!.toList().map((c) -> c.inputs.toMap())
+      else List(a.inputs.toMap())
+    else List((u as Widgets.CriteriaBuilder).inputs.toMap()))
+  let (nestedKeys: Set<String> = branches.fold(Set(), (acc: Set<String>, m: Map<String, Widgets.UIElement>) -> acc + m.keys))
   let (shape =
     if (u is Widgets.AssetSelection)
       let (a = u as Widgets.AssetSelection)
@@ -7185,11 +7197,23 @@ local function nestedFormWidgetProblems(k: String, u: Widgets.UIElement, topKeys
         List("AssetSelection '\(k)' declares no nested inputs; set `inputs`, or `conditions` with at least one branch.")
       else List()
     else List())
+  // The frontend matches a branch with `formState[property] === value`, or reads
+  // `value` as a flag name when `property` starts with labFlag / featureFlag.
+  let (unknownSelectors =
+    if (u is Widgets.AssetSelection && (u as Widgets.AssetSelection).conditions != null)
+      (u as Widgets.AssetSelection).conditions!!.toList().map((c) -> c.property)
+        .filter((p) -> !topKeys.contains(p) && !p.startsWith("labFlag") && !p.startsWith("featureFlag"))
+        .toSet()
+    else Set())
+  let (selectorProblem =
+    if (unknownSelectors.isEmpty) List()
+    else List("AssetSelection '\(k)' has condition(s) on \(quotedKeys(unknownSelectors)), which the form does not declare; "
+      + "no branch would ever match, so the widget would draw nothing. A condition's `property` must be a top-level form property."))
   let (unknownSlots =
     if (u is Widgets.AssetSelection)
       let (mappings = (u as Widgets.AssetSelection).fieldMappings?.toMap() ?? Map())
       let (drawn = assetSelectionPropertySlots.map((s) -> mappings.getOrNull(s) ?? s))
-      nested.keys.filter((n) -> !drawn.contains(n))
+      nestedKeys.filter((n) -> !drawn.contains(n))
     else Set())
   let (slotProblem =
     if (unknownSlots.isEmpty) List()
@@ -7203,25 +7227,39 @@ local function nestedFormWidgetProblems(k: String, u: Widgets.UIElement, topKeys
     if (u is Widgets.CriteriaBuilder)
       (u as Widgets.CriteriaBuilder).criteria.toList()
         .flatMap((g) -> g.options.toList().map((o) -> o.field))
-        .filter((f) -> !nested.containsKey(f))
+        .filter((f) -> !nestedKeys.contains(f))
         .toSet()
     else Set())
   let (fieldProblem =
     if (unknownFields.isEmpty) List()
     else List("CriteriaBuilder '\(k)' has option field(s) \(quotedKeys(unknownFields)) that are not among its `inputs`; "
       + "an option draws the `inputs` entry its `field` names."))
-  let (notTop = nested.keys.filter((n) -> !topKeys.contains(n)))
+  let (notTop = nestedKeys.filter((n) -> !topKeys.contains(n)))
   let (topProblem =
     if (notTop.isEmpty) List()
     else List("\(kind) '\(k)' nests \(quotedKeys(notTop)), which the form does not declare as top-level properties. "
       + "The form saves the value under the nested key, and the toolkit emits a manifest arg and an `_input.py` "
       + "field only for top-level properties, so declare each one at the top level too (usually with `hide = true`)."))
-  let (hiddenNested = nested.filter((_, el) -> el.hide).keys)
+  let (hiddenNested: Set<String> = branches.fold(Set(), (acc: Set<String>, m: Map<String, Widgets.UIElement>) ->
+    acc + m.filter((_, el) -> el.hide).keys))
   let (hiddenProblem =
     if (hiddenNested.isEmpty) List()
     else List("\(kind) '\(k)' nests hidden input(s) \(quotedKeys(hiddenNested)); the widget draws a nested input "
       + "only when it is not hidden. Keep the top-level copy hidden and set `hide = false` on the nested one."))
-  shape + slotProblem + fieldProblem + topProblem + hiddenProblem
+  // The value the nested input submits is validated against the `_input.py`
+  // field generated from the top-level copy, so the two must declare one type.
+  let (typeMismatches: List<String> = branches.fold(List(), (acc: List<String>, m: Map<String, Widgets.UIElement>) ->
+    acc + m.filter((n, el) -> topKeys.contains(n)
+        && nestedInputPyType(n, props[n]) != null
+        && nestedInputPyType(n, el) != nestedInputPyType(n, props[n]))
+      .map((n, el) -> Pair(n, "'\(n)' (nested `\(nestedInputPyType(n, el) ?? "no field")`, top-level `\(nestedInputPyType(n, props[n]))`)"))
+      .values.toList()).toSet().toList().sort())
+  let (typeProblem =
+    if (typeMismatches.isEmpty) List()
+    else List("\(kind) '\(k)' nests \(typeMismatches.join(", ")), whose nested input submits a different type "
+      + "from the `_input.py` field its top-level copy generates. Make the top-level copy the same kind of widget "
+      + "(for a multi-select `DropDown`, a hidden multi-select `DropDown`)."))
+  shape + selectorProblem + slotProblem + fieldProblem + topProblem + hiddenProblem + typeProblem
 
 // AssetSelection and CriteriaBuilder draw nested inputs whose values the form
 // saves under their own keys; a nested key the form does not also declare at
@@ -7234,7 +7272,7 @@ local _nestedFormWidgetCheck: Any =
   let (topKeys = props.keys)
   let (nestedProblems = props
     .filter((_, u) -> u is Widgets.AssetSelection || u is Widgets.CriteriaBuilder)
-    .fold(List(), (acc: List<String>, k: String, u: Widgets.UIElement) -> acc + nestedFormWidgetProblems(k, u, topKeys)))
+    .fold(List(), (acc: List<String>, k: String, u: Widgets.UIElement) -> acc + nestedFormWidgetProblems(k, u, props)))
   let (credProblems = props
     .filter((_, u) -> u is Widgets.SageV2 && (u as Widgets.SageV2).cred != null
       && !topKeys.contains((u as Widgets.SageV2).cred!!))

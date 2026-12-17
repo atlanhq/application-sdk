@@ -24,7 +24,9 @@ class AppInputContract(ExtractionInput):
         default_factory=list
     )
     enable_sync: bool = False
-    sync_asset_type_is_one_of: str = ""
+    sync_asset_type_is_one_of: Annotated[list[str], MaxItems(1000)] = Field(
+        default_factory=list
+    )
     sync_qualified_name_starts_with: str = ""
     sync_guid_is_one_of: str = ""
     sync_audit_database: str = ""

@@ -2566,7 +2566,8 @@ names the `inputs` entry it draws). With no rows, nothing is filtered. Both
     new { label = "GUID"; options { new { label = "Is one of"; field = "sync-guid-is-one-of" } } }
   }
 }
-// The saved copy: becomes the manifest arg and the _input.py field.
+// The saved copy: becomes the manifest arg and the _input.py field (`str`, as
+// the nested TextBoxInput's).
 ["sync-guid-is-one-of"] = new TextInput { title = "GUID is one of"; hide = true; defaultValue = "" }
 ```
 
@@ -2576,9 +2577,19 @@ Rules, each checked at eval time:
   form saves keys it finds at the top level or under a `properties` block, not
   inside conditional branches, and the toolkit emits a manifest arg and an
   `_input.py` field only for top-level properties.
-- A nested input must not be hidden: the row draws a nested input only when it
-  is not. Keep the top-level copy hidden and the nested one visible; the nested
-  one usually sets `emitUiLabel = false`, as the row already names it.
+- A nested input must not be hidden, in any branch: the row draws a nested
+  input only when it is not. Keep the top-level copy hidden and the nested one
+  visible; the nested one usually sets `emitUiLabel = false`, as the row
+  already names it.
+- A nested input must generate the same `_input.py` type as its top-level copy,
+  because the value it submits is validated against the field the top-level
+  copy generates. For a nested multi-select `DropDown` (`list[str]`), make the
+  top-level copy a hidden multi-select `DropDown`, not a `TextInput` (`str`).
+  Copies that generate no field (`includeInInput = false`, or a base-provided
+  field such as `include-filter`) are not compared.
+- An `AssetSelection` condition's `property` must be a top-level form property,
+  or start with `labFlag` / `featureFlag` (the form then reads `value` as a flag
+  name). A branch keyed on anything else never matches.
 - An `AssetSelection` nested key must be a slot the widget draws, after
   `fieldMappings`. With `["temp-table-regex"] = "table-exclude-regex"`, for
   example, the widget draws `table-exclude-regex` and never `temp-table-regex`.
