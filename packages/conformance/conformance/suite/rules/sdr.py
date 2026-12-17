@@ -66,7 +66,8 @@ eight structural invariants before they can be considered SDR-ready:
   render the three interactive setup widgets: Test Authentication on the agent
   credential widget, a preflight check, and the metadata filter trees the
   non-agent modes render.  Where P051 asks whether the worker *can* serve them,
-  P075 asks whether the form the customer fills in *offers* them.  BLOCK.
+  P075 asks whether the form the customer fills in *offers* them.  WARN for
+  now; to be promoted to BLOCK once the fleet backlog is worked down.
 
 All rules are APP-scoped (the SDK itself does not declare ``self_deployed_runtime``
 and is therefore always skipped) and gate on ``self_deployed_runtime: true``
@@ -866,7 +867,7 @@ RULES: tuple[RuleDefinition, ...] = (
             "  follows the same floor gate automatically — no per-connector change\n"
             "  beyond declaring the filter widget.\n"
             "\n"
-            "P075 (BLOCK) checks the contract side of all three: that the generated\n"
+            "P075 (WARN) checks the contract side of all three: that the generated\n"
             "form actually renders them in agent mode.\n"
         ),
         remediation_reference=RemediationReference(
@@ -897,7 +898,7 @@ RULES: tuple[RuleDefinition, ...] = (
         fix_locus=FixLocus.CONTRACT,
         scope=RuleScope.APP,
         name="SdrInteractiveSetupWidgetsHidden",
-        tier=EnforcementTier.BLOCK,
+        tier=EnforcementTier.WARN,
         category="sdr-readiness",
         autofixable=False,
         orthogonal_gate="tests",
@@ -970,22 +971,23 @@ RULES: tuple[RuleDefinition, ...] = (
             "with the contract. One finding per form per missing widget, anchored at\n"
             "the property it names.\n"
             "\n"
-            "This is a BLOCK: the widgets are the customer's only way to validate an\n"
-            "SDR connection before the first scheduled run, and every SDR app on the\n"
-            "SDK floor (P051) can serve them, so hiding them is a contract omission\n"
-            "with a direct, contract-only fix.\n"
+            "**Tier: WARN for now, BLOCK later.** The widgets are the customer's\n"
+            "only way to validate an SDR connection before the first scheduled run,\n"
+            "and every SDR app on the SDK floor (P051) can serve them, so hiding them\n"
+            "is a contract omission with a direct, contract-only fix. The rule ships\n"
+            "as WARN so the fleet backlog below can be worked down first; it will be\n"
+            "promoted to BLOCK in a later release.\n"
             "\n"
             "**Fleet census at introduction** (the shipped detector over the 119\n"
             "connector-pulse fleet repos plus the app template, default branches of\n"
             "2026-12-13..15): 66 declare ``self_deployed_runtime: true``, 54 of them\n"
             "ship a setup form with an agent branch, and 51 of those fail P075 with\n"
             "157 findings (68 Test Authentication, 55 preflight, 34 metadata filter\n"
-            "tree). Three pass. The backlog does not fail anyone's pull request: on\n"
-            "``pull_request`` and ``merge_group`` the Conformance Gate grades only the\n"
-            "blocking findings a change introduces over its merge-base\n"
-            "(``CONFORMANCE_SINCE``), so an app is held to P075 when a change makes a\n"
-            "form worse, while the scheduled whole-repo run and the dashboard report\n"
-            "the backlog.\n"
+            "tree). Three pass. As a WARN the rule fails no CI run; the findings show\n"
+            "in the SARIF output and on the dashboard. Once promoted, the backlog\n"
+            "still fails no pull request: on ``pull_request`` and ``merge_group`` the\n"
+            "Conformance Gate grades only the blocking findings a change introduces\n"
+            "over its merge-base (``CONFORMANCE_SINCE``).\n"
             "\n"
             "**Suppression.** The findings anchor on generated JSON, which can hold no\n"
             "comment. A deliberate exception goes in the contract instead: a line of\n"

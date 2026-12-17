@@ -1420,7 +1420,7 @@ the blind gate cannot tell a correct hop from a plausible one.
 scope=app; `classification` is always `"judgment"`.  All gate on
 `self_deployed_runtime: true` in `atlan.yaml`.  Suggest-only is about *how the
 loop treats them* — never auto-edit an SDR finding, always draft and route to
-residue — and is independent of tier: P029, P030, P038, P039 and P075 are BLOCK, so
+residue — and is independent of tier: P029, P030, P038 and P039 are BLOCK, so
 their residue entries are release-blocking for the app and should be written to
 say so.
 
@@ -1573,7 +1573,7 @@ say so.
   Do not bump this to BLOCK — the app still extracts and publishes; it only
   lacks the onboarding UX.
 
-- **P075 SdrInteractiveSetupWidgetsHidden** (BLOCK) — a generated setup form
+- **P075 SdrInteractiveSetupWidgetsHidden** (WARN; to be promoted to BLOCK) — a generated setup form
   under `app/generated/` with an `extraction-method: "agent"` branch does not
   render, in agent mode, one of: Test Authentication on the agent credential
   widget (`ui.showTestAuthentication: true`), a preflight widget

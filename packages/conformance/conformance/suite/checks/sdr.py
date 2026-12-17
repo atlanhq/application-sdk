@@ -88,7 +88,7 @@ Cross-artifact checks that gate on ``self_deployed_runtime: true`` in
   listed in any ``anyOf`` ``required`` set renders only in a branch that lists
   it, and an ``extraction-method: "agent"`` condition replaces its ``ui``.
   Miner forms are exempt from the preflight part until the SDR preflight
-  dispatch is proven per entrypoint. BLOCK.
+  dispatch is proven per entrypoint. WARN for now; to be promoted to BLOCK.
 
 
 P026–P028 are reserved by a concurrent PR (GetattrOnTypedContractField,

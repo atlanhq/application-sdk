@@ -118,9 +118,10 @@ def _app(tmp_path: Path, forms: dict[str, str], *, sdr: bool = True) -> Path:
 # ── registration ─────────────────────────────────────────────────────────────
 
 
-def test_p075_registered_as_blocking_app_rule() -> None:
+def test_p075_registered_as_warn_app_rule() -> None:
+    """WARN while the fleet backlog is worked down; promoted to BLOCK later."""
     rule = get_rule("P075")
-    assert rule.tier is EnforcementTier.BLOCK
+    assert rule.tier is EnforcementTier.WARN
     assert rule.scope is RuleScope.APP
     assert rule.category == "sdr-readiness"
     assert "Customer impact:" in rule.rationale
