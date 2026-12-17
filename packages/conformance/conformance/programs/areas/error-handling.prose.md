@@ -551,8 +551,8 @@ outcome mirroring the error-handling shape in the reference app named by
   `exc_info=True`, then continue.  Mirror `atlan-metabase-app app/utils.py:46`,
   which logs the input and candidate format at DEBUG for a `ValueError` mismatch.
   Reserve WARNING/ERROR with `exc_info=True` for genuine unexpected per-item
-  failures (or re-raise); `app/lineage/qi_reader.py`'s `iter_qi_records` shows
-  traceback logging for an unparseable QI line.
+  failures (or re-raise). In the same file, `iter_jsonl` logs a traceback
+  when it skips an unparseable JSONL record.
 
 - **E015 ExceptionTextInErrorMessage** — a typed error is raised with the
   caught exception interpolated into `message=` (`f"...{exc}"`, `str(exc)`,

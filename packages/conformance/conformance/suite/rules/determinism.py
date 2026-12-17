@@ -38,11 +38,10 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="P020",
         canonical_reference=(
-            "atlan-metabase-app app/connector.py — `transform_data` stamps "
-            "`last_sync_run_at_ms=int(time.time() * 1000)` inside the @task; neither "
-            "`extract_metadata` nor `extract_lineage` reads the clock, uuid or the "
-            "RNG. Workflow code is replayed, so a non-deterministic call there "
-            "produces a different history on every replay."
+            "atlan-metabase-app app/connector.py — `transform_data` reads the clock "
+            "inside the task to stamp the last sync time. The `extract_metadata` "
+            "workflow delegates this work to the task so replay never reads the "
+            "clock."
         ),
         scope=RuleScope.BOTH,
         name="NonDeterministicPrimitiveInWorkflow",
@@ -217,13 +216,10 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="P023",
         canonical_reference=(
-            "atlan-metabase-app app/connector.py — the `extract_collections` @task hands "
-            "its blocking JSONL write to `await self.run_in_thread(write_jsonl, out, "
-            "records)`, passing the callable rather than writing the file inline in the "
-            "async def, as its sibling extract tasks do. Where the blocking work is a sync "
-            "generator, `build_lineage_records` offloads `_build_process_records` in one "
-            "call, and that helper's docstring records why the loop has to be materialised "
-            "first."
+            "atlan-metabase-app app/connector.py — `extract_collections` offloads "
+            "the blocking JSONL write to `self.run_in_thread`. The "
+            "`build_lineage_input` task passes `_write_lineage_input` to the same "
+            "helper to stream the question records off the event loop."
         ),
         scope=RuleScope.BOTH,
         name="BlockingCallInAsyncDef",
@@ -632,10 +628,9 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="P069",
         canonical_reference=(
-            "atlan-metabase-app app/connector.py — every `app.*` module the "
-            "`extract_metadata` and `extract_lineage` entrypoints use is imported at "
-            "the top of the file, so neither entrypoint, nor any helper they call, "
-            "imports anything while the workflow runs."
+            "atlan-metabase-app app/connector.py — modules used by the "
+            "`extract_metadata` entrypoint are imported at module scope. The "
+            "workflow can replay without importing modules at runtime."
         ),
         scope=RuleScope.BOTH,
         name="ImportInWorkflow",

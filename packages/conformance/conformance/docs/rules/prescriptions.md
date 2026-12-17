@@ -825,12 +825,10 @@ route around it.
 
 ### What correct looks like
 
-- **Compliant example:** atlan-metabase-app app/connector.py — its two @entrypoints, `extract_metadata` and
-  `extract_lineage`, are exactly the routes the manifest DAG declares, and the comment
-  above them names the DAG nodes in contract/app.pkl they correspond to; a third,
-  bespoke @entrypoint would be a route the DAG never dispatches. atlan-openapi-app
-  app/connector.py is the single-entrypoint form: no @entrypoint at all, just the
-  implicit `run()`.
+- **Compliant example:** atlan-metabase-app app/connector.py — the manifest dispatches to the `extract_metadata`
+  entrypoint. It calls `build_lineage_input` as a task, so lineage needs no separate
+  workflow route. atlan-openapi-app app/connector.py uses the implicit `run()`
+  entrypoint.
 - **Migrate with:** [`programs/areas/contract-toolkit.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/contract-toolkit.prose.md)
 - **Already correct when:** A temporary migration entrypoint is not a reason to widen the contract. Remove it once
   its job is done — and check the DAG node, the module, the ledger (sunset, never
@@ -1068,11 +1066,9 @@ replay is faithful.
 
 ### What correct looks like
 
-- **Compliant example:** atlan-metabase-app app/connector.py — `transform_data` stamps
-  `last_sync_run_at_ms=int(time.time() * 1000)` inside the @task; neither
-  `extract_metadata` nor `extract_lineage` reads the clock, uuid or the RNG. Workflow
-  code is replayed, so a non-deterministic call there produces a different history on
-  every replay.
+- **Compliant example:** atlan-metabase-app app/connector.py — `transform_data` reads the clock inside the task
+  to stamp the last sync time. The `extract_metadata` workflow delegates this work to
+  the task so replay never reads the clock.
 - **Fix by:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
 
 Inside an `App` subclass's workflow-context method (`run`, an `@entrypoint` method, or a
@@ -1213,12 +1209,10 @@ bridge async with a sync workaround.
 
 ### What correct looks like
 
-- **Compliant example:** atlan-metabase-app app/connector.py — the `extract_collections` @task hands its blocking
-  JSONL write to `await self.run_in_thread(write_jsonl, out, records)`, passing the
-  callable rather than writing the file inline in the async def, as its sibling extract
-  tasks do. Where the blocking work is a sync generator, `build_lineage_records`
-  offloads `_build_process_records` in one call, and that helper's docstring records why
-  the loop has to be materialised first.
+- **Compliant example:** atlan-metabase-app app/connector.py — `extract_collections` offloads the blocking JSONL
+  write to `self.run_in_thread`. The `build_lineage_input` task passes
+  `_write_lineage_input` to the same helper to stream the question records off the event
+  loop.
 - **Fix by:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
 
 Inside an `async def`, code either re-enters the event loop (`asyncio.run(...)` or
@@ -1941,11 +1935,9 @@ for a table-format connector in fleet testing).
 
 ### What correct looks like
 
-- **Compliant example:** atlan-metabase-app app/connector.py — `extract_metadata` calls the SDK's
-  `route_credentials(input)` once, which goes through `CredentialRef.resolve` and so
-  covers direct (credential_guid) and agent (agent_json) modes from one call. Resolving
-  by credential_guid alone works in direct mode and silently ignores agent_json in SDR
-  mode.
+- **Compliant example:** atlan-metabase-app app/connector.py — `extract_metadata` calls
+  `route_credentials(input)` once to cover both direct and agent modes. Resolving only
+  by credential GUID would ignore the agent configuration.
 - **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
 
 For apps declaring `self_deployed_runtime: true` in `atlan.yaml`, credential resolution
@@ -3664,9 +3656,9 @@ unrelated modules still work.
 
 ### What correct looks like
 
-- **Compliant example:** atlan-metabase-app app/connector.py — every `app.*` module the `extract_metadata` and
-  `extract_lineage` entrypoints use is imported at the top of the file, so neither
-  entrypoint, nor any helper they call, imports anything while the workflow runs.
+- **Compliant example:** atlan-metabase-app app/connector.py — modules used by the `extract_metadata` entrypoint
+  are imported at module scope. The workflow can replay without importing modules at
+  runtime.
 - **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
 
 Inside an `App` subclass's workflow-context method (`run`, an `@entrypoint` method, or a

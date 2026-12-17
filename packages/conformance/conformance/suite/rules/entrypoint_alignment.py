@@ -37,12 +37,10 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="P016",
         canonical_reference=(
-            "atlan-metabase-app app/connector.py — its two @entrypoints, "
-            "`extract_metadata` and `extract_lineage`, are exactly the routes the "
-            "manifest DAG declares, and the comment above them names the DAG nodes in "
-            "contract/app.pkl they correspond to; a third, bespoke @entrypoint would be a "
-            "route the DAG never dispatches. atlan-openapi-app app/connector.py is the "
-            "single-entrypoint form: no @entrypoint at all, just the implicit `run()`."
+            "atlan-metabase-app app/connector.py — the manifest dispatches to the "
+            "`extract_metadata` entrypoint. It calls `build_lineage_input` as a "
+            "task, so lineage needs no separate workflow route. atlan-openapi-app "
+            "app/connector.py uses the implicit `run()` entrypoint."
         ),
         terminal_state=(
             "A temporary migration entrypoint is not a reason to widen the contract. "
