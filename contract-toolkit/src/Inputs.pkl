@@ -221,6 +221,28 @@ class JsonObjectField extends InputField {
   opaque = true
 }
 
+/// One string, or a bounded list of strings: renders
+/// `str | Annotated[list[str], MaxItems(n)]`.
+///
+/// This is the type of a multi-select `ConnectionSelector`. The setup form
+/// holds the picked qualified names as an array and posts it JSON-encoded;
+/// Heracles decodes any parameter that starts with `[` back into a list before
+/// it substitutes the manifest, so the app receives a real list (`[]` when
+/// nothing is picked). The `str` arm stays because Heracles' `/v1/app` API
+/// validates the raw inputs against the served schema before it decodes them,
+/// so a caller that sends the JSON-encoded string must still pass.
+///
+/// Pydantic keeps whichever arm the value matches: a list stays a list and a
+/// string stays a string. Nothing parses a string into a list.
+class StringOrListField extends InputField {
+  maxItems: Int(isPositive) = 1000
+
+  default: String?
+
+  pyType = "str | Annotated[list[str], MaxItems(\(maxItems))]"
+  pyExplicitDefault = if (default != null) pyStr(default!!) else null
+}
+
 typealias ElementField = StringField | IntField | FloatField | BoolField | EnumField | ConnectionRefField
 
 /// A bounded list of scalars. Renders `Annotated[list[T], MaxItems(n)]`.

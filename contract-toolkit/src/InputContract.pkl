@@ -81,6 +81,7 @@ const local function valueType(f: InputsPkg.InputField): String =
   else if (f is InputsPkg.BoolField) "Boolean"
   else if (f is InputsPkg.EnumField) f.values.toList().map((v) -> pklStr(v)).join("|")
   else if (f is InputsPkg.ListField) "Listing<\(valueType(f.items))>(length <= \(f.maxItems))"
+  else if (f is InputsPkg.StringOrListField) "String|Listing<String>(length <= \(f.maxItems))"
   else if (f is InputsPkg.MapField) "Mapping<String, \(valueType(f.values))>(length <= \(f.maxItems))"
   else if (f is InputsPkg.ObjectField) f.className
   else if (f is InputsPkg.JsonObjectField)

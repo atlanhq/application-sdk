@@ -42,7 +42,7 @@
           "executor_enabled": "{{load-to-atlan}}",
           "connection_entity": "{{connection}}",
           "transformed_nondata_prefix": "$.extract.outputs.transformed_nondata_prefix",
-          "zero_out_config": {"exclude":["Process","ColumnProcess"],"attrs":{"trinoJobStatus":null,"trinoJobRunAt":null},"root_attrs":{"classifications":[]}},
+          "zero_out_config": {"exclude":["Process","ColumnProcess"],"attrs":{"trinoJobStatus":null,"trinoJobRunAt":null},"root_attrs":{"classifications":[]},"delete_missing_connection":true},
           "connection_cache_enabled": true,
           "connection_cache_via_app_enabled": true,
           "current_state_enabled": true,
@@ -56,6 +56,50 @@
       },
       "error_handling": {
         "start_to_close_timeout_seconds": 14400
+      }
+    },
+    "lineage-publish": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Publish Lineage to Atlas",
+      "app_name": "publish",
+      "inputs": {
+        "workflow_type": "PublishWorkflow",
+        "app_name": "publish",
+        "task_queue": "atlan-publish-{deployment_name}",
+        "args": {
+          "connection_qualified_name": "$.extract.outputs.connection_qualified_name",
+          "transformed_data_prefix": "$.extract.outputs.lineage_stage_prefix",
+          "publish_state_prefix": "$.extract.outputs.lineage_publish_state_prefix",
+          "current_state_prefix": "$.extract.outputs.lineage_current_state_prefix",
+          "connection_creation_enabled": false,
+          "executor_enabled": true,
+          "cache_namespace": "lineage",
+          "connection_entity": "{{connection}}",
+          "connection_cache_enabled": false,
+          "connection_cache_via_app_enabled": false,
+          "current_state_via_app_enabled": true,
+          "append_only_config": {
+            "types": [
+              "Process"
+            ]
+          },
+          "app_name": "publish"
+        }
+      },
+      "depends_on": {
+        "and_conditions": [
+          {
+            "node_id": "extract",
+            "tag": "success"
+          },
+          {
+            "node_id": "publish",
+            "tag": "success"
+          }
+        ]
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 259200
       }
     }
   },

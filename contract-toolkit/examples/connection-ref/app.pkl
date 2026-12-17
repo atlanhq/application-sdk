@@ -3,6 +3,11 @@
 /// The widget renders the frontend `connectionSelector` with
 /// `shouldIncludeConnectionInfo = true`, so the workflow receives full
 /// connection object(s) instead of only qualified-name strings.
+///
+/// For contrast it also has two plain `ConnectionSelector`s, which post
+/// qualified names only. The single-select one is `str` in `_input.py`; the
+/// multi-select one is `str | Annotated[list[str], MaxItems(1000)]`, because the
+/// app receives the picked names as a list.
 amends "../../src/App.pkl"
 
 import "../../src/Connectors.pkl"
@@ -29,6 +34,17 @@ uiConfig = new UIConfig {
         }
         ["connections"] = new ConnectionRefInput {
           title = "Connections"
+          connectorFilters { "trino"; "clickhouse" }
+          placeholderText = "Select connections"
+          multiSelect = true
+        }
+        ["lineage_connection"] = new ConnectionSelector {
+          title = "Lineage connection"
+          connectorFilter = "trino"
+          placeholderText = "Select a connection"
+        }
+        ["lineage_connections"] = new ConnectionSelector {
+          title = "Lineage connections"
           connectorFilters { "trino"; "clickhouse" }
           placeholderText = "Select connections"
           multiSelect = true

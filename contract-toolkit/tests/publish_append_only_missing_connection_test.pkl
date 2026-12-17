@@ -1,0 +1,108 @@
+// FND-6512: two typed publish-app args.
+//
+// - `ZeroOutSpec.deleteMissingConnection` renders `zero_out_config.delete_missing_connection`
+//   (publish `ZeroOutSpec.delete_missing_connection: bool = False`).
+// - `LineagePublishNode.appendOnlyConfig` renders `append_only_config: {"types": [...]}`
+//   (publish `AppendOnlySpec.types: List[str]`, each `[A-Za-z0-9_]+`).
+//
+// Both default to null and then omit their key, so contracts that do not set
+// them render exactly as before.
+
+amends "pkl:test"
+
+import "pkl:json"
+import "../examples/publish-controls/app.pkl" as publishControlsApp
+import "fixtures/publish_zero_out.pkl" as zeroOutApp
+import "fixtures/lineage_publish_pipeline.pkl" as lineagePipelineApp
+import "../src/App.pkl" as App
+
+local function dagOf(m: Module) =
+  new json.Parser { useMapping = true }.parse(m.output.files["app/generated/manifest.json"].text)["dag"]
+
+local function render(m: Module) = m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local function err(m: Module): String = module.catch(() -> render(m))
+
+local exampleDag = dagOf(publishControlsApp)
+
+// The publish-controls example with its zero-out flag set to `value`.
+local function withMissingConnection(value: Boolean?) = (publishControlsApp) {
+  pipeline {
+    publish {
+      zeroOutConfig {
+        deleteMissingConnection = value
+      }
+    }
+  }
+}
+
+// The publish-controls example with the lineage publish's append-only spec replaced.
+local function withAppendOnly(spec: App.AppendOnlySpec?) = (publishControlsApp) {
+  extraNodes {
+    ["lineage-publish"] {
+      appendOnlyConfig = spec
+    }
+  }
+}
+
+facts {
+  ["deleteMissingConnection = true renders inside zero_out_config"] {
+    exampleDag["publish"]["inputs"]["args"]["zero_out_config"]["delete_missing_connection"] == true
+  }
+
+  ["deleteMissingConnection = false renders false, not an absent key"] {
+    dagOf(withMissingConnection(false))["publish"]["inputs"]["args"]["zero_out_config"]["delete_missing_connection"] == false
+  }
+
+  ["An unset deleteMissingConnection omits the key and leaves the spec's other keys as they were"] {
+    let (spec = dagOf(withMissingConnection(null))["publish"]["inputs"]["args"]["zero_out_config"])
+      !spec.containsKey("delete_missing_connection")
+        && spec.keys == Set("exclude", "attrs", "root_attrs")
+    zeroOutApp.output.files["app/generated/manifest.json"].text.contains("\"root_attrs\":{\"classifications\":[]}}")
+    !zeroOutApp.output.files["app/generated/manifest.json"].text.contains("delete_missing_connection")
+  }
+
+  ["appendOnlyConfig renders append_only_config on the lineage publish node"] {
+    exampleDag["lineage-publish"]["inputs"]["args"]["append_only_config"]["types"].toList() == List("Process")
+    let (dag = dagOf(withAppendOnly(new App.AppendOnlySpec { types { "DatabricksGenieAgent"; "DatabricksDashboard" } })))
+      dag["lineage-publish"]["inputs"]["args"]["append_only_config"]["types"].toList()
+        == List("DatabricksGenieAgent", "DatabricksDashboard")
+  }
+
+  ["An unset appendOnlyConfig omits the arg"] {
+    !dagOf(withAppendOnly(null))["lineage-publish"]["inputs"]["args"].containsKey("append_only_config")
+    !lineagePipelineApp.output.files["app/generated/manifest.json"].text.contains("append_only_config")
+  }
+
+  ["appendOnlyConfig changes no other node"] {
+    dagOf(withAppendOnly(null))["publish"] == exampleDag["publish"]
+    dagOf(withAppendOnly(null))["extract"] == exampleDag["extract"]
+  }
+
+  ["An empty types list is refused: publish accepts it but it does nothing"] {
+    err(withAppendOnly(new App.AppendOnlySpec { types {} })).contains("!isEmpty")
+  }
+
+  ["A repeated type name is refused"] {
+    err(withAppendOnly(new App.AppendOnlySpec { types { "Process"; "Process" } })).contains("isDistinct")
+  }
+
+  ["A type name that is not an Atlas identifier is refused"] {
+    err(withAppendOnly(new App.AppendOnlySpec { types { "Databricks-Dashboard" } })).contains("matches")
+  }
+
+  ["Setting append_only_config in extraArgs as well is refused"] {
+    err((publishControlsApp) {
+      extraNodes {
+        ["lineage-publish"] {
+          extraArgs { ["append_only_config"] = new Mapping { ["types"] = new Listing { "Process" } } }
+        }
+      }
+    }).contains("already has a declaration of entry key `\"append_only_config\"`")
+  }
+
+  ["Control: a valid spec with distinct identifiers generates"] {
+    render(withAppendOnly(new App.AppendOnlySpec { types { "Process"; "ColumnProcess" } }))
+      .containsKey("app/generated/manifest.json")
+  }
+}

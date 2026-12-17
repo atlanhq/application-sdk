@@ -130,6 +130,7 @@ typealias ConnectionRefField = InputsPkg.ConnectionRefField
 typealias FileReferenceField = InputsPkg.FileReferenceField
 typealias TreeSelectionField = InputsPkg.TreeSelectionField
 typealias JsonObjectField = InputsPkg.JsonObjectField
+typealias StringOrListField = InputsPkg.StringOrListField
 
 // ── CONSTRAINED TYPES ────────────────────────────────────────────────────────
 
@@ -679,8 +680,8 @@ uiConfig: Widgets.UIConfig?
 ///
 /// Field types: `StringField`, `IntField`, `FloatField`, `BoolField`,
 /// `EnumField` (`Literal[...]`), `ListField` and `MapField` (always bounded by
-/// `MaxItems`), and `ObjectField` (a nested model, `extra="forbid"` by
-/// default). See `Inputs.pkl` for how each field's default is resolved.
+/// `MaxItems`), `StringOrListField` (`str` or a bounded `list[str]`), and
+/// `ObjectField` (a nested model, `extra="forbid"` by default). See `Inputs.pkl` for how each field's default is resolved.
 ///
 /// What changes: `_input.py` (and `app/generated/__init__.py`) are emitted
 /// when `inputs` is non-empty, even with no `uiConfig`. What does not:
@@ -2509,6 +2510,21 @@ class ZeroOutSpec {
   /// so declaring either is an error here. Defaults to empty.
   rootAttrs: Mapping<AtlasIdentifier, Any> = new Mapping {}
 
+  /// Renders `delete_missing_connection`. When `true`, publish snapshots the
+  /// tenant's ACTIVE connections before the diff, and a zero-out row whose
+  /// connection no longer exists in Atlas is marked deleted instead of being
+  /// UPSERTed (an UPSERT onto an asset of a deleted connection fails with
+  /// ATLAS-403 and would be retried on every run). Publish applies it only when
+  /// the publish node's `executor_enabled` is also true, and a failed connection
+  /// snapshot fails the run.
+  ///
+  /// Use it on an enricher whose stale diff can reference assets of a connection
+  /// that has since been deleted (dbt sets it). Default `null` omits the key, and
+  /// publish then defaults it to `false`, so a spec that does not set it renders
+  /// exactly as before. Changes only the `zero_out_config` object; nothing else on
+  /// the node.
+  deleteMissingConnection: Boolean? = null
+
   hidden _specCheck: Any =
     let (clobberedAttrs = attrs.toMap().keys.findOrNull((k) -> k == "qualifiedName" || k == "isPartial"))
     let (reservedRootAttrs = rootAttrs.toMap().keys.findOrNull((k) -> k == "typeName" || k == "attributes"))
@@ -2547,6 +2563,9 @@ const local function renderZeroOutConfig(spec: ZeroOutSpec): RenderDirective =
       ["exclude"] = spec.exclude!!
       ["attrs"] = spec.attrs
       ["root_attrs"] = spec.rootAttrs
+      when (spec.deleteMissingConnection != null) {
+        ["delete_missing_connection"] = spec.deleteMissingConnection!!
+      }
     })
   }
 
@@ -3203,6 +3222,26 @@ open class LineageNode extends DAGNode {
   dependsOn { upstream }
 }
 
+/// Append-only publish spec: the publish app's `args["append_only_config"]`.
+///
+/// Publish normally deletes an entity of a type the run did not see again. For
+/// each type listed in `types`, a missing entity is kept instead (its stale row is
+/// marked synced, not deleted). Publish applies it before the zero-out spec and
+/// before `skip_deletes`, so it wins for the listed types. Use it for usage-style
+/// entities a run only ever sees in part, such as the assets a query-history
+/// window happened to touch.
+///
+/// Set it via `LineagePublishNode.appendOnlyConfig`. Unset (the default) omits the
+/// arg, which is how append-only stays off in publish.
+class AppendOnlySpec {
+  /// Atlas type names to keep when they drop out of a run, e.g.
+  /// `{ "DatabricksDashboard" }`. Publish refuses a name that is not
+  /// `[A-Za-z0-9_]+` (the names go into its diff query); the toolkit checks the
+  /// stricter Atlas identifier shape at eval time. Required and non-empty:
+  /// publish accepts an empty list but it does nothing, so it is refused here.
+  types: Listing<AtlasIdentifier>(!isEmpty, isDistinct)
+}
+
 /// Pre-built lineage publish node.
 open class LineagePublishNode extends DAGNode {
   hidden upstream: String = "lineage-app"
@@ -3260,6 +3299,17 @@ open class LineagePublishNode extends DAGNode {
 
   cacheNamespace: String = "lineage"
 
+  /// Append-only spec, rendered as `args["append_only_config"]` (`{"types": [...]}`)
+  /// when set. See `AppendOnlySpec`.
+  ///
+  /// Use it when the lineage publish carries entity types a run sees only in part
+  /// (for example usage entities read from a query-history window), so an entity
+  /// that is missing from one run is kept rather than deleted. Default `null`
+  /// omits the arg and publish keeps its normal delete behaviour, so a node that
+  /// does not set it renders exactly as before. Changes only that one arg. Setting
+  /// the same key in `extraArgs` as well is refused at eval time.
+  appendOnlyConfig: AppendOnlySpec? = null
+
   extraArgs: Mapping<String, Any> = new Mapping {}
 
   displayName = "Publish Lineage to Atlas"
@@ -3278,6 +3328,9 @@ open class LineagePublishNode extends DAGNode {
     ["connection_cache_enabled"] = connectionCacheEnabled
     ["connection_cache_via_app_enabled"] = connectionCacheViaAppEnabled
     ["current_state_via_app_enabled"] = currentStateViaAppEnabled
+    when (appendOnlyConfig != null) {
+      ["append_only_config"] = new Mapping { ["types"] = appendOnlyConfig!!.types }
+    }
     ...extraArgs
   }
   dependsOn = if (waitForAssetPublish)
@@ -5308,6 +5361,13 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
         new InputsPkg.ListField { items = new InputsPkg.ConnectionRefField {} }
       else
         new InputsPkg.ConnectionRefField { nullable = true })
+    else if (u is Widgets.ConnectionSelector
+        && (u as Widgets.ConnectionSelector).multiSelect
+        && (u as Widgets.ConnectionSelector).emitMode)
+      // Renders `ui.mode: "multiple"`: the form posts the picked qualified names as
+      // a JSON array, which Heracles decodes into a list. Single select (and a
+      // multiSelect whose `mode` key is suppressed) stays `str` below.
+      new InputsPkg.StringOrListField { default = "" }
     else if (u is Widgets.TagsInput || u is Widgets.InputRepeater)
       new InputsPkg.ListField { items = new InputsPkg.StringField {} }
     else if (u is Widgets.DropDown)
