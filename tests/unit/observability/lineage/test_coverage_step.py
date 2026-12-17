@@ -13,7 +13,9 @@ from application_sdk.observability.lineage import (
     CoverageRecorder,
     CoverageSpec,
     CustomSqlParserFailure,
+    NonSqlSource,
     NoOpCoverageRecorder,
+    NoUpstreamData,
     UpstreamIdentityTooSparse,
     components_hash,
     create_recorder,
@@ -1299,3 +1301,99 @@ def test_two_saves_to_one_path_use_different_temp_files(tmp_path, monkeypatch):
     CoverageRecorder().save(path)
     CoverageRecorder().save(path)
     assert len(set(temps)) == 2
+
+
+# -- field reasons explain an asset with no asset-level partial ---------------
+
+
+def _field_rows(run_files, tmp_path, record) -> dict[str, dict]:
+    recorder = CoverageRecorder()
+    record(recorder)
+    out = tmp_path / "cov"
+    run_coverage_step(run_files, str(out), SPEC, recorder, REGISTRY)
+    return rows(out)
+
+
+def test_field_misses_make_an_asset_with_refs_invalid(run_files, tmp_path):
+    """The pilot's shape: an asset with a Process and resolvable refs, no
+    asset-level partial, and ten field misses over two reasons. Its fields
+    already miss lineage, so it is INVALID with the most frequent field
+    reason, not PENDING with none."""
+
+    def record(recorder: CoverageRecorder) -> None:
+        recorder.field_missing(f"{CONN}/pending", UpstreamIdentityTooSparse, 7)
+        recorder.field_missing(f"{CONN}/pending", NoUpstreamData, 3)
+
+    row = _field_rows(run_files, tmp_path, record)["pending"]
+    assert (row["verdict"], row["reasonCode"], row["funnelBucket"]) == (
+        "INVALID",
+        "UPSTREAM_IDENTITY_TOO_SPARSE",
+        "SOURCE_SPECIFIC",
+    )
+
+
+def test_field_misses_make_an_asset_with_lineage_invalid(run_files, tmp_path):
+    def record(recorder: CoverageRecorder) -> None:
+        recorder.field_missing(f"{CONN}/internal", NoUpstreamData, 2)
+
+    row = _field_rows(run_files, tmp_path, record)["internal"]
+    assert (row["verdict"], row["reasonCode"]) == ("INVALID", "NO_UPSTREAM_DATA")
+
+
+def test_with_no_field_misses_nothing_changes(run_files, tmp_path):
+    got = _field_rows(run_files, tmp_path, lambda recorder: None)
+    assert (got["pending"]["verdict"], got["pending"]["reasonCode"]) == (
+        "PENDING",
+        None,
+    )
+    assert (got["internal"]["verdict"], got["internal"]["reasonCode"]) == (
+        "VALID",
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    "codes",
+    [[NonSqlSource], ["FIELD_NOBODY_DECLARED"]],
+    ids=["expected-by-design", "unregistered"],
+)
+def test_field_reasons_that_explain_nothing_change_nothing(run_files, tmp_path, codes):
+    """A field reason that expects no lineage is not a gap, and a code no
+    reason class declares can't say why: neither makes the asset INVALID."""
+
+    def record(recorder: CoverageRecorder) -> None:
+        for code in codes:
+            recorder.field_missing(f"{CONN}/pending", code, 5)
+            recorder.field_missing(f"{CONN}/internal", code, 5)
+
+    got = _field_rows(run_files, tmp_path, record)
+    assert (got["pending"]["verdict"], got["pending"]["reasonCode"]) == (
+        "PENDING",
+        None,
+    )
+    assert (got["internal"]["verdict"], got["internal"]["reasonCode"]) == (
+        "VALID",
+        None,
+    )
+
+
+def test_a_tie_between_field_reasons_goes_to_the_first_recorded(run_files, tmp_path):
+    def record(recorder: CoverageRecorder) -> None:
+        recorder.field_missing(f"{CONN}/pending", NoUpstreamData, 4)
+        recorder.field_missing(f"{CONN}/pending", UpstreamIdentityTooSparse, 4)
+        recorder.field_missing(f"{CONN}/pending", NonSqlSource, 9)  # expected
+
+    row = _field_rows(run_files, tmp_path, record)["pending"]
+    assert (row["verdict"], row["reasonCode"]) == ("INVALID", "NO_UPSTREAM_DATA")
+
+
+def test_an_asset_level_partial_still_comes_first(run_files, tmp_path):
+    def record(recorder: CoverageRecorder) -> None:
+        recorder.partial(f"{CONN}/internal", CustomSqlParserFailure)
+        recorder.field_missing(f"{CONN}/internal", NoUpstreamData, 9)
+
+    row = _field_rows(run_files, tmp_path, record)["internal"]
+    assert (row["verdict"], row["reasonCode"]) == (
+        "INVALID",
+        "CUSTOM_SQL_PARSER_FAILURE",
+    )
