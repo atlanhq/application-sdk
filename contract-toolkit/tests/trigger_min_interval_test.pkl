@@ -1,0 +1,106 @@
+// FND-6509: `EventTriggerConfig.minIntervalSeconds` renders AE's per-trigger
+// push-fire rate limit, `trigger_config.min_interval_seconds`.
+//
+// AE reads it as `TriggerConfig.min_interval_seconds: int = 600, ge=30`
+// (automation_engine/registry/workflows/models.py) and applies it only in the
+// batch path's push-fire debounce (events/processor.py `_should_fire` and the
+// deferred fire). Streaming batches are split off before that runs
+// (routes/dapr.py), so the value is inert under `streaming.enabled` and refused.
+//
+// Opt-in: a trigger that does not set it renders byte-identically to before.
+
+amends "pkl:test"
+
+import "pkl:json"
+import "../src/App.pkl" as App
+import "../examples/scheduled/app.pkl" as scheduled
+
+local parser = new json.Parser { useMapping = true }
+
+local function manifestOf(m: Module) =
+  parser.parse(m.output.files!!["app/generated/manifest.json"].text)
+
+local function triggerCfg(m: Module, i: Int) = manifestOf(m)["triggers"]["events"][i]["trigger_config"]
+
+// Forces every output file, the way `pkl eval -m` does.
+local function err(m: Module): String =
+  module.catch(() -> m.output.files.toMap().mapValues((_, f) -> f.text))
+
+local formConfig = new App.UIConfig {
+  tasks {
+    ["Configuration"] {
+      inputs {
+        ["target"] = new App.TextInput { title = "Target"; placeholderText = "my-target" }
+      }
+    }
+  }
+}
+
+local function batchApp(cfg: App.EventTriggerConfig) = (App) {
+  name = "min-interval"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  uiConfig = formConfig
+  pipeline { publish = null }
+  events {
+    new App.EventTriggerSpec {
+      name = "cdc"
+      source = new App.EventSource { name = "atlan-kafka"; topic = "example.cdc" }
+      triggerConfig = cfg
+    }
+  }
+}
+
+local function streamingApp(cfg: App.EventTriggerConfig) = (batchApp(cfg)) {
+  name = "min-interval-streaming"
+  streamingWorkflowType = "min-interval-streaming:cdc-stream"
+}
+
+local unset = batchApp(new App.EventTriggerConfig {})
+local thirty = batchApp(new App.EventTriggerConfig { minIntervalSeconds = 30 })
+local hour = batchApp(new App.EventTriggerConfig { minIntervalSeconds = 3600 })
+local tooLow = batchApp(new App.EventTriggerConfig { minIntervalSeconds = 29 })
+local streamingWith = streamingApp(new App.EventTriggerConfig {
+  streaming { enabled = true }
+  minIntervalSeconds = 30
+})
+local streamingWithout = streamingApp(new App.EventTriggerConfig { streaming { enabled = true } })
+
+facts {
+  ["minIntervalSeconds renders trigger_config.min_interval_seconds"] {
+    triggerCfg(thirty, 0)["min_interval_seconds"] == 30
+    triggerCfg(hour, 0)["min_interval_seconds"] == 3600
+  }
+
+  ["minIntervalSeconds changes nothing else in trigger_config"] {
+    triggerCfg(thirty, 0).toMap().remove("min_interval_seconds") == triggerCfg(unset, 0).toMap()
+  }
+
+  ["unset: no min_interval_seconds key, so AE keeps its 600 s default"] {
+    !triggerCfg(unset, 0).containsKey("min_interval_seconds")
+    triggerCfg(unset, 0).keys == Set("max_retries", "ack_paths")
+  }
+
+  ["the scheduled example sets it on one trigger and leaves the other at the default"] {
+    triggerCfg(scheduled, 0)["min_interval_seconds"] == 30
+    !triggerCfg(scheduled, 1).containsKey("min_interval_seconds")
+  }
+
+  ["a value below AE's 30 s floor is refused at eval time"] {
+    err(tooLow).contains("this >= 30")
+  }
+
+  ["minIntervalSeconds with streaming.enabled is refused, naming the fix"] {
+    err(streamingWith).contains("minIntervalSeconds is inert when streaming.enabled = true")
+    err(streamingWith).contains("drop minIntervalSeconds or drop streaming")
+  }
+
+  ["control: the same streaming trigger without minIntervalSeconds generates"] {
+    triggerCfg(streamingWithout, 0)["streaming_enabled"] == true
+    !triggerCfg(streamingWithout, 0).containsKey("min_interval_seconds")
+  }
+
+  ["control: the floor itself (30) generates"] {
+    triggerCfg(thirty, 0)["max_retries"] == 3
+  }
+}
