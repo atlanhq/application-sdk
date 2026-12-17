@@ -71,8 +71,14 @@ from application_sdk.testing.harness.automation_engine._errors import (
     AtlanApiTimeoutError,
     AutomationEngineNotDispatchingError,
     DAGProgressStalledError,
+    NoWorkerCapacityError,
     NoWorkerOnTaskQueueError,
     RequestDelivery,
+)
+from application_sdk.testing.harness.automation_engine._liveness import (
+    CapacityWait,
+    NodeLivenessReader,
+    _LivenessWatch,
 )
 from application_sdk.testing.harness.automation_engine._response import (
     AEResponse,
@@ -2158,6 +2164,8 @@ class AEClient:
         stall_grace_seconds: int | None = None,
         stall_task_queue: str = "",
         progress_stall_seconds: int | None = None,
+        liveness: NodeLivenessReader | None = None,
+        capacity_wait_seconds: int | None = None,
     ) -> DAGRunResult:
         """Poll until the run reaches a terminal top-level status.
 
@@ -2218,6 +2226,18 @@ class AEClient:
         it. The window is deliberately wide (lineage on deep queues legitimately
         sits ``Running`` for many minutes) so healthy runs never trip it.
 
+        Waiting for a worker is not a stall: when ``liveness`` is given, each poll
+        also asks Temporal what every open node's child workflow tree is doing
+        (see :mod:`~application_sdk.testing.harness.automation_engine._liveness`).
+        A recorded Temporal event counts as progress. While every open node's
+        work is queued and no worker has ever claimed it (a shared pool starting
+        from zero, most often), the watchdog is held, and that waiting time is
+        added back to ``timeout_seconds`` (at most doubling it). An unbroken wait
+        longer than ``capacity_wait_seconds`` stops the poll with
+        :class:`~application_sdk.testing.harness.automation_engine._errors.NoWorkerCapacityError`
+        naming the queue nothing claimed. Without ``liveness``, or when it cannot
+        be read, the poll behaves exactly as it did before.
+
         On hitting ``timeout_seconds`` the last observation is returned rather
         than raised — but stamped with ``timed_out_after_seconds`` and
         ``seconds_since_last_progress`` so the caller can report "the DAG did
@@ -2238,6 +2258,11 @@ class AEClient:
             stall_task_queue: Task queue named in the no-worker message.
             progress_stall_seconds: Progress-watchdog window, or ``None``/``<= 0``
                 to disable it.
+            liveness: Reads each open node's Temporal work, or ``None`` to judge
+                progress from node status alone.
+            capacity_wait_seconds: Longest unbroken wait for a worker, or
+                ``None``/``<= 0`` for no limit beyond the ceiling. Ignored
+                without ``liveness``.
 
         Returns:
             The terminal observation, or the last one seen when the budget ran
@@ -2248,40 +2273,104 @@ class AEClient:
                 window and the run was still ``Pending`` — AE never dispatched
                 it, so the app's queue is not implicated.
             NoWorkerOnTaskQueueError: Nothing started inside the grace window
-                while the run was live — AE dispatched and nothing picked it up.
+                while the run was live — AE dispatched and nothing picked it up;
+                or, as :class:`NoWorkerCapacityError`, with ``liveness``, a node's
+                work waited longer than ``capacity_wait_seconds`` without any
+                worker claiming it.
             DAGProgressStalledError: A node started, then the summary froze for
                 the whole watchdog window.
             AtlanApiTimeoutError: The budget ran out without one usable reading.
             AppError: The origin's own error, when the transient streak gave up.
         """
-        budget = Budget(
-            timeout=timedelta(seconds=timeout_seconds),
-            poll_interval=timedelta(seconds=interval_seconds),
-            start_grace=_armed(stall_grace_seconds),
-            stall_timeout=_armed(progress_stall_seconds),
-            max_transient_failures=max_transient_failures,
-            retry_after_budget=timedelta(seconds=RETRY_AFTER_BUDGET_SECONDS),
-            max_retry_after=timedelta(seconds=MAX_RETRY_AFTER_SECONDS),
-            # _DAGProgress emits the richer per-poll line; the generic "still
-            # waiting" heartbeat would double it.
-            heartbeat=None,
-        )
         progress = _DAGProgress()
+        capacity = _armed(capacity_wait_seconds)
+        watch = (
+            _LivenessWatch(
+                liveness,
+                run_id,
+                capacity.total_seconds() if capacity is not None else None,
+            )
+            if liveness is not None
+            else None
+        )
 
         async def probe() -> DAGRunResult:
             result = await self.get_native_status(run_id)
             progress.observe(result)
+            if watch is not None:
+                await watch.observe(result)
             return result
 
-        outcome = await poll_until(
-            probe,
-            settled=lambda result: result.status.is_terminal,
-            started=_any_node_started,
-            fingerprint=lambda result: result.fingerprint,
-            transient=_absorb_ae_blip,
-            budget=budget,
-            label=f"AE run {run_id}",
-        )
+        def fingerprint(result: DAGRunResult) -> str:
+            suffix = watch.fingerprint_suffix if watch is not None else ""
+            return result.fingerprint + suffix
+
+        def settled(result: DAGRunResult) -> bool:
+            # A capacity wait past its budget ends the poll at once, as a
+            # reading rather than a raise: the probe's errors are absorbed as
+            # transient AE blips, so a raise from inside it would be retried.
+            return result.status.is_terminal or (
+                watch is not None and watch.capacity_exceeded is not None
+            )
+
+        # The first wait carries the start latch; a wait that continues after
+        # the ceiling was extended has already seen something start.
+        window = timeout_seconds
+        granted = 0.0
+        first = True
+        while True:
+            budget = Budget(
+                timeout=timedelta(seconds=window),
+                poll_interval=timedelta(seconds=interval_seconds),
+                start_grace=_armed(stall_grace_seconds) if first else None,
+                stall_timeout=_armed(progress_stall_seconds),
+                max_transient_failures=max_transient_failures,
+                retry_after_budget=timedelta(seconds=RETRY_AFTER_BUDGET_SECONDS),
+                max_retry_after=timedelta(seconds=MAX_RETRY_AFTER_SECONDS),
+                # _DAGProgress emits the richer per-poll line; the generic "still
+                # waiting" heartbeat would double it.
+                heartbeat=None,
+            )
+            outcome = await poll_until(
+                probe,
+                settled=settled,
+                started=_any_node_started if first else None,
+                fingerprint=fingerprint,
+                transient=_absorb_ae_blip,
+                budget=budget,
+                label=f"AE run {run_id}",
+            )
+            first = False
+            extension = _ceiling_extension(
+                outcome,
+                watch,
+                granted=granted,
+                timeout_seconds=timeout_seconds,
+                interval_seconds=interval_seconds,
+            )
+            if extension <= 0:
+                break
+            granted += extension
+            window = math.ceil(extension)
+            logger.info(
+                "AE run %s reached its %ss ceiling, but %.0fs of it was spent "
+                "waiting for a worker to claim queued work; extending the wait by "
+                "%ss (%.0fs granted in total, at most %ss)",
+                run_id,
+                timeout_seconds,
+                watch.waited_seconds if watch is not None else 0.0,
+                window,
+                granted,
+                timeout_seconds,
+            )
+
+        if (
+            watch is not None
+            and watch.capacity_exceeded is not None
+            and isinstance(outcome, Settled)
+            and not outcome.value.status.is_terminal
+        ):
+            raise _capacity_wait_error(run_id, watch.capacity_exceeded)
         return _dag_run_verdict(
             outcome,
             run_id=run_id,
@@ -2289,9 +2378,62 @@ class AEClient:
             stall_grace_seconds=stall_grace_seconds,
             stall_task_queue=stall_task_queue,
             progress_stall_seconds=progress_stall_seconds,
-            timeout_seconds=timeout_seconds,
+            timeout_seconds=timeout_seconds + math.ceil(granted),
             max_transient_failures=max_transient_failures,
         )
+
+
+def _ceiling_extension(
+    outcome: Outcome[DAGRunResult],
+    watch: _LivenessWatch | None,
+    *,
+    granted: float,
+    timeout_seconds: int,
+    interval_seconds: int,
+) -> float:
+    """Seconds to extend an expired wait by, or ``0`` to let it expire.
+
+    The ceiling is for work, not for queueing: time the run spent with every
+    open node waiting for a worker to claim it is given back. Only that time,
+    measured, and never more than the original ceiling in total, so a run that
+    keeps re-queueing cannot wait forever. An extension shorter than one poll
+    interval is not worth a fresh wait and is dropped.
+
+    Args:
+        outcome: What the wait that just ended returned.
+        watch: The liveness ledger, or ``None`` when liveness is not read.
+        granted: Seconds already given back.
+        timeout_seconds: The original ceiling.
+        interval_seconds: The poll interval.
+
+    Returns:
+        The extension, in seconds.
+    """
+    if watch is None or not isinstance(outcome, Expired) or outcome.last is None:
+        return 0.0
+    if outcome.last.status.is_terminal:
+        return 0.0
+    owed = watch.waited_seconds - granted
+    extension = min(owed, timeout_seconds - granted)
+    return extension if extension >= interval_seconds else 0.0
+
+
+def _capacity_wait_error(run_id: str, wait: CapacityWait) -> NoWorkerCapacityError:
+    """The error for a node whose work no worker claimed within the budget."""
+    queues = ", ".join(f"'{queue}'" for queue in wait.queues) or (
+        "a queue Temporal did not name"
+    )
+    return NoWorkerCapacityError(
+        message=(
+            f"AE run {run_id}: node(s) {', '.join(wait.nodes)} waited "
+            f"{wait.waited_seconds:.0f}s for a worker on {queues} and no worker "
+            f"claimed the work (capacity budget {wait.budget_seconds:.0f}s). "
+            "Temporal shows the work queued and never started, so this is "
+            "missing worker capacity on that queue, not a failure in the code "
+            "that would have run. Check that a worker polls that queue and that "
+            "its pool can scale up from zero."
+        ),
+    )
 
 
 def _dag_run_verdict(

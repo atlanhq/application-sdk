@@ -32,6 +32,10 @@ Module map:
 ``client``
     :class:`~application_sdk.testing.harness.automation_engine.client.AEClient`
     — the async reader and writer over one pooled ``httpx.AsyncClient``.
+``_liveness``
+    :class:`NodeLivenessReader` and :class:`TemporalNodeLiveness`: what each
+    open node's Temporal work is doing, so ``poll_native_status`` can tell a node
+    waiting for a worker from one that is stuck.
 ``_errors``
     The typed leaves those raise, moved here for the same reason ``_poll``
     moved: a harness module cannot raise a leaf that lives in the package child
@@ -63,8 +67,14 @@ from application_sdk.testing.harness.automation_engine._errors import (
     AtlanApiTimeoutError,
     AutomationEngineNotDispatchingError,
     DAGProgressStalledError,
+    NoWorkerCapacityError,
     NoWorkerOnTaskQueueError,
     RequestDelivery,
+)
+from application_sdk.testing.harness.automation_engine._liveness import (
+    CapacityWait,
+    NodeLivenessReader,
+    TemporalNodeLiveness,
 )
 from application_sdk.testing.harness.automation_engine.client import (
     AEClient,
@@ -92,16 +102,20 @@ __all__ = [
     "AtlanApiResponseInvariantError",
     "AtlanApiTimeoutError",
     "AutomationEngineNotDispatchingError",
+    "CapacityWait",
     "DAGNodeResult",
     "DAGNodeStatus",
     "DAGProgressStalledError",
     "DAGRunResult",
     "DAGRunStatus",
+    "NoWorkerCapacityError",
     "NoWorkerOnTaskQueueError",
+    "NodeLivenessReader",
     "PublishedVersion",
     "RequestDelivery",
     "RunLookup",
     "RunSnapshot",
+    "TemporalNodeLiveness",
     "WorkflowSlugScan",
     "WriteRecovery",
     "cold_start_submit_kwargs",

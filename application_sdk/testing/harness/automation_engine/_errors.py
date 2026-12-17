@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import ClassVar
 
+from application_sdk.errors.categories import Audience
 from application_sdk.errors.leaves import (
     AppTimeoutError,
     DataIntegrityError,
@@ -35,6 +36,7 @@ __all__ = [
     "AtlanApiTimeoutError",
     "AutomationEngineNotDispatchingError",
     "DAGProgressStalledError",
+    "NoWorkerCapacityError",
     "NoWorkerOnTaskQueueError",
     "RequestDelivery",
 ]
@@ -212,15 +214,38 @@ class NoWorkerOnTaskQueueError(PreconditionError):
             message, because the two are different kinds of claim: everything in
             the message is inferred from three minutes of silence, and this is
             observed. A report that mixes them cannot tell a reader which half
-            to trust, and ``None`` — the default, and what a connector CI leg
-            with no route to the tenant's frontend always gets — says the
-            inference is all there is. See
+            to trust, and ``None`` — the default, and what a leg that could not
+            read the tenant's frontend gets — says the inference is all there
+            is. See
             :meth:`application_sdk.testing.e2e.base.BaseE2ETest._observed_pollers`.
     """
 
     code: ClassVar[str] = "PRECONDITION_NO_WORKER_ON_TASK_QUEUE"
     expected_state: str | None = "a worker polling the extract task queue"
     observed_pollers: str | None = None
+
+
+@dataclass(kw_only=True)
+class NoWorkerCapacityError(NoWorkerOnTaskQueueError):
+    """A node's work stayed queued past the capacity budget with no worker taking it.
+
+    Raised by ``poll_native_status`` when it reads Temporal liveness, and only
+    then: Temporal showed the work queued on a named queue and never started,
+    for longer than ``capacity_wait_seconds`` without a break. Unlike its parent,
+    that is an observation, not an inference from silence, and it is about the
+    queue the work was dispatched to, which for a node like ``publish`` is a
+    shared platform pool rather than the app under test. So it routes to the
+    platform, and the parent's ``agent_spec()`` advice does not apply.
+
+    A subclass, so a suite that catches :class:`NoWorkerOnTaskQueueError` still
+    catches it.
+    """
+
+    code: ClassVar[str] = "PRECONDITION_NO_WORKER_CAPACITY"
+    audience: ClassVar[Audience] = Audience.PLATFORM
+    expected_state: str | None = (
+        "a worker claiming the queued work within the capacity budget"
+    )
 
 
 @dataclass(kw_only=True)

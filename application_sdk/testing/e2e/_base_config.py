@@ -172,13 +172,14 @@ class _E2EConfig:
     # observed form of the same finding — available on the first probe instead
     # of after three minutes of silence. See _observed_pollers.
     #
-    # Off by default because the connector CI leg has no route to a tenant's
-    # Temporal frontend: the runner cannot reach the tenant vcluster, the same
-    # constraint that makes the AE submit the only tenant-facing probe of the
-    # installed app pod. Set this (or export E2E_TEMPORAL_ADDRESS) on a suite
-    # that does have a route — a local cluster, an in-cluster driver — and the
-    # observation is *appended* to the inference rather than replacing it. A
-    # read that fails changes nothing: the original diagnostic still stands.
+    # Where the harness reads Temporal from. Set this (or export
+    # E2E_TEMPORAL_ADDRESS) to an unauthenticated frontend the runner can reach
+    # (a local cluster, an in-cluster driver). Left blank, the harness reads the
+    # tenant's public frontend, <tenant>-temporal.atlan.com:443, over TLS with
+    # the tenant OAuth client (SDR_CLIENT_ID / SDR_CLIENT_SECRET), the same route
+    # the CI worker uses to poll its queue; with neither an address nor that
+    # client it reads nothing. A read that fails changes nothing: every
+    # diagnostic and wait falls back to what node status alone can say.
     temporal_address: ClassVar[str] = ""
     temporal_namespace: ClassVar[str] = "default"
 
@@ -346,6 +347,20 @@ class _E2EConfig:
     # int to pin the window; setup_method rejects a pinned value that is not
     # strictly below ae_poll_timeout_seconds.
     dag_progress_stall_seconds: ClassVar[int | None] = None
+    # Waiting for a worker is not a stall. A node AE reports as Running may be
+    # queued on a shared platform pool that is starting from zero (publish,
+    # most often), and judged on node status alone that cold start reads as a
+    # wedge and fails a healthy run. When the tenant's Temporal can be read
+    # (see temporal_address below), the poll asks it what each open node's work
+    # is doing: a recorded Temporal event counts as progress, and while every
+    # open node's work is queued with no worker ever having claimed it, the
+    # watchdog is held and that time is added back to ae_poll_timeout_seconds
+    # (at most doubling it). This is the longest unbroken such wait before the
+    # poll gives up with NoWorkerOnTaskQueueError naming the queue. It bounds
+    # how long a pool may take to start, not how long work may take. 0 turns
+    # the liveness read off, so the poll judges progress from node status
+    # alone, as it did before.
+    ae_capacity_wait_seconds: ClassVar[int] = 900
     # ---- Teardown, which runs through the ``connection-delete`` app --------
     #
     # Teardown submits one ``connection-delete`` DAG per connection the run

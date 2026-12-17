@@ -9,16 +9,20 @@ mixin chain described in :mod:`application_sdk.testing.e2e._base_config`
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlparse
 
 from application_sdk.errors.base import safe_traceback
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.testing.e2e._errors import (
     DAGProgressStalledError,
     DeployedManifestMismatchError,
+    MissingHarnessEnvError,
+    NoWorkerCapacityError,
     NoWorkerOnTaskQueueError,
 )
 from application_sdk.testing.e2e._manifest_identity import (
@@ -30,6 +34,7 @@ from application_sdk.testing.harness.automation_engine import (
     DAGNodeStatus,
     DAGRunResult,
     PublishedVersion,
+    TemporalNodeLiveness,
 )
 from application_sdk.testing.harness.budgets import Budget
 from application_sdk.testing.harness.evidence import (
@@ -56,6 +61,7 @@ from application_sdk.testing.harness.waiting import poll_until
 if TYPE_CHECKING:  # pragma: no cover - typing only; both are lazy imports
     from application_sdk.testing.harness.temporal import (
         TemporalConnection,
+        TemporalServiceReader,
     )
 
 from application_sdk.testing.e2e._base_dag import _E2EDagMixin
@@ -67,6 +73,40 @@ from application_sdk.testing.e2e._base_types import (
 )
 
 logger = get_logger(__name__)
+
+#: Per-call bound on a liveness read made during the AE poll. Shorter than the
+#: reader's default because a poll makes several reads per interval and a read
+#: that cannot answer quickly is better skipped than allowed to slow the poll.
+_LIVENESS_REQUEST_TIMEOUT = timedelta(seconds=15)
+
+#: The tenant domain whose Temporal frontend follows the
+#: ``<tenant>-temporal.atlan.com`` convention (the sdr-e2e action's own
+#: ``resolve-hosts`` step derives it the same way).
+_TENANT_DOMAIN = ".atlan.com"
+
+
+@dataclass(frozen=True, slots=True)
+class _TemporalRoute:
+    """How this suite reaches Temporal: where, for a log line, and how to connect."""
+
+    address: str
+    connect: Callable[[], Awaitable[TemporalConnection]]
+
+
+def _tenant_temporal_address(base_url: str) -> str:
+    """The tenant's public Temporal frontend for *base_url*, or ``""``.
+
+    Args:
+        base_url: The tenant's base URL, e.g. ``https://acme.atlan.com``.
+
+    Returns:
+        ``<tenant>-temporal.atlan.com:443``, or ``""`` when the host is not an
+        Atlan tenant domain and the convention does not apply.
+    """
+    host = urlparse(base_url).hostname or ""
+    if not host.endswith(_TENANT_DOMAIN) or host == _TENANT_DOMAIN.lstrip("."):
+        return ""
+    return f"{host.removesuffix(_TENANT_DOMAIN)}-temporal{_TENANT_DOMAIN}:443"
 
 
 class _E2EPollMixin(_E2EDagMixin):
@@ -483,6 +523,41 @@ class _E2EPollMixin(_E2EDagMixin):
             NoWorkerOnTaskQueueError: Re-raised carrying the observed pollers,
                 when a Temporal address is configured.
         """
+        route = self._temporal_route() if self.ae_capacity_wait_seconds > 0 else None
+        reader = None
+        if route is not None:
+            from application_sdk.testing.harness.temporal import (  # noqa: PLC0415
+                TemporalServiceReader,
+            )
+
+            reader = TemporalServiceReader(
+                connect=route.connect, request_timeout=_LIVENESS_REQUEST_TIMEOUT
+            )
+            logger.info(
+                "Reading node liveness from Temporal at %s, so a node waiting for "
+                "a worker is not mistaken for a stuck one",
+                route.address,
+            )
+        try:
+            return await self._poll_dag_with(run_id, reader)
+        finally:
+            if reader is not None:
+                await self._close_quietly(reader)
+
+    async def _poll_dag_with(
+        self, run_id: str, reader: TemporalServiceReader | None
+    ) -> DAGRunResult:
+        """:meth:`_poll_dag`'s poll and its diagnoses, with an optional reader.
+
+        Args:
+            run_id: AE's run id.
+            reader: A ``TemporalServiceReader`` to read node liveness through,
+                or ``None`` to judge progress from node status alone.
+
+        Returns:
+            The final (or last-observed) DAG snapshot.
+        """
+        liveness = TemporalNodeLiveness(reader) if reader is not None else None
         try:
             ae_result = await self._ae.poll_native_status(
                 run_id,
@@ -491,6 +566,8 @@ class _E2EPollMixin(_E2EDagMixin):
                 stall_grace_seconds=self.ae_stall_grace_seconds,
                 stall_task_queue=self._extract_task_queue(),
                 progress_stall_seconds=self._resolved_progress_stall_seconds(),
+                liveness=liveness,
+                capacity_wait_seconds=self.ae_capacity_wait_seconds,
             )
         except DAGProgressStalledError as stalled:
             if stalled.result is None:
@@ -512,6 +589,12 @@ class _E2EPollMixin(_E2EDagMixin):
                 # envelope, not only in the traceback.
                 cause=stalled,
             ) from stalled
+        except NoWorkerCapacityError:
+            # Already an observation, about the queue the work was dispatched
+            # to. The poller read below is about the extract queue, so it would
+            # attach a note about a different queue and blame the app's
+            # agent_spec() for a platform pool that never started.
+            raise
         except NoWorkerOnTaskQueueError as unpolled:
             observed = await self._observed_pollers()
             if observed is None:
@@ -576,13 +659,11 @@ class _E2EPollMixin(_E2EDagMixin):
         list is the observed form of the same finding, available on the first
         probe rather than after three minutes of silence.
 
-        Opt-in, because the connector CI leg cannot reach a tenant's Temporal
-        frontend: the runner has no route into the tenant vcluster, which is the
-        same constraint that makes the AE submit the only tenant-facing probe of
-        the installed app pod. A suite that *does* have a route (a local cluster,
-        an in-cluster driver) sets :attr:`temporal_address` or exports
-        ``E2E_TEMPORAL_ADDRESS``, and gets the observation appended to the
-        inference rather than replacing it — the inference is still what fired.
+        Read through :meth:`_temporal_route`: a configured address, or the
+        tenant's public frontend with the tenant OAuth client. The observation
+        is appended to the inference rather than replacing it — the inference is
+        still what fired, and a read that fails leaves it as the whole
+        diagnosis.
 
         Returns:
             A line naming the pollers Temporal reports, or ``None`` when no
@@ -622,27 +703,24 @@ class _E2EPollMixin(_E2EDagMixin):
             queue: Task-queue name to describe.
 
         Returns:
-            What Temporal answered, or ``None`` when no address is configured or
-            the read itself failed. ``None`` is "not observed" and never "no
+            What Temporal answered, or ``None`` when there is no route to
+            Temporal or the read itself failed. ``None`` is "not observed" and never "no
             pollers": the empty answer is a reading whose
             :attr:`QueuePollerReading.pollers` is empty, and conflating the two
             would let an unreachable frontend manufacture the exact finding this
             read exists to deliver.
         """
-        address = self._resolved_temporal_address()
-        if not address:
+        route = self._temporal_route()
+        if route is None:
             return None
+        address = route.address
         namespace = self._resolved_temporal_namespace()
         try:
             from application_sdk.testing.harness.temporal import (  # noqa: PLC0415
                 TemporalServiceReader,
-                frontend_connection,
             )
 
-            async def _connect() -> TemporalConnection:
-                return await frontend_connection(address=address, namespace=namespace)
-
-            async with TemporalServiceReader(connect=_connect) as reader:
+            async with TemporalServiceReader(connect=route.connect) as reader:
                 pollers = await reader.task_queue_pollers(queue, namespace=namespace)
         except Exception:
             logger.warning(
@@ -656,6 +734,72 @@ class _E2EPollMixin(_E2EDagMixin):
         return QueuePollerReading(
             task_queue=queue, namespace=namespace, pollers=tuple(pollers)
         )
+
+    def _temporal_route(self) -> _TemporalRoute | None:
+        """How this suite reaches Temporal, or ``None`` when it cannot.
+
+        Two routes, in this order:
+
+        * an address the suite configured (:attr:`temporal_address` or
+          ``E2E_TEMPORAL_ADDRESS``), reached without authentication: a local
+          cluster or an in-cluster driver;
+        * otherwise the tenant's public frontend,
+          ``<tenant>-temporal.atlan.com:443``, over TLS with the tenant OAuth
+          client (``SDR_CLIENT_ID`` / ``SDR_CLIENT_SECRET``). This is the route
+          the CI worker itself uses to poll its queue.
+
+        Returns:
+            The route, or ``None`` when no address is configured and the tenant
+            credentials or the tenant domain rule out the second route. Building
+            a route makes no connection; a read that later fails to connect falls
+            back to what node status alone can say.
+        """
+        namespace = self._resolved_temporal_namespace()
+        address = self._resolved_temporal_address()
+        if address:
+            from application_sdk.testing.harness.temporal import (  # noqa: PLC0415
+                frontend_connection,
+            )
+
+            async def _plain() -> TemporalConnection:
+                return await frontend_connection(address=address, namespace=namespace)
+
+            return _TemporalRoute(address=address, connect=_plain)
+        try:
+            auth = getattr(self, "_auth", None) or self._read_tenant_auth()
+        # conformance: ignore[E004] no tenant credentials only means no Temporal route; the harness reports a missing credential where it needs one
+        except MissingHarnessEnvError:
+            return None
+        client_id, client_secret = auth.oauth_client_id, auth.oauth_client_secret
+        tenant_address = _tenant_temporal_address(auth.base_url)
+        if not (client_id and client_secret and tenant_address):
+            return None
+        from application_sdk.testing.harness.temporal import (  # noqa: PLC0415
+            tenant_frontend_connection,
+        )
+
+        async def _tenant() -> TemporalConnection:
+            return await tenant_frontend_connection(
+                address=tenant_address,
+                namespace=namespace,
+                client_id=client_id,
+                client_secret=client_secret,
+                base_url=auth.base_url,
+            )
+
+        return _TemporalRoute(address=tenant_address, connect=_tenant)
+
+    async def _close_quietly(self, reader: TemporalServiceReader) -> None:
+        """Close *reader*, logging rather than raising if closing fails.
+
+        Runs in a ``finally`` after the poll, so a close that raised would
+        replace the poll's own verdict.
+        """
+        try:
+            await reader.aclose()
+        # conformance: ignore[E004] closing a read-only Temporal reader after the poll must never replace the poll's verdict; the warning records it
+        except Exception:
+            logger.warning("could not close the Temporal reader", exc_info=True)
 
     def _resolved_temporal_address(self) -> str:
         """Temporal frontend to read pollers from, or ``""`` to stay inferential.

@@ -38,7 +38,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 31 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 149 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 32 |
-| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 528 |
+| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 537 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
 | `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
@@ -11882,6 +11882,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** The outbound call shapes a run makes, as profile keys.
 - **Defined in:** `application_sdk/testing/harness/budgets.py`
 
+#### `CapacityWait`
+
+- **Import:** `from application_sdk.testing.harness.automation_engine import CapacityWait`
+- **Signature:** `class CapacityWait(nodes: tuple[str, ...], queues: tuple[str, ...], waited_seconds: float, budget_seconds: float)`
+- **Summary:** A wait that stopped because nothing claimed a node's work in time.
+- **Defined in:** `application_sdk/testing/harness/automation_engine/_liveness.py`
+
 #### `CategoryResult`
 
 - **Import:** `from application_sdk.testing.parity import CategoryResult`
@@ -12443,6 +12450,20 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** Nothing ever started, so the budget was spent waiting for work to begin.
 - **Defined in:** `application_sdk/testing/harness/outcome.py`
 
+#### `NodeLivenessReader`
+
+- **Import:** `from application_sdk.testing.harness.automation_engine import NodeLivenessReader`
+- **Signature:** `class NodeLivenessReader`
+- **Summary:** Reads what one AE node's Temporal work is doing.
+- **Defined in:** `application_sdk/testing/harness/automation_engine/_liveness.py`
+
+#### `NoWorkerCapacityError`
+
+- **Import:** `from application_sdk.testing.harness.automation_engine import NoWorkerCapacityError`
+- **Signature:** `class NoWorkerCapacityError(*, ...)`
+- **Summary:** A node's work stayed queued past the capacity budget with no worker taking it.
+- **Defined in:** `application_sdk/testing/harness/automation_engine/_errors.py`
+
 #### `NoWorkerOnTaskQueueError`
 
 - **Import:** `from application_sdk.testing.harness.automation_engine import NoWorkerOnTaskQueueError`
@@ -12470,6 +12491,27 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Signature:** `class OutputViolation(rule: RuleKind, field: str, message: str, file: str = '', line: int = 0) -> None`
 - **Summary:** One example of a broken rule.
 - **Defined in:** `application_sdk/testing/integration/output_schema.py`
+
+#### `PendingTask`
+
+- **Import:** `from application_sdk.testing.harness.temporal import PendingTask`
+- **Signature:** `class PendingTask(*, ...)`
+- **Summary:** One task an open workflow is waiting on.
+- **Defined in:** `application_sdk/testing/harness/temporal/_states.py`
+
+#### `PendingTaskKind`
+
+- **Import:** `from application_sdk.testing.harness.temporal import PendingTaskKind`
+- **Signature:** `class PendingTaskKind`
+- **Summary:** What kind of work a pending task is.
+- **Defined in:** `application_sdk/testing/harness/temporal/_states.py`
+
+#### `PendingTaskState`
+
+- **Import:** `from application_sdk.testing.harness.temporal import PendingTaskState`
+- **Signature:** `class PendingTaskState`
+- **Summary:** Where a pending task is between being queued and being worked on.
+- **Defined in:** `application_sdk/testing/harness/temporal/_states.py`
 
 #### `PodPhase`
 
@@ -12900,6 +12942,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** One loop's client, plus whatever transport is holding it up.
 - **Defined in:** `application_sdk/testing/harness/temporal/client.py`
 
+#### `TemporalNodeLiveness`
+
+- **Import:** `from application_sdk.testing.harness.automation_engine import TemporalNodeLiveness`
+- **Signature:** `class TemporalNodeLiveness(reader: TemporalServiceReader)`
+- **Summary:** Reads an AE node's liveness from the tenant's Temporal.
+- **Defined in:** `application_sdk/testing/harness/automation_engine/_liveness.py`
+
 #### `TemporalReader`
 
 - **Import:** `from application_sdk.testing.harness.temporal import TemporalReader`
@@ -13053,6 +13102,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Import:** `from application_sdk.testing.harness.temporal import WorkflowExecutionStatus`
 - **Signature:** `class WorkflowExecutionStatus`
 - **Summary:** Terminal and non-terminal states a workflow execution can report.
+- **Defined in:** `application_sdk/testing/harness/temporal/_states.py`
+
+#### `WorkflowLiveness`
+
+- **Import:** `from application_sdk.testing.harness.temporal import WorkflowLiveness`
+- **Signature:** `class WorkflowLiveness(*, ...)`
+- **Summary:** What an open workflow tree is doing right now.
 - **Defined in:** `application_sdk/testing/harness/temporal/_states.py`
 
 #### `WorkflowNotFoundError`
@@ -14422,6 +14478,14 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Signature:** `temporary_path(tmp_path_factory: pytest.TempPathFactory, integration_options: KitOptions) -> Iterator[Path]`
 - **Summary:** Point ``constants.TEMPORARY_PATH`` at a session temp dir, and yield it.
 - **Defined in:** `application_sdk/testing/integration/fixtures.py`
+
+#### `tenant_frontend_connection`
+
+- **Import:** `from application_sdk.testing.harness.temporal import tenant_frontend_connection`
+- **Also importable from:** `application_sdk.testing.harness.temporal.client`
+- **Signature:** `tenant_frontend_connection(*, *, ...)`
+- **Summary:** Connect to a tenant's public Temporal frontend with the tenant OAuth client.
+- **Defined in:** `application_sdk/testing/harness/temporal/client.py`
 
 #### `validate_asset`
 

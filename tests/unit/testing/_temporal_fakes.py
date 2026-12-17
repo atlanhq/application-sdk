@@ -41,7 +41,12 @@ from temporalio.api.common.v1 import WorkflowExecution as WireWorkflowExecution
 from temporalio.api.deployment.v1 import WorkerDeploymentOptions
 from temporalio.api.enums.v1 import WorkflowExecutionStatus as WireStatus
 from temporalio.api.taskqueue.v1 import PollerInfo as WirePollerInfo
-from temporalio.api.workflow.v1 import WorkflowExecutionInfo
+from temporalio.api.workflow.v1 import (
+    PendingActivityInfo,
+    PendingChildExecutionInfo,
+    PendingWorkflowTaskInfo,
+    WorkflowExecutionInfo,
+)
 from temporalio.api.workflowservice.v1 import (
     DescribeTaskQueueRequest,
     DescribeTaskQueueResponse,
@@ -140,6 +145,9 @@ async def workflow_description(
     started_at: datetime | None = None,
     closed_at: datetime | None = None,
     workflow_type: str = "MetadataExtraction",
+    pending_activities: Sequence[PendingActivityInfo] = (),
+    pending_children: Sequence[PendingChildExecutionInfo] = (),
+    pending_workflow_task: PendingWorkflowTaskInfo | None = None,
 ) -> WorkflowExecutionDescription:
     """A real ``WorkflowExecutionDescription``, built from a real wire response.
 
@@ -158,8 +166,15 @@ async def workflow_description(
         info.start_time.FromDatetime(started_at)
     if closed_at is not None:
         info.close_time.FromDatetime(closed_at)
+    response = DescribeWorkflowExecutionResponse(
+        workflow_execution_info=info,
+        pending_activities=list(pending_activities),
+        pending_children=list(pending_children),
+    )
+    if pending_workflow_task is not None:
+        response.pending_workflow_task.CopyFrom(pending_workflow_task)
     return await WorkflowExecutionDescription._from_raw_description(
-        DescribeWorkflowExecutionResponse(workflow_execution_info=info),
+        response,
         "default",
         DataConverter.default,
     )

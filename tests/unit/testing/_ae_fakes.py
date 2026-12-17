@@ -47,6 +47,9 @@ from application_sdk.testing.harness.automation_engine import (
     RunSnapshot,
     WorkflowSlugScan,
 )
+from application_sdk.testing.harness.automation_engine._liveness import (
+    NodeLivenessReader,
+)
 
 
 class _Now:
@@ -346,6 +349,8 @@ class FakeAE:
         stall_grace_seconds: int | None = None,
         stall_task_queue: str = "",
         progress_stall_seconds: int | None = None,
+        liveness: NodeLivenessReader | None = None,
+        capacity_wait_seconds: int | None = None,
     ) -> DAGRunResult:
         self._record("poll_native_status", locals())
         return self._next_poll()

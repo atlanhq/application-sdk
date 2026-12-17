@@ -75,13 +75,14 @@ Module map:
     ``temporalio`` backend behind it. The poller read makes an *observation*
     available where ``NoWorkerOnTaskQueueError`` reasons from three minutes of
     silence. Child H adopted it, and adopted it as an **addition**: the leaf
-    still fires on the inference, and where a suite has a route to a frontend
-    (``BaseE2ETest.temporal_address`` / ``E2E_TEMPORAL_ADDRESS``, off by default)
-    it now carries what Temporal reported alongside it. Off by default because
-    the connector CI runner has no route into a tenant's vcluster — the same
-    constraint that makes the AE submit the only tenant-facing probe of the
-    installed app pod — so replacing the inference outright would have replaced
-    a working diagnosis with an unreachable one.
+    still fires on the inference, and where a suite has a route to a frontend it
+    carries what Temporal reported alongside it. The route is a configured
+    address (``BaseE2ETest.temporal_address`` / ``E2E_TEMPORAL_ADDRESS``) or,
+    failing that, the tenant's public frontend reached with the tenant OAuth
+    client, which is the route the CI worker itself polls through. A read that
+    fails leaves the inference as the whole diagnosis. The same reader also
+    tells the AE poll whether a ``Running`` node is waiting for a worker or
+    stuck (FND-6513).
 
     It was not lifted from code in this repo — the poller half re-expresses
     ``suite/ports/temporal.py`` in ``atlanhq/app-runtime-test-suite``, so its

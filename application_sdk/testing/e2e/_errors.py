@@ -36,6 +36,7 @@ from application_sdk.testing.harness.automation_engine._errors import (
     AtlanApiTimeoutError,
     AutomationEngineNotDispatchingError,
     DAGProgressStalledError,
+    NoWorkerCapacityError,
     NoWorkerOnTaskQueueError,
     RequestDelivery,
 )
@@ -65,6 +66,7 @@ __all__ = [
     "ManifestFileNotFoundError",
     "MissingHarnessClassAttrError",
     "MissingHarnessEnvError",
+    "NoWorkerCapacityError",
     "NoWorkerOnTaskQueueError",
     "OffTenantRequestError",
     "ProgressWatchdogUnreachableError",

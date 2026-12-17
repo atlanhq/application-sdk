@@ -95,6 +95,9 @@ from typing import TypeVar
 from temporalio.api.enums.v1 import TaskQueueType as WireTaskQueueType
 
 # conformance: ignore[P006] harness control-plane read — see the note above
+from temporalio.api.enums.v1 import PendingActivityState, PendingWorkflowTaskState
+
+# conformance: ignore[P006] harness control-plane read — see the note above
 from temporalio.api.taskqueue.v1 import PollerInfo as WirePollerInfo
 
 # conformance: ignore[P006] harness control-plane read — see the note above
@@ -120,9 +123,13 @@ from application_sdk.testing.harness.temporal._errors import (
     WorkflowNotFoundError,
 )
 from application_sdk.testing.harness.temporal._states import (
+    PendingTask,
+    PendingTaskKind,
+    PendingTaskState,
     PollerInfo,
     TaskQueueType,
     WorkflowExecutionStatus,
+    WorkflowLiveness,
     WorkflowStatus,
 )
 
@@ -135,6 +142,7 @@ __all__ = [
     "TemporalServiceReader",
     "frontend_connection",
     "port_forwarded_connection",
+    "tenant_frontend_connection",
 ]
 
 #: Default per-call bound on a Temporal read. Distinct from any enclosing wait's
@@ -159,6 +167,28 @@ _WIRE_QUEUE_TYPES: dict[TaskQueueType, WireTaskQueueType.ValueType] = {
     TaskQueueType.WORKFLOW: WireTaskQueueType.TASK_QUEUE_TYPE_WORKFLOW,
     TaskQueueType.ACTIVITY: WireTaskQueueType.TASK_QUEUE_TYPE_ACTIVITY,
     TaskQueueType.NEXUS: WireTaskQueueType.TASK_QUEUE_TYPE_NEXUS,
+}
+
+#: Most workflows one :meth:`TemporalServiceReader.workflow_liveness` read
+#: describes. An Automation Engine node is at most a few levels deep (the node's
+#: child workflow, and a child that workflow starts, such as a publish run), so
+#: this bounds a pathological tree without cutting a real one short.
+_MAX_LIVENESS_WORKFLOWS = 8
+
+#: The wire's pending-activity states, narrowed to the ones a wait acts on.
+_ACTIVITY_STATES: dict[int, PendingTaskState] = {
+    PendingActivityState.PENDING_ACTIVITY_STATE_SCHEDULED: PendingTaskState.SCHEDULED,
+    PendingActivityState.PENDING_ACTIVITY_STATE_STARTED: PendingTaskState.STARTED,
+}
+
+#: The wire's pending-workflow-task states, narrowed the same way.
+_WORKFLOW_TASK_STATES: dict[int, PendingTaskState] = {
+    PendingWorkflowTaskState.PENDING_WORKFLOW_TASK_STATE_SCHEDULED: (
+        PendingTaskState.SCHEDULED
+    ),
+    PendingWorkflowTaskState.PENDING_WORKFLOW_TASK_STATE_STARTED: (
+        PendingTaskState.STARTED
+    ),
 }
 
 #: gRPC statuses that mean "the transport is gone", as opposed to "the frontend
@@ -247,6 +277,101 @@ async def frontend_connection(
             cause=error,
         ) from error
     return TemporalConnection(client=client, namespace=namespace, address=address)
+
+
+async def tenant_frontend_connection(
+    *,
+    address: str,
+    namespace: str,
+    client_id: str,
+    client_secret: str,
+    base_url: str,
+    connect_max_attempts: int = 3,
+) -> TemporalConnection:
+    """Connect to a tenant's public Temporal frontend with the tenant OAuth client.
+
+    How a CI runner reaches a tenant's Temporal. It is the same route the app's
+    own CI worker takes to poll its queue: TLS to ``<tenant>-temporal.atlan.com``
+    with a ``client_credentials`` token from the tenant's identity provider. It
+    goes through the SDK's own connect, so it gets the same proxy handling as
+    the worker, and its token is refreshed in the background for as long as the
+    connection is open.
+
+    The address is pre-resolved to IPv4 here, with the hostname kept for TLS,
+    as the worker does. The worker only does that in self-deployed-runtime mode,
+    and a CI runner without IPv6 would otherwise have the Temporal client try an
+    AAAA record first and hang on it.
+
+    Args:
+        address: ``host:port`` of the tenant's Temporal frontend.
+        namespace: Temporal namespace to bind the client to.
+        client_id: OAuth client id. The SDK's auth manager logs it, as it does
+            for the worker; it identifies the client and grants nothing alone.
+        client_secret: OAuth client secret. Never logged and never carried on a
+            failure.
+        base_url: The tenant's base URL, from which the token URL is derived.
+        connect_max_attempts: Connection attempts before giving up. Lower than
+            the worker's default, because a harness read that cannot connect
+            falls back to inference and should not hold a poll up for long.
+
+    Returns:
+        The connection. Its :attr:`~TemporalConnection.close` stops the token
+        refresh.
+
+    Raises:
+        TemporalConnectFailedError: If no token could be acquired or the client
+            could not be established.
+    """
+    # Deferred: the SDK's connect path pulls in the worker runtime, which a
+    # reader that never connects to a tenant does not need.
+    from application_sdk.execution._temporal.auth import (  # noqa: PLC0415
+        TemporalAuthConfig,
+        TemporalAuthManager,
+    )
+    from application_sdk.execution._temporal.backend import (  # noqa: PLC0415
+        _build_temporal_proxy_config,
+        _prefer_v4_target,
+        create_temporal_client,
+    )
+
+    manager = TemporalAuthManager(
+        TemporalAuthConfig(
+            client_id=client_id, client_secret=client_secret, base_url=base_url
+        )
+    )
+    try:
+        api_key = await manager.acquire_initial_token()
+        target, tls_domain = address, ""
+        # A proxy resolves the name itself; pre-resolving would send it a bare IP.
+        if _build_temporal_proxy_config(address, tls_enabled=True) is None:
+            target, sni = await _prefer_v4_target(address)
+            tls_domain = sni or ""
+        client = await create_temporal_client(
+            target,
+            namespace,
+            api_key=api_key,
+            tls_enabled=True,
+            tls_domain=tls_domain,
+            connect_max_attempts=connect_max_attempts,
+            enable_prometheus=False,
+        )
+        manager.start_background_refresh(client)
+    # conformance: ignore[E004] re-raised immediately as a typed leaf naming the address and namespace; logging here would report the same failure twice
+    except Exception as error:
+        await manager.shutdown()
+        raise TemporalConnectFailedError(
+            message=(
+                f"Could not connect to the tenant Temporal frontend at {address} "
+                f"for namespace {namespace!r}"
+            ),
+            target=address,
+            address=address,
+            temporal_namespace=namespace,
+            cause=error,
+        ) from error
+    return TemporalConnection(
+        client=client, namespace=namespace, address=address, close=manager.shutdown
+    )
 
 
 async def port_forwarded_connection(
@@ -754,6 +879,79 @@ class TemporalServiceReader:
             return None
         return _workflow_status(description, workflow_id)
 
+    async def workflow_liveness(
+        self,
+        workflow_id: str,
+        *,
+        max_workflows: int = _MAX_LIVENESS_WORKFLOWS,
+    ) -> WorkflowLiveness | None:
+        """Return what a workflow and its open children are doing right now.
+
+        Describes the workflow, then each pending child, breadth first, until
+        the tree is read or ``max_workflows`` have been described. The answer
+        separates the two things a node status of ``Running`` hides: work that
+        is queued with no worker to take it, and work a worker has taken.
+
+        Args:
+            workflow_id: Root of the tree to read. Its latest run is read.
+            max_workflows: Most workflows to describe, root included. Bounds a
+                single read; a tree deeper than this is reported from what was
+                read.
+
+        Returns:
+            The tree's liveness, or ``None`` when the root does not exist. A
+            child that does not exist yet (started but not visible, or already
+            gone) is skipped rather than failing the read.
+
+        Raises:
+            TemporalReadFailedError: On any failure that is not a clean
+                ``NOT_FOUND``.
+        """
+        root = await self._describe_or_none(workflow_id)
+        if root is None:
+            return None
+        pending: list[PendingTask] = []
+        history_length = 0
+        read = 0
+        queue: list[WorkflowExecutionDescription] = [root]
+        while queue and read < max_workflows:
+            description = queue.pop(0)
+            read += 1
+            history_length += description.history_length
+            pending.extend(_pending_tasks(description))
+            for child in description.raw_description.pending_children:
+                if read + len(queue) >= max_workflows:
+                    break
+                found = await self._describe_or_none(child.workflow_id)
+                if found is not None:
+                    queue.append(found)
+        return WorkflowLiveness(
+            workflow_id=root.id or workflow_id,
+            open=_execution_status(root.status) is WorkflowExecutionStatus.RUNNING,
+            history_length=history_length,
+            pending=tuple(pending),
+            workflows_read=read,
+        )
+
+    async def _describe_or_none(
+        self, workflow_id: str
+    ) -> WorkflowExecutionDescription | None:
+        """Describe the latest run of *workflow_id*, or ``None`` on ``NOT_FOUND``."""
+        target = f"workflow {workflow_id}"
+        try:
+            return await self._read(
+                lambda connection: connection.client.get_workflow_handle(
+                    workflow_id
+                ).describe(rpc_timeout=self._request_timeout),
+                target=target,
+                namespace=None,
+            )
+        except TemporalReadFailedError as error:
+            if error.rpc_status != "NOT_FOUND":
+                raise
+            logger.debug("%s does not exist in this namespace (NOT_FOUND)", target)
+            return None
+
     # -- the read, with its one rebuild ------------------------------------
 
     async def _read(
@@ -870,6 +1068,60 @@ def _workflow_status(
         started_at=description.start_time,
         closed_at=description.close_time,
     )
+
+
+def _pending_tasks(description: WorkflowExecutionDescription) -> list[PendingTask]:
+    """Every task one described workflow is waiting on, as the harness's own.
+
+    An activity's queue comes from its ``activity_options``, which the server
+    fills in from 1.28. That is the queue that matters for a cold pool: a
+    publish workflow runs on one queue and dispatches its ``publish`` activities
+    to another pool's. A workflow task always runs on the workflow's own queue.
+    """
+    raw = description.raw_description
+    workflow_id = description.id
+    tasks: list[PendingTask] = []
+    for activity in raw.pending_activities:
+        queue = (
+            activity.activity_options.task_queue.name
+            if activity.HasField("activity_options")
+            else ""
+        )
+        tasks.append(
+            PendingTask(
+                kind=PendingTaskKind.ACTIVITY,
+                workflow_id=workflow_id,
+                name=activity.activity_type.name,
+                state=_ACTIVITY_STATES.get(activity.state, PendingTaskState.OTHER),
+                attempt=activity.attempt or 1,
+                task_queue=queue or None,
+                scheduled_at=(
+                    activity.scheduled_time.ToDatetime(tzinfo=UTC)
+                    if activity.HasField("scheduled_time")
+                    else None
+                ),
+                ever_started=activity.HasField("last_started_time"),
+            )
+        )
+    if raw.HasField("pending_workflow_task"):
+        task = raw.pending_workflow_task
+        tasks.append(
+            PendingTask(
+                kind=PendingTaskKind.WORKFLOW_TASK,
+                workflow_id=workflow_id,
+                name=description.workflow_type,
+                state=_WORKFLOW_TASK_STATES.get(task.state, PendingTaskState.OTHER),
+                attempt=task.attempt or 1,
+                task_queue=description.task_queue or None,
+                scheduled_at=(
+                    task.scheduled_time.ToDatetime(tzinfo=UTC)
+                    if task.HasField("scheduled_time")
+                    else None
+                ),
+                ever_started=task.HasField("started_time"),
+            )
+        )
+    return tasks
 
 
 def _execution_status(value: object) -> WorkflowExecutionStatus:

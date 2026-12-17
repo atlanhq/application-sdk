@@ -15,9 +15,13 @@ from datetime import datetime
 from enum import Enum
 
 __all__ = [
+    "PendingTask",
+    "PendingTaskKind",
+    "PendingTaskState",
     "PollerInfo",
     "TaskQueueType",
     "WorkflowExecutionStatus",
+    "WorkflowLiveness",
     "WorkflowStatus",
     "stale_version_pollers",
 ]
@@ -129,6 +133,127 @@ class WorkflowStatus:
     history_length: int = 0
     started_at: datetime | None = None
     closed_at: datetime | None = None
+
+
+class PendingTaskKind(str, Enum):
+    """What kind of work a pending task is."""
+
+    ACTIVITY = "ACTIVITY"
+    WORKFLOW_TASK = "WORKFLOW_TASK"
+
+
+class PendingTaskState(str, Enum):
+    """Where a pending task is between being queued and being worked on.
+
+    Narrowed from the wire's two enums (``PendingActivityState`` and
+    ``PendingWorkflowTaskState``) to the distinction a wait acts on. Anything
+    else the wire reports (a cancel or pause request, or a value this SDK has
+    never seen) reads as :attr:`OTHER`, which never counts as waiting.
+    """
+
+    SCHEDULED = "SCHEDULED"
+    STARTED = "STARTED"
+    OTHER = "OTHER"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PendingTask:
+    """One task an open workflow is waiting on.
+
+    Attributes:
+        kind: An activity, or the workflow's own pending workflow task.
+        workflow_id: The workflow that owns the task.
+        name: The activity type, or the workflow type for a workflow task.
+        state: Queued, being worked on, or something else.
+        attempt: The attempt the state belongs to, counted from 1.
+        task_queue: Queue the task is dispatched on, or ``None`` when the wire
+            did not say. For an activity this is the activity's own queue, which
+            is not always the workflow's: a publish workflow runs on one queue
+            and dispatches its ``publish`` activities to another pool's.
+        scheduled_at: When the task was queued, when the wire says.
+        ever_started: Whether any worker has started an attempt of this task.
+    """
+
+    kind: PendingTaskKind
+    workflow_id: str
+    name: str
+    state: PendingTaskState
+    attempt: int = 1
+    task_queue: str | None = None
+    scheduled_at: datetime | None = None
+    ever_started: bool = False
+
+    @property
+    def awaiting_first_worker(self) -> bool:
+        """True while this task has been queued and no worker has ever claimed it.
+
+        Only the first attempt counts. A later attempt that is ``SCHEDULED`` is a
+        retry waiting out its backoff after a worker already took and failed the
+        task, which is not a capacity wait: an activity retrying through repeated
+        heartbeat timeouts is exactly the wedge a progress watchdog exists to
+        catch.
+        """
+        return (
+            self.state is PendingTaskState.SCHEDULED
+            and self.attempt <= 1
+            and not self.ever_started
+        )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class WorkflowLiveness:
+    """What an open workflow tree is doing right now.
+
+    Built by
+    :meth:`~application_sdk.testing.harness.temporal.TemporalServiceReader.workflow_liveness`
+    from ``DescribeWorkflowExecution`` on a workflow and, recursively, on its
+    pending children.
+
+    Attributes:
+        workflow_id: The root of the tree that was read.
+        open: Whether the root workflow is still running.
+        history_length: Events across every workflow read in the tree. Grows only
+            when something really happens: a task completes, a child starts, a
+            timer fires. A heartbeat or a retry attempt does not add an event.
+        pending: Every pending task across the tree.
+        workflows_read: How many workflows the read described.
+    """
+
+    workflow_id: str
+    open: bool
+    history_length: int = 0
+    pending: tuple[PendingTask, ...] = ()
+    workflows_read: int = 1
+
+    @property
+    def awaiting_worker(self) -> bool:
+        """True when the tree has pending work and none of it has a worker yet.
+
+        Every pending task must be a first attempt that no worker has claimed. A
+        tree with nothing pending is not waiting: it is between tasks or about to
+        close. A tree with one task claimed is being worked on, so it is not
+        waiting either, even if another task beside it is still queued.
+        """
+        return bool(self.pending) and all(
+            task.awaiting_first_worker for task in self.pending
+        )
+
+    @property
+    def unclaimed_queues(self) -> tuple[str, ...]:
+        """The queues of the tasks no worker has claimed, sorted, without repeats.
+
+        A task whose queue the wire did not name is left out, so the result can
+        be empty even while :attr:`awaiting_worker` is true.
+        """
+        return tuple(
+            sorted(
+                {
+                    task.task_queue
+                    for task in self.pending
+                    if task.awaiting_first_worker and task.task_queue
+                }
+            )
+        )
 
 
 def stale_version_pollers(

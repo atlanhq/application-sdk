@@ -432,12 +432,16 @@ class _Reader:
         self._pollers = pollers
         self._error = error
         self.queries: list[tuple[str, str]] = []
+        self.closed = False
 
     async def __aenter__(self) -> _Reader:
         return self
 
     async def __aexit__(self, *_exc: Any) -> bool:
         return False
+
+    async def aclose(self) -> None:
+        self.closed = True
 
     async def task_queue_pollers(
         self, queue: str, *, namespace: str
@@ -468,11 +472,11 @@ def _poller(identity: str, build_id: str | None = None) -> PollerInfo:
 
 class TestObservedPollers:
     def test_no_address_leaves_the_diagnosis_inferential(self) -> None:
-        """The default, and what a connector CI leg always gets.
+        """No configured address and no tenant OAuth client: no route at all.
 
-        The runner has no route into the tenant vcluster, which is the same
-        constraint that makes the AE submit the only tenant-facing probe of the
-        installed app pod.
+        A CI leg has the tenant OAuth client and so a route through the tenant's
+        public frontend (see :class:`TestTemporalRoute`); without either, the
+        diagnosis stays an inference.
         """
         assert _run_sync(_suite()._observed_pollers()) is None
 
@@ -762,3 +766,170 @@ class TestBudgetsComeFromTheClassAttributes:
         assert retry is not None
         assert retry.retries == mapping["retries"]
         assert retry.sleep_seconds == mapping["retry_sleep_seconds"]
+
+
+# ---------------------------------------------------------------------------
+# FND-6513: the route to Temporal, and the liveness read on the AE poll
+# ---------------------------------------------------------------------------
+
+
+def _tenant_auth(
+    base_url: str = "https://acme.atlan.com", *, oauth: bool = True
+) -> Any:
+    from application_sdk.testing.harness.identity import TenantAuth
+
+    return TenantAuth(
+        base_url=base_url,
+        api_key="key",
+        oauth_client_id="client" if oauth else None,
+        oauth_client_secret="secret" if oauth else None,
+    )
+
+
+class TestTemporalRoute:
+    """A configured address first; else the tenant's public frontend."""
+
+    @pytest.mark.parametrize(
+        ("base_url", "expected"),
+        [
+            ("https://acme.atlan.com", "acme-temporal.atlan.com:443"),
+            ("https://acme-dev.atlan.com/", "acme-dev-temporal.atlan.com:443"),
+            ("https://tenant.example.com", ""),
+            ("https://atlan.com", ""),
+            ("", ""),
+        ],
+    )
+    def test_the_tenant_frontend_follows_the_ci_naming_convention(
+        self, base_url: str, expected: str
+    ) -> None:
+        from application_sdk.testing.e2e._base_poll import _tenant_temporal_address
+
+        assert _tenant_temporal_address(base_url) == expected
+
+    def test_a_configured_address_wins(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("E2E_TEMPORAL_ADDRESS", raising=False)
+        suite = _suite()
+        suite.temporal_address = "127.0.0.1:7233"  # type: ignore[misc]
+        suite._auth = _tenant_auth()  # type: ignore[attr-defined]
+
+        route = suite._temporal_route()
+
+        assert route is not None
+        assert route.address == "127.0.0.1:7233"
+
+    def test_the_tenant_oauth_client_opens_the_tenant_route(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("E2E_TEMPORAL_ADDRESS", raising=False)
+        suite = _suite()
+        suite._auth = _tenant_auth()  # type: ignore[attr-defined]
+
+        route = suite._temporal_route()
+
+        assert route is not None
+        assert route.address == "acme-temporal.atlan.com:443"
+
+    def test_without_the_oauth_client_there_is_no_route(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("E2E_TEMPORAL_ADDRESS", raising=False)
+        suite = _suite()
+        suite._auth = _tenant_auth(oauth=False)  # type: ignore[attr-defined]
+
+        assert suite._temporal_route() is None
+
+    def test_a_non_tenant_domain_has_no_route(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("E2E_TEMPORAL_ADDRESS", raising=False)
+        suite = _suite()
+        suite._auth = _tenant_auth("https://tenant.example.com")  # type: ignore[attr-defined]
+
+        assert suite._temporal_route() is None
+
+    def test_no_tenant_credentials_means_no_route(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for name in ("E2E_TEMPORAL_ADDRESS", "ATLAN_BASE_URL", "ATLAN_API_KEY"):
+            monkeypatch.delenv(name, raising=False)
+
+        assert _suite()._temporal_route() is None
+
+
+class TestPollDagLiveness:
+    """The AE poll is handed a liveness reader when there is a route."""
+
+    def test_a_route_hands_the_poll_a_liveness_reader_and_closes_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from application_sdk.testing.harness.automation_engine import (
+            TemporalNodeLiveness,
+        )
+
+        monkeypatch.delenv("E2E_TEMPORAL_ADDRESS", raising=False)
+        reader = _Reader([])
+        _install_reader(monkeypatch, reader)
+        suite = _suite()
+        suite._auth = _tenant_auth()  # type: ignore[attr-defined]
+        fake = FakeAE(succeeded("extract"))
+        suite._ae = fake  # type: ignore[attr-defined]
+
+        _run_sync(suite._poll_dag("run-1"))
+
+        (call,) = fake.calls_to("poll_native_status")
+        assert isinstance(call["liveness"], TemporalNodeLiveness)
+        assert call["capacity_wait_seconds"] == suite.ae_capacity_wait_seconds
+        assert reader.closed
+
+    def test_zero_capacity_turns_the_liveness_read_off(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("E2E_TEMPORAL_ADDRESS", raising=False)
+        suite = _suite()
+        suite.ae_capacity_wait_seconds = 0  # type: ignore[misc]
+        suite._auth = _tenant_auth()  # type: ignore[attr-defined]
+        fake = FakeAE(succeeded("extract"))
+        suite._ae = fake  # type: ignore[attr-defined]
+
+        _run_sync(suite._poll_dag("run-1"))
+
+        (call,) = fake.calls_to("poll_native_status")
+        assert call["liveness"] is None
+
+    def test_without_a_route_the_poll_judges_node_status_alone(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for name in ("E2E_TEMPORAL_ADDRESS", "ATLAN_BASE_URL", "ATLAN_API_KEY"):
+            monkeypatch.delenv(name, raising=False)
+        suite = _suite()
+        fake = FakeAE(succeeded("extract"))
+        suite._ae = fake  # type: ignore[attr-defined]
+
+        _run_sync(suite._poll_dag("run-1"))
+
+        (call,) = fake.calls_to("poll_native_status")
+        assert call["liveness"] is None
+
+
+def test_a_capacity_wait_is_not_annotated_with_the_extract_queue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The capacity leaf is about the queue the work went to, not the extract
+    queue, so the extract-queue poller note must not be attached to it."""
+    from application_sdk.testing.e2e._errors import NoWorkerCapacityError
+
+    monkeypatch.delenv("E2E_TEMPORAL_ADDRESS", raising=False)
+    reader = _Reader([])
+    _install_reader(monkeypatch, reader)
+    suite = _suite()
+    suite._auth = _tenant_auth()  # type: ignore[attr-defined]
+    original = NoWorkerCapacityError(message="nothing claimed publish in 900s")
+    suite._ae = FakeAE(original)  # type: ignore[attr-defined]
+
+    with pytest.raises(NoWorkerCapacityError) as exc:
+        _run_sync(suite._poll_dag("run-1"))
+
+    assert exc.value is original
+    assert exc.value.observed_pollers is None
+    assert not getattr(exc.value, "__notes__", [])
+    assert reader.queries == []

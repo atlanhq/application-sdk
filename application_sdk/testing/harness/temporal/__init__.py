@@ -11,18 +11,18 @@ other detector at all: a queue name that is well formed and refers to nothing,
 where every string comparison passes and the queue simply does not exist.
 
 **Adopted where a suite has a route, alongside the inference — not instead of
-it.** ``poll_native_status`` still infers, and that inference is still what
-fires; :meth:`~application_sdk.testing.e2e.base.BaseE2ETest._read_queue_pollers`
-is the one place ``testing/e2e`` reads this module, and it answers ``None``
-whenever no ``temporal_address`` is configured or the frontend could not be
-read. Two callers use it: the stall guard's ``NoWorkerOnTaskQueueError``, which
+it.** ``testing/e2e`` reaches this module through
+:meth:`~application_sdk.testing.e2e.base.BaseE2ETest._temporal_route`: a
+configured ``temporal_address``, or else the tenant's public frontend over TLS
+with the tenant OAuth client, which is the route the CI worker itself polls
+through. Three callers use it. The stall guard's ``NoWorkerOnTaskQueueError``
 gets Temporal's answer appended to its inference, and the stuck-node diagnostic
-(FND-1880), which uses a zero-poller reading to say whether a still-``Running``
-node was ever *claimed* rather than asserting a cause. The distinction is worth
-keeping straight in both directions: a connector CI runner has no route into the
-tenant vcluster, so claiming the inference has been replaced would misreport the
-tree, and describing this module as merely optional would understate why the read
-has to exist for either caller to report a measurement at all.
+(FND-1880) uses a zero-poller reading to say whether a still-``Running`` node was
+ever *claimed* rather than asserting a cause. The AE poll itself reads
+:meth:`TemporalServiceReader.workflow_liveness` for every open node (FND-6513),
+so a node whose work is queued with no worker yet is not judged stuck by a
+wall-clock watchdog. Every one of them falls back to what node status alone
+says when the read fails, so a route that does not work changes no verdict.
 
 Read-only, like :mod:`application_sdk.testing.harness.cluster`, and for the same
 reason: scenario-side mutation stays scenario-side. Starting work already has a
@@ -51,13 +51,15 @@ Module map:
 
 ``_states``
     :class:`PollerInfo`, :class:`WorkflowStatus`,
-    :class:`WorkflowExecutionStatus`, :class:`TaskQueueType`, and the one pure
-    predicate over them, :func:`stale_version_pollers`.
+    :class:`WorkflowExecutionStatus`, :class:`TaskQueueType`,
+    :class:`WorkflowLiveness` and its :class:`PendingTask`, and the one pure
+    predicate over pollers, :func:`stale_version_pollers`.
 ``_protocols``
     :class:`TemporalReader`.
 ``client``
-    :class:`TemporalServiceReader` and the two connection factories,
-    :func:`frontend_connection` and :func:`port_forwarded_connection`.
+    :class:`TemporalServiceReader` and the three connection factories,
+    :func:`frontend_connection`, :func:`tenant_frontend_connection` and
+    :func:`port_forwarded_connection`.
 ``_errors``
     The three leaves a read can raise before there is a verdict.
 """
@@ -70,9 +72,13 @@ from application_sdk.testing.harness.temporal._errors import (
 )
 from application_sdk.testing.harness.temporal._protocols import TemporalReader
 from application_sdk.testing.harness.temporal._states import (
+    PendingTask,
+    PendingTaskKind,
+    PendingTaskState,
     PollerInfo,
     TaskQueueType,
     WorkflowExecutionStatus,
+    WorkflowLiveness,
     WorkflowStatus,
     stale_version_pollers,
 )
@@ -81,15 +87,20 @@ from application_sdk.testing.harness.temporal.client import (
     TemporalServiceReader,
     frontend_connection,
     port_forwarded_connection,
+    tenant_frontend_connection,
 )
 
 __all__ = [
     # Protocol
     "TemporalReader",
     # States, and the one predicate over them
+    "PendingTask",
+    "PendingTaskKind",
+    "PendingTaskState",
     "PollerInfo",
     "TaskQueueType",
     "WorkflowExecutionStatus",
+    "WorkflowLiveness",
     "WorkflowStatus",
     "stale_version_pollers",
     # The backend, and where its credentials come from
@@ -97,6 +108,7 @@ __all__ = [
     "TemporalServiceReader",
     "frontend_connection",
     "port_forwarded_connection",
+    "tenant_frontend_connection",
     # Leaves
     "TemporalConnectFailedError",
     "TemporalReadFailedError",
