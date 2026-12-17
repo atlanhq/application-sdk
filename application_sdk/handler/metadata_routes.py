@@ -203,9 +203,12 @@ def tree_input_contract(
 ) -> type[BaseModel]:
     """The generated ``AppInputContract`` for *entrypoint*, resolved from disk.
 
-    Looks where the contract toolkit writes it: ``generated/<ep>/_input.py``
-    (or the bundle relocation ``<package>/<ep>/_input.py``) for a nested entry
-    point, ``generated/_input.py`` for the app-level one. Raises
+    Looks where the contract toolkit writes it:
+    ``generated/<ep_snake>/_input.py`` for a nested entry point,
+    ``generated/_input.py`` for the app-level one. ``<package>/<ep_snake>/_input.py``
+    is the legacy fallback: an older toolkit wrote a hyphenated entry point's file
+    under its kebab-case dir, which Python cannot import, so apps copied it
+    there. Raises
     ``HTTPException(404)`` when there is none.
     """
     default = tree_default_entrypoint(generated_dir)

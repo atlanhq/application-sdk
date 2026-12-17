@@ -837,10 +837,11 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="E014",
         canonical_reference=(
-            "atlan-metabase-app app/utils.py — a candidate date-format mismatch "
-            "logs at DEBUG without a traceback. When `iter_jsonl` skips an "
-            "unparseable record, it logs at WARNING with exc_info=True before "
-            "continuing."
+            "atlan-metabase-app app/utils.py — the expected ValueError for a candidate "
+            "date-format mismatch is logged at DEBUG without exc_info before continuing. "
+            "For an unparseable JSONL line, the same file's `iter_jsonl` logs at WARNING "
+            "with exc_info=True before continuing. Reserve tracebacks for "
+            "genuine unexpected failures, not routine format probes."
         ),
         scope=RuleScope.BOTH,
         name="ExceptLoopControlSwallow",

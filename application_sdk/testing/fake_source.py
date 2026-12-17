@@ -642,15 +642,17 @@ class HttpFakeSource:
                 # Wrap the listening socket so every accepted connection is TLS.
                 # Handshake is deferred to get_request (do_handshake_on_connect=
                 # False) so a TCP peer that never speaks TLS cannot stall
-                # serve_forever, and therefore stop(), inside accept(). TLS 1.2
-                # is the floor: a test fake has no reason to speak 1.0/1.1, and
-                # leaving them enabled trips CodeQL py/insecure-protocol. Set it
-                # through minimum_version only: ssl.OP_NO_TLS* is deprecated, and
-                # the suite fails a DeprecationWarning raised from SDK code.
+                # serve_forever, and therefore stop(), inside accept().
+                # Apply a secure floor before binding TLS, preserving a caller's
+                # stricter minimum. Fail before serving an unusable TLS range.
                 tls = self.ssl_context
-                if tls.minimum_version < ssl.TLSVersion.TLSv1_2:
-                    tls.minimum_version = ssl.TLSVersion.TLSv1_2
-                server.socket = tls.wrap_socket(  # codeql[py/insecure-protocol]
+                tls.minimum_version = max(tls.minimum_version, ssl.TLSVersion.TLSv1_2)
+                if (
+                    tls.maximum_version != ssl.TLSVersion.MAXIMUM_SUPPORTED
+                    and tls.maximum_version < tls.minimum_version
+                ):
+                    raise ValueError("Fake source requires TLS 1.2 or later")
+                server.socket = tls.wrap_socket(
                     server.socket, server_side=True, do_handshake_on_connect=False
                 )
             thread = threading.Thread(

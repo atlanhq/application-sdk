@@ -1270,3 +1270,114 @@ def test_module_compiles_without_syntax_warning() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         compile(source, module.__file__, "exec")
+
+
+# ── K004: a hyphenated entrypoint's input package dir (FND-6454) ─────────────
+
+_HYPHENATED_BUNDLE_APP_PKL = dedent("""\
+    amends "@app-contract-toolkit/App.pkl"
+
+    name = "demo"
+
+    entrypoints {
+      new Entrypoint {
+        name = "usage-stats"
+      }
+    }
+""")
+
+
+def _hyphenated_bundle_files(input_dir: str) -> dict[str, str]:
+    """A bundle whose one entrypoint is ``usage-stats``, with ``_input.py`` in
+    *input_dir* and everything else under the wire-name directory."""
+    files = _clean_files()
+    files["contract/app.pkl"] = _HYPHENATED_BUNDLE_APP_PKL
+    del files["app/generated/manifest.json"]
+    del files["app/generated/_input.py"]
+    del files["app/generated/_e2e_base.py"]
+    files["app/generated/usage-stats/manifest.json"] = "{}\n"
+    files["app/generated/usage-stats/_e2e_base.py"] = (
+        _BANNER + "class BaseE2E:\n    pass\n"
+    )
+    files[f"app/generated/{input_dir}/_input.py"] = _BANNER + "x = 1\n"
+    files[f"app/generated/{input_dir}/__init__.py"] = ""
+    return files
+
+
+@pytest.mark.parametrize("input_dir", ["usage_stats", "usage-stats"])
+def test_k004_hyphenated_entrypoint_input_in_either_dir_no_finding(
+    tmp_path: Path, input_dir: str
+) -> None:
+    """The toolkit writes a hyphenated entrypoint's ``_input.py`` to the
+    snake_case package dir, and wrote it to the wire-name dir before that.
+    Both satisfy K004, so a toolkit bump is not needed to stay green."""
+    files = _hyphenated_bundle_files(input_dir)
+    assert [f for f in _scan(tmp_path, files) if f.rule_id == "K004"] == []
+
+
+def test_k004_hyphenated_entrypoint_missing_input_names_package_dir(
+    tmp_path: Path,
+) -> None:
+    """A missing ``_input.py`` is reported where the current toolkit writes it."""
+    files = _hyphenated_bundle_files("usage_stats")
+    del files["app/generated/usage_stats/_input.py"]
+    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K004"]
+    assert len(findings) == 1
+    assert "app/generated/usage_stats/_input.py" in findings[0].message
+
+
+def test_k004_hyphenated_entrypoint_manifest_stays_under_wire_name(
+    tmp_path: Path,
+) -> None:
+    """Only ``_input.py`` moved: a manifest in the snake_case dir does not count."""
+    files = _hyphenated_bundle_files("usage_stats")
+    files["app/generated/usage_stats/manifest.json"] = files.pop(
+        "app/generated/usage-stats/manifest.json"
+    )
+    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K004"]
+    assert len(findings) == 1
+    assert "app/generated/usage-stats/manifest.json" in findings[0].message
+
+
+# ── K004 on real toolkit output (FND-6454) ───────────────────────────────────
+
+_HYPHENATED_EXAMPLE = (
+    Path(__file__).resolve().parents[3]
+    / "contract-toolkit"
+    / "examples"
+    / "hyphenated-entrypoint"
+)
+
+
+def _hyphenated_example_files() -> dict[str, str]:
+    """The toolkit's committed hyphenated-entrypoint example, laid out as an app
+    repo: its root contract as ``contract/app.pkl``, plus the real output."""
+    files = {
+        p.relative_to(_HYPHENATED_EXAMPLE).as_posix(): p.read_text(encoding="utf-8")
+        for p in sorted((_HYPHENATED_EXAMPLE / "app" / "generated").rglob("*"))
+        if p.is_file()
+    }
+    files["atlan.yaml"] = (_HYPHENATED_EXAMPLE / "atlan.yaml").read_text(
+        encoding="utf-8"
+    )
+    files["contract/app.pkl"] = (_HYPHENATED_EXAMPLE / "app.pkl").read_text(
+        encoding="utf-8"
+    )
+    return files
+
+
+def test_k004_real_hyphenated_toolkit_output_has_no_finding(tmp_path: Path) -> None:
+    files = _hyphenated_example_files()
+    assert "app/generated/usage_stats/_input.py" in files
+    assert "app/generated/usage-stats/_input.py" not in files
+    assert [f for f in _scan(tmp_path, files) if f.rule_id == "K004"] == []
+
+
+def test_k004_real_hyphenated_toolkit_output_missing_input_names_package_dir(
+    tmp_path: Path,
+) -> None:
+    files = _hyphenated_example_files()
+    del files["app/generated/usage_stats/_input.py"]
+    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K004"]
+    assert len(findings) == 1
+    assert "app/generated/usage_stats/_input.py" in findings[0].message

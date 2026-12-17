@@ -370,6 +370,29 @@ class TestLifecycle:
                 assert resp.status == 200
                 assert msgspec.json.decode(resp.read()) == {"ok": True}
 
+    @pytest.mark.parametrize(
+        ("requested", "expected"),
+        [
+            (ssl.TLSVersion.MINIMUM_SUPPORTED, ssl.TLSVersion.TLSv1_2),
+            (ssl.TLSVersion.TLSv1_3, ssl.TLSVersion.TLSv1_3),
+        ],
+    )
+    def test_tls_floor_keeps_stricter_contexts(
+        self, requested: ssl.TLSVersion, expected: ssl.TLSVersion
+    ) -> None:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = requested
+        with HttpFakeSource(ssl_context=context):
+            assert context.minimum_version == expected
+
+    def test_incompatible_tls_range_fails_before_serving(self) -> None:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
+        with pytest.raises(ValueError, match=r"TLS 1\.2"):
+            with HttpFakeSource(ssl_context=context):
+                pytest.fail("an incompatible TLS range must not start")
+
     def test_plain_http_stays_the_default(self) -> None:
         """No ssl_context means no behaviour change for every existing caller."""
         source = HttpFakeSource()

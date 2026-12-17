@@ -721,9 +721,11 @@ outright crash — callers may act on the wrong result for a long time.
 
 ### What correct looks like
 
-- **Compliant example:** atlan-metabase-app app/utils.py — a candidate date-format mismatch logs at DEBUG without
-  a traceback. When `iter_jsonl` skips an unparseable record, it logs at WARNING with
-  exc_info=True before continuing.
+- **Compliant example:** atlan-metabase-app app/utils.py — the expected ValueError for a candidate date-format
+  mismatch is logged at DEBUG without exc_info before continuing. For an unparseable
+  JSONL line, the same file's `iter_jsonl` logs at WARNING with exc_info=True before
+  continuing. Reserve tracebacks for genuine unexpected failures, not routine format
+  probes.
 - **Fix by:** [`programs/areas/error-handling.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/error-handling.prose.md)
 
 An `except` block inside a loop whose body is only `continue`, `break`, or `pass` — with

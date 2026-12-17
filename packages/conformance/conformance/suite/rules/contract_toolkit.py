@@ -504,6 +504,13 @@ RULES: tuple[RuleDefinition, ...] = (
             "``atlan.yaml`` stays in scope for both — a bundle root emits it "
             "too.\n"
             "\n"
+            "**Hyphenated entrypoints.**  A kebab-case directory is not a Python "
+            "package, so the toolkit writes a bundle entrypoint's ``_input.py`` to "
+            "``app/generated/<entrypoint_snake>/`` (``usage-stats`` → "
+            "``usage_stats``) and keeps ``manifest.json`` under the wire name.  "
+            "An older toolkit wrote ``_input.py`` under the wire name too; either "
+            "location satisfies the rule.\n"
+            "\n"
             "**System apps.**  A single-entrypoint contract with "
             '``type = "system"`` and no ``uiConfig`` emits no '
             "``manifest.json`` — App.pkl writes it only when ``uiConfig`` is set, "

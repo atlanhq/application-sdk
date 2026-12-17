@@ -391,10 +391,10 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="P037",
         canonical_reference=(
-            "atlan-metabase-app app/connector.py — `extract_metadata` calls "
-            "`route_credentials(input)` once to cover both direct and agent modes. "
-            "Resolving only by credential GUID would ignore the agent "
-            "configuration."
+            "atlan-metabase-app app/connector.py — `extract_metadata` calls the SDK's "
+            "`route_credentials(input)` once, which covers direct (credential_guid) and "
+            "agent (agent_json) modes from one call. Resolving by credential_guid alone works in direct mode and silently "
+            "ignores agent_json in SDR mode."
         ),
         scope=RuleScope.APP,
         name="SdrAgentJsonNotConsumed",

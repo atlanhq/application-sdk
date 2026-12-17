@@ -1,0 +1,25 @@
+/// `usage-stats` entrypoint contract for the hyphenated-entrypoint example.
+amends "../../src/App.pkl"
+
+displayName = "Usage Stats"
+icon = "https://assets.atlan.com/assets/fullscreen-open.svg"
+hasCredentialConfig = false
+
+pipeline {
+  publish = null
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Settings"] {
+      inputs {
+        ["lookback-days"] = new NumericInput {
+          title = "Lookback (days)"
+          helpText = "Number of days of usage to read."
+          default = 30
+          width = 4
+        }
+      }
+    }
+  }
+}
