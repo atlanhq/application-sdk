@@ -37,6 +37,7 @@ DECLARED_DURATION_TASKS = (
     "cleanup_storage",
     "merge_skipped_records",
     "merge_fetch_failures",
+    "lineage_coverage_step",
 )
 
 
@@ -95,3 +96,21 @@ def test_the_two_lists_cover_every_framework_task() -> None:
         "framework @task set changed — classify the new task by whether it "
         "emits progress, then add it to the matching list above"
     )
+
+
+def test_lineage_coverage_s_inner_bounds_fit_inside_its_task() -> None:
+    """The classify and store bounds, plus time to download the output and
+    upload the files, end before the task's own timeout. Otherwise Temporal
+    kills the attempt first and the run reads a bare timeout, with no summary
+    and no row in the app's store."""
+    from application_sdk.observability.lineage import _task
+
+    meta = get_task_metadata(App.lineage_coverage_step)
+    assert meta is not None
+    inner = (
+        _task.CLASSIFY_TIMEOUT_SECONDS
+        + _task.STORE_TIMEOUT_SECONDS
+        + _task.TRANSFER_MARGIN_SECONDS
+    )
+    assert _task.TRANSFER_MARGIN_SECONDS >= 120
+    assert inner <= meta.timeout_seconds

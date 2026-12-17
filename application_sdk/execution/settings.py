@@ -167,6 +167,12 @@ class InterceptorSettings:
     no usage peak for a block that starts with a stale one.
     """
 
+    enable_lineage_coverage: bool = False
+    """Collect what each activity's lineage code records (``coverage.*``) and
+    let ``App.run_lineage_coverage`` write coverage rows. Off by default; an
+    app that declares no ``lineage_coverage`` spec is unaffected either way.
+    """
+
     enable_cleanup_interceptor: bool = False
     """Enable temp-directory cleanup interceptor.
 
@@ -292,4 +298,7 @@ def load_interceptor_settings() -> InterceptorSettings:
             "APPLICATION_SDK_SIZING_TELEMETRY_POLL_SECONDS", 1.0
         ),
         enable_cleanup_interceptor=_bool("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR"),
+        enable_lineage_coverage=_bool(
+            "APPLICATION_SDK_ENABLE_LINEAGE_COVERAGE", default=False
+        ),
     )

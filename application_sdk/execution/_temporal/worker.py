@@ -791,6 +791,14 @@ def build_interceptors(
                 interceptor_settings.sizing_telemetry_poll_seconds,
             )
 
+    # Before user interceptors, so the recorder is open for anything they run.
+    if interceptor_settings.enable_lineage_coverage:
+        from application_sdk.execution._temporal.interceptors.lineage_coverage import (  # noqa: PLC0415 — off by default: a worker without lineage coverage does not load the package
+            LineageCoverageInterceptor,
+        )
+
+        all_interceptors.append(LineageCoverageInterceptor())
+
     all_interceptors.extend(interceptors or [])
 
     # Always registered: it also persists skipped-record and fetch-failure

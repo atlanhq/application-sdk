@@ -181,7 +181,7 @@ does not scale to the long tail. The SDK now owns all of it:
 
 | Piece | What it does |
 | --- | --- |
-| `CoverageRecorder` | The only coverage code that runs inside an app's lineage step. `missing(key, reason)`: this path built nothing, and why (ignored for the verdict if the output shows lineage after all). `partial(...)`: lineage was built but is incomplete or may be wrong. `unusable(...)`: a Process was written that the app knows can't resolve. `note(...)` and `field_missing(...)` for dimensions and per-parent field counts. `save` / `load` carry it to a later step. |
+| `CoverageRecorder` | The only coverage code that runs inside an app's lineage step. `missing(key, reason)`: this path built nothing, and why (ignored for the verdict if the output shows lineage after all). `partial(...)`: lineage was built but is incomplete or may be wrong. `unusable(...)`: a Process was written that the app knows can't resolve. `note(...)` for dimensions. `field_missing(...)` counts field misses per parent; a parent that would otherwise stay `PENDING` with no `partial` of its own takes its most frequent field reason (not one that expects no lineage, not an undeclared code; a tie goes to the first recorded) and is `INVALID`. A parent the output shows `VALID` keeps its verdict. `save` / `load` carry it to a later step. |
 | `guarded`, `CoverageGuard` | Every recorder method is guarded: the first error stops recording, warns once and is swallowed. A call with an unusable reason is the exception: it is skipped and counted, and recording carries on. Only `Exception` is caught. `save` and `load` never raise either; a recorder file that can't be read gives an empty recorder with its error set. |
 | `read_run_output` | Reads the NDJSON the app already wrote for publish: entities (`typeName`, `attributes.qualifiedName`) and `Process` / `BIProcess` / `ColumnProcess` (the spec can name others) with `arsIdentity` inputs. Gives the asset list, which assets have lineage, the lookup refs with their hash, and field counts per parent. Two streaming passes. |
 | `run_coverage_step` | Output plus recorder in, asset rows, ref rows and a summary out. Never raises: the summary's `coverageStatus` is `OK`, `DEGRADED` (rows written but known incomplete; `recorderError` and `warnings` say why: the recorder stopped early, skipped calls or left an unreadable file, a Process names an output no entity file contains, a line could not be parsed or is not a record, the app's `refine` hook raised or returned something that is not an assessment, a reason for an asset was recorded under a key that matches no asset in the output, or a code was recorded as a string that no reason class declares) or `FAILED`. The step logs the run's count row itself, with that status, for every outcome. |
@@ -208,6 +208,42 @@ call.
 Where an app already has a tracker of its own with call sites in lineage code, as Tableau does, a
 small adapter gives the recorder that tracker's method names, and the lineage file changes by one
 line.
+
+### The SDK runs the step (Option 1)
+
+Everything around the classifier is the SDK's too, so an app writes three
+things: a spec, its reasons where its lineage code makes a decision, and one
+call.
+
+| Piece | What it does |
+|---|---|
+| `App.lineage_coverage` | The app's `CoverageSpec`, a class attribute beside `asset_validation_rules`. `None` (the default): no coverage. `app_name` may be left out; the task fills in the app's name. `RESOLVABLE_CONNECTORS` and `GENERIC_CONNECTORS` (`connectors.py`) are the lists to pass as `sql_connectors` and `generic_connectors`. |
+| `coverage.missing` / `partial` / `unusable` / `note` / `field_missing` | The recorder's methods with no recorder passed in: they reach the current activity's recorder through a context variable. With coverage off, or outside an activity, each returns at once. None raises. |
+| `coverage.asset(key)` | Names the asset the calls inside the block are about, so a helper deep in the stack can record. An exception that leaves the block is recorded as a partial failure (`EDGE_BUILD_FAILED`) and raised again, unchanged. |
+| `coverage.missing_for_type(type, reason)` | Said once: every asset of the type with no Process, and nothing flagged unusable, has no lineage for this reason (a setting that turns the type's lineage off). It replaces the commonest use of `refine`. |
+| `coverage.bound(fn)`, `coverage.collect()`, `export()`, `merge()` | For code the context variable does not reach: a bare thread (`bound`), and a process pool (the child records under `collect` and returns `export()`; the parent calls `merge`). `merge` also takes a recorder the app filled explicitly. |
+| `LineageCoverageInterceptor` | Registered when `APPLICATION_SDK_ENABLE_LINEAGE_COVERAGE` is on. For an activity of an app that declares `lineage_coverage` (found from the activity type `<app name>:<task>`; any other activity runs untouched), opens a recorder and saves it as `<run prefix>/lineage-coverage/parts/<activity id>.json`, an empty one if nothing was recorded; a retry overwrites its own part. In workflow code it counts the app's activities and puts the count on the coverage step's input (`expected_parts`), so a lost part reads DEGRADED (`RECORDER_PARTS_MISSING`). It compares counts, not activity ids: an extra part can hide a lost one. Unset (flag off on the workflow's worker, or a run older than the count), nothing is checked. The save is bounded by what the attempt has left and swallows every error; a cancel during the save is consumed, so the activity's own result, error or cancel stands. |
+| `App.run_lineage_coverage(LineageCoverageInput)` | The one call, from `run()`, after the last upload. It never raises, whatever happens to the activity (a timeout, a lost worker). No spec: `SKIPPED`, and no activity is scheduled. The activity is guarded by `workflow.patched("lineage-coverage-step")`, so a run recorded before the call replays with `SKIPPED`. |
+| `App.lineage_coverage_step` (the activity) | Downloads the whole output prefix into a fresh folder and every part; merges the parts in activity start order; classifies in a child process with a timeout; writes the three files beside the output; logs the count row; calls `App.store_lineage_coverage`; uploads. One attempt. |
+| `App.store_lineage_coverage` | Hook for the app's queryable store (MDLH). Called for every outcome, `FAILED` included, so the store can hold the gap. When the task could not make its folder, `coverage_dir` is `None` and the hook builds the run's row from `summary`. Its outcome is the result's `store_status`; it never costs the files. The SDK ships no lakehouse writer: it has no Iceberg dependency. |
+| `ReasonRegistry.for_package` | Reason classes list themselves by package when they are defined, so an app builds no registry. A code declared twice is left out and named in `clashes`, not raised. |
+| `testing`, `report` | `capture_coverage`, `check_run`, `assert_coverage_never_changes_output`, `assert_reasons_are_consistent`; `python -m application_sdk.observability.lineage.report <dir>`. |
+
+Kept from the first cut, on purpose:
+
+- An explicit recorder still works. An app whose lineage code already takes a
+  tracker object hands it a recorder and calls `coverage.merge(recorder)` at
+  the end of the activity. Nothing in its lineage code changes.
+- `refine` stays, as `refine_lineage_coverage` on the app class. One rule
+  can't move to a call site: a rule that reads the asset's own attributes and
+  overrides whichever reason was recorded first.
+- The kernel modules keep their names. Making them private is a rename to do
+  with the first app's move, before any app imports them from a release.
+
+Tested by moving the Tableau app onto it: its committed goldens (asset rows, ref
+rows, Process files, three fixtures) are unchanged, and the old and new paths
+give the same asset and ref rows on a real extract and on sixteen broken
+variants of it.
 
 ## Changes from #2204
 

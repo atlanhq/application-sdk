@@ -6,11 +6,20 @@ AppErrors model (ADR-0013): the SDK owns the closed categories and the generic
 reasons, apps subclass them.
 """
 
+from application_sdk.contracts.lineage_coverage import (
+    LineageCoverageInput,
+    LineageCoverageOutput,
+)
+from application_sdk.observability.lineage import coverage
 from application_sdk.observability.lineage.assessment import (
     Assessment,
     CoverageCounts,
     LineageStatus,
     assess,
+)
+from application_sdk.observability.lineage.connectors import (
+    GENERIC_CONNECTORS,
+    RESOLVABLE_CONNECTORS,
 )
 from application_sdk.observability.lineage.guard import (
     CoverageGuard,
@@ -81,7 +90,9 @@ from application_sdk.observability.lineage.taxonomy import (
 )
 
 __all__ = [
+    "GENERIC_CONNECTORS",
     "IDENTITY_SCHEMA_VERSION",
+    "RESOLVABLE_CONNECTORS",
     "SDK_REASONS",
     "Assessment",
     "AssetNotFound",
@@ -108,6 +119,8 @@ __all__ = [
     "GapCategory",
     "GenericConnectionType",
     "LineageDisabledBySetting",
+    "LineageCoverageInput",
+    "LineageCoverageOutput",
     "LineageKind",
     "LineageReason",
     "LineageStatus",
@@ -134,6 +147,7 @@ __all__ = [
     "assess",
     "classify",
     "components_hash",
+    "coverage",
     "create_recorder",
     "guarded",
     "read_run_output",

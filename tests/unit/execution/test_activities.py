@@ -169,10 +169,10 @@ class TestGetAllTaskActivities:
                 return _ActOutput()
 
         activities = get_all_task_activities()
-        # 2 user tasks + 8 framework tasks (upload, download, verify_refs,
-        # upload_refs, cleanup_files, cleanup_storage, merge_skipped_records,
-        # merge_fetch_failures) = 10
-        assert len(activities) == 10
+        # 2 user tasks + 9 framework tasks (upload, download, verify_refs,
+        # upload_refs, lineage_coverage_step, cleanup_files, cleanup_storage,
+        # merge_skipped_records, merge_fetch_failures) = 11
+        assert len(activities) == 11
 
     def test_returns_activities_for_all_apps(self) -> None:
         class _AppA(App):
@@ -218,9 +218,9 @@ class TestGetAllTaskActivities:
                 return _Out2()
 
         activities = get_all_task_activities()
-        # 1 user task per app (2) + 8 framework tasks per app (16) = 18
+        # 1 user task per app (2) + 9 framework tasks per app (18) = 20
         # (no dedup — each app has its own qualified activity names)
-        assert len(activities) == 18
+        assert len(activities) == 20
         activity_names = [
             a._task_metadata.name  # type: ignore[attr-defined]
             for a in activities
