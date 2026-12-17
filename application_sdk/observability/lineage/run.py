@@ -195,10 +195,11 @@ def classify(
     makes it INVALID, not MISSING), and refs that can't resolve (a file source,
     a generic connector) leave it as the output shows it.
 
-    With no asset-level partial, the asset's field misses supply one
-    (:func:`_field_partial`). An asset with lineage whose fields miss lineage
-    is INVALID, refs or not: no lookup outcome can make it whole, and
-    ``settle`` leaves a verdict that is not PENDING as it is.
+    An asset that would stay PENDING with no asset-level partial takes its
+    fields' most frequent reason (:func:`_field_partial`) and is INVALID: no
+    lookup outcome can make it whole, and ``settle`` leaves a verdict that is
+    not PENDING as it is. An asset the output shows VALID keeps its verdict
+    whatever its fields recorded.
     """
     if recorded is not None and recorded.unusable:
         return assess(
@@ -226,7 +227,6 @@ def classify(
                 return Assessment(verdict.verdict, verdict.reason, "refs_not_sql")
             return verdict
     if asset.has_lineage:
-        partial = partial or from_fields
         if partial is not None:
             return assess(LineageStatus.PARTIAL_LINEAGE, partial)
         return assess(LineageStatus.HAS_LINEAGE)
@@ -237,7 +237,8 @@ def _field_partial(
     recorded: Recorded | None, registry: ReasonRegistry
 ) -> type[LineageReason] | None:
     """The reason the asset's fields gave most often for missing lineage, to
-    stand as the asset's partial when it recorded none of its own.
+    stand as the partial of an asset that would otherwise stay PENDING with
+    none of its own.
 
     Only a reason that is a gap counts: one that expects no lineage
     (``expected``) is by design, and a code no reason class declares (it
