@@ -2354,9 +2354,7 @@ def test_sarif_roundtrip(tmp_path: Path) -> None:
     except ImportError:
         pytest.skip("jsonschema not installed — run: uv sync --group conformance")
 
-    payload = msgspec.json.encode(
-        report.model_dump(by_alias=True, exclude_none=True)
-    ).decode()
+    payload = msgspec.json.encode(report.model_dump(by_alias=True, exclude_none=True))
     loaded = SarifReport.model_validate(msgspec.json.decode(payload))
     assert loaded.runs
 
