@@ -194,6 +194,11 @@ def classify(
     (and marks that it has lineage besides its refs, so a later lookup miss
     makes it INVALID, not MISSING), and refs that can't resolve (a file source,
     a generic connector) leave it as the output shows it.
+
+    With no asset-level partial, the asset's field misses supply one
+    (:func:`_field_partial`). An asset with lineage whose fields miss lineage
+    is INVALID, refs or not: no lookup outcome can make it whole, and
+    ``settle`` leaves a verdict that is not PENDING as it is.
     """
     if recorded is not None and recorded.unusable:
         return assess(
@@ -204,9 +209,13 @@ def classify(
         if recorded is not None and recorded.partial
         else None
     )
+    from_fields = _field_partial(recorded, registry) if partial is None else None
     if asset.processes and asset.refs:
         linked_otherwise = asset.concrete_inputs > 0
         if asset.resolvable_refs:
+            if from_fields is not None:
+                invalid = assess(LineageStatus.PARTIAL_LINEAGE, from_fields)
+                return replace(invalid, other_lineage=linked_otherwise)
             pending = assess(LineageStatus.PENDING, partial)
             return replace(pending, other_lineage=linked_otherwise)
         if not linked_otherwise:
@@ -217,10 +226,40 @@ def classify(
                 return Assessment(verdict.verdict, verdict.reason, "refs_not_sql")
             return verdict
     if asset.has_lineage:
+        partial = partial or from_fields
         if partial is not None:
             return assess(LineageStatus.PARTIAL_LINEAGE, partial)
         return assess(LineageStatus.HAS_LINEAGE)
     return _without_lineage(asset, recorded, registry, type_reason)
+
+
+def _field_partial(
+    recorded: Recorded | None, registry: ReasonRegistry
+) -> type[LineageReason] | None:
+    """The reason the asset's fields gave most often for missing lineage, to
+    stand as the asset's partial when it recorded none of its own.
+
+    Only a reason that is a gap counts: one that expects no lineage
+    (``expected``) is by design, and a code no reason class declares (it
+    resolves as uninstrumented) can't say why. A tie goes to the reason
+    recorded first, as everywhere else in the verdict. ``None`` when no field
+    reason counts. Never raises.
+    """
+    if recorded is None or not recorded.field_missing:
+        return None
+    best: type[LineageReason] | None = None
+    best_count = 0
+    try:
+        # A Counter keeps the order codes were first recorded in.
+        for code, count in recorded.field_missing.items():
+            reason = registry.resolve(code)
+            if reason is UninstrumentedPath or reason.expected:
+                continue
+            if count > best_count:
+                best, best_count = reason, count
+    except Exception:  # noqa: BLE001 - the asset keeps the verdict without it
+        return None
+    return best
 
 
 def _without_lineage(
