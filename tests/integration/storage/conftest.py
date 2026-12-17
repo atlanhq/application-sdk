@@ -45,6 +45,7 @@ from typing import NoReturn
 import pytest
 
 from application_sdk import constants
+from application_sdk.storage import delete_prefix, list_folders, upload_bytes
 from application_sdk.storage.factory import create_local_store
 
 # ---------------------------------------------------------------------------
@@ -353,3 +354,16 @@ spec:
 {meta_lines}
 """
     (d / f"{name}.yaml").write_text(yaml_text)
+
+
+async def assert_list_folders_is_one_level(store) -> None:
+    """``list_folders`` on *store*: one name per folder, and none for a key or a missing prefix."""
+    base = "sdk-emulator/list-folders"
+    for key in (f"{base}/1/deep/a.txt", f"{base}/12/a.txt", f"{base}/top.txt"):
+        await upload_bytes(key, b"x", store=store, write_sidecar=False)
+    try:
+        assert await list_folders(base, store=store) == ["1", "12"]
+        assert await list_folders(f"{base}/1", store=store) == ["deep"]
+        assert await list_folders(f"{base}/missing", store=store) == []
+    finally:
+        await delete_prefix(base, store=store)

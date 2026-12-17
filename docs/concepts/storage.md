@@ -119,7 +119,9 @@ the same `store` and `normalize` keywords as `list_keys`.
 
 An empty "folder" object (an S3 `folder/` key, a GCS console folder) or an empty
 local directory counts as a folder, but `list_keys` skips those markers, so
-`list_keys` on a folder that `list_folders` named can return `[]`. If the store,
+`list_keys` on a folder that `list_folders` named can return `[]`. The local
+store keeps a directory after its keys are deleted, so there a folder stays
+listed until the directory itself is removed. If the store,
 or a proxy in front of it, ignores the delimiter and sends back nested keys,
 `list_folders` raises `StorageError` rather than returning `[]`.
 

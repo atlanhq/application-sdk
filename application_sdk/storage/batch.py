@@ -207,17 +207,15 @@ async def list_folders(
 ) -> list[str]:
     """List the names of the folders directly under *prefix*, one level deep.
 
-    A folder is a path segment that has at least one key below it:
-    ``"state/snowflake/"`` holding ``1/a.parquet`` and ``2/x/b.parquet`` gives
-    ``["1", "2"]``. A key that sits directly under *prefix* is not a folder.
+    A folder is what the store reports as a common prefix: with
+    ``state/snowflake/1/a.parquet`` and ``state/snowflake/2/x/b.parquet`` in
+    the store, ``"state/snowflake/"`` gives ``["1", "2"]``, and the keys of
+    folder ``1`` are under ``"state/snowflake/1/"``. A key that sits directly
+    under *prefix* is not a folder.
 
-    This is a delimiter listing: the store answers with the folder names and
-    never with the keys inside them, so the cost follows the number of entries
-    directly under *prefix*, not the number of keys below it. Use it instead
+    This is a delimiter listing: the store sends the folder names and the keys
+    directly under *prefix*, never the keys inside the folders. Use it instead
     of deriving folder names from :func:`list_keys`.
-
-    When *store* is omitted the store is resolved from the current
-    infrastructure context (see :func:`~storage.ops._resolve_store`).
 
     Args:
         prefix: Key prefix to look under. Empty string lists the top-level
@@ -234,7 +232,9 @@ async def list_folders(
         Empty when *prefix* does not exist or holds only keys. An S3
         ``folder/`` or GCS console marker counts as a folder, and so does an
         empty directory on the local store. :func:`list_keys` skips those
-        markers, so it can return ``[]`` for a folder named here.
+        markers, so it can return ``[]`` for a folder named here. The local
+        store keeps a directory after its keys are deleted, so there a folder
+        stays listed until the directory itself is removed.
 
     Raises:
         StorageError: If the listing fails, or if the store (or a proxy in
@@ -251,7 +251,6 @@ async def list_folders(
             prefix,
             lambda: obstore.list_with_delimiter_async(resolved, prefix=prefix or None),
         )
-    # conformance: ignore[E004] always re-raises as StorageError; no logging needed at this layer
     except Exception as exc:
         raise _storage_error_for(
             exc, prefix, f"Failed to list folders with prefix '{prefix}'", resolved

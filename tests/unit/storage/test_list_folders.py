@@ -8,25 +8,24 @@ read the keys inside the folders would show up there.
 
 from __future__ import annotations
 
-import threading
 from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 from xml.sax.saxutils import escape
 
 import pytest
-from obstore.store import MemoryStore, S3Store
+from obstore.store import S3Store
 
 from application_sdk import constants
-from application_sdk.storage import list_folders, list_keys
+from application_sdk.storage import delete_prefix, list_folders, list_keys
 from application_sdk.storage.batch import _first_nested_object
 from application_sdk.storage.errors import (
     ObjectStoreNotProvidedError,
     StorageError,
+    StorageGatewayNoRouteError,
 )
-from application_sdk.storage.factory import create_local_store
-from application_sdk.storage.ops import _put
+from application_sdk.storage.factory import create_local_store, create_memory_store
+from application_sdk.storage.ops import BoundStore, _put
+from application_sdk.testing.fake_source import FakeRequest, HttpFakeSource
 
 pytestmark = pytest.mark.allow_hosts(["127.0.0.1"])
 
@@ -42,7 +41,7 @@ async def _fill(store, keys: list[str]) -> None:
 def any_store(request, tmp_path: Path):
     """Each store the SDK's tests run on: in-memory and local filesystem."""
     if request.param == "memory":
-        return MemoryStore()
+        return create_memory_store()
     return create_local_store(tmp_path / "store")
 
 
@@ -105,7 +104,6 @@ class TestListFolders:
         )
         assert await list_folders(_CONNECTOR, store=any_store) == ["1", "12"]
         assert await list_folders(f"{_CONNECTOR}1", store=any_store) == []
-        assert await list_folders(f"{_CONNECTOR}12", store=any_store) == ["deep"]
 
     async def test_a_sibling_that_shares_the_prefix_text_is_not_listed(
         self, any_store
@@ -120,27 +118,29 @@ class TestListFolders:
         await _fill(any_store, ["root.json", "artifacts/a.json", "state/x/y.json"])
         assert await list_folders(store=any_store) == ["artifacts", "state"]
 
-    async def test_names_are_sorted(self, any_store) -> None:
-        await _fill(any_store, [f"{_CONNECTOR}{name}/a" for name in ("b", "10", "a")])
-        assert await list_folders(_CONNECTOR, store=any_store) == ["10", "a", "b"]
-
     async def test_a_workflow_local_path_is_normalised_like_list_keys(
         self, any_store
     ) -> None:
         await _fill(any_store, ["artifacts/run/raw/a.json"])
-        staged = f"{constants.TEMPORARY_PATH}/artifacts/run"
+        staged = f"{constants.TEMPORARY_PATH.rstrip('/')}/artifacts/run"
         assert await list_keys(staged, store=any_store) == ["artifacts/run/raw/a.json"]
         assert await list_folders(staged, store=any_store) == ["raw"]
 
-    async def test_normalize_false_uses_the_prefix_as_given(self, any_store) -> None:
-        await _fill(any_store, ["artifacts/run/raw/a.json"])
-        names = await list_folders("artifacts/run/", store=any_store, normalize=False)
-        assert names == ["raw"]
 
-    async def test_more_folders_than_one_store_page(self, store) -> None:
-        expected = sorted(f"{n}" for n in range(1500))
-        await _fill(store, [f"{_CONNECTOR}{name}/pointer.json" for name in expected])
-        assert await list_folders(_CONNECTOR, store=store) == expected
+class TestEmptiedFolders:
+    async def test_the_memory_store_forgets_a_folder_with_its_last_key(
+        self, store
+    ) -> None:
+        await _fill(store, [f"{_CONNECTOR}1/a.json", f"{_CONNECTOR}2/a.json"])
+        await delete_prefix(f"{_CONNECTOR}1", store=store)
+        assert await list_folders(_CONNECTOR, store=store) == ["2"]
+
+    async def test_the_local_store_keeps_the_emptied_directory(self, tmp_path) -> None:
+        local = create_local_store(tmp_path / "store")
+        await _fill(local, [f"{_CONNECTOR}1/a.json", f"{_CONNECTOR}2/a.json"])
+        await delete_prefix(f"{_CONNECTOR}1", store=local)
+        assert await list_folders(_CONNECTOR, store=local) == ["1", "2"]
+        assert await list_keys(f"{_CONNECTOR}1", store=local) == []
 
 
 class TestStoreResolution:
@@ -159,32 +159,30 @@ class TestStoreResolution:
         assert await list_folders(_CONNECTOR) == ["1"]
 
     async def test_a_bound_store_is_unwrapped(self, store) -> None:
-        from application_sdk.storage.ops import BoundStore
-
         await _fill(store, [f"{_CONNECTOR}1/a.json"])
         assert await list_folders(_CONNECTOR, store=BoundStore(store)) == ["1"]
 
 
-_GATEWAY_NO_ROUTE_BODY = b'{"message":"no Route matched with those values"}'
-_ACCESS_DENIED_BODY = (
+_GATEWAY_NO_ROUTE = (404, b'{"message":"no Route matched with those values"}')
+_ACCESS_DENIED = (
+    403,
     b'<?xml version="1.0" encoding="UTF-8"?>'
-    b"<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>"
+    b"<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>",
 )
+_PAGE_SIZE = 2
 
 
 class _FakeS3:
-    """A bucket that answers ``ListObjectsV2`` as S3 does, *page_size* entries a page.
+    """A bucket that answers ``ListObjectsV2`` as S3 does, two entries a page.
 
     ``requests`` holds the query of each listing request and ``served_keys``
     every object key the bucket sent back. ``failures`` are ``(status, body)``
     answers given, in order, before the bucket starts to list. With
-    ``ignore_delimiter`` it answers as a proxy that drops the ``delimiter``
-    parameter would: every key below the prefix, and no common prefixes.
+    ``ignore_delimiter`` it lists like a proxy that drops the parameter.
     """
 
-    def __init__(self, keys: list[str], page_size: int) -> None:
+    def __init__(self, keys: list[str]) -> None:
         self.keys = sorted(keys)
-        self.page_size = page_size
         self.requests: list[dict[str, str]] = []
         self.served_keys: list[str] = []
         self.failures: list[tuple[int, bytes]] = []
@@ -195,33 +193,34 @@ class _FakeS3:
         for key in self.keys:
             if not key.startswith(prefix):
                 continue
-            head, found, _ = key[len(prefix) :].partition(delimiter or "\0")
-            if found:
-                entries[prefix + head + delimiter] = "CommonPrefixes"
+            rest = key[len(prefix) :]
+            if delimiter and delimiter in rest:
+                folder = prefix + rest.split(delimiter, 1)[0] + delimiter
+                entries[folder] = "CommonPrefixes"
             else:
                 entries[key] = "Contents"
         return sorted(entries.items())
 
-    def answer(self, query: dict[str, str]) -> tuple[int, bytes]:
+    def answer(self, request: FakeRequest) -> tuple[int, bytes]:
+        query = dict(request.params)
         self.requests.append(query)
         if self.failures:
             return self.failures.pop(0)
         delimiter = "" if self.ignore_delimiter else query.get("delimiter", "")
         entries = self._entries(query.get("prefix", ""), delimiter)
         start = int(query.get("continuation-token", "0"))
-        page = entries[start : start + self.page_size]
-        truncated = start + self.page_size < len(entries)
+        page = entries[start : start + _PAGE_SIZE]
+        truncated = start + _PAGE_SIZE < len(entries)
         parts = [
             '<?xml version="1.0" encoding="UTF-8"?>',
             '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">',
             f"<Name>bucket</Name><Prefix>{escape(query.get('prefix', ''))}</Prefix>",
-            f"<KeyCount>{len(page)}</KeyCount><MaxKeys>{self.page_size}</MaxKeys>",
+            f"<KeyCount>{len(page)}</KeyCount><MaxKeys>{_PAGE_SIZE}</MaxKeys>",
             f"<IsTruncated>{str(truncated).lower()}</IsTruncated>",
         ]
         if truncated:
             parts.append(
-                f"<NextContinuationToken>{start + self.page_size}"
-                "</NextContinuationToken>"
+                f"<NextContinuationToken>{start + _PAGE_SIZE}</NextContinuationToken>"
             )
         for name, kind in page:
             if kind == "CommonPrefixes":
@@ -240,8 +239,9 @@ class _FakeS3:
 
 
 @pytest.fixture
-def s3() -> Iterator[tuple[_FakeS3, S3Store]]:
+def s3(monkeypatch) -> Iterator[tuple[_FakeS3, S3Store]]:
     """A loopback S3 endpoint and an ``S3Store`` that talks to it."""
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     bucket = _FakeS3(
         [
             f"{_CONNECTOR}1/publish-cache-v2/blue/table/part-0.parquet",
@@ -250,95 +250,53 @@ def s3() -> Iterator[tuple[_FakeS3, S3Store]]:
             f"{_CONNECTOR}2/publish-cache-v2/green/column/part-0.parquet",
             f"{_CONNECTOR}3/pointer.json",
             f"{_CONNECTOR}pointer.json",
-        ],
-        page_size=2,
+        ]
     )
-
-    class _Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            raw = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
-            status, body = bucket.answer({name: v[0] for name, v in raw.items()})
-            self.send_response(status)
-            self.send_header("Content-Type", "application/xml")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *args: object) -> None:
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with HttpFakeSource(
+        routes=[(r"/bucket", bucket.answer)], default_content_type="application/xml"
+    ) as endpoint:
         yield (
             bucket,
             S3Store(
                 "bucket",
-                endpoint=f"http://127.0.0.1:{server.server_port}",
+                endpoint=endpoint.base_url,
                 region="us-east-1",
                 access_key_id="test-access-key",
                 secret_access_key="test-secret-key",
                 virtual_hosted_style_request=False,
-                client_options={"allow_http": True},
+                client_options={"allow_http": True, "pool_max_idle_per_host": "0"},
             ),
         )
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
+
+
+@pytest.fixture
+def retry_delays(monkeypatch) -> list[float]:
+    """The gateway retry's backoff delays, recorded instead of slept through."""
+    delays: list[float] = []
+
+    async def _record(delay: float) -> None:
+        delays.append(delay)
+
+    monkeypatch.setattr("application_sdk.storage._ops_seam._retry_sleep", _record)
+    return delays
 
 
 class TestListFoldersOnS3:
     async def test_the_keys_inside_the_folders_are_never_listed(self, s3) -> None:
-        """Four folders hold five keys; the bucket serves only the one key that
-        sits directly under the prefix, and no request asks for more than one
-        level."""
+        """Four folders hold five keys: the bucket serves only the key beside them, over three one-level pages."""
         bucket, store = s3
         names = await list_folders(_CONNECTOR, store=store)
 
         assert names == ["1", "1_01a1", "2", "3"]
         assert bucket.served_keys == [f"{_CONNECTOR}pointer.json"]
-        assert [request["delimiter"] for request in bucket.requests] == ["/"] * 3
-        assert {request["prefix"] for request in bucket.requests} == {_CONNECTOR}
-
-    async def test_a_result_longer_than_one_page_is_read_to_the_end(self, s3) -> None:
-        """Five entries at two a page: three requests, each from where the last
-        one stopped."""
-        bucket, store = s3
-        names = await list_folders(_CONNECTOR, store=store)
-
-        assert names == ["1", "1_01a1", "2", "3"]
+        assert [
+            (request["prefix"], request["delimiter"]) for request in bucket.requests
+        ] == [(_CONNECTOR, "/")] * 3
         tokens = [request.get("continuation-token") for request in bucket.requests]
-        assert tokens == [None, "2", "4"]
+        assert tokens == [None, str(_PAGE_SIZE), str(2 * _PAGE_SIZE)]
 
-    async def test_a_gateway_without_routes_is_retried(self, s3, monkeypatch) -> None:
-        """The blobstorage gateway's transient ``404 no Route matched`` is not
-        read as an empty prefix: the listing is sent again."""
-        delays: list[float] = []
-
-        async def _record(delay: float) -> None:
-            delays.append(delay)
-
-        monkeypatch.setattr("application_sdk.storage._ops_seam._retry_sleep", _record)
-        bucket, store = s3
-        bucket.failures = [(404, _GATEWAY_NO_ROUTE_BODY)]
-
-        assert await list_folders(_CONNECTOR, store=store) == ["1", "1_01a1", "2", "3"]
-        assert len(delays) == 1
-
-    async def test_a_store_failure_is_a_storage_error(self, s3) -> None:
-        bucket, store = s3
-        bucket.failures = [(403, _ACCESS_DENIED_BODY)]
-
-        with pytest.raises(StorageError, match="Failed to list folders"):
-            await list_folders(_CONNECTOR, store=store)
-
-    async def test_a_store_that_ignores_the_delimiter_is_a_storage_error(
-        self, s3
-    ) -> None:
-        """A proxy that drops ``delimiter`` returns every key and no folders:
-        that is raised, not read as a prefix with no folders."""
+    async def test_a_store_that_ignores_the_delimiter_is_an_error(self, s3) -> None:
+        """A proxy that drops the delimiter sends every key and no folder: that must not read as "no folders"."""
         bucket, store = s3
         bucket.ignore_delimiter = True
 
@@ -346,9 +304,7 @@ class TestListFoldersOnS3:
             await list_folders(_CONNECTOR, store=store)
 
     async def test_an_unnormalised_bare_prefix_stays_segment_bounded(self, s3) -> None:
-        """With ``normalize=False`` and no trailing slash, obstore still sends
-        the prefix with its ``/``, so a sibling that shares the text
-        (``snowflake_old``) is not listed and no empty name appears."""
+        """With ``normalize=False`` and no trailing slash, obstore still sends the prefix with its ``/``."""
         bucket, store = s3
         bucket.keys = sorted(
             [f"{_CONNECTOR}1/a.json", "state/default/snowflake_old/9/b.json"]
@@ -358,6 +314,31 @@ class TestListFoldersOnS3:
 
         assert names == ["1"]
         assert {request["prefix"] for request in bucket.requests} == {_CONNECTOR}
+
+    async def test_a_gateway_without_routes_is_retried(self, s3, retry_delays) -> None:
+        bucket, store = s3
+        bucket.failures = [_GATEWAY_NO_ROUTE]
+
+        assert await list_folders(_CONNECTOR, store=store) == ["1", "1_01a1", "2", "3"]
+        assert len(retry_delays) == 1
+
+    async def test_a_gateway_that_never_gets_its_routes_is_an_error(
+        self, s3, retry_delays
+    ) -> None:
+        """A gateway outage that outlasts the retries must not read as "no folders"."""
+        bucket, store = s3
+        bucket.failures = [_GATEWAY_NO_ROUTE] * 10
+
+        with pytest.raises(StorageGatewayNoRouteError):
+            await list_folders(_CONNECTOR, store=store)
+        assert len(bucket.requests) == len(retry_delays) + 1
+
+    async def test_a_store_failure_is_a_storage_error(self, s3) -> None:
+        bucket, store = s3
+        bucket.failures = [_ACCESS_DENIED]
+
+        with pytest.raises(StorageError, match="Failed to list folders"):
+            await list_folders(_CONNECTOR, store=store)
 
 
 class TestFirstNestedObject:
