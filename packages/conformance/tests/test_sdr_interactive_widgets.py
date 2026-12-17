@@ -414,3 +414,153 @@ def test_p075_reports_each_missing_widget_separately(tmp_path: Path) -> None:
     assert any("has no Test Authentication" in m for m in messages)
     assert any("has no preflight check" in m for m in messages)
     assert any("has no metadata filter tree" in m for m in messages)
+
+
+# ── branches and conditions the extraction mode does not decide ──────────────
+
+
+def test_p075_counts_tree_required_by_a_branch_that_pins_no_mode(
+    tmp_path: Path,
+) -> None:
+    """A UIRule keyed on another input (no extraction-method pin) may match in
+    agent mode, so a filter tree it requires is rendered there too."""
+    lineage_branch = {
+        "properties": {"enable-lineage": {"const": True}},
+        "required": ["include-filter", "exclude-filter"],
+    }
+    form = _form(
+        agent_required=("agent-json", "preflight-check"),
+        extra_branches=[lineage_branch],
+    )
+    root = _app(tmp_path, {"app/generated/crawler/x-crawler.json": form})
+    assert _p075(root) == []
+
+
+def test_p075_finds_agent_widget_supplied_by_an_agent_condition(
+    tmp_path: Path,
+) -> None:
+    """A conditional input whose base ui is not the agent widget, but whose
+    agent-mode condition renders it with Test Authentication, passes."""
+    props = _props(agent_widget=False)
+    props["agent-json"] = {
+        "type": "conditional",
+        "ui": {"widget": "input", "label": ""},
+        "conditions": [
+            {
+                "property": "extraction-method",
+                "value": "agent",
+                "ui": {"widget": "agent", "showTestAuthentication": True},
+            }
+        ],
+    }
+    root = _app(tmp_path, {"app/generated/crawler/x-crawler.json": _form(props)})
+    assert _p075(root) == []
+
+
+def test_p075_agent_condition_widget_without_test_auth_still_fires(
+    tmp_path: Path,
+) -> None:
+    props = _props(agent_widget=False)
+    props["agent-json"] = {
+        "type": "conditional",
+        "ui": {"widget": "input", "label": ""},
+        "conditions": [
+            {
+                "property": "extraction-method",
+                "value": "agent",
+                "ui": {"widget": "agent"},
+            }
+        ],
+    }
+    root = _app(tmp_path, {"app/generated/crawler/x-crawler.json": _form(props)})
+    findings = _p075(root)
+    assert len(findings) == 1
+    assert "showTestAuthentication" in findings[0].message
+
+
+# ── suppression: a P075 directive in the contract ────────────────────────────
+
+
+def _bad_app(tmp_path: Path, contract: str | None) -> Path:
+    files = {"app/generated/crawler/x-crawler.json": _form(_props(test_auth=None))}
+    if contract is not None:
+        files["contract/app.pkl"] = contract
+    return _app(tmp_path, files)
+
+
+def test_p075_contract_directive_suppresses_every_finding(tmp_path: Path) -> None:
+    contract = (
+        'amends "package://example/App.pkl"\n'
+        "// conformance: ignore[P075] agent mode has no live source to test against\n"
+    )
+    findings = _p075(_bad_app(tmp_path, contract))
+    assert findings
+    assert all(f.suppressed for f in findings)
+    assert {f.suppression_justification for f in findings} == {
+        "agent mode has no live source to test against"
+    }
+
+
+def test_p075_directive_needs_a_justification(tmp_path: Path) -> None:
+    contract = "// conformance: ignore[P075]\n"
+    findings = _p075(_bad_app(tmp_path, contract))
+    assert findings and not any(f.suppressed for f in findings)
+
+
+def test_p075_directive_for_another_rule_or_bare_does_not_suppress(
+    tmp_path: Path,
+) -> None:
+    contract = (
+        "// conformance: ignore[K001] unrelated exception\n"
+        "// conformance: ignore every rule here\n"
+        'name = "x" // conformance: ignore[P075] trailing on a code line\n'
+    )
+    findings = _p075(_bad_app(tmp_path, contract))
+    assert findings and not any(f.suppressed for f in findings)
+
+
+def test_p075_message_names_the_contract_suppression(tmp_path: Path) -> None:
+    findings = _p075(_bad_app(tmp_path, None))
+    assert findings
+    assert all("// conformance: ignore[P075]" in f.message for f in findings)
+
+
+# ── anchored in real toolkit output ──────────────────────────────────────────
+
+#: A setup form the contract toolkit generated, committed with its example.
+_TOOLKIT_AGENT_FORM = (
+    Path(__file__).resolve().parents[3]
+    / "contract-toolkit/examples/agent-e2e/app/generated/agent-e2e.json"
+)
+
+
+def _toolkit_form() -> dict:
+    return json.loads(_TOOLKIT_AGENT_FORM.read_text(encoding="utf-8"))
+
+
+def _toolkit_app(tmp_path: Path, form: dict) -> Path:
+    return _app(tmp_path, {"app/generated/agent-e2e.json": json.dumps(form, indent=2)})
+
+
+def test_p075_on_toolkit_generated_form(tmp_path: Path) -> None:
+    """The toolkit's agent example leaves Test Authentication off and declares no
+    preflight; it has no filter tree, so the metadata part has nothing to keep."""
+    findings = _p075(_toolkit_app(tmp_path, _toolkit_form()))
+    messages = sorted(
+        f.message.split(" — ")[0].rsplit("has no ", 1)[1] for f in findings
+    )
+    assert messages == ["Test Authentication", "preflight check"]
+
+
+def test_p075_toolkit_form_passes_once_fixed(tmp_path: Path) -> None:
+    form = _toolkit_form()
+    config = form["config"]
+    config["properties"]["agent-json"]["ui"]["showTestAuthentication"] = True
+    config["properties"]["preflight-check"] = {
+        "type": "string",
+        "ui": {"widget": "sageV2", "label": ""},
+    }
+    for branch in config["anyOf"]:
+        if branch["properties"]["extraction-method"]["const"] == "agent":
+            branch["required"].append("preflight-check")
+    assert _p075(_toolkit_app(tmp_path, form)) == []

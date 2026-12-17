@@ -112,8 +112,10 @@ from pathlib import Path
 from conformance.suite.checks._ast_common import (
     UNTRUSTED,
     NameResolver,
+    _parse_pkl_directives,
     attribute_root,
     base_names,
+    contract_files,
     discover,
     is_sdr_app,
     make_cli_main,
@@ -1509,11 +1511,16 @@ class _SetupForm:
 
     def renderings(self, name: str, mode: str) -> list[dict]:
         """The ``ui`` blocks *name* may be rendered with when ``extraction-method``
-        is *mode*; empty when the frontend never renders it in that mode."""
+        is *mode*; empty when the frontend never renders it in that mode.
+
+        A gated property renders when a branch for *mode* lists it, or a branch
+        that pins no ``extraction-method`` at all (one keyed on another input,
+        such as ``enable-lineage``), which may match in any mode.
+        """
         if name in self.gated and not any(
             name in _branch_required(b)
             for b in self.branches
-            if _branch_mode(b) == mode
+            if _branch_mode(b) in (None, mode)
         ):
             return []
         return [ui for ui in self.uis(name, mode) if ui.get("hidden") is not True]
@@ -1588,10 +1595,16 @@ _REGENERATE_HINT = (
 
 
 def _p075_test_auth(form: _SetupForm) -> tuple[str, str] | None:
+    # The base ui, and every ui an agent-mode condition may swap in: a
+    # conditional input whose agent condition supplies the agent widget is
+    # still the agent credential widget.
     agents = [
         n
         for n in form.properties
-        if any(_widget(ui) == _AGENT_WIDGET for ui in form.uis(n, None))
+        if any(
+            _widget(ui) == _AGENT_WIDGET
+            for ui in (*form.uis(n, None), *form.uis(n, _AGENT_MODE))
+        )
     ]
     shown = [n for n in agents if form.renderings(n, _AGENT_MODE)]
     if not shown:
@@ -1727,6 +1740,39 @@ def _p075_metadata(form: _SetupForm) -> tuple[str, str] | None:
     )
 
 
+def _p075_contract_suppression(root: Path) -> str | None:
+    """The justification of a ``// conformance: ignore[P075] <reason>`` directive
+    in the app's contract, or ``None``.
+
+    P075 anchors on generated JSON, which can hold no comment, and the generated
+    line does not map back to a contract line. So the directive lives in the
+    contract (any ``contract/**/*.pkl``, on a line of its own) and covers every
+    P075 finding of the app. It must name P075 explicitly: a bare
+    ``ignore`` with no rule list is a line-level directive for other rules and
+    is not read as an app-wide P075 exemption.
+    """
+    for path in contract_files(root):
+        try:
+            source = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for directive in _parse_pkl_directives(source).values():
+            if (
+                directive.comment_only
+                and directive.rule_ids is not None
+                and RULE_P075 in directive.rule_ids
+            ):
+                return directive.justification
+    return None
+
+
+_P075_SUPPRESS_HINT = (
+    "Suppress, for a deliberate exception only, with a line "
+    f"'// conformance: ignore[{RULE_P075}] <reason>' in the contract "
+    "(contract/*.pkl): it covers every P075 finding of the app"
+)
+
+
 _P075_WIDGET_LABELS = (
     ("Test Authentication", _p075_test_auth),
     ("preflight check", _p075_preflight),
@@ -1757,7 +1803,9 @@ def _check_p075(root: Path) -> list[Finding]:
     One finding per form per missing widget, anchored at the property it names.
     """
     findings: list[Finding] = []
-    for path, form in _sdr_setup_forms(root):
+    forms = _sdr_setup_forms(root)
+    justification = _p075_contract_suppression(root) if forms else None
+    for path, form in forms:
         try:
             rel_str = str(path.relative_to(root))
         except ValueError:
@@ -1778,8 +1826,11 @@ def _check_p075(root: Path) -> list[Finding]:
                     column=1,
                     message=(
                         f'{rel_str}: the SDR (extraction-method "agent") setup form '
-                        f"has no {label} — {detail}; {_REGENERATE_HINT}"
+                        f"has no {label} — {detail}; {_REGENERATE_HINT} "
+                        f"{_P075_SUPPRESS_HINT}."
                     ),
+                    suppressed=justification is not None,
+                    suppression_justification=justification,
                 )
             )
     return findings

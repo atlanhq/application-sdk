@@ -4083,6 +4083,21 @@ This is a BLOCK: the widgets are the customer's only way to validate an SDR conn
 before the first scheduled run, and every SDR app on the SDK floor (P051) can serve
 them, so hiding them is a contract omission with a direct, contract-only fix.
 
+**Fleet census at introduction** (the shipped detector over the 119 connector-pulse
+fleet repos plus the app template, default branches of 2026-12-13..15): 66 declare
+`self_deployed_runtime: true`, 54 of them ship a setup form with an agent branch, and 51
+of those fail P075 with 157 findings (68 Test Authentication, 55 preflight, 34 metadata
+filter tree). Three pass. The backlog does not fail anyone's pull request: on
+`pull_request` and `merge_group` the Conformance Gate grades only the blocking findings
+a change introduces over its merge-base (`CONFORMANCE_SINCE`), so an app is held to P075
+when a change makes a form worse, while the scheduled whole-repo run and the dashboard
+report the backlog.
+
+**Suppression.** The findings anchor on generated JSON, which can hold no comment. A
+deliberate exception goes in the contract instead: a line of its own in any
+`contract/*.pkl` reading `// conformance: ignore[P075] <reason>` suppresses every P075
+finding of the app. It must name P075 and carry a reason.
+
 A compliant shape in the fleet: the mssql connector's crawler contract sets
 `allowTestAuthentication = true` on `agent-json`, keeps `include-filter` /
 `exclude-filter` as `sqltree` with no agent `Condition`, and requires `agent-json`, both
