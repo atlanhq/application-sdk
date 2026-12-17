@@ -1280,7 +1280,11 @@ def _check_p039(manifests: list[Path], root: Path) -> list[Finding]:
         # dir (``app/generated/usage-stats/manifest.json`` →
         # ``app/generated/usage_stats/_input.py``).  Without the second lookup
         # such an entrypoint fell through to every ``_input.py`` in the app,
-        # including other entrypoints' and hand-written ones.
+        # including other entrypoints' and hand-written ones.  When both exist
+        # (an app part-way through regenerating), both are inspected: the
+        # snake_case one is what imports, and a stale wire-name copy must not
+        # hide it.  For a hyphen-free name the two paths are the same file,
+        # which ``inspected`` deduplicates.
         entry_dir = manifest_path.parent
         own = [
             p
@@ -1290,7 +1294,7 @@ def _check_p039(manifests: list[Path], root: Path) -> list[Finding]:
             )
             if p.is_file()
         ]
-        candidates = own[:1] or sorted((root / "app").rglob("_input.py"))
+        candidates = own or sorted((root / "app").rglob("_input.py"))
         for input_py in candidates:
             if input_py in inspected:
                 continue

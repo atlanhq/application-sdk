@@ -1333,3 +1333,47 @@ def test_k004_hyphenated_entrypoint_manifest_stays_under_wire_name(
     findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K004"]
     assert len(findings) == 1
     assert "app/generated/usage-stats/manifest.json" in findings[0].message
+
+
+# ── K004 on real toolkit output (FND-6454) ───────────────────────────────────
+
+_HYPHENATED_EXAMPLE = (
+    Path(__file__).resolve().parents[3]
+    / "contract-toolkit"
+    / "examples"
+    / "hyphenated-entrypoint"
+)
+
+
+def _hyphenated_example_files() -> dict[str, str]:
+    """The toolkit's committed hyphenated-entrypoint example, laid out as an app
+    repo: its root contract as ``contract/app.pkl``, plus the real output."""
+    files = {
+        p.relative_to(_HYPHENATED_EXAMPLE).as_posix(): p.read_text(encoding="utf-8")
+        for p in sorted((_HYPHENATED_EXAMPLE / "app" / "generated").rglob("*"))
+        if p.is_file()
+    }
+    files["atlan.yaml"] = (_HYPHENATED_EXAMPLE / "atlan.yaml").read_text(
+        encoding="utf-8"
+    )
+    files["contract/app.pkl"] = (_HYPHENATED_EXAMPLE / "app.pkl").read_text(
+        encoding="utf-8"
+    )
+    return files
+
+
+def test_k004_real_hyphenated_toolkit_output_has_no_finding(tmp_path: Path) -> None:
+    files = _hyphenated_example_files()
+    assert "app/generated/usage_stats/_input.py" in files
+    assert "app/generated/usage-stats/_input.py" not in files
+    assert [f for f in _scan(tmp_path, files) if f.rule_id == "K004"] == []
+
+
+def test_k004_real_hyphenated_toolkit_output_missing_input_names_package_dir(
+    tmp_path: Path,
+) -> None:
+    files = _hyphenated_example_files()
+    del files["app/generated/usage_stats/_input.py"]
+    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K004"]
+    assert len(findings) == 1
+    assert "app/generated/usage_stats/_input.py" in findings[0].message
