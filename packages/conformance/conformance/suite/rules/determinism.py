@@ -39,9 +39,8 @@ RULES: tuple[RuleDefinition, ...] = (
         id="P020",
         canonical_reference=(
             "atlan-metabase-app app/connector.py — `transform_data` stamps "
-            "`last_sync_run_at_ms=int(time.time() * 1000)` inside the @task; neither "
-            "`extract_metadata` nor `extract_lineage` reads the clock, uuid or the "
-            "RNG. Workflow code is replayed, so a non-deterministic call there "
+            "`last_sync_run_at_ms=int(time.time() * 1000)` inside the @task; the "
+            "`extract_metadata` entrypoint never reads the clock, uuid or the RNG. Workflow code is replayed, so a non-deterministic call there "
             "produces a different history on every replay."
         ),
         scope=RuleScope.BOTH,
@@ -220,10 +219,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "atlan-metabase-app app/connector.py — the `extract_collections` @task hands "
             "its blocking JSONL write to `await self.run_in_thread(write_jsonl, out, "
             "records)`, passing the callable rather than writing the file inline in the "
-            "async def, as its sibling extract tasks do. Where the blocking work is a sync "
-            "generator, `build_lineage_records` offloads `_build_process_records` in one "
-            "call, and that helper's docstring records why the loop has to be materialised "
-            "first."
+            "async def, as its sibling extract tasks do. `build_lineage_input` offloads its "
+            "whole read-and-write pass the same way, as one `self.run_in_thread` call."
         ),
         scope=RuleScope.BOTH,
         name="BlockingCallInAsyncDef",
@@ -633,9 +630,9 @@ RULES: tuple[RuleDefinition, ...] = (
         id="P069",
         canonical_reference=(
             "atlan-metabase-app app/connector.py — every `app.*` module the "
-            "`extract_metadata` and `extract_lineage` entrypoints use is imported at "
-            "the top of the file, so neither entrypoint, nor any helper they call, "
-            "imports anything while the workflow runs."
+            "`extract_metadata` entrypoint uses is imported at the top of the file, so "
+            "neither the entrypoint nor any helper it calls imports anything while the "
+            "workflow runs."
         ),
         scope=RuleScope.BOTH,
         name="ImportInWorkflow",

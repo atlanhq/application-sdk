@@ -839,8 +839,8 @@ RULES: tuple[RuleDefinition, ...] = (
         canonical_reference=(
             "atlan-metabase-app app/utils.py — the expected ValueError for a candidate "
             "date-format mismatch is logged at DEBUG without exc_info before continuing. "
-            "For an unparseable QI line, app/lineage/qi_reader.py's `iter_qi_records` "
-            "logs at WARNING with exc_info=True before continuing. Reserve tracebacks for "
+            "For an unparseable JSONL line, the same file's `iter_jsonl` logs at WARNING "
+            "with exc_info=True before continuing. Reserve tracebacks for "
             "genuine unexpected failures, not routine format probes."
         ),
         scope=RuleScope.BOTH,

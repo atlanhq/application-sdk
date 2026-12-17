@@ -257,8 +257,10 @@ jobs:
               - '.github/scripts/build_conformance_args.py'
               - '.github/scripts/probe_code_scanning.py'
               # Toolkit examples the K-series tests read in place
-              # (test_generated_freshness.py, test_manifest_contract_legacy_aliases.py).
+              # (test_generated_freshness.py, test_manifest_contract_legacy_aliases.py,
+              # test_sdr_input_package_dir.py).
               - 'contract-toolkit/examples/bundle/**'
+              - 'contract-toolkit/examples/hyphenated-entrypoint/**'
               - 'contract-toolkit/examples/system-app/**'
               - 'contract-toolkit/examples/system-handler/**'
             # The api DISTRIBUTION (packages/api: its file list, build hook and
