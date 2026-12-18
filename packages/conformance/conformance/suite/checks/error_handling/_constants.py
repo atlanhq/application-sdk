@@ -92,6 +92,7 @@ SDK_LEGACY_CODE_NAMES: frozenset[str] = frozenset(
 # tests/test_legacy_error_code.py.
 SDK_LEGACY_CODED_CLASSES: frozenset[str] = frozenset(
     {
+        "AgentJsonKeyMismatchError",
         "AgentSecretReadError",
         "AppAlreadyRegisteredError",
         "AppContextError",

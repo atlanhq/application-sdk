@@ -1116,6 +1116,49 @@ class TestAppWorker:
 
         mock_inner.run.assert_called_once()
 
+    async def test_a_key_derivation_failure_does_not_stop_the_worker(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An SDR worker that cannot derive its agent_json key still starts.
+
+        worker_start then carries no key, so Atlan keeps sending it plaintext.
+        """
+        from cryptography.exceptions import UnsupportedAlgorithm
+
+        from application_sdk.credentials import envelope
+
+        monkeypatch.setattr(envelope, "_is_sdr_agent", lambda: True)
+        monkeypatch.setattr(envelope, "_derivation_failure_logged", False)
+
+        def _boom() -> None:
+            raise UnsupportedAlgorithm("no ML-KEM")
+
+        monkeypatch.setattr(envelope, "worker_key_pair", _boom)
+        mock_inner = mock.AsyncMock()
+        mock_inner.run = mock.AsyncMock(return_value=None)
+        app_worker = AppWorker(
+            mock_inner,
+            start_event_params={
+                "task_queue": "test-queue",
+                "app_name": "test-app",
+                "workflow_count": 1,
+                "activity_count": 2,
+                "max_concurrent_activities": 100,
+                "host": "localhost:7233",
+                "namespace": "default",
+            },
+        )
+
+        with mock.patch(
+            "application_sdk.execution._temporal.interceptors.events._publish_event_via_binding",
+            new=mock.AsyncMock(),
+        ) as mock_publish:
+            await app_worker.run()
+
+        mock_publish.assert_called_once()
+        assert mock_publish.call_args[0][0].data.get("agent_json_public_key") is None
+        mock_inner.run.assert_called_once()
+
     async def test_aenter_emits_event_and_returns_inner_worker(self) -> None:
         mock_inner = mock.AsyncMock()
         mock_inner.__aenter__ = mock.AsyncMock(return_value=mock_inner)

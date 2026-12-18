@@ -31,6 +31,7 @@ with workflow.unsafe.imports_passed_through():
         SecretStoreCheckResult,
         check_secret_store_access,
     )
+    from application_sdk.credentials.envelope import open_agent_spec
     from application_sdk.credentials.ref import CredentialRef
     from application_sdk.credentials.resolver import CredentialResolver
     from application_sdk.credentials.spec import AgentCredentialSpec
@@ -314,9 +315,11 @@ _METADATA_START_TO_CLOSE, _METADATA_SCHEDULE_TO_CLOSE = _load_timeout_pair(
     "fetch_metadata", "METADATA"
 )
 
-# test_auth: fail-fast. A wrong password should not retry; transient network
-# errors get one extra attempt only because the user is sitting on the UI.
-_AUTH_RETRY = RetryPolicy(maximum_attempts=1)
+# test_auth: fail-fast. A wrong password is non-retryable (AuthError) and
+# never retries; a retryable error (a transient network error, an agent_json
+# key mismatch during a rotation) gets one quick extra attempt, because the
+# user is waiting on the UI. Temporal counts the first attempt.
+_AUTH_RETRY = RetryPolicy(maximum_attempts=2, initial_interval=timedelta(seconds=1))
 # preflight / fetch_metadata: brief retries against flaky sources, but bounded
 # by schedule_to_close above.
 _DEFAULT_RETRY = RetryPolicy(maximum_attempts=2, backoff_coefficient=2)
@@ -428,7 +431,8 @@ class SdrCredentialSource:
     *reference*: the real secret lives in the customer's Dapr / K8s secret
     store and only the worker can dereference it (``secret-path``). A
     populated spec (``is_populated()``, the same population gate as
-    :meth:`CredentialRef.resolve`) is resolved against the worker's secret
+    :meth:`CredentialRef.resolve`; a sealed one is opened first and gated on
+    what it holds) is resolved against the worker's secret
     store before the handler runs, into the same v3 ``[{key, value}]``
     :class:`HandlerCredential` list the handler gets over HTTP, so
     ``input.credentials`` round-trips identically however the credential
@@ -458,8 +462,12 @@ class SdrCredentialSource:
         *,
         probe_secret_store: bool = False,
     ) -> None:
+        # A sealed spec is kept unopened: whether it is populated is decided
+        # in resolve(), on the opened spec.
         self._agent_json = (
-            agent_json if agent_json is not None and agent_json.is_populated() else None
+            agent_json
+            if agent_json is not None and agent_json.may_be_populated()
+            else None
         )
         self._credentials = credentials
         self._probe = probe_secret_store
@@ -467,6 +475,13 @@ class SdrCredentialSource:
 
     async def resolve(self) -> ResolvedCredentials:
         if self._agent_json is None:
+            return ResolvedCredentials(credentials=list(self._credentials))
+        # Open a sealed config here, in the activity: the probe below reads its
+        # fields, and the workflow input that carried it stays ciphertext.
+        agent_json = open_agent_spec(self._agent_json)
+        if not agent_json.is_populated():
+            # A sealed name-only placeholder: the input's own credentials, as
+            # for a plaintext one.
             return ResolvedCredentials(credentials=list(self._credentials))
         infra = get_infrastructure()
         secret_store = infra.secret_store if infra is not None else None
@@ -478,7 +493,7 @@ class SdrCredentialSource:
             # as a failed row, but the run goes on: every field falls back to
             # its literal value (see _substitute), so a customer who put raw
             # secrets directly in the workflow config can still connect.
-            result = await check_secret_store_access(self._agent_json, secret_store)
+            result = await check_secret_store_access(agent_json, secret_store)
             self.secret_store_row = _secret_store_check_row(result)
             if result.fatal:
                 raise _SecretStoreUnusable(result, self.secret_store_row)
@@ -491,7 +506,7 @@ class SdrCredentialSource:
                 message="No secret store available to resolve SDR agent credentials",
                 service="secret_store",
             )
-        ref = CredentialRef(agent_spec=self._agent_json)
+        ref = CredentialRef(agent_spec=agent_json)
         raw = await CredentialResolver(secret_store).resolve_raw(ref) or {}
         return ResolvedCredentials(credentials=HandlerCredential.list_from_raw(raw))
 

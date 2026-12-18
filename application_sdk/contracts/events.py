@@ -7,7 +7,7 @@ from abc import ABC
 from enum import Enum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SerializerFunctionWrapHandler, model_serializer
 from typing_extensions import deprecated
 
 from application_sdk.constants import (
@@ -208,6 +208,14 @@ class Event(BaseModel, ABC):
     model_config = {"extra": "allow"}
 
 
+def _omit_absent_public_key(data: dict[str, Any]) -> dict[str, Any]:
+    """Drop an absent ``agent_json_public_key``, so a worker without a key
+    sends exactly the payload it sent before the field existed."""
+    if data.get("agent_json_public_key") is None:
+        data.pop("agent_json_public_key", None)
+    return data
+
+
 class WorkerStartEventData(BaseModel):
     """Model for worker creation event data.
 
@@ -246,6 +254,17 @@ class WorkerStartEventData(BaseModel):
         secretstore_binding_type: Dapr component type of the secret store (e.g.
             "secretstores.hashicorp.vault", "secretstores.kubernetes"),
             discovered at runtime from the Dapr sidecar metadata.
+        agent_json_public_key: The public halves of the worker's agent-config
+            keys (``{v, alg, kid, pub, kem_kid, kem_pub, since}``,
+            :func:`application_sdk.credentials.envelope.worker_public_key_advert`):
+            ``v``/``alg`` name the newest suite it opens (2,
+            ``X25519-MLKEM768-HKDF-SHA256-A256GCM``), ``kid``/``pub`` the
+            X25519 key a v1 sender seals for, ``kem_kid``/``kem_pub`` the
+            ML-KEM-768 key a v2 sender adds, ``since`` when this process
+            started holding them (unix seconds, decimal string).
+            Atlan seals the SDR ``agent_json`` for this worker with it instead
+            of sending it in the clear. ``None`` when the worker holds no
+            secret to derive the pair from.
     """
 
     version: str = WORKER_START_EVENT_VERSION
@@ -272,6 +291,13 @@ class WorkerStartEventData(BaseModel):
     objectstore_binding_type: str = ""
     upstream_objectstore_binding_type: str = ""
     secretstore_binding_type: str = ""
+    agent_json_public_key: dict[str, Any] | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_absent_key(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        return _omit_absent_public_key(handler(self))
 
 
 class WorkerTokenRefreshEventData(BaseModel):
@@ -298,6 +324,22 @@ class WorkerTokenRefreshEventData(BaseModel):
         app_version: Version of the running app image (see WorkerStartEventData).
             Repeated here so a fleet registry can heal a missed worker_start.
         commit_sha: Git commit of the running app image (see WorkerStartEventData).
+        agent_json_key_alg: The worker's agent-config key (see
+            ``WorkerStartEventData.agent_json_public_key``) as flat strings,
+            like the Heracles specs event-ingress keeps them in, so the
+            payload stays all strings. ``agent_json_key_alg`` stays the v1
+            suite (``X25519-HKDF-SHA256-A256GCM``). Repeated on every refresh so a lost
+            worker_start, a rotated secret or a downgrade heals without a
+            restart. Empty when the worker has no key.
+        agent_json_key_kid: See ``agent_json_key_alg``.
+        agent_json_key_pub: See ``agent_json_key_alg``.
+        agent_json_key_kem_kid: The v2 key id (``kem_kid``). Empty without a
+            key.
+        agent_json_key_kem_pub: The ML-KEM-768 public key (``kem_pub``).
+            Empty without a key.
+        agent_json_key_since: When this process started holding the key
+            (``since``), so event-ingress keeps the newest replica's key during
+            a rolling rotation. Empty without a key.
     """
 
     application_name: str
@@ -308,3 +350,9 @@ class WorkerTokenRefreshEventData(BaseModel):
     refresh_timestamp: str
     app_version: str = ""
     commit_sha: str = ""
+    agent_json_key_alg: str = ""
+    agent_json_key_kid: str = ""
+    agent_json_key_pub: str = ""
+    agent_json_key_kem_kid: str = ""
+    agent_json_key_kem_pub: str = ""
+    agent_json_key_since: str = ""

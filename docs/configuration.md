@@ -235,6 +235,27 @@ Set these when `ATLAN_AUTH_ENABLED=true` to authenticate the worker and handler 
 | `ATLAN_AUTH_CLIENT_SECRET_KEY` | `ATLAN_AUTH_CLIENT_SECRET` | Key name for the client secret within the deployment secret. |
 | `ATLAN_INTERNAL_HERACLES_URL` | _(empty)_ | **Deprecated, removed in v4.0.0.** In-cluster base URL used by the deprecated `AtlanOAuthClient.effective_token_url()` (as `<url>/oauth/token`). No SDK path exchanges a token against it. |
 
+### Sealed SDR agent configuration
+
+An SDR worker derives its keys from its OAuth client secret (`ATLAN_AUTH_CLIENT_SECRET`, bound to `ATLAN_AUTH_CLIENT_ID`): an X25519 key pair and an ML-KEM-768 key pair. It reports the public halves on `worker_start` (`agent_json_public_key`) and repeats them on every `token_refresh` (`agent_json_key_alg` / `_kid` / `_pub` / `_kem_kid` / `_kem_pub` / `_since`), so a lost `worker_start` heals without a restart (`token_refresh` is sent only while OAuth auth is on, `ATLAN_AUTH_ENABLED`, as it is on every SDR worker connected to Atlan; with auth off, only `worker_start` reports the key). Atlan then seals the worker's `agent_json` for those keys. A spec sealed this way never enters Temporal history in the clear; the worker opens it only inside the activity that connects. Senders seal with the hybrid suite `X25519-MLKEM768-HKDF-SHA256-A256GCM` (v2, post-quantum) when the worker reports an ML-KEM key, and with `X25519-HKDF-SHA256-A256GCM` (v1) otherwise; the worker opens both. The guarantee covers sealed specs only: a worker that reports no key (no secret, a hosted worker, or a key it could not derive) keeps receiving the configuration in the clear, and a sender that does not seal for a worker that reports a key still sends it in the clear (see **Plaintext received** below). Every container and replica of a deployment shares the secret, so they all derive the same keys, with nothing to store. See `application_sdk/credentials/envelope.py`.
+
+**What sealing protects against, and what it does not.** It protects the configuration from anyone who can read the tenant's Temporal history or the event payloads that carry it. It does not protect it from someone with access to Atlan's identity provider: that holds the OAuth client secret the keys derive from, so it can derive the private keys too. Set `ATLAN_SDR_AGENT_JSON_KEY_SEED` to a secret only the customer holds to close that gap.
+
+**Plaintext received.** When a worker that holds a key receives a populated `agent_json` in the clear (a sender that did not seal it), it logs a warning naming the agent (never the values) and increments the counter `sdr_agent_json_plaintext_received_total`.
+
+**Rotating the client secret or the seed.** Runs dispatched before a rotation are sealed for the old keys.
+
+1. Set `ATLAN_SDR_AGENT_JSON_PREVIOUS_KEY_SEED` to the old secret (the old client secret, or the old seed) on every container of the deployment.
+2. Rotate: set the new client secret or `ATLAN_SDR_AGENT_JSON_KEY_SEED`, and roll the deployment. Each worker reports its new key; runs sealed for either key open.
+3. Once the runs dispatched before the rotation have finished, remove `ATLAN_SDR_AGENT_JSON_PREVIOUS_KEY_SEED`.
+
+A run sealed for a key no container holds fails with the retryable `AgentJsonKeyMismatchError`: during a rolling restart a retry can reach a replica that already holds the key. If it keeps failing, dispatch the run again. A damaged envelope fails with the non-retryable `CredentialParseError`.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `ATLAN_SDR_AGENT_JSON_KEY_SEED` | _(empty)_ | Optional. When set, replaces the OAuth client secret as the source of the worker's keys, so not even the copy of that secret in Atlan's identity provider can open history. Set the same value on every container of the deployment. To change it (or the client secret) without failing runs already dispatched, follow the rotation steps above. |
+| `ATLAN_SDR_AGENT_JSON_PREVIOUS_KEY_SEED` | _(empty)_ | Optional, set only while rotating. The previous secret (the old client secret, or the old seed): the worker also derives the keys it held before the rotation and opens runs sealed for them. Never reported to Atlan. Remove it once runs dispatched before the rotation have finished. |
+
 When `ATLAN_AUTH_ENABLED` is on, lifecycle events read the client credentials for their bearer token once and reuse them. If the credentials are missing or the token endpoint refuses them (a 4xx other than 408/429, or no `access_token`), events go out without auth and the lookup is not repeated for 60 s. If the secret store does not answer (not ready yet, throttled), the lookup is repeated after 5 s. A refusal discards the cached credentials, so a rotated credential is picked up within 60 s, without a restart. A transient exchange failure (5xx, 408/429, timeout) keeps the credentials, and the next event retries the exchange.
 
 ---

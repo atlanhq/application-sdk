@@ -620,6 +620,68 @@ separately:
   no key. Legacy probing, and the FND-4407 single-key fallback that keeps a
   value the store rejects, are removed only once no legacy payload remains.
 
+## The sealed `agent_json` (`agent-json-envelope`) and the worker's public key
+
+| | |
+|---|---|
+| **Produced by** | The worker: `agent_json_public_key` on `worker_start` (`WorkerStartEventData`) and the same key as flat strings `agent_json_key_alg` / `_kid` / `_pub` / `_kem_kid` / `_kem_pub` / `_since` on every `token_refresh` (`WorkerTokenRefreshEventData`), both from `application_sdk/credentials/envelope.py`. Heracles (interactive `sdr:*` dispatch) and the Automation Engine (`resolve_agent_json`): the envelope |
+| **Read by** | event-ingress, which copies a valid key into the agent's Heracles `specs` as the same six flat strings; Heracles and the Automation Engine, which seal for that key; `AgentCredentialSpec.sealed` and `open_agent_spec` here |
+| **Key** | `agent_json` = `{"agent-name", "agent-type", "agent-json-envelope": <envelope>}`. v2 envelope = `{"v": 2, "alg": "X25519-MLKEM768-HKDF-SHA256-A256GCM", "kid": <kem_kid>, "epk", "kem_ct", "iv", "ct"}`; v1 envelope = `{"v": 1, "alg": "X25519-HKDF-SHA256-A256GCM", "kid", "epk", "iv", "ct"}`. Public key (`worker_start`) = `{"v": 2, "alg": "X25519-MLKEM768-HKDF-SHA256-A256GCM", "kid", "pub", "kem_kid", "kem_pub", "since"}`, where `kid`/`pub` are the v1 X25519 values. `token_refresh`: `agent_json_key_alg` = `X25519-HKDF-SHA256-A256GCM` (v1, unchanged), `agent_json_key_kid`, `agent_json_key_pub`, `agent_json_key_kem_kid`, `agent_json_key_kem_pub`, `agent_json_key_since` (unix seconds, decimal string); all strings, all empty without a key. Byte-level format in the `envelope.py` module docstring |
+| **Pinned by** | `tests/unit/credentials/test_envelope.py`, including the cross-language vectors in `tests/unit/credentials/data/agent_json_envelope_vectors.json` (`vectors`: v1; `v2_vectors`: v2), which Heracles and the Automation Engine test against too |
+
+Every SDR worker of a deployment derives the same keys from its OAuth client
+secret (or `ATLAN_SDR_AGENT_JSON_KEY_SEED`), and only the public halves leave
+it, so sealing needs no stored key and no new route to Atlan.
+
+**Threat model.** Sealing protects the configuration from anyone who can read
+Temporal history or the event payloads that carry it. It does not protect it
+from someone with access to Atlan's identity provider, which holds the OAuth
+client secret the keys derive from, unless the customer sets
+`ATLAN_SDR_AGENT_JSON_KEY_SEED`. v2 adds ML-KEM-768 to X25519, so a recorded
+history stays sealed unless both are broken.
+
+Rollout rules, because the producers and the reader ship separately:
+
+- **Seal only for a worker that reported a key.** No `agent_json_key_*`
+  in the agent's `specs` means no usable key was reported: an SDK without
+  this reader, or a current SDK that holds no secret or could not derive its
+  key. Either way that worker gets the plaintext `agent_json`, as before. Heracles replaces `specs` on
+  every registration, so a downgraded worker drops back to plaintext by
+  itself.
+- **Seal with the strongest suite the specs allow.** `kem_pub` and `kem_kid`
+  present, and `kem_kid` equal to the first 16 characters of unpadded
+  base64url(SHA-256(`pub` || `kem_pub`)): v2. Otherwise the v1 fields: v1.
+  Otherwise plaintext, counted and logged by the sender. Never drop the v1
+  fields: released senders read only them.
+- **The routing keys stay in the clear.** Heracles routes on `agent-name`,
+  and the Automation Engine's preflight checks `agent-type`. Workflow code here
+  routes a sealed spec to the agent path on `may_be_populated()` without
+  opening it; `is_populated()` is False for a sealed spec, and resolution
+  decides on the opened spec, so a sealed name-only placeholder is treated
+  like a plaintext one.
+- **Open only in activity code.** The workflow input, every activity input the
+  SDK copies it into (`credential_ref`), and the preflight snapshot carry
+  ciphertext; the opened spec stays in the activity's memory.
+- **`token_refresh` keeps the key current.** `worker_start` is sent once per
+  boot and never retried, so event-ingress syncs the agent's key `specs` to
+  what each `token_refresh` reports: a lost `worker_start`, a rotated client
+  secret or a downgrade (no key reported) heals within one refresh. The six
+  fields are empty strings, never absent, on an SDK that has them, so the
+  payload stays all strings. During a rolling rotation old and new replicas
+  report different keys: event-ingress applies a report whose kids differ
+  from the stored ones only if its `since` is not older than the stored one.
+- **A changed key is retryable; a damaged envelope is not.** A run sealed for
+  a `kid` the worker does not hold (current, or previous via
+  `ATLAN_SDR_AGENT_JSON_PREVIOUS_KEY_SEED`) fails with the retryable
+  `AgentJsonKeyMismatchError` (`application_sdk.credentials.errors`, code
+  `AUTH_AGENT_JSON_KEY_MISMATCH`, a `CredentialError`), so a retry can reach a
+  replica that holds the key. A malformed or tampered envelope fails with the
+  non-retryable `CredentialParseError`.
+- **A worker that holds a key and receives plaintext says so**: a warning and
+  the counter `sdr_agent_json_plaintext_received_total`.
+- **Changing the format means a new `v`.** Keep accepting the previous one
+  until no producer emits it.
+
 ## The worker's activity-slot limit gauge (`temporal_worker_activity_slots_limit`)
 
 | | |

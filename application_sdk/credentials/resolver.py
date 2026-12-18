@@ -6,10 +6,12 @@ from typing import TYPE_CHECKING, Any
 
 import msgspec
 
+from application_sdk.credentials.envelope import open_agent_spec
 from application_sdk.credentials.errors import (
     CredentialError,
     CredentialNotFoundError,
     CredentialParseError,
+    CredentialRoutingError,
 )
 from application_sdk.credentials.registry import get_registry
 from application_sdk.credentials.types import RawCredential
@@ -83,6 +85,7 @@ class CredentialResolver:
                 classified (an outage, a throttle, an access denial, a
                 malformed GUID), raised with its own retryability and audience.
         """
+        ref = _open_sealed(ref)
         if ref.agent_spec:
             return await self._resolve_agent(ref)
         if ref.credential_guid:
@@ -101,6 +104,7 @@ class CredentialResolver:
         Returns:
             The raw credential data as a dict.
         """
+        ref = _open_sealed(ref)
         if ref.agent_spec:
             return await self._resolve_agent_raw(ref)
         if ref.credential_guid:
@@ -242,3 +246,38 @@ class CredentialResolver:
             raise CredentialNotFoundError(ref.credential_guid) from exc
         finally:
             await dapr_client.close()
+
+
+def _open_sealed(ref: CredentialRef) -> CredentialRef:
+    """*ref* with a sealed agent spec opened, here in the activity.
+
+    Routing (workflow code) sends a sealed spec to the agent path unopened;
+    whether it is populated is decided here, on the opened spec. A sealed
+    name-only placeholder falls back to the GUID the ref carries, or is
+    refused as a plaintext one is in agent mode. The opened ref stays in
+    memory: never return it from an activity.
+
+    Raises:
+        AgentJsonKeyMismatchError: Sealed for a key this worker does not hold
+            (retryable).
+        CredentialParseError: The envelope does not open.
+        CredentialRoutingError: The opened spec is a name-only placeholder and
+            the ref carries no GUID.
+    """
+    spec = ref.agent_spec
+    if spec is None or spec.sealed is None:
+        return ref
+    opened = open_agent_spec(spec)
+    if opened.is_populated():
+        return ref.model_copy(update={"agent_spec": opened, "credential_guid": ""})
+    if ref.credential_guid:
+        # The GUID route, as from_workflow_args builds it for a plaintext
+        # placeholder: named by the GUID, an "unknown" (raw) type.
+        return ref.model_copy(
+            update={
+                "agent_spec": None,
+                "name": ref.name or ref.credential_guid,
+                "credential_type": ref.credential_type or "unknown",
+            }
+        )
+    raise CredentialRoutingError()
