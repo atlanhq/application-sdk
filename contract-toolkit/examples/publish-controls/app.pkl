@@ -1,6 +1,6 @@
 /// Minimal example demonstrating publish input opt-out, publish executor
 /// templating, the optional non-data prefix hand-off, the typed zero-out spec,
-/// compact activity labels, and workflow-safe error handling for
+/// a lineage publish with a typed append-only spec, compact activity labels, and workflow-safe error handling for
 /// toolkit-managed extract/publish nodes.
 ///
 /// The app keeps the standard extract -> publish DAG, suppresses toolkit
@@ -52,6 +52,16 @@ pipeline {
     errorHandling = new ErrorHandlingConfig {
       startToCloseTimeoutSeconds = 14400
     }
+  }
+}
+
+extraNodes {
+  // A lineage publish whose `Process` entities are only ever seen in part by
+  // one run: append-only keeps a missing one instead of deleting it. Unset
+  // omits `append_only_config` (publish's normal delete behaviour).
+  ["lineage-publish"] = new LineagePublishNode {
+    upstream = "extract"
+    appendOnlyConfig = new AppendOnlySpec { types { "Process" } }
   }
 }
 
