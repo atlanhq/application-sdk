@@ -643,8 +643,9 @@ history stays sealed unless both are broken.
 Rollout rules, because the producers and the reader ship separately:
 
 - **Seal only for a worker that reported a key.** No `agent_json_key_*`
-  in the agent's `specs` means an SDK without this reader, and that worker
-  gets the plaintext `agent_json`, as before. Heracles replaces `specs` on
+  in the agent's `specs` means no usable key was reported: an SDK without
+  this reader, or a current SDK that holds no secret or could not derive its
+  key. Either way that worker gets the plaintext `agent_json`, as before. Heracles replaces `specs` on
   every registration, so a downgraded worker drops back to plaintext by
   itself.
 - **Seal with the strongest suite the specs allow.** `kem_pub` and `kem_kid`
