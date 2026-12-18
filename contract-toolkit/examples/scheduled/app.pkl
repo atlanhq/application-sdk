@@ -8,6 +8,8 @@
 ///
 /// This example exercises every `ScheduleSpec` variation: multiple schedules on one
 /// entrypoint, a non-UTC timezone, and a schedule shipped disabled (`PAUSED`).
+/// Its event triggers show `EventTriggerConfig`: one with explicit `maxRetries`,
+/// `minIntervalSeconds` and `ackPaths`, one left at the defaults.
 amends "../../src/App.pkl"
 
 name = "scheduled"
@@ -69,6 +71,9 @@ events {
     }
     triggerConfig = new EventTriggerConfig {
       maxRetries = 3
+      // Push-fire at most every 30 s (AE's floor) instead of AE's 600 s default.
+      // Batch path only: refused together with `streaming.enabled`.
+      minIntervalSeconds = 30
       ackPaths { "$.extract.outputs.ack_path" }
     }
   }
@@ -78,7 +83,8 @@ events {
       name = "atlan-kafka"
       topic = "example.cdc.group"
     }
-    // triggerConfig defaults: maxRetries=3, ackPaths=[""] (fire-and-forget)
+    // triggerConfig defaults: maxRetries=3, ackPaths=[""] (fire-and-forget),
+    // no min_interval_seconds (AE applies its 600 s default)
     status = "PAUSED"
   }
 }
