@@ -376,6 +376,9 @@ class _CliGitHub:
     def __init__(self, repo):
         pass
 
+    def is_admin(self, login: str) -> bool:
+        return False  # nobody is an admin unless a test says so
+
     def can_push(self, login: str) -> bool:
         return True  # a commenter with Write; the authorisation tests stub their own
 

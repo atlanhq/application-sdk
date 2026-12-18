@@ -189,6 +189,16 @@ class GitHub(GitHubClient):
         perms = ((data or EMPTY).get("user") or EMPTY).get("permissions") or EMPTY
         return perms.get("push") is True
 
+    def is_admin(self, login: str) -> bool:
+        """Whether `login` is an admin of this repository (the Admin role, or an
+        organisation owner), read live from the collaborator-permission API.
+        Maintain and Write are not. A reply without the field reads as not an
+        admin; a failed call raises GitHubError and the caller refuses."""
+        q = urllib.parse.quote(login, safe="")
+        data = self._call("GET", f"/repos/{self.repo}/collaborators/{q}/permission")
+        perms = ((data or EMPTY).get("user") or EMPTY).get("permissions") or EMPTY
+        return perms.get("admin") is True
+
     def status_of(self, sha: str, context: str) -> dict[str, Any] | None:
         """The latest commit status `context` has on `sha` (`state`,
         `target_url`, `description`, …), or None when it has none. Read from

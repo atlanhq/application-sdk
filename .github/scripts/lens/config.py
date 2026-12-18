@@ -44,7 +44,7 @@ class Config:
     preflight: bool = True
     exclude: list[str] = field(default_factory=list)
     # Who may dismiss a blocking finding (`[dismiss] blocking`).
-    dismiss_blocking: DismissPolicy = DismissPolicy.NOT_AUTHOR
+    dismiss_blocking: DismissPolicy = DismissPolicy.NOT_AUTHOR_UNLESS_ADMIN
     limits: AgentLimits = field(default_factory=AgentLimits)
     raw_hash: str = ""
     # Values config.toml gives that are not allowed; `validate` refuses them.
