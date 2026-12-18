@@ -2,6 +2,35 @@
 
 All notable changes to `atlan-application-sdk-conformance` are documented here.
 
+## [0.68.0] - 2026-12-18
+
+### Features
+
+- deprecate the orjson SQL hooks in favour of raw_record_bytes [FND-6483] (#5740) ([161124c](https://github.com/atlanhq/application-sdk/commit/161124c))
+- seal SDR agent_json for the worker that opens it (#5701) ([abfe62a](https://github.com/atlanhq/application-sdk/commit/abfe62a))
+- add list_folders, a one-level listing of the folder names under a prefix [SYSAPPS-1314] (#5733) ([60636d6](https://github.com/atlanhq/application-sdk/commit/60636d6))
+- P075 flags SDR forms that hide test auth, preflight and metadata trees in agent mode (#5707) ([e2e814b](https://github.com/atlanhq/application-sdk/commit/e2e814b))
+- emit a bundle entrypoint's _input.py to an importable directory [FND-6454] (#5703) ([b720ee7](https://github.com/atlanhq/application-sdk/commit/b720ee7))
+- runtime = "handler" declares an HTTP-only app; K004 keys on it [FND-6353] (#5702) ([e215209](https://github.com/atlanhq/application-sdk/commit/e215209))
+- ADR-0026 exempts PopularityWorkflow, renames lineage's card step, and treats bridge's partner extracts as apps of their own [FND-6379] (#5690) ([07815e0](https://github.com/atlanhq/application-sdk/commit/07815e0))
+- P074 blocks any app name not derived from the marketplace name [FND-6324] (#5680) ([27828ff](https://github.com/atlanhq/application-sdk/commit/27828ff))
+- add C005 IsortAlongsideRuff (BLOCK) to keep isort out of app repos [FND-6344] (#5666) ([eeccb40](https://github.com/atlanhq/application-sdk/commit/eeccb40))
+
+### Bug fixes
+
+- L022 false positive on compliant code (1 repo) (#5700) ([77f302a](https://github.com/atlanhq/application-sdk/commit/77f302a))
+- enable the 33 chosen RUF rules in application-sdk and conformance [FND-4194] (#5694) ([e615dd0](https://github.com/atlanhq/application-sdk/commit/e615dd0))
+- give every zip() an explicit strict= and keep Pkl code lines aligned after a form feed in a string [FND-4184] (#5685) ([bc86b61](https://github.com/atlanhq/application-sdk/commit/bc86b61))
+- L006 false positive on compliant code (1 repo) (#5667) ([70f145c](https://github.com/atlanhq/application-sdk/commit/70f145c))
+- correct T005's fix guidance (1 repo) (#5663) ([14e1dac](https://github.com/atlanhq/application-sdk/commit/14e1dac))
+
+### Other changes
+
+- refactor(json): migrate SDK and conformance to msgspec.json [FND-6467] (#5717) ([7fe6c24](https://github.com/atlanhq/application-sdk/commit/7fe6c24))
+- chore(contract-toolkit): release v1.2.0 (#5705) ([7c548c6](https://github.com/atlanhq/application-sdk/commit/7c548c6))
+- chore(lint): clear the in-scope RUF findings (stale noqa, and/or precedence, raises patterns) [FND-4189] (#5689) ([ac61705](https://github.com/atlanhq/application-sdk/commit/ac61705))
+- chore(lint): enable ruff bugbear (B) rules in application-sdk and the conformance package [FND-4191] (#5688) ([f111812](https://github.com/atlanhq/application-sdk/commit/f111812))
+
 ## [0.67.0] - 2026-12-11
 
 ### Features
