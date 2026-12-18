@@ -612,7 +612,7 @@ line = entity_bytes(
 | Shape | Protocol | Notes |
 |-------|----------|-------|
 | `to_nested_bytes()` | `NestedBytesAsset` | `pyatlan_v9` assets. Under the `PYATLAN` envelope, passed through byte-for-byte; under the default flattened envelope the asset goes through pyatlan's own `to_atlas_format` instead (see [Entity envelope](#entity-envelope)). |
-| `to_nested_dict()` | `NestedDictAsset` | Serialised with the shared `orjson_default` (see [Decimal and bytes values](#decimal-and-bytes-values)). |
+| `to_nested_dict()` | `NestedDictAsset` | Serialised with the same Decimal and bytes rules as `raw_record_bytes` (see [Decimal and bytes values](#decimal-and-bytes-values)). |
 | `model_dump()` | `ModelDumpAsset` | pyatlan v1 / pydantic assets. Last of the object shapes: `model_dump()` yields the model's own field names, which for a snake_case model is *not* the Atlas wire shape, so an asset exposing a nested encoder as well is serialised through that instead. |
 | `dict` | — | Already in the Atlas wire shape. |
 
@@ -623,21 +623,21 @@ Anything else raises `UnserializableMapperResultError`. There is deliberately no
 | Failure | `observed` |
 |---------|-----------|
 | The result matches no supported shape | The returned type |
-| A supported shape holds a value neither msgspec nor `orjson_default` can render | The *nested* value's type |
+| A supported shape holds a value neither msgspec nor the SDK's Decimal and bytes rules can render | The *nested* value's type |
 | `to_nested_bytes()` returned JSON spanning more than one line | The asset's type |
 
 The last one guards a public protocol rather than a live bug — `pyatlan_v9`'s encoder is compact — but `NestedBytesAsset` is exported, and the caller writes the returned bytes verbatim plus one newline. A pretty-printing implementer would therefore split one entity across several JSONL records: well-formed lines, wrong count, no error. That is the same silent, count-passing damage this seam exists to remove, so it is refused rather than trusted.
 
 ### Decimal and bytes values
 
-`orjson_default` prepares decimals and binary values before msgspec applies its native encoding. `raw_record_bytes` encodes every SQL row `SqlApp` streams to raw JSONL through it, so a value's digits never change and no value is written as `null`, which is how SQL NULL reads:
+Use `raw_record_bytes` for a complete SQL row. It converts decimals and binary values before msgspec sees them. There is no public hook to pass to msgspec as `enc_hook`: msgspec encodes `Decimal` and `bytes` natively and never calls a hook for them, so a hook would silently write decimals as strings and bytes as base64. `raw_record_bytes` encodes every SQL row `SqlApp` streams to raw JSONL through it, so a value's digits never change and no value is written as `null`, which is how SQL NULL reads:
 
 | Value | Written as |
 |-------|-----------|
 | `Decimal` whose shortest float text is the exact value (`1.5`, `0.1`, `42`) | That float, as before |
 | Other finite `Decimal` (an integer past 2^53, more than 17 significant digits) | A JSON number with the `Decimal`'s own digits. msgspec reads such an integer back as the exact `int`, and a fraction as the nearest float, so `map_<entity>` still receives a float for a fraction |
 | `NaN`, `sNaN`, `Infinity`, `-Infinity`, or a `Decimal` beyond the float range | Its `str()` text as a JSON string (`"NaN"`, `"1E+400"`) |
-| `float` `NaN`, `inf`, `-inf` (DOUBLE, FLOAT and REAL columns), at any depth | The same text as the equal `Decimal`: `"NaN"`, `"Infinity"`, `"-Infinity"`. msgspec writes a native float itself and would write these as `null` without calling `orjson_default`, so `raw_record_bytes` rewrites them first; a row with none is encoded as is |
+| `float` `NaN`, `inf`, `-inf` (DOUBLE, FLOAT and REAL columns), at any depth | The same text as the equal `Decimal`: `"NaN"`, `"Infinity"`, `"-Infinity"`. msgspec writes a native float itself and would write these as `null`, so `raw_record_bytes` rewrites them first; a row with none is encoded as is |
 | `bytes` / `bytearray` | UTF-8 text. An invalid byte becomes `U+FFFD` and logs the rate-limited WARNING from `application_sdk.clients.sql_typecasters` |
 
 ### Framework-injected attributes
