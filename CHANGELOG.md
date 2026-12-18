@@ -2,6 +2,33 @@
 
 Releases from earlier major versions are archived in [docs/changelog/](https://github.com/atlanhq/application-sdk/tree/main/docs/changelog), one file per major.
 
+## v3.67.0 (December 18, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.66.0...v3.67.0
+
+### Features
+
+- add list_folders, a one-level listing of the folder names under a prefix [SYSAPPS-1314] (#5733) (by @fyzanshaik-atlan in [60636d6](https://github.com/atlanhq/application-sdk/commit/60636d6))
+- seal SDR agent_json for the worker that opens it (#5701) (by @Lalit3716-atlan in [abfe62a](https://github.com/atlanhq/application-sdk/commit/abfe62a))
+- deprecate the orjson SQL hooks in favour of raw_record_bytes [FND-6483] (#5740) (by @vaibhavatlan in [161124c](https://github.com/atlanhq/application-sdk/commit/161124c))
+
+### Refactoring
+
+- migrate SDK and conformance to msgspec.json [FND-6467] (#5717) (by @vaibhavatlan in [7fe6c24](https://github.com/atlanhq/application-sdk/commit/7fe6c24))
+
+### Documentation
+
+- accept objectstore:// for sensitive files the secret store can't hold (#5732) (by @avinash-ganta in [082f3cb](https://github.com/atlanhq/application-sdk/commit/082f3cb))
+
+### Chores
+
+- update dependency pyatlan to >=11.11.0,<12 (#5716) (by @renovate[bot] in [226f70b](https://github.com/atlanhq/application-sdk/commit/226f70b))
+- update dependency pyatlan to >=11.11.1,<12 (#5727) (by @renovate[bot] in [869cb21](https://github.com/atlanhq/application-sdk/commit/869cb21))
+- update marocchino/sticky-pull-request-comment action to v4 (#5731) (by @renovate[bot] in [8bc6276](https://github.com/atlanhq/application-sdk/commit/8bc6276))
+- update dependency astral-sh/uv to v0.13.14 (#5734) (by @renovate[bot] in [d80f7ff](https://github.com/atlanhq/application-sdk/commit/d80f7ff))
+- update pre-commit hook pyyaml to v6.0.5 (#5735) (by @renovate[bot] in [215ce7d](https://github.com/atlanhq/application-sdk/commit/215ce7d))
+
+
 ## v3.66.0 (December 16, 2026)
 
 Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.65.0...v3.66.0
