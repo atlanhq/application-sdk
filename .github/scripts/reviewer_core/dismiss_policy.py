@@ -10,6 +10,7 @@ as two forks of the same function, and a fix to one left the other behind
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from enum import StrEnum
 
 from .codec import BLOCKING
@@ -23,6 +24,10 @@ class DismissPolicy(StrEnum):
     ANYONE = "anyone"
     # Someone other than the PR author: a second person agrees it can ship.
     NOT_AUTHOR = "not-author"
+    # As NOT_AUTHOR, except that a PR author who is an admin of the repository
+    # (read live, see `refusal`) may dismiss on their own PR. The reason and who
+    # gave it stay on record in the summary.
+    NOT_AUTHOR_UNLESS_ADMIN = "not-author-unless-admin"
 
 
 def policy_error(raw: object) -> str:
@@ -36,19 +41,42 @@ def policy_error(raw: object) -> str:
 
 
 def refusal(
-    policy: DismissPolicy, fid: str, severity: str, *, actor: str, pr_author: str
+    policy: DismissPolicy,
+    fid: str,
+    severity: str,
+    *,
+    actor: str,
+    pr_author: str,
+    is_admin: Callable[[str], bool] | None = None,
 ) -> str:
     """Why `actor` may not dismiss finding `fid` of `severity` on a PR opened by
     `pr_author`, or "" when they may. A finding below blocking severity may be
-    dismissed by anyone under every policy."""
+    dismissed by anyone under every policy.
+
+    `is_admin(login)` answers whether a person is an admin of the repository,
+    read live from GitHub. It is called only when the answer decides: under
+    NOT_AUTHOR_UNLESS_ADMIN, for the PR author on a blocking finding. Without
+    it, or when it raises, the author is refused: authorisation never fails
+    open."""
     if (
-        policy is DismissPolicy.NOT_AUTHOR
-        and severity in BLOCKING
-        and actor
-        and actor == pr_author
+        policy is DismissPolicy.ANYONE
+        or severity not in BLOCKING
+        or not actor
+        or actor != pr_author
     ):
+        return ""
+    if policy is DismissPolicy.NOT_AUTHOR_UNLESS_ADMIN:
+        try:
+            admin = is_admin is not None and is_admin(actor) is True
+        except Exception:  # noqa: BLE001 - any failed lookup is a refusal
+            admin = False
+        if admin:
+            return ""
         return (
             f"`{fid}` is {severity}: the PR author can't dismiss a blocking finding "
-            "— ask a reviewer"
+            "unless they are a repository admin — ask a reviewer"
         )
-    return ""
+    return (
+        f"`{fid}` is {severity}: the PR author can't dismiss a blocking finding "
+        "— ask a reviewer"
+    )
