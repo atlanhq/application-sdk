@@ -266,6 +266,7 @@ uiConfig = new UIConfig {
           tokenSeparators { ", "; "," }
           allowClear = true
           maxTagCount = "responsive"
+          ordered = true
           width = 4
         }
         ["lineage_depth"] = new NumericInput {

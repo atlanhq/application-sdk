@@ -783,7 +783,7 @@ JSON-stringified array, and the toolkit generates that string, so assigning
 [`full`](examples/full/) example.
 
 `TagsInput` takes optional `placeholderText`, `tokenSeparators`, `enabled`, `byocDisabled`,
-`allowClear`, `maxTagCount` and `maxTagTextLength`; each renders into `ui` only
+`allowClear`, `maxTagCount`, `maxTagTextLength` and `ordered`; each renders into `ui` only
 when set. `tokenSeparators { ", "; "," }` splits a pasted comma list into tags
 (the frontend does not trim the parts). See `docs/reference.md` for each
 setting and for what is not supported yet.

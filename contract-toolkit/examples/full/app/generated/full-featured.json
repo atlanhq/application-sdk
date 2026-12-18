@@ -170,6 +170,7 @@
           ],
           "allowClear": true,
           "maxTagCount": "responsive",
+          "ordered": true,
           "open": false
         }
       },
