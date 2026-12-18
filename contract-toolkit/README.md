@@ -105,6 +105,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 
 - [`examples/minimal/`](examples/minimal/) — smallest possible contract; uses all defaults. Start here.
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
+- [`examples/setup-form-widgets/`](examples/setup-form-widgets/) — the nested-input widgets `AssetSelection` (per-branch inputs, `fieldMappings`) and `CriteriaBuilder` with a `Header`, plus `SqlTree.keepSelectionOnExtraChange`, `APITree.stringDefault`, `SageV2.cred`, `TagsInput.acceptString` and `TextBoxInput.autoSize` / `defaultValue`. See [Nested-input widgets](docs/reference.md#nested-input-widgets-assetselection-and-criteriabuilder).
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. The `export` entrypoint also shows `credentialLogo` (its setup form's `logo` differs from its credential config's), `credentialAuthHelp` / `authHelp` (auth-radio tooltip) and `credentialConnectorTypeDefault` / `connectorTypeDefault` (the hidden `connectorType` default). See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
@@ -792,6 +793,10 @@ JSON or regex validation (`new { type = "json"; formatOnBlur = true }` or
 and is UI-only — separate from `validationRules`. See `docs/reference.md` and the
 [`full`](examples/full/) example.
 
+`TextBoxInput` also takes `autoSize { minRows = 1; maxRows = 8 }` (the box grows
+with its content; display only) and `defaultValue` (rendered as `default`).
+Both are unset by default and emit no key.
+
 ### Selection
 
 | Class | Widget | Python Type |
@@ -806,7 +811,10 @@ A `DropDown` with `multiSelect = true` is `list[str]` in both `_input.py` and
 `_e2e_substitutions.py`. Declare its pre-selection structurally with
 `defaultSelection { "S3Bucket"; "S3Object" }` — the widget needs `default` as a
 JSON-stringified array, and the toolkit generates that string, so assigning
-`default` by hand on a multi-select is rejected. See `docs/reference.md` and the
+`default` by hand on a multi-select is rejected, except `default = ""`
+(nothing selected), which also types the `_input.py` field
+`Annotated[list[str], MaxItems(1000)] | Literal[""]`, since the form submits
+`""` for an untouched or cleared field. See `docs/reference.md` and the
 [`full`](examples/full/) example.
 
 `TagsInput` takes optional `placeholderText`, `tokenSeparators`, `enabled`, `byocDisabled`,
@@ -814,6 +822,12 @@ JSON-stringified array, and the toolkit generates that string, so assigning
 when set. `tokenSeparators { ", "; "," }` splits a pasted comma list into tags
 (the frontend does not trim the parts). See `docs/reference.md` for each
 setting and for what is not supported yet.
+
+`TagsInput.acceptString = true` types the `_input.py` field
+`Annotated[list[str], MaxItems(1000)] | str`, for an app whose own model also
+takes a single string. The SDK serves `_input.py` as the app's input contract,
+which Heracles' `/v1/app` API validates caller inputs against. Only `_input.py`
+changes; the default `false` keeps `list[str]`.
 
 The user and group pickers (`MultipleUsers`, `SingleUser`, `MultipleGroups`,
 `SingleGroup`), `APITokenSelector`, `KeygenInput`, `ApiTreeSelect`, `SqlTree`
@@ -868,6 +882,8 @@ typed `str` in `_input.py`. See `docs/reference.md` and the
 
 For an object-valued `ConditionalInput` whose widget stores a flat string map — such as a `div` base that a condition swaps to `dsnTreeMap` (DSN name → connection qualified name) — set `stringMap = true`: the field is generated as `Annotated[dict[str, str], MaxItems(1000)]`, which passes the payload-safety check. Its own `mode="before"` validator decodes a JSON-object string and turns a blank or any non-object string (e.g. `"false"`) into `{}`; non-string map values are refused. Only the Python type changes; the workflow config and manifest do not. See [String-map conditionals](docs/reference.md#string-map-conditionals-stringmap).
 
+`APITree.stringDefault = true` renders the widget's empty default as the string `"{}"` instead of the object `{}`. The setup form seeds a field's value with `default.toString()`, so the object default becomes `"[object Object]"`, which the tree cannot parse and which a run with an untouched filter submits. Only `default` changes; the default `false` keeps `{}`. `SqlTree.keepSelectionOnExtraChange = true` renders `ui.shouldKeepSelectionOnExtraChange`, so the tree keeps its selection when a value it copies into the credential body (`additionalPropertiesToIncludeInCredentialBody`) changes; unset, the frontend clears it. See [docs/reference.md](docs/reference.md#trees--filters).
+
 ### Complex & Utility
 
 | Class | Widget | Python Type |
@@ -879,6 +895,9 @@ For an object-valued `ConditionalInput` whose widget stores a flat string map �
 | `Widgets.CloudProvider` | `CloudProvider` | `str` |
 | `Widgets.CustomWidget` | `<widgetName>` | `str` |
 | `Widgets.Sage` / `Widgets.SageV2` | `sage`/`sageV2` | `str` |
+| `Widgets.AssetSelection` | `AssetSelection` | omitted |
+| `Widgets.CriteriaBuilder` | `CriteriaBuilder` | omitted |
+| `Widgets.Header` | `header` | omitted |
 
 `SageV2.warmup` (default `false`) declares that the app's handler overrides
 `Handler.warmup`, so the setup UI runs the warmup flow (poll `/warmup`, then
@@ -886,6 +905,29 @@ For an object-valued `ConditionalInput` whose widget stores a flat string map �
 widget's `ui` block; the default leaves generated output unchanged. Keep it in
 step with the handler. See
 [docs/reference.md](docs/reference.md#sagev2-warmup).
+
+`SageV2.cred` names the form property the checks read the credential GUID
+from, rendered as `ui.credential`; unset, the widget reads `credential-guid`.
+Set it when the credential widget has another key. Evaluation fails if it
+names a property the form does not declare. See
+[docs/reference.md](docs/reference.md#sagev2-cred).
+
+`AssetSelection` (the include/exclude criteria builder) and `CriteriaBuilder`
+(filter rows grouped by attribute) draw nested inputs, and the value of each is
+saved under the nested input's own key. Declare every nested key at the top
+level too, usually hidden: that copy is what the form saves and what becomes
+the manifest arg and `_input.py` field, so its `_input.py` type must accept what
+the nested input submits (an identical type, the same type with `Any`, or a
+union holding it). Evaluation fails on a nested key with no top-level copy, a
+top-level copy whose type does not accept the nested one, a nested input hidden
+in any branch, one of these widgets declared below the top level of `uiConfig`,
+an `AssetSelection` key that is not one of the slots it draws (rename a slot with
+`fieldMappings`), an `AssetSelection` condition on a property the form does not
+declare, and a `CriteriaBuilder` option whose `field` is not among its `inputs`. Both widgets,
+and `Header` (a section heading), hold no value: they add no manifest arg or
+`_input.py` field. See
+[Nested-input widgets](docs/reference.md#nested-input-widgets-assetselection-and-criteriabuilder)
+and the [`setup-form-widgets`](examples/setup-form-widgets/) example.
 
 `ConditionalInput` with `baseWidgetType = "apitree"` takes the apitree props
 `metadataTemplateKey`, `metadataTransformerTemplateKey`, `flatten`, `strict`,

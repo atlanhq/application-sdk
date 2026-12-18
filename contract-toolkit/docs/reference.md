@@ -2419,7 +2419,7 @@ class UIRule {
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `TextInput` | `input` | `str` | `placeholderText`, `defaultValue`, `validationRules`, `validation` |
-| `TextBoxInput` | `TextInput` | `str` | Multi-line. `validation` |
+| `TextBoxInput` | `TextInput` | `str` | Multi-line. `validation`, `autoSize` (`TextAreaAutoSize { minRows; maxRows }`, each at least 1, renders `ui.autoSize`; display only), `defaultValue` (renders `default`, and is the default of the `_input.py` and `_e2e_substitutions.py` fields, as for `TextInput`). Both unset by default, emitting no key. |
 | `PasswordInput` | `password` | `str` | Masked input |
 | `NumericInput` | `inputNumber` | `int` | `default`, `placeholderValue` |
 | `InputRepeater` | `inputRepeater` | `list[str]` | Repeatable text inputs. `placeholderText`, `validationRules` |
@@ -2481,6 +2481,7 @@ changes for the settings an app sets.
 | `maxTagCount` | `ui.maxTagCount` | Collapses tags past this count into `+N`; `"responsive"` fits the width. A number must be at least 1. Display only. |
 | `maxTagTextLength` | `ui.maxTagTextLength` | Truncates each chip's text. Must be at least 1. Display only. |
 | `openByDefault` | `ui.open` | Opens the dropdown. |
+| `acceptString` | `_input.py` only | `true` types the field `Annotated[list[str], MaxItems(1000)] \| str` instead of `list[str]`, for an app whose own model also takes a single string (for example a value older runs saved JSON-encoded). The SDK serves `_input.py` as the input contract that Heracles' `/v1/app` API validates caller inputs against, so a `list[str]`-only field there refuses a string the app would take. The widget, manifest arg and `_e2e_substitutions.py` (still `list[str]`) do not change, and nothing parses the string into a list. Default `false`. |
 
 Not supported yet: default tags and suggested values. Both need a frontend
 change first (the `select` widget does not parse a JSON value in tags mode, and
@@ -2651,8 +2652,8 @@ form looks the same:
 
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
-| `SqlTree` | `sqltree` | `dict[str, Any]` | `sqlQuery`, `cred`, `excludePatterns`, `databaseExcludePatterns`, `desc`, `multiSelect` (emits `ui.multiple`), `dependsOn` (scope to sibling field), `databasesUnselectable` (lock DB-level selection), `additionalPropertiesToIncludeInCredentialBody`, `validationRules`, `includeDefault`, `placeholderText` |
-| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true` | Legacy API tree. Emits `{}` as the config default; generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
+| `SqlTree` | `sqltree` | `dict[str, Any]` | `sqlQuery`, `cred`, `excludePatterns`, `databaseExcludePatterns`, `desc`, `multiSelect` (emits `ui.multiple`), `dependsOn` (scope to sibling field), `databasesUnselectable` (lock DB-level selection), `additionalPropertiesToIncludeInCredentialBody`, `validationRules`, `includeDefault`, `placeholderText`, `keepSelectionOnExtraChange` (renders `ui.shouldKeepSelectionOnExtraChange`: `true` keeps the selected tree when a value copied into the credential body changes; unset, the frontend clears it) |
+| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true` | Legacy API tree. Emits `{}` as the config default; generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)), `stringDefault` (see [APITree stringDefault](#apitree-stringdefault)) |
 | `ApiTreeSelect` | `apiTreeSelect` | `dict[str, Any]` | Workflows-v2 API tree selector used by Power BI-style metadata pickers. Emits `{}` as the config default; generated input also accepts JSON object strings. `credentialType`, `cred`, `metadataTemplate`, `metadataTransformer`, `strict`, `multiSelect`, `desc`, `placeholderText` |
 | `DsnTreeMap` | `dsnTreeMap` | `dict[str, Any]` | Maps DSN names to connection qualified names. `mapConfig` carries heading/content/input/connection labels. `placeholderText` applies to the input on every DSN row. |
 | `GlossarySelector` | `GlossarySelector` | `str` | Glossary picker. `selectorMode = "multiple"`, `showGlossaryIcon`, `showGlossaryCount`, `placeholderText` |
@@ -2662,13 +2663,16 @@ form looks the same:
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `NestedInput` | `nested` | `dict[str, Any]` | `inputs` — sub-element map |
-| `Sage` / `SageV2` | `sage` / `sageV2` | `str` | `checks` — preflight definitions. `connectorConfig` + `selectedCredentialGuid` route per-dialect checks to a selected connection's configmap. `SageV2` only: `warmup` (default `false`), see [SageV2 warmup](#sagev2-warmup). |
+| `Sage` / `SageV2` | `sage` / `sageV2` | `str` | `checks` — preflight definitions. `connectorConfig` + `selectedCredentialGuid` route per-dialect checks to a selected connection's configmap. `SageV2` only: `warmup` (default `false`), see [SageV2 warmup](#sagev2-warmup); `cred`, see [SageV2 cred](#sagev2-cred). |
 | `FileUploader` | `fileUpload` | `FileReference \| None` | `fileTypes`, optional `removeBeforeUpload` |
 | `AgentSelector` | `agent` | `dict[str, Any]` | `agentConfigEntries` — use `Listing<Any>` with `Mapping` for nested objects needing `"default"` keys |
 | `InfoBanner` | `infoBanner` | omitted by default | Static markdown banner with `bannerType`, `content`, optional `iconName`, `hideBannerIcon`, and `linkConfig`. Defaults to `includeInManifest=false` and `includeInInput=false`. Use `widgetName = "InfoBanner"` for credential banners that need that casing. |
 | `Switcher` | `switcher` | `bool` | Boolean switch with `switchTitle`, `defaultSelection`, optional `begin`, and `toastConfig`. Can be used in credential configs through `NamedWidget`. |
 | `ConditionalInput` | configurable | `str` or `dict` | `baseWidgetType` (default `"radio"`), `conditions`, sqltree/connection/credential-specific properties, generic InfoBanner props, `outputValueType` for object-returning branches, and `stringMap` (see [String-map conditionals](#string-map-conditionals-stringmap)) |
 | `CustomWidget` | `<widgetName>` | `str` | Escape hatch for bespoke frontend components. `widgetName` picks the component; `props` pass through verbatim into the `ui` object. Use sparingly — prefer typed widgets. |
+| `AssetSelection` | `AssetSelection` | omitted | Include/exclude criteria builder drawing nested `inputs`, or per-branch `conditions` (`AssetSelectionCondition`), with optional `fieldMappings`. See [Nested-input widgets](#nested-input-widgets-assetselection-and-criteriabuilder). |
+| `CriteriaBuilder` | `CriteriaBuilder` | omitted | Filter rows: nested `inputs` plus `criteria` (`CriteriaGroup { label; options }`, `CriteriaOption { label; field }`). See [Nested-input widgets](#nested-input-widgets-assetselection-and-criteriabuilder). |
+| `Header` | `header` | omitted | Section heading: the form draws `title` as an `<h5>` styled by `uiClass`. `includeInManifest` / `includeInInput` default to `false`. |
 
 ##### SageV2 warmup
 
@@ -2705,6 +2709,145 @@ itself. When the two disagree:
 The flag lives in the contract, not in the handler service, because the
 served form must match the committed contract. The v1 `Sage` widget does not
 take the flag: the warmup flow is built on the `sageV2` component only.
+
+##### SageV2 cred
+
+`cred: String?` on `SageV2` names the form property the checks read the
+credential GUID from, rendered as `ui.credential`. The widget reads the
+credential from that property of the live form and falls back to
+`credential-guid` when the key is absent, so set it when the credential widget
+has another key (for example a form with `api-credential-guid` and
+`object-store-credential-guid`). `selectedCredentialGuid` is different: it is
+read from a saved connection, so it is empty on first-time setup.
+
+```pkl
+["preflight-check-api"] = new SageV2 {
+  title = ""
+  cred = "api-credential-guid"
+}
+```
+
+Unset (the default) emits no key, so output is unchanged. Only the widget's
+`ui` changes. Evaluation fails if `cred` names a property the form does not
+declare:
+
+```
+SageV2 'preflight-check-api' sets cred = "api-credential-guid", which is not a property of the form; ...
+```
+
+##### APITree stringDefault
+
+`stringDefault: Boolean = false` on `APITree` renders the widget's empty
+default as the string `"{}"` instead of the object `{}`. The setup form seeds
+every field that is not a boolean or a number with `default.toString()`, so the
+object default becomes the string `"[object Object]"`. The tree cannot parse
+that value, and a run whose filter is left untouched submits it. With `"{}"`
+the seeded value is an empty JSON object, which the tree and the app both read
+as "no filter".
+
+Only the widget's `default` key changes: `type` stays `object`, and the
+manifest arg and `_input.py` field are unchanged (the generated field already
+accepts a JSON-encoded string). The default `false` keeps `{}`, so contracts
+that do not set it generate byte-identical output. A hidden top-level copy of a
+filter still seeds the form value, so set it there too when the copy is an
+`APITree`.
+
+#### Nested-input widgets: AssetSelection and CriteriaBuilder
+
+Both widgets draw nested inputs inside rows the user adds, and save the value
+of each under the nested input's own form key. Neither holds a value itself:
+`includeInManifest` and `includeInInput` default to `false`.
+
+`AssetSelection` is the include/exclude criteria builder: rows such as
+"Include by hierarchy", "Include by regex > Schemas" or "Exclude by regex >
+Tables & Views". Declare its nested inputs once in `inputs` (renders
+`type: "object"` and `properties`) or per branch in `conditions` (renders
+`type: "conditional"`; each `AssetSelectionCondition { property; value; inputs }`
+renders `property`, `value` and `properties`, and the form draws the first
+branch whose `property` equals `value`). Exactly one of the two must be set.
+The widget looks up these slots: `include-filter`, `exclude-filter`,
+`include-database-regex`, `include-schema-regex`, `include-table-regex`,
+`exclude-database-regex`, `exclude-schema-regex`, `temp-table-regex` (the
+"exclude tables" slot), and the row names `include-regex` / `exclude-regex`.
+`fieldMappings: Mapping<AssetSelectionSlot, String>?` renames a slot to the
+app's key and renders `ui.fieldMappings`; a key outside those slots is a type
+error, since the widget never reads it.
+
+`CriteriaBuilder` renders `type: "object"`, its `inputs` as `properties`, and
+`ui.criteria`: each `CriteriaGroup` is an attribute (`label`) with its
+operators (`options`, each a `CriteriaOption { label; field }` whose `field`
+names the `inputs` entry it draws). With no rows, nothing is filtered. Both
+`criteria` and each group's `options` must be non-empty.
+
+```pkl
+["sync-scope"] = new CriteriaBuilder {
+  title = "Sync scope"
+  inputs {
+    ["sync-guid-is-one-of"] = new TextBoxInput {
+      title = ""
+      emitUiLabel = false
+      autoSize { minRows = 1; maxRows = 8 }
+      defaultValue = ""
+    }
+  }
+  criteria {
+    new { label = "GUID"; options { new { label = "Is one of"; field = "sync-guid-is-one-of" } } }
+  }
+}
+// The saved copy: becomes the manifest arg and the _input.py field (`str`, as
+// the nested TextBoxInput's).
+["sync-guid-is-one-of"] = new TextInput { title = "GUID is one of"; hide = true; defaultValue = "" }
+```
+
+Rules, each checked at eval time:
+
+- Every nested key must also be a top-level form property, usually hidden. The
+  form saves keys it finds at the top level or under a `properties` block, not
+  inside conditional branches, and the toolkit emits a manifest arg and an
+  `_input.py` field only for top-level properties.
+- A nested input must not be hidden, in any branch: the row draws a nested
+  input only when it is not. Keep the top-level copy hidden and the nested one
+  visible; the nested one usually sets `emitUiLabel = false`, as the row
+  already names it.
+- The `_input.py` type the top-level copy generates must accept every value the
+  nested input submits, because that value is validated against the top-level
+  copy's field. The types are compared arm by arm (an arm is one member of an
+  `A | B` union): every arm of the nested type must be accepted by some arm of
+  the top-level type, where an arm accepts another when they are identical,
+  when it is the same type with `Any` where the other has a concrete type
+  (`Annotated[dict[str, Any], ...]` accepts `Annotated[dict[str, str], ...]`), or
+  when it is `str` and the other is a string `Literal[...]`. So a hidden
+  `APITree` copy of a nested `SqlTree` is accepted, and a hidden `TextInput`
+  (`str`) copy of a nested multi-select `DropDown` (`list[str] | Literal[""]`)
+  is refused: make that copy a hidden multi-select `DropDown`. Nothing is
+  compared when either copy generates no field (`includeInInput = false`, or a
+  base-provided field such as `include-filter`).
+- `AssetSelection`, `CriteriaBuilder` and a `SageV2` that sets `cred` may only
+  be declared at the top level of `uiConfig` (a step's `inputs`), not inside a
+  `NestedInput`, `Repeater` or another nested-input widget: these checks read
+  the top-level form, and nested keys live under a nested form state.
+- Listing the widget's own key in a `UIRule.required` is how it is shown only
+  when the rule matches: the frontend uses `anyOf` only to show and hide fields
+  (`formBlock.vue` `isImplied`), never to validate them, and the widget's own
+  `required` stays `false`, so a valueless widget there blocks nothing.
+- An `AssetSelection` condition's `property` must be a top-level form property,
+  or start with `labFlag` / `featureFlag` (the form then reads `value` as a flag
+  name). A branch keyed on anything else never matches.
+- An `AssetSelection` nested key must be a slot the widget draws, after
+  `fieldMappings`. With `["temp-table-regex"] = "table-exclude-regex"`, for
+  example, the widget draws `table-exclude-regex` and never `temp-table-regex`.
+- A `CriteriaBuilder` option's `field` must name one of its `inputs`.
+
+A removed row's field is reset to the nested input's `default`, or `null` when
+it has none, so give each nested input the empty default the app expects. On a
+multi-select `DropDown` that is `default = ""` (the one hand-set default a
+multi-select accepts), not `defaultSelection {}`, which renders `"[]"` and
+reads as a filled row. Because the form then submits `""` for an untouched or
+cleared field, `default = ""` types the `_input.py` field
+`Annotated[list[str], MaxItems(1000)] | Literal[""]` (on the nested and the
+top-level copy alike, so the two still match); `_e2e_substitutions.py` keeps
+`list[str]`. See the [`setup-form-widgets`](../examples/setup-form-widgets/)
+example.
 
 #### Computed
 

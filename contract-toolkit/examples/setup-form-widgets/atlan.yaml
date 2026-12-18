@@ -1,0 +1,25 @@
+# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
+# To regenerate: pkl eval -m . contract/app.pkl
+name: setup-form-widgets
+display_name: Setup Form Widgets Example
+type: connector
+execution_mode: native
+icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
+visibility: public
+build_tag: v1
+self_deployed_runtime: true
+names:
+  app: setup-form-widgets
+  registered_app_name: setup-form-widgets
+  step_name: setup-form-widgets
+  workflow_type: setup-form-widgets
+  task_queue_prefix: atlan-setup-form-widgets
+  connector_config_name: atlan-connectors-setup-form-widgets
+  persistent_name: setup-form-widgets
+entrypoints:
+- name: setup-form-widgets
+  display_name: Setup Form Widgets Example
+  icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
+  type: connector
+  package_id: '@atlan/setup-form-widgets'
+  marketplace_card: true
