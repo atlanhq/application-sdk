@@ -353,6 +353,7 @@ under `streaming` and is meaningless outside AE's current implementation.
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `maxRetries` | `Int` (≥ 0) | `3` | Redelivery bound for the batch path. **Inert under `streaming.enabled`, and suppressed from the rendered manifest** — the streaming path reads neither it nor `ack_paths`; a run's retries are Temporal's, set by AE. |
+| `minIntervalSeconds` | `Int?` (≥ 30) | `null` | Push-fire rate limit for the batch path: AE starts a fresh run for this trigger at most once every N seconds. Rendered as `trigger_config.min_interval_seconds` only when set; unset, AE applies its 600 s default. **Refused together with `streaming.enabled`** — see [Push-fire rate limit](#push-fire-rate-limit-minintervalseconds). |
 | `ackPaths` | `Listing<String>` | `new Listing {}` | JSONPaths to the ack parquet. Empty renders AE's fire-and-forget `[""]`, never `[]` — and `[""]` is still rendered under streaming, because AE rejects a workflow whose event trigger has no `ack_paths` at all. **Declaring a real path alongside `streaming.enabled` is refused at eval time** — see Caveats. |
 | `streaming.enabled` | `Boolean` | `false` | Route this trigger to the streaming shell instead of a per-batch top-level run. |
 
@@ -500,6 +501,10 @@ reading any other `$.event.*` path fails its node with `did not match any value`
 
 **Caveats.**
 
+- **`minIntervalSeconds` together with `streaming.enabled` is refused at eval time.**
+  AE splits streaming batches off before its push-fire debounce runs, so the rate limit
+  would be a declared value AE never reads. Unlike `maxRetries` (which has a default and
+  is therefore suppressed), it is only ever there because the author wrote it.
 - The streaming keys are emitted **only** when `streaming.enabled` is true, so a trigger
   that does not opt in renders byte-identically to before this feature existed.
 - **`ackPaths` together with `streaming.enabled` is refused at eval time.** Declaring an
@@ -520,6 +525,53 @@ reading any other `$.event.*` path fails its node with `did not match any value`
   set. It must not expect to read the Iceberg events table — the streaming path never
   writes it.
 
+
+### Push-fire rate limit (`minIntervalSeconds`)
+
+`EventTriggerConfig.minIntervalSeconds` sets AE's per-trigger push-fire rate limit,
+`trigger_config.min_interval_seconds`. After an ingest batch commits, AE push-fires the
+trigger's workflow, but at most once every N seconds; a fire the limit blocks is
+deferred to the end of the interval. AE reads it as
+`TriggerConfig.min_interval_seconds: int = 600, ge=30`.
+
+```pkl
+events {
+  new EventTriggerSpec {
+    name = "tag-changes"
+    source = new EventSource { name = "atlan-kafka"; topic = "ATLAS_ENTITIES" }
+    triggerConfig = new EventTriggerConfig {
+      minIntervalSeconds = 30   // near-real-time; AE's floor
+      ackPaths { "$.extract.outputs.ack_path" }
+    }
+  }
+}
+```
+
+renders
+
+```json
+"trigger_config": {
+  "max_retries": 3,
+  "ack_paths": ["$.extract.outputs.ack_path"],
+  "min_interval_seconds": 30
+}
+```
+
+- **Default `null`:** the key is not rendered and AE applies 600 s, so every existing
+  manifest is unchanged.
+- **When to use it:** a trigger that must react within a minute or so of the event, for
+  example a reverse-sync. AE suggests raising `maxRetries` alongside a short interval,
+  because the retry runway shrinks with it.
+- **Refused:** a value below 30 (AE rejects it at registration), and any value together
+  with `streaming.enabled = true` (AE routes streaming batches around the debounce).
+- **What it does not change:** only push-fire reads it. AE's watchdog backstop has no
+  rate limit, and nothing else in the manifest changes.
+- **Caveat, changing it on a deployed workflow:** the Local Marketplace reconciler sends
+  the whole `trigger_config` when it creates or republishes a workflow, but its
+  "triggers drifted" check compares only `name`, `source`, `max_retries`, `ack_paths`,
+  `filter_rules` and `status`. A release that changes nothing but
+  `minIntervalSeconds` on an already-published workflow is therefore not republished;
+  the new value reaches AE with the next republish that another trigger change causes.
 
 ### Legacy Workflow Type Aliases
 
@@ -1026,12 +1078,46 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialAuthDefault` | String? | null | Default auth type (defaults to first key). |
 | `credentialAuthRules` | Listing<ValidationRule>? | null | Validation rules for auth-type radio. |
 | `credentialAuthPlaceholder` | String? | null | Placeholder for auth-type radio. |
-| `credentialAuthHelp` | String? | null | Tooltip below auth-type radio. |
+| `credentialAuthHelp` | String? | null | Auth-type radio help text, rendered as `ui.help` (the frontend's info tooltip next to the radio's label), on the plain radio and on the `credentialUrlGroup` JDBC radio. Earlier releases dropped it from the plain radio (fixed; see below). |
 | `credentialAuthWidth` | Int? | null | Grid width for auth-type radio. |
 | `credentialAuthHiddenEnumListForCreating` | Listing<String>? | null | Auth-type enum values hidden during credential creation. |
 | `credentialNamePlaceholder` | String | `"Host Name"` | Placeholder for hidden credential `name` field. |
+| `credentialConnectorDefault` | String? | null | Default for the hidden credential `connector` property (`config.properties.connector.default`). |
+| `credentialConnectorTypeDefault` | String? (non-empty) | null | Default for the hidden credential `connectorType` property (`config.properties.connectorType.default`). See below. |
+| `credentialLogo` | String? | null (uses `logo`) | Top-level `logo` of the primary credential config, when it must differ from the app's `logo`. See below. |
 | `credentialUrlGroup` | AdvancedJDBCUrlGroup? | null | Opt-in JDBC Host↔URL credential form. Requires all `credentialAuthOptions` to be `JDBCUrlAuthOption`. |
 | `additionalCredentialConfigs` | Listing<CredentialConfig> | `[]` | Extra credential configmaps beyond `<connectorConfigName>.json`; `wrapper` / `identityProperties` reproduce legacy shapes. See [CredentialConfig](#credentialconfig--additional-credential-configmaps). |
+
+**`credentialConnectorTypeDefault`.** Adds `default` to the hidden `connectorType`
+form property, nothing else. The frontend copies a property's `default` into the form
+state, so every credential the form creates submits `connectorType: "<value>"`, and
+Heracles stores the submitted value (it maps `dual` to `jdbc` for its own test path).
+Without it the hidden property submits nothing, and a native app's credential is stored
+with whatever Heracles's credential context resolves, which can be empty. Set it to the
+same value as `credentialConnectorType`, e.g. `"dual"` for a JDBC+REST connector or
+`"event"` for an event-ingest credential. It is not `credentialConnectorType` (which
+sets only the envelope's `defaultConnectorType`) and not `credentialConnectorDefault`
+(the hidden `connector` property). Caveat: the frontend fills a default only when the
+form value is unset, so a credential already stored with an empty `connectorType` keeps
+it on edit. `CredentialConfig.connectorTypeDefault` is the same knob for an
+additional config.
+
+**`credentialLogo`.** By default the primary credential config's top-level `logo` is
+the app's `logo`. Set `credentialLogo` when a tile's setup form needs its own `logo`
+but its credential config must keep another one: on a bundle whose tiles share one
+credential config, every tile sets its own `logo` and the same `credentialLogo`, so
+the shared `atlan-connectors-<app>.json` stays identical across tiles, as the bundle's
+credential-conflict check requires. Only the primary credential config's `logo`
+changes: its `icon`, the workflow config, `atlan.yaml` and any
+`additionalCredentialConfigs` entry (which has its own `logo`, defaulting to the app's
+`logo`) are unchanged.
+
+**`credentialAuthHelp` on the plain radio (bug fix).** The property was documented as
+the auth-type radio's tooltip but rendered only on the `credentialUrlGroup` JDBC
+radio; the plain `auth-type` radio silently dropped it. It now renders as
+`auth-type.ui.help` there too. A contract that sets `credentialAuthHelp` without
+`credentialUrlGroup` gains that one key on regeneration; nothing else changes.
+`CredentialConfig.authHelp` is the same knob for an additional config.
 
 The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.length == 1` — when the connector declares a single auth option, the radio is hidden and the default value is still emitted. No manual flag is required. An additional `CredentialConfig` can override this per config with `authHidden` (see [CredentialConfig](#credentialconfig--additional-credential-configmaps)).
 
@@ -1887,10 +1973,12 @@ class CredentialConfig {
   authTitle: String = "Authentication"
   authDefault: String?                          // Defaults to the first authOptions key
   authRules: Listing<Dynamic>?; authPlaceholder: String?; authWidth: Int?
+  authHelp: String?                             // Radio ui.help (label tooltip)
   authHiddenEnumListForCreating: Listing<String>?
   authHidden: Boolean?                          // Radio ui.hidden; null = hidden iff one authOption
   namePlaceholder: String?                      // Hidden `name` placeholder (default "Host Name"). Refused when !identityProperties
   connectorDefault: String?                     // Hidden `connector` default; refused when !identityProperties
+  connectorTypeDefault: String?                 // Hidden `connectorType` default (non-empty); refused when !identityProperties
 }
 ```
 
@@ -1927,7 +2015,8 @@ it. Neither is neutral for such a type:
 
 A field that a flag turns off is refused rather than ignored: `connector` /
 `connectorType` / `icon` / `logo` / `helpdeskLink` with `wrapper = false`, and
-`connectorDefault` / `namePlaceholder` with `identityProperties = false`.
+`connectorDefault` / `connectorTypeDefault` / `namePlaceholder` with
+`identityProperties = false`.
 
 **Output.** A single-entrypoint contract writes `app/generated/<name>.json` per
 entry. A bundle hoists these files to `app/generated/` and dedupes them by name,
