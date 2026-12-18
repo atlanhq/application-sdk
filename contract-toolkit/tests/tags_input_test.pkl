@@ -22,6 +22,7 @@ facts {
     tagsUi["tokenSeparators"].toList() == List(", ", ",")
     tagsUi["allowClear"] == true
     tagsUi["maxTagCount"] == "responsive"
+    tagsUi["ordered"] == true
   }
 
   ["TagsInput leaves every optional setting unset by default"] {
@@ -32,6 +33,11 @@ facts {
     plainUi.allowClear == null
     plainUi.maxTagCount == null
     plainUi.maxTagTextLength == null
+    plainUi.ordered == null
+  }
+
+  ["TagsInput ordered renders ui.ordered"] {
+    new App.TagsInput { title = "x"; ordered = true }.ui.ordered == true
   }
 
   ["TagsInput enabled = false renders ui.disabled"] {

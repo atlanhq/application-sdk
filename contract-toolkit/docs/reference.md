@@ -2364,6 +2364,7 @@ changes for the settings an app sets.
 | `allowClear` | `ui.allowClear` | Shows a button that clears every tag; clearing submits `[]`. |
 | `maxTagCount` | `ui.maxTagCount` | Collapses tags past this count into `+N`; `"responsive"` fits the width. A number must be at least 1. Display only. |
 | `maxTagTextLength` | `ui.maxTagTextLength` | Truncates each chip's text. Must be at least 1. Display only. |
+| `ordered` | `ui.ordered` | Shows the tags as a ranked list the user can drag or move up and down. Use it when the order is a priority. The array keeps the order on screen. |
 | `openByDefault` | `ui.open` | Opens the dropdown. |
 
 Not supported yet: default tags and suggested values. Both need a frontend
