@@ -5,7 +5,7 @@
 // The widget exposes the first two; the third changes the submitted value to
 // connection objects and is not exposed. The value is a JSON-encoded array of
 // qualified names in a `type: "string"` field, so `_input.py` types it `str`,
-// the same as `ConnectionSelector`.
+// the same as a single-select `ConnectionSelector`.
 
 amends "pkl:test"
 

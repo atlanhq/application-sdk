@@ -1,0 +1,111 @@
+// FND-6512: a multi-select `ConnectionSelector` is typed
+// `str | Annotated[list[str], MaxItems(1000)]` in `_input.py`.
+//
+// The form posts the picked qualified names as a JSON array; Heracles decodes a
+// parameter that starts with `[` into a list before it substitutes the
+// manifest, so the app receives a list. Heracles' `/v1/app` API validates the
+// raw inputs against the served schema first, so the JSON-string arm stays.
+// Single select is unchanged (`str`), and so is everything outside `_input.py`.
+
+amends "pkl:test"
+
+import "pkl:json"
+import "../examples/connection-ref/app.pkl" as connectionRefApp
+import "../examples/system-app/app.pkl" as systemApp
+import "../src/App.pkl" as App
+
+local files = connectionRefApp.output.files
+local inputPy: String = files["app/generated/_input.py"].text
+local props = new json.Parser { useMapping = true }.parse(
+  files["app/generated/connection-ref.json"].text
+)["config"]["properties"]
+local manifest = new json.Parser { useMapping = true }.parse(files["app/generated/manifest.json"].text)
+
+local function render(m: Module) = m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local function err(m: Module): String = module.catch(() -> render(m))
+
+// A contract whose only input is `widget`.
+local function withSelector(widget: App.ConnectionSelector) = (App) {
+  name = "connection-selector-check"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  pipeline { publish = null }
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Configuration"] {
+        inputs { ["picked"] = widget }
+      }
+    }
+  }
+}
+
+local function pickedLine(m: Module): String =
+  m.output.files["app/generated/_input.py"].text.split("\n")
+    .findOrNull((l) -> l.startsWith("    picked:")) ?? ""
+
+local bareSystem = (systemApp) { inputs = new Mapping {} }
+
+local function systemWith(field: App.InputField) = (bareSystem) {
+  inputs { ["targets"] = field }
+}
+
+local function systemLine(m: Module): String =
+  m.output.files["app/generated/_input.py"].text.split("\n")
+    .findOrNull((l) -> l.startsWith("    targets:")) ?? ""
+
+facts {
+  ["A multi-select ConnectionSelector is str or a bounded list of str, defaulting to \"\""] {
+    inputPy.contains("    lineage_connections: str | Annotated[list[str], MaxItems(1000)] = \"\"\n")
+    inputPy.contains("from typing import Annotated\n")
+    inputPy.contains("MaxItems")
+    pickedLine(withSelector(new App.ConnectionSelector { title = "P"; multiSelect = true }))
+      == "    picked: str | Annotated[list[str], MaxItems(1000)] = \"\""
+  }
+
+  ["A single-select ConnectionSelector stays str"] {
+    inputPy.contains("    lineage_connection: str = \"\"\n")
+    pickedLine(withSelector(new App.ConnectionSelector { title = "P" })) == "    picked: str = \"\""
+  }
+
+  ["A multiSelect whose mode key is suppressed renders single select, so stays str"] {
+    pickedLine(withSelector(new App.ConnectionSelector { title = "P"; multiSelect = true; emitMode = false }))
+      == "    picked: str = \"\""
+  }
+
+  ["The form and the manifest are unchanged: the widget is still a string field in multiple mode"] {
+    props["lineage_connections"]["type"] == "string"
+    props["lineage_connections"]["ui"]["widget"] == "connectionSelector"
+    props["lineage_connections"]["ui"]["mode"] == "multiple"
+    props["lineage_connection"]["ui"]["mode"] == ""
+    manifest["dag"]["extract"]["inputs"]["args"]["lineage_connections"] == "{{lineage_connections}}"
+  }
+
+  ["StringOrListField in a system app's inputs renders its own bound and default rules"] {
+    systemLine(systemWith(new App.StringOrListField { maxItems = 50; default = "" }))
+      == "    targets: str | Annotated[list[str], MaxItems(50)] = \"\""
+    systemLine(systemWith(new App.StringOrListField { required = true }))
+      == "    targets: str | Annotated[list[str], MaxItems(1000)]"
+    systemLine(systemWith(new App.StringOrListField { default = "a" }))
+      == "    targets: str | Annotated[list[str], MaxItems(1000)] = \"a\""
+  }
+
+  ["The caller node types a StringOrListField as a string or a bounded listing"] {
+    render(systemWith(new App.StringOrListField { maxItems = 50; default = "" }))["contract/generated/input.pkl"]
+      .contains("  targets: (String|Listing<String>(length <= 50)|App.DagRef)?\n")
+  }
+
+  ["A StringOrListField with no default and neither required nor nullable is refused"] {
+    err(systemWith(new App.StringOrListField {})).contains("Input field `targets` has no default")
+  }
+
+  ["A negative maxItems is refused"] {
+    // Pkl's `isPositive` is `>= 0`, the same bound `ListField.maxItems` has.
+    err(systemWith(new App.StringOrListField { maxItems = -1; default = "" })).contains("isPositive")
+  }
+
+  ["Control: the same field with a positive maxItems and a default generates"] {
+    render(systemWith(new App.StringOrListField { maxItems = 1; default = "" }))
+      .containsKey("app/generated/_input.py")
+  }
+}

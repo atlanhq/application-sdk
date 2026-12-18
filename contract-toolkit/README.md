@@ -390,9 +390,12 @@ zeroOutConfig = new ZeroOutSpec {
 
 Attribute and type names are charset-checked (`[A-Za-z_][A-Za-z0-9_]*`), and the keys publish reserves are rejected outright rather than silently discarded: `attrs` cannot set `qualifiedName` or `isPartial` (publish assigns both after applying `attrs`), and `rootAttrs` cannot set `typeName` or `attributes`.
 
+
 **Why this is a typed class rather than a raw mapping.** Inside a single publish args block, `null` is used with two opposite meanings. The connection-cache / current-state flags are nulled out by some enricher contracts to make the keys **absent** — publish defaults an absent `current_state_enabled` to `true`, and their mere presence morphs `Process` entities into rejected `PartialObject`s — which relies on the manifest's stock `JsonRenderer` stripping nulls. `zero_out_config.attrs`, by contrast, needs its nulls **preserved**: they are the zero values being written. Flipping `omitNullProperties` on the manifest output would emit the flags as `null` and break publish, so the toolkit serializes the spec through a `RenderDirective` with its own null-preserving renderer, scoped to that one value. Both behaviours then hold in the same args block. Setting `zeroOutConfig` changes nothing else — the prefixes, the connection args and the state flags are untouched.
 
 Because a raw `ZeroOutSpec` dropped straight into an `args` mapping would render with Pkl property names and with its zero values stripped — a manifest that generates cleanly and then misbehaves in publish — generation fails with a pointer to `zeroOutConfig` instead. Apps that previously hand-wrote this JSON as a raw Pkl string plus a post-generate merge script should delete both and set the typed property. See [`examples/publish-controls/`](examples/publish-controls/).
+
+**Append-only lineage publish.** `LineagePublishNode.appendOnlyConfig = new AppendOnlySpec { types { "DatabricksDashboard" } }` renders `append_only_config: {"types": [...]}` on the lineage publish node: publish keeps an entity of a listed type that a run did not see again, instead of deleting it. Use it for entity types one run sees only in part (usage entities from a query-history window). Unset (the default) omits the arg. `types` must be non-empty, distinct Atlas identifiers. See [`docs/reference.md`](docs/reference.md#lineagepublishnode).
 
 The toolkit can append a run-level notification node when an app opts in:
 
@@ -800,11 +803,24 @@ placeholders when migrating it. See `docs/reference.md`.
 | Class | Widget | Python Type |
 |---|---|---|
 | `Widgets.ConnectionCreator` | `connection` | `Connection \| None` |
-| `Widgets.ConnectionSelector` | `connectionSelector` | `str` |
+| `Widgets.ConnectionSelector` | `connectionSelector` | `str`; `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` (and `emitMode`, the default) |
 | `Widgets.ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` |
 | `Widgets.ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` |
 | `Widgets.CredentialInput` | `credential` | `str` |
 | `Widgets.APITokenSelector` | `apiTokenSelect` | `str` |
+
+A multi-select `ConnectionSelector` (`multiSelect = true` with the default
+`emitMode = true`, which renders `ui.mode: "multiple"`) generates
+`str | Annotated[list[str], MaxItems(1000)] = ""`. Single select, and a
+`multiSelect` with `emitMode = false` (no `mode` key, so the frontend renders
+a single select), stay `str`.
+The form posts the picked qualified names as a JSON array and Heracles decodes
+it, so the app receives a list (`[]` when nothing is picked); the `str` arm
+keeps a `/v1/app` caller that sends the JSON-encoded string valid, because
+Heracles validates raw inputs before it decodes them. Only `_input.py` (and the
+served input-contract schema) changes. This is a fleet-wide fix (FND-6512): the
+field was `str` before. See `docs/reference.md` and the
+[`connection-ref`](examples/connection-ref/) example.
 
 `ConnectionTreeSelector` picks existing connections from a tree with one parent
 node per connector. It takes optional `connectorNames` (which connectors the

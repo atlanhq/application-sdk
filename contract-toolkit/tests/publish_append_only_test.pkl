@@ -1,0 +1,75 @@
+// FND-6512: `LineagePublishNode.appendOnlyConfig` renders
+// `append_only_config: {"types": [...]}` (publish `AppendOnlySpec.types:
+// List[str]`, each `[A-Za-z0-9_]+`). It defaults to null and then omits the
+// arg, so contracts that do not set it render exactly as before.
+
+amends "pkl:test"
+
+import "pkl:json"
+import "../examples/publish-controls/app.pkl" as publishControlsApp
+import "fixtures/lineage_publish_pipeline.pkl" as lineagePipelineApp
+import "../src/App.pkl" as App
+
+local function dagOf(m: Module) =
+  new json.Parser { useMapping = true }.parse(m.output.files["app/generated/manifest.json"].text)["dag"]
+
+local function render(m: Module) = m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local function err(m: Module): String = module.catch(() -> render(m))
+
+local exampleDag = dagOf(publishControlsApp)
+
+// The publish-controls example with the lineage publish's append-only spec replaced.
+local function withAppendOnly(spec: App.AppendOnlySpec?) = (publishControlsApp) {
+  extraNodes {
+    ["lineage-publish"] {
+      appendOnlyConfig = spec
+    }
+  }
+}
+
+facts {
+  ["appendOnlyConfig renders append_only_config on the lineage publish node"] {
+    exampleDag["lineage-publish"]["inputs"]["args"]["append_only_config"]["types"].toList() == List("Process")
+    let (dag = dagOf(withAppendOnly(new App.AppendOnlySpec { types { "DatabricksGenieAgent"; "DatabricksDashboard" } })))
+      dag["lineage-publish"]["inputs"]["args"]["append_only_config"]["types"].toList()
+        == List("DatabricksGenieAgent", "DatabricksDashboard")
+  }
+
+  ["An unset appendOnlyConfig omits the arg"] {
+    !dagOf(withAppendOnly(null))["lineage-publish"]["inputs"]["args"].containsKey("append_only_config")
+    !lineagePipelineApp.output.files["app/generated/manifest.json"].text.contains("append_only_config")
+  }
+
+  ["appendOnlyConfig changes no other node"] {
+    dagOf(withAppendOnly(null))["publish"] == exampleDag["publish"]
+    dagOf(withAppendOnly(null))["extract"] == exampleDag["extract"]
+  }
+
+  ["An empty types list is refused: publish accepts it but it does nothing"] {
+    err(withAppendOnly(new App.AppendOnlySpec { types {} })).contains("!isEmpty")
+  }
+
+  ["A repeated type name is refused"] {
+    err(withAppendOnly(new App.AppendOnlySpec { types { "Process"; "Process" } })).contains("isDistinct")
+  }
+
+  ["A type name that is not an Atlas identifier is refused"] {
+    err(withAppendOnly(new App.AppendOnlySpec { types { "Databricks-Dashboard" } })).contains("matches")
+  }
+
+  ["Setting append_only_config in extraArgs as well is refused"] {
+    err((publishControlsApp) {
+      extraNodes {
+        ["lineage-publish"] {
+          extraArgs { ["append_only_config"] = new Mapping { ["types"] = new Listing { "Process" } } }
+        }
+      }
+    }).contains("already has a declaration of entry key `\"append_only_config\"`")
+  }
+
+  ["Control: a valid spec with distinct identifiers generates"] {
+    render(withAppendOnly(new App.AppendOnlySpec { types { "Process"; "ColumnProcess" } }))
+      .containsKey("app/generated/manifest.json")
+  }
+}

@@ -1372,6 +1372,7 @@ inputs {
 | `MapField` | `Annotated[dict[str, V], MaxItems(n)]` | `values` is a scalar field or a `ListField`. Its only default is `{}`. |
 | `ObjectField` | its own model class | `className` must be unique. `extra="forbid"` by default; `allowExtra = true` renders `extra="ignore"`. |
 | `ConnectionRefField` / `FileReferenceField` / `TreeSelectionField` | the SDK types of the same name | `FileReferenceField` is the way to hand over large or binary payloads. |
+| `StringOrListField` | `str \| Annotated[list[str], MaxItems(n)]` | One string or a bounded list of strings; `maxItems` defaults to 1000, `default` is a string. The type a multi-select `ConnectionSelector` generates. |
 | `JsonObjectField` | `Annotated[dict[str, Any], MaxItems(n)]` | Opaque. Exists for widgets that post free-form JSON; `inputs` refuses it. |
 
 Every field also takes `doc` (rendered as a docstring), `required`, `nullable` (renders `T | None`), `lifecycle` / `lifecycleMessage` (as on widgets) and `coerceJsonString` (also accept the value as a JSON-encoded string, via one generated `field_validator`).
@@ -1431,6 +1432,7 @@ How each input becomes a property:
 | `BoolField` | `Boolean` |
 | `EnumField` | A union of its string values |
 | `ListField` / `MapField` | `Listing<T>` / `Mapping<String, V>`, length-bounded by `maxItems` |
+| `StringOrListField` | `String\|Listing<String>`, the listing length-bounded by `maxItems` |
 | `ObjectField` | A generated class of the same `className`, rendered to its wire mapping |
 | `ConnectionRefField` / `FileReferenceField` / `TreeSelectionField` | `DagRef` only: these values come from upstream nodes at run time |
 | `lifecycle` not `active` | `@Deprecated`, with `lifecycleMessage` |
@@ -2377,11 +2379,34 @@ them.
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `ConnectionCreator` | `connection` | `Connection \| None` | `placeholderText` |
-| `ConnectionSelector` | `connectionSelector` | `str` | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
+| `ConnectionSelector` | `connectionSelector` | `str`; `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` (and `emitMode`, the default) | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
 | `ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` or `list[ConnectionRef]` | Emits `ui.shouldIncludeConnectionInfo = true`. Use when the workflow needs both `attributes.qualifiedName` and `attributes.defaultCredentialGuid` from the selected connection. Supports `multiSelect`, `connectorFilter`, `connectorFilters`, `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `displayOnlyMultiConnections`, `emitMode`, `emitStart` |
 | `ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` | Pick connections from a tree grouped by connector. `connectorNames`, `restrictToSingleConnector`, `placeholderText`. Settings below. |
 | `CredentialInput` | `credential` | `str` | `credType` (required), `placeholderText`, `authTypeVsLabel`, `hiddenFields`, `additionalDisplayFields` — triggers credential form fetch |
 | `APITokenSelector` | `apiTokenSelect` | `str` | Select existing API token. `placeholderText` |
+
+A multi-select `ConnectionSelector` (`multiSelect = true`, which renders
+`ui.mode: "multiple"`) generates
+`str | Annotated[list[str], MaxItems(1000)] = ""`. Single select, and a
+`multiSelect` with `emitMode = false` (no `mode` key, so the frontend renders a
+single select), stay `str = ""`.
+
+Why the union: the form holds the picked qualified names as an array and posts
+it JSON-encoded. Heracles decodes any parameter that starts with `[` or `{` back
+into JSON before it substitutes the manifest, and Automation Engine passes the
+value through unchanged, so the app receives a real `list[str]` (`[]` when
+nothing is picked). A plain `str` field fails that value. The `str` arm stays
+because Heracles' `/v1/app` API validates the raw inputs against the served
+input-contract schema before it decodes them, so a caller that sends the
+JSON-encoded string must still pass validation. Pydantic keeps whichever arm
+matches: nothing parses a string into a list. What changes is the `_input.py`
+field (and the served input-contract schema, now `anyOf` string or array of
+strings); the workflow config and the manifest arg are unchanged. An app that
+subclasses the generated class and narrows the field (for example to
+`list[str]`, or to `str` with its own list-to-string validator) keeps working:
+its declaration wins. This changed in FND-6512 for every contract with a
+multi-select `ConnectionSelector`; before it, the field was `str` and each app
+widened or converted the value in its own code.
 
 `ConnectionRefInput` uses the same frontend widget as `ConnectionSelector`, but
 sets `ui.shouldIncludeConnectionInfo = true`. The submitted form value is the
@@ -2430,7 +2455,7 @@ existing connections, possibly across connectors, and a flat
 The submitted value is a JSON-encoded array of the checked connections'
 qualified names, for example `["default/bigquery/1700000000"]`. The property is
 `type: "string"`, so the generated `_input.py` field is `str = ""` (the same as
-`ConnectionSelector`) and the app decodes the array. The manifest passes it as
+a single-select `ConnectionSelector`) and the app decodes the array. The manifest passes it as
 `{{<key>}}` like any other field. Like the other connection pickers, it is not
 written to `_e2e_substitutions.py`.
 
@@ -3612,9 +3637,28 @@ class LineagePublishNode extends DAGNode {
   connectionCacheViaAppEnabled: Boolean = true
   currentStateViaAppEnabled: Boolean = true
   cacheNamespace: String = "lineage"
+  appendOnlyConfig: AppendOnlySpec? = null   // -> append_only_config; null omits it
   extraArgs: Mapping<String, Any> = new Mapping {}
 }
+
+class AppendOnlySpec {
+  types: Listing<AtlasIdentifier>(!isEmpty, isDistinct)   // -> {"types": [...]}
+}
 ```
+
+`appendOnlyConfig` renders the publish app's `append_only_config`
+(`AppendOnlySpec.types: List[str]`). Publish normally deletes an entity of a
+type the run did not see again; for each listed type, a missing entity is kept
+instead (its stale row is marked synced). Publish applies it before the
+zero-out spec and before `skip_deletes`, so it wins for those types. Use it for
+entity types one run sees only in part, such as usage entities read from a
+query-history window. Default `null` omits the arg and publish keeps its normal
+delete behaviour, so a node that does not set it renders as before. It changes
+only that arg. `types` must be non-empty (publish accepts an empty list, but it
+does nothing), distinct, and Atlas identifiers (publish itself refuses anything
+but `[A-Za-z0-9_]+`, because the names go into its diff query). Setting
+`append_only_config` in `extraArgs` as well is refused at eval time.
+`LineagePublishStep` inherits the property.
 
 Use `upstream`, `assetPublishNode`, and `extractNode` only when your DAG uses
 non-standard node ids. Use `waitForAssetPublish = false` when the Lineage app
@@ -4137,9 +4181,14 @@ behavior.
 ### Input Contract (`app/generated/_input.py`)
 
 Generated as a Pydantic model extending
-`application_sdk.templates.contracts.ExtractionInput`. The parent class supplies
-`allow_unbounded_fields=True` (so object-valued UI fields validate without
-writing the escape hatch into connector-owned code), AE-payload normalization
+`application_sdk.templates.contracts.ExtractionInput`. The parent class does
+**not** opt out of the SDK's payload-safety check (`allow_unbounded_fields`;
+`ExtractionInput` has not set it since SDK 3.8.0), so the check runs on the
+generated class at import. Every field type the toolkit generates is bounded
+(collections carry `MaxItems`), so the generated class passes it. A
+hand-written subclass that adds an unbounded field (for example a plain
+`dict[str, Any]`) fails at import unless it bounds the field or passes
+`allow_unbounded_fields=True` itself. The parent supplies AE-payload normalization
 (`metadata.{...}` to top level, hyphenated keys to underscores), and typed SDK
 fields. UI properties whose Python names collide with parent fields are skipped
 so the SDK declarations and validators remain in effect. The parent's field
@@ -4190,15 +4239,17 @@ class AppInputContract(ExtractionInput):
 ```
 
 **Key differences from earlier versions:**
-- Base class: `application_sdk.templates.contracts.ExtractionInput` (carries the
-  unbounded-fields opt out, AE payload normalization, and SDK-owned typed fields)
+- Base class: `application_sdk.templates.contracts.ExtractionInput` (AE payload
+  normalization and SDK-owned typed fields; it does not opt out of payload safety)
 - Connection type: `ConnectionRef` (not `pyatlan.models.connection.Connection`)
 - Credential type: `application_sdk.credentials.ref.CredentialRef`
 - Dict fields: `Annotated[dict[str, Any], MaxItems(1000)]` with `Field(default_factory=dict)`.
   Object-widget fields also parse JSON object strings such as `"{}"` before
   validation so workflow defaults passed through as strings remain compatible.
-- `allow_unbounded_fields=True` is inherited from `ExtractionInput`, never written
-  into generated connector contracts.
+- `allow_unbounded_fields=True` is neither inherited from `ExtractionInput` nor
+  written into generated connector contracts: generated fields are bounded, so
+  they pass the payload-safety check. An app subclass that declares an unbounded
+  field must bound it or opt out itself.
 - SDK-owned fields are skipped in the generated subclass so parent validators
   continue to apply. This includes `include_filter`, `exclude_filter`, and
   `temp_table_regex`. When `include-filter` or `exclude-filter` are object
