@@ -107,7 +107,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders.
-- [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
+- [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. The `export` entrypoint also shows `credentialLogo` (its setup form's `logo` differs from its credential config's), `credentialAuthHelp` / `authHelp` (auth-radio tooltip) and `credentialConnectorTypeDefault` / `connectorTypeDefault` (the hidden `connectorType` default). See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
 - [`examples/card-split/`](examples/card-split/) — two entrypoints where only one is a visible tile: `extract` pins its ID with `packageId`, `extract-lineage` sets `marketplaceCard = false` and stays routable.
 - [`examples/hyphenated-entrypoint/`](examples/hyphenated-entrypoint/) — a bundle with a hyphenated entrypoint (`usage-stats`): `_input.py` and its `__init__.py` are written to the importable `app/generated/usage_stats/`, while the manifest and setup form stay under `app/generated/usage-stats/`. A hyphen-free entrypoint (`lineage`) keeps everything in one directory.
 - [`examples/behind-the-scenes/`](examples/behind-the-scenes/) — single-entrypoint app with `marketplaceCard = false`: routable, no visible tile, and it keeps its default `package_id`. Also sets root `e2eOverrides` (`connectionType` / `connectionCategory`) for an app with no `connector`.
@@ -124,7 +124,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
 - [`examples/agent-e2e/`](examples/agent-e2e/) — agent/SDR e2e codegen: `_e2e_credential.py` emits both `<Name>CredentialBody` (direct) and `<Name>AgentCredentialBody` (lightweight), plus an `extraction-method` ConditionalInput whose `overrideEnum` widens the substitutions `Literal` to `["direct", "agent"]`.
-- [`examples/scheduled/`](examples/scheduled/) — cron background job via `schedules`; renders `triggers.schedules` into `manifest.json` (multiple schedules, non-UTC timezone, a `PAUSED` one). See [Schedules](docs/reference.md#schedules-background-jobs).
+- [`examples/scheduled/`](examples/scheduled/) — cron background job via `schedules`; renders `triggers.schedules` into `manifest.json` (multiple schedules, non-UTC timezone, a `PAUSED` one), plus batch event triggers, one with `minIntervalSeconds = 30` (AE's push-fire rate limit, `trigger_config.min_interval_seconds`). See [Schedules](docs/reference.md#schedules-background-jobs) and [Push-fire rate limit](docs/reference.md#push-fire-rate-limit-minintervalseconds).
 - [`examples/streaming/`](examples/streaming/) — streaming dispatch via `streaming.enabled`: AE starts one short run per Kafka micro-batch and hands it the batch (the generated input model reads it from `batch_key`), instead of a per-batch run that reads the Iceberg events table. Two streaming triggers and `streamingWorkflowType` on the entrypoint. Its own app because a streaming entrypoint cannot also carry schedules or batch triggers — one extract node cannot serve both shells. See [Streaming Dispatch](docs/reference.md#streaming-dispatch-on-event-triggers).
 - [`examples/artifact-schemas/`](examples/artifact-schemas/) — data hand-off declarations via `artifactSchemas`; renders `app/generated/artifact_schemas.json` (parquet + NDJSON, nested paths, arrays of structs via the `[]` element step, an input artifact). See [Artifact Schemas](docs/reference.md#artifact-schemas-data-hand-off-declarations).
 
@@ -160,6 +160,15 @@ selected upload widget plus `ui.accept`, `ui.fileMetadata`, and opt-in
 `ui.removeBeforeUpload` when the widget is emitted. When
 `credentialAuthOptions` has a single entry, the auth-type radio is auto-hidden —
 the generated default is still emitted, so no form input is required.
+`credentialAuthHelp` renders as the auth-type radio's `ui.help` (its label
+tooltip) on both the plain radio and the `credentialUrlGroup` JDBC radio; earlier
+releases dropped it from the plain radio. `credentialConnectorTypeDefault` gives
+the hidden `connectorType` property a `default`, so the form submits (and Heracles
+stores) that connector type with every new credential; it is separate from
+`credentialConnectorType`, which sets only the envelope's `defaultConnectorType`.
+`credentialLogo` sets the primary credential config's `logo` apart from the app's
+`logo`, for bundle tiles that share one credential config but show their own
+setup-form logo.
 For `credentialUrlGroup` forms, the visible auth panes live inside
 `jdbcUrl.properties`; root-level auth panes are hidden merge targets for agent
 credential overrides. For sources whose JDBC URL separates its parameters with
@@ -268,7 +277,7 @@ The single entry point for all new native app contracts. Amend this module and d
 
 - App metadata: `name`, `displayName`, `connector`, `icon`
 - Marketplace metadata: `shortDescription`, `longDescription`, `tags` (emitted top-level into `atlan.yaml`; Build & Publish syncs `tags` to the Global Marketplace App row after each publish, where marketplace search reads them as keywords; `atlan app register` sends all three when it creates the app); `docsUrl` (emitted top-level into `atlan.yaml`)
-- Credential config: `credentialCommonFields`, `credentialAuthOptions`, `credentialConnectorType`; extra or bare (wrapper-less) credential configmaps via `additionalCredentialConfigs`
+- Credential config: `credentialCommonFields`, `credentialAuthOptions`, `credentialConnectorType`, `credentialConnectorTypeDefault`, `credentialAuthHelp`, `credentialLogo`; extra or bare (wrapper-less) credential configmaps via `additionalCredentialConfigs`
 - Workflow config: `uiConfig` (form steps and fields using `Widgets.*` types)
 - Pipeline: typed `pipeline` block (extract → parseQueries → popularity → lineage → publish)
 - Deployment: `deploy` (typed `DeployConfig?` — app-level `dapr` / `overrides` plus a named `pools` map; pool keys must match `@task(pool="…")` strings) — see `Deployment.pkl`. `dapr.objectstore` defaults to `true` and must stay on: the SDK requires the deployment object store and fails at startup without it (conformance rule K029 flags `false`)
@@ -405,9 +414,12 @@ zeroOutConfig = new ZeroOutSpec {
 
 Attribute and type names are charset-checked (`[A-Za-z_][A-Za-z0-9_]*`), and the keys publish reserves are rejected outright rather than silently discarded: `attrs` cannot set `qualifiedName` or `isPartial` (publish assigns both after applying `attrs`), and `rootAttrs` cannot set `typeName` or `attributes`.
 
+
 **Why this is a typed class rather than a raw mapping.** Inside a single publish args block, `null` is used with two opposite meanings. The connection-cache / current-state flags are nulled out by some enricher contracts to make the keys **absent** — publish defaults an absent `current_state_enabled` to `true`, and their mere presence morphs `Process` entities into rejected `PartialObject`s — which relies on the manifest's stock `JsonRenderer` stripping nulls. `zero_out_config.attrs`, by contrast, needs its nulls **preserved**: they are the zero values being written. Flipping `omitNullProperties` on the manifest output would emit the flags as `null` and break publish, so the toolkit serializes the spec through a `RenderDirective` with its own null-preserving renderer, scoped to that one value. Both behaviours then hold in the same args block. Setting `zeroOutConfig` changes nothing else — the prefixes, the connection args and the state flags are untouched.
 
 Because a raw `ZeroOutSpec` dropped straight into an `args` mapping would render with Pkl property names and with its zero values stripped — a manifest that generates cleanly and then misbehaves in publish — generation fails with a pointer to `zeroOutConfig` instead. Apps that previously hand-wrote this JSON as a raw Pkl string plus a post-generate merge script should delete both and set the typed property. See [`examples/publish-controls/`](examples/publish-controls/).
+
+**Append-only lineage publish.** `LineagePublishNode.appendOnlyConfig = new AppendOnlySpec { types { "DatabricksDashboard" } }` renders `append_only_config: {"types": [...]}` on the lineage publish node: publish keeps an entity of a listed type that a run did not see again, instead of deleting it. Use it for entity types one run sees only in part (usage entities from a query-history window). Unset (the default) omits the arg. `types` must be non-empty, distinct Atlas identifiers. See [`docs/reference.md`](docs/reference.md#lineagepublishnode).
 
 The toolkit can append a run-level notification node when an app opts in:
 
@@ -815,11 +827,24 @@ placeholders when migrating it. See `docs/reference.md`.
 | Class | Widget | Python Type |
 |---|---|---|
 | `Widgets.ConnectionCreator` | `connection` | `Connection \| None` |
-| `Widgets.ConnectionSelector` | `connectionSelector` | `str` |
+| `Widgets.ConnectionSelector` | `connectionSelector` | `str`; `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` (and `emitMode`, the default) |
 | `Widgets.ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` |
 | `Widgets.ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` |
 | `Widgets.CredentialInput` | `credential` | `str` |
 | `Widgets.APITokenSelector` | `apiTokenSelect` | `str` |
+
+A multi-select `ConnectionSelector` (`multiSelect = true` with the default
+`emitMode = true`, which renders `ui.mode: "multiple"`) generates
+`str | Annotated[list[str], MaxItems(1000)] = ""`. Single select, and a
+`multiSelect` with `emitMode = false` (no `mode` key, so the frontend renders
+a single select), stay `str`.
+The form posts the picked qualified names as a JSON array and Heracles decodes
+it, so the app receives a list (`[]` when nothing is picked); the `str` arm
+keeps a `/v1/app` caller that sends the JSON-encoded string valid, because
+Heracles validates raw inputs before it decodes them. Only `_input.py` (and the
+served input-contract schema) changes. This is a fleet-wide fix (FND-6512): the
+field was `str` before. See `docs/reference.md` and the
+[`connection-ref`](examples/connection-ref/) example.
 
 `ConnectionTreeSelector` picks existing connections from a tree with one parent
 node per connector. It takes optional `connectorNames` (which connectors the

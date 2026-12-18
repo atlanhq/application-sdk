@@ -130,6 +130,7 @@ typealias ConnectionRefField = InputsPkg.ConnectionRefField
 typealias FileReferenceField = InputsPkg.FileReferenceField
 typealias TreeSelectionField = InputsPkg.TreeSelectionField
 typealias JsonObjectField = InputsPkg.JsonObjectField
+typealias StringOrListField = InputsPkg.StringOrListField
 
 // ── CONSTRAINED TYPES ────────────────────────────────────────────────────────
 
@@ -692,7 +693,14 @@ credentialAuthRules: Listing<Dynamic>?
 /// Placeholder text for the auth-type radio button.
 credentialAuthPlaceholder: String?
 
-/// Help text under the auth-type radio button.
+/// Help text for the auth-type radio button, rendered as its `ui.help` (the
+/// frontend shows it as the info tooltip next to the radio's label). Default
+/// `null`: no `help` key.
+///
+/// Applies to both auth radios: the plain `auth-type` radio and, with
+/// `credentialUrlGroup`, the JDBC URL-group one. Earlier releases rendered it only on
+/// the JDBC radio and silently dropped it from the plain one (a bug, now fixed).
+/// Nothing else in the credential config changes.
 credentialAuthHelp: String?
 
 /// Grid width for the auth-type radio button.
@@ -706,6 +714,43 @@ credentialNamePlaceholder: String = "Host Name"
 
 /// Optional default for the hidden credential `connector` field.
 credentialConnectorDefault: String?
+
+/// Default for the hidden credential `connectorType` form property, rendered as
+/// `config.properties.connectorType.default`. Default `null`: no `default` key
+/// (today's output).
+///
+/// Use it when the credential must be stored with an explicit connector type,
+/// typically the same value as `credentialConnectorType` (e.g. `"dual"` for a
+/// JDBC+REST connector whose credential Heracles must test through the JDBC path,
+/// or `"event"` for an event-ingest credential). The frontend copies a property's
+/// `default` into the form state, so every credential the form creates submits
+/// `connectorType: "<value>"`, and Heracles stores what the request sends.
+/// Without it the hidden property submits nothing and a native app's credential is
+/// stored with whatever the credential context resolves, which can be empty.
+///
+/// Not the same as `credentialConnectorType`, which sets only the envelope's
+/// top-level `defaultConnectorType`, nor `credentialConnectorDefault`, which sets
+/// the hidden `connector` property. Only the `connectorType` property gains a
+/// `default`; its `required`, `ui` and every other key are unchanged.
+///
+/// Caveat: the frontend fills a default only when the form value is unset, so a
+/// credential already stored with an empty `connectorType` keeps it when edited.
+credentialConnectorTypeDefault: String(!isEmpty)?
+
+/// Logo of the primary credential config (its top-level `logo`), when it must
+/// differ from the app's `logo`. Default `null`: the credential config uses
+/// `logo`, as before.
+///
+/// Use it on a bundle whose tiles share one credential config: each tile sets its
+/// own `logo` (its setup-form header), and every tile sets the same
+/// `credentialLogo`, so the shared `atlan-connectors-<app>.json` stays
+/// byte-identical across entrypoints, as the bundle's credential-conflict check
+/// requires. It mirrors `logo` on an `additionalCredentialConfigs` entry.
+///
+/// Changes only the primary credential config's `logo`. The workflow config's
+/// `logo`, the credential config's `icon`, `atlan.yaml` and the additional
+/// credential configs are unchanged.
+credentialLogo: String?
 
 /// Field name for the app's credential reference in the generated Input class.
 credentialFieldName: String? = if (hasCredentialConfig) "\(name.replaceAll("-", "_"))_credential" else null
@@ -760,8 +805,8 @@ uiConfig: Widgets.UIConfig?
 ///
 /// Field types: `StringField`, `IntField`, `FloatField`, `BoolField`,
 /// `EnumField` (`Literal[...]`), `ListField` and `MapField` (always bounded by
-/// `MaxItems`), and `ObjectField` (a nested model, `extra="forbid"` by
-/// default). See `Inputs.pkl` for how each field's default is resolved.
+/// `MaxItems`), `StringOrListField` (`str` or a bounded `list[str]`), and
+/// `ObjectField` (a nested model, `extra="forbid"` by default). See `Inputs.pkl` for how each field's default is resolved.
 ///
 /// What changes: `_input.py` (and `app/generated/__init__.py`) are emitted
 /// when `inputs` is non-empty, even with no `uiConfig`. What does not:
@@ -2122,6 +2167,10 @@ class CredentialConfig {
   authPlaceholder: String?
   authWidth: Int?
 
+  /// Help text of the auth-type radio (`ui.help`, the label's info tooltip).
+  /// Default `null`: no `help` key.
+  authHelp: String?
+
   /// Auth-type options hidden during credential creation.
   authHiddenEnumListForCreating: Listing<String>?
 
@@ -2143,6 +2192,11 @@ class CredentialConfig {
 
   /// Default for the hidden `connector` property. Requires `identityProperties`.
   connectorDefault: String?
+
+  /// Default for the hidden `connectorType` property, which the frontend then
+  /// submits in every credential body. Requires `identityProperties`. See the
+  /// top-level `credentialConnectorTypeDefault`.
+  connectorTypeDefault: String(!isEmpty)?
 }
 
 // ── JDBC URL credential types ─────────────────────────────────────────────────
@@ -3314,6 +3368,26 @@ open class LineageNode extends DAGNode {
   dependsOn { upstream }
 }
 
+/// Append-only publish spec: the publish app's `args["append_only_config"]`.
+///
+/// Publish normally deletes an entity of a type the run did not see again. For
+/// each type listed in `types`, a missing entity is kept instead (its stale row is
+/// marked synced, not deleted). Publish applies it before the zero-out spec and
+/// before `skip_deletes`, so it wins for the listed types. Use it for usage-style
+/// entities a run only ever sees in part, such as the assets a query-history
+/// window happened to touch.
+///
+/// Set it via `LineagePublishNode.appendOnlyConfig`. Unset (the default) omits the
+/// arg, which is how append-only stays off in publish.
+class AppendOnlySpec {
+  /// Atlas type names to keep when they drop out of a run, e.g.
+  /// `{ "DatabricksDashboard" }`. Publish refuses a name that is not
+  /// `[A-Za-z0-9_]+` (the names go into its diff query); the toolkit checks the
+  /// stricter Atlas identifier shape at eval time. Required and non-empty:
+  /// publish accepts an empty list but it does nothing, so it is refused here.
+  types: Listing<AtlasIdentifier>(!isEmpty, isDistinct)
+}
+
 /// Pre-built lineage publish node.
 open class LineagePublishNode extends DAGNode {
   hidden upstream: String = "lineage-app"
@@ -3371,6 +3445,17 @@ open class LineagePublishNode extends DAGNode {
 
   cacheNamespace: String = "lineage"
 
+  /// Append-only spec, rendered as `args["append_only_config"]` (`{"types": [...]}`)
+  /// when set. See `AppendOnlySpec`.
+  ///
+  /// Use it when the lineage publish carries entity types a run sees only in part
+  /// (for example usage entities read from a query-history window), so an entity
+  /// that is missing from one run is kept rather than deleted. Default `null`
+  /// omits the arg and publish keeps its normal delete behaviour, so a node that
+  /// does not set it renders exactly as before. Changes only that one arg. Setting
+  /// the same key in `extraArgs` as well is refused at eval time.
+  appendOnlyConfig: AppendOnlySpec? = null
+
   extraArgs: Mapping<String, Any> = new Mapping {}
 
   displayName = "Publish Lineage to Atlas"
@@ -3389,6 +3474,9 @@ open class LineagePublishNode extends DAGNode {
     ["connection_cache_enabled"] = connectionCacheEnabled
     ["connection_cache_via_app_enabled"] = connectionCacheViaAppEnabled
     ["current_state_via_app_enabled"] = currentStateViaAppEnabled
+    when (appendOnlyConfig != null) {
+      ["append_only_config"] = new Mapping { ["types"] = appendOnlyConfig!!.types }
+    }
     ...extraArgs
   }
   dependsOn = if (waitForAssetPublish)
@@ -4308,6 +4396,7 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   name = resolvedConnectorConfigName
   connector = module.connector?.value
   connectorType = credentialConnectorType
+  logo = credentialLogo
   authOptions = credentialAuthOptions!!
   commonFields = credentialCommonFields
   sharedExtraFields = credentialSharedExtraFields
@@ -4318,9 +4407,11 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   authRules = credentialAuthRules
   authPlaceholder = credentialAuthPlaceholder
   authWidth = credentialAuthWidth
+  authHelp = credentialAuthHelp
   authHiddenEnumListForCreating = credentialAuthHiddenEnumListForCreating
   namePlaceholder = credentialNamePlaceholder
   connectorDefault = credentialConnectorDefault
+  connectorTypeDefault = credentialConnectorTypeDefault
 }
 
 // ── Credential show-when rules (`credentialRules` / `CredentialConfig.rules`) ──
@@ -4470,6 +4561,7 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
         }
         ["connectorType"] = new Mapping {
           ["type"] = "string"
+          when (c.connectorTypeDefault != null) { ["default"] = c.connectorTypeDefault }
           ["required"] = false
           ["ui"] = new Mapping { ["key"] = "_host"; ["label"] = "connectorType"; ["placeholder"] = "connectorType"; ["hidden"] = true }
         }
@@ -4505,6 +4597,7 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
             ["widget"] = "radio"
             ["hidden"] = authHidden
             ["label"] = c.authTitle
+            when (c.authHelp != null) { ["help"] = c.authHelp }
             when (c.authRules != null) { ["rules"] = c.authRules }
             when (c.authPlaceholder != null) { ["placeholder"] = c.authPlaceholder }
             when (c.authWidth != null) { ["grid"] = c.authWidth }
@@ -4615,6 +4708,34 @@ class EventTriggerConfig {
   /// rendered manifest rather than shipped as a key AE will not act on.
   maxRetries: Int(this >= 0) = 3
 
+  /// Push-fire rate limit for the batch path, in seconds: AE starts a fresh
+  /// top-level run for this trigger at most once every N seconds. Rendered as
+  /// `trigger_config.min_interval_seconds`. Default `null`: the key is not
+  /// rendered and AE applies its own default, 600 s (today's output, unchanged).
+  ///
+  /// Use it to opt a trigger into near-real-time push-fire, e.g. `30` for a
+  /// reverse-sync that should react within a minute of the event. AE's floor is
+  /// 30 (`TriggerConfig.min_interval_seconds`, `ge=30`), so a lower value is
+  /// refused at eval time instead of failing workflow registration. AE suggests
+  /// raising `maxRetries` alongside a short interval, since the retry runway
+  /// shrinks with it.
+  ///
+  /// Only push-fire reads it (AE's `Processor` debounce and the deferred fire that
+  /// follows a blocked one); the AE watchdog backstop has no rate limit. Nothing
+  /// else in the manifest changes.
+  ///
+  /// Caveat: the Local Marketplace reconciler's drift check does not compare this
+  /// key, so changing only this value on an already-published workflow does not
+  /// republish it; the value reaches AE with the next republish another trigger
+  /// change causes. A new workflow gets it on creation.
+  ///
+  /// Refused together with `streaming.enabled = true`: AE routes a streaming
+  /// trigger's batches around the debounce entirely (the streaming shell is
+  /// already open), so the value would be a declared setting AE never reads. Unlike
+  /// `maxRetries`, which has a default and is therefore suppressed, this one is
+  /// only ever there because the author wrote it.
+  minIntervalSeconds: Int(this >= 30)?
+
   ackPaths: Listing<String> = new Listing {}
 
   streaming: StreamingDispatch = new StreamingDispatch {}
@@ -4634,6 +4755,15 @@ class EventTriggerConfig {
   hidden _ackShapeCheck: Any =
     if (streaming.enabled && !ackPaths.isEmpty)
       throw("EventTriggerConfig: ackPaths is inert when streaming.enabled = true (the streaming path writes no acks and has no watchdog backstop); drop ackPaths or drop streaming.")
+    else null
+
+  /// `minIntervalSeconds` is a batch-path push-fire knob: AE splits streaming
+  /// batches off before the debounce runs, so the value would be silently inert.
+  /// Refused rather than suppressed because, unlike `maxRetries`, it is only ever
+  /// set on purpose. Forced from the manifest renderer, like `_ackShapeCheck`.
+  hidden _minIntervalShapeCheck: Any =
+    if (streaming.enabled && minIntervalSeconds != null)
+      throw("EventTriggerConfig: minIntervalSeconds is inert when streaming.enabled = true (AE routes a streaming trigger around the push-fire debounce, so no rate limit applies); drop minIntervalSeconds or drop streaming.")
     else null
 }
 
@@ -4913,6 +5043,7 @@ local manifestData: Mapping<String, Any> = new Mapping {
                 // Hidden properties are lazy — reference the validator so its `throw`
                 // fires at eval time rather than silently rendering an inert config.
                 let (_ackCheck = e.triggerConfig._ackShapeCheck)
+                let (_minIntervalCheck = e.triggerConfig._minIntervalShapeCheck)
                 new Mapping {
                   // Suppressed under streaming: the streaming path never reads it —
                   // a run's retries are Temporal's, set by AE, not per trigger — and a
@@ -4932,6 +5063,12 @@ local manifestData: Mapping<String, Any> = new Mapping {
                   // exempts streaming — and AE must ship first, everywhere.
                   ["ack_paths"] = if (e.triggerConfig.ackPaths.isEmpty) new Listing { "" }
                                   else e.triggerConfig.ackPaths
+                  // Opt-in: absent unless set, so AE keeps its 600 s default and
+                  // every existing manifest stays byte-identical. Refused under
+                  // streaming (`_minIntervalShapeCheck`), so never rendered there.
+                  when (e.triggerConfig.minIntervalSeconds != null) {
+                    ["min_interval_seconds"] = e.triggerConfig.minIntervalSeconds
+                  }
                   // Emitted only when streaming is on, so every existing (non-streaming)
                   // manifest stays byte-identical and AE keeps applying its own defaults.
                   when (e.triggerConfig.streaming.enabled) {
@@ -5531,6 +5668,13 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
         new InputsPkg.ListField { items = new InputsPkg.ConnectionRefField {} }
       else
         new InputsPkg.ConnectionRefField { nullable = true })
+    else if (u is Widgets.ConnectionSelector
+        && (u as Widgets.ConnectionSelector).multiSelect
+        && (u as Widgets.ConnectionSelector).emitMode)
+      // Renders `ui.mode: "multiple"`: the form posts the picked qualified names as
+      // a JSON array, which Heracles decodes into a list. Single select (and a
+      // multiSelect whose `mode` key is suppressed) stays `str` below.
+      new InputsPkg.StringOrListField { default = "" }
     else if (u is Widgets.TagsInput || u is Widgets.InputRepeater)
       new InputsPkg.ListField { items = new InputsPkg.StringField {} }
     else if (u is Widgets.DropDown)
@@ -7418,7 +7562,7 @@ local _additionalCredentialConfigsCheck: Any =
     && (c.connector != null || c.connectorType != null || c.icon != null || c.logo != null
       || c.helpdeskLink != null)).map((c) -> c.name))
   let (unusedIdentityKeys = cs.filter((c) -> !c.identityProperties
-    && (c.connectorDefault != null || c.namePlaceholder != null)).map((c) -> c.name))
+    && (c.connectorDefault != null || c.connectorTypeDefault != null || c.namePlaceholder != null)).map((c) -> c.name))
   if (cs.isEmpty) null
   else if (!entrypoints.isEmpty)
     throw("additionalCredentialConfigs \(names) are declared on a multi-entrypoint bundle root, which "
@@ -7446,7 +7590,7 @@ local _additionalCredentialConfigsCheck: Any =
       + "`connector`, `connectorType`, `icon`, `logo` or `helpdeskLink`, which only the envelope carries. Remove them.")
   else if (!unusedIdentityKeys.isEmpty)
     throw("additionalCredentialConfigs \(unusedIdentityKeys.join(", ")) set `identityProperties = false` but also set "
-      + "`connectorDefault` or `namePlaceholder`, which only the hidden identity properties carry. Remove them.")
+      + "`connectorDefault`, `connectorTypeDefault` or `namePlaceholder`, which only the hidden identity properties carry. Remove them.")
   else null
 
 /// Refuse primary-form rules or a shared extra position that no primary

@@ -493,7 +493,7 @@ jobs:
         if: steps.detect.outputs.hosted == 'true'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.13"
+          version: "0.13.14"
 
       # Writes hosted-api-apps.overrides.toml for this app only, then re-stages,
       # re-locks and re-syncs atlan.yaml (common-app-server's e2e_host_build.py).
@@ -1779,7 +1779,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.13"
+          version: "0.13.14"
           enable-cache: true
 
       - uses: atlanhq/application-sdk/.github/actions/sdr-e2e@main

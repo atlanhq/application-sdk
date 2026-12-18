@@ -1421,6 +1421,7 @@ def dismiss(
     actor: str,
     pr_author: str = "",
     policy: DismissPolicy = Config.dismiss_blocking,
+    is_admin: Callable[[str], bool] | None = None,
     post: bool = True,
     run_url: str = "",
 ) -> RunResult:
@@ -1445,7 +1446,14 @@ def dismiss(
         if f is None or f.status != "open":
             refused.append(f"`{fid}` is not an open finding")
             continue
-        if why := refusal(policy, fid, f.severity, actor=actor, pr_author=pr_author):
+        if why := refusal(
+            policy,
+            fid,
+            f.severity,
+            actor=actor,
+            pr_author=pr_author,
+            is_admin=is_admin,
+        ):
             refused.append(why)
             continue
         f.status, f.fixed_round, f.fixed_by = "wontfix", state.round, "dismissed"

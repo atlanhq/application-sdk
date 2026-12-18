@@ -35,6 +35,7 @@ REVIEWERS = {
 
 AUTHOR = "author"
 OTHER = "reviewer"
+ADMIN = DismissPolicy.NOT_AUTHOR_UNLESS_ADMIN
 
 
 def _seeded(reviewer: str, severity: str) -> tuple[Any, str]:
@@ -55,23 +56,43 @@ def _seeded(reviewer: str, severity: str) -> tuple[Any, str]:
 
 
 def _dismiss(
-    review: ModuleType, gh: Any, fid: str, actor: str, policy: DismissPolicy
+    review: ModuleType,
+    gh: Any,
+    fid: str,
+    actor: str,
+    policy: DismissPolicy,
+    admins: frozenset[str] = frozenset(),
 ) -> Any:
     return review.dismiss(
-        gh, 1, [fid], "accepted", actor=actor, pr_author=AUTHOR, policy=policy
+        gh,
+        1,
+        [fid],
+        "accepted",
+        actor=actor,
+        pr_author=AUTHOR,
+        policy=policy,
+        is_admin=lambda login: login in admins,
     )
 
 
-# What each policy decides: (policy, severity, actor) -> dismissed.
+# What each policy decides: (policy, severity, actor, author is admin) -> dismissed.
 CASES = [
-    (DismissPolicy.ANYONE, "high", AUTHOR, True),
-    (DismissPolicy.ANYONE, "critical", AUTHOR, True),
-    (DismissPolicy.ANYONE, "high", OTHER, True),
-    (DismissPolicy.NOT_AUTHOR, "high", AUTHOR, False),
-    (DismissPolicy.NOT_AUTHOR, "critical", AUTHOR, False),
-    (DismissPolicy.NOT_AUTHOR, "high", OTHER, True),
-    (DismissPolicy.NOT_AUTHOR, "medium", AUTHOR, True),
-    (DismissPolicy.NOT_AUTHOR, "low", AUTHOR, True),
+    (DismissPolicy.ANYONE, "high", AUTHOR, False, True),
+    (DismissPolicy.ANYONE, "critical", AUTHOR, False, True),
+    (DismissPolicy.ANYONE, "high", OTHER, False, True),
+    (DismissPolicy.NOT_AUTHOR, "high", AUTHOR, False, False),
+    (DismissPolicy.NOT_AUTHOR, "critical", AUTHOR, False, False),
+    # An admin author gains nothing under plain NOT_AUTHOR.
+    (DismissPolicy.NOT_AUTHOR, "high", AUTHOR, True, False),
+    (DismissPolicy.NOT_AUTHOR, "high", OTHER, False, True),
+    (DismissPolicy.NOT_AUTHOR, "medium", AUTHOR, False, True),
+    (DismissPolicy.NOT_AUTHOR, "low", AUTHOR, False, True),
+    (ADMIN, "high", AUTHOR, True, True),
+    (ADMIN, "critical", AUTHOR, True, True),
+    (ADMIN, "high", AUTHOR, False, False),
+    (ADMIN, "critical", AUTHOR, False, False),
+    (ADMIN, "high", OTHER, False, True),
+    (ADMIN, "medium", AUTHOR, False, True),
 ]
 
 
@@ -81,13 +102,19 @@ def test_every_declared_value_is_covered():
 
 
 @pytest.mark.parametrize("reviewer", sorted(REVIEWERS))
-@pytest.mark.parametrize(("policy", "severity", "actor", "dismissed"), CASES)
+@pytest.mark.parametrize(("policy", "severity", "actor", "admin", "dismissed"), CASES)
 def test_dismiss_follows_the_declared_policy(
-    reviewer: str, policy: DismissPolicy, severity: str, actor: str, dismissed: bool
+    reviewer: str,
+    policy: DismissPolicy,
+    severity: str,
+    actor: str,
+    admin: bool,
+    dismissed: bool,
 ):
     review = REVIEWERS[reviewer][0]
     gh, fid = _seeded(reviewer, severity)
-    res = _dismiss(review, gh, fid, actor, policy)
+    admins = frozenset({AUTHOR}) if admin else frozenset()
+    res = _dismiss(review, gh, fid, actor, policy, admins)
     assert (res.action == "dismissed") is dismissed
     if dismissed:
         assert not res.reason
@@ -99,8 +126,41 @@ def test_dismiss_follows_the_declared_policy(
 @pytest.mark.parametrize("policy", list(DismissPolicy))
 def test_the_rule_names_the_finding_it_refuses(policy: DismissPolicy):
     why = refusal(policy, "F-abc123", "high", actor=AUTHOR, pr_author=AUTHOR)
-    assert bool(why) is (policy is DismissPolicy.NOT_AUTHOR)
+    assert bool(why) is (policy is not DismissPolicy.ANYONE)
     assert not why or why.startswith("`F-abc123` is high")
+
+
+def _lookup_fails(login: str) -> bool:
+    raise RuntimeError("permission lookup failed")
+
+
+@pytest.mark.parametrize(
+    "is_admin", [None, _lookup_fails, lambda login: "yes", lambda login: False]
+)
+def test_admin_exception_never_fails_open(is_admin: Any):
+    """No lookup, a lookup that raises, or anything but a literal True is a
+    refusal: only a confirmed admin author may dismiss their own finding."""
+    why = refusal(
+        ADMIN, "F-1", "high", actor=AUTHOR, pr_author=AUTHOR, is_admin=is_admin
+    )
+    assert "unless they are a repository admin" in why
+
+
+def test_admin_lookup_runs_only_when_it_decides():
+    """A non-author, or a finding below blocking, never costs a permission call."""
+    calls: list[str] = []
+
+    def is_admin(login: str) -> bool:
+        calls.append(login)
+        return False
+
+    assert not refusal(
+        ADMIN, "F-1", "high", actor=OTHER, pr_author=AUTHOR, is_admin=is_admin
+    )
+    assert not refusal(
+        ADMIN, "F-1", "medium", actor=AUTHOR, pr_author=AUTHOR, is_admin=is_admin
+    )
+    assert calls == []
 
 
 def test_an_unknown_actor_is_never_taken_for_the_author():
@@ -139,4 +199,4 @@ def test_an_undeclared_value_refuses_to_run(reviewer: str, raw: str, tmp_path: P
     (tmp_path / "config.toml").write_text(f"[dismiss]\nblocking = {raw}\n")
     errs = config.validate(config.load_config(tmp_path))
     assert any(e.startswith("dismiss.blocking must be one of") for e in errs)
-    assert policy_error("anyone") == "" and policy_error("not-author") == ""
+    assert all(policy_error(p.value) == "" for p in DismissPolicy)

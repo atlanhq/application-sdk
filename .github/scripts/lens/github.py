@@ -44,13 +44,9 @@ class GitHub(GitHubClient):
             return base64.b64decode(data["content"]).decode("utf-8", "replace")
         return None
 
-    def can_push(self, login: str) -> bool:
-        """Whether `login` holds Write, Maintain or Admin on this repository,
-        read live from the collaborator-permission API.
-
-        `user.permissions.push` is true exactly for those roles and for a
-        custom role built on Write; Read and Triage are false. A reply without
-        the field reads as no access. A failed call, or a reply whose `user` or
+    def _permissions(self, login: str) -> Mapping[str, object]:
+        """`user.permissions` for `login` on this repository, read live from the
+        collaborator-permission API. A failed call, or a reply whose `user` or
         `permissions` is not an object, raises GitHubError and the caller
         refuses: authorisation never fails open."""
         q = urllib.parse.quote(login, safe="")
@@ -62,7 +58,21 @@ class GitHub(GitHubClient):
             node = cast("Mapping[str, object]", node).get(key) or EMPTY
         if not isinstance(node, Mapping):
             raise GitHubError(f"GET {path}: reply is not a permission object")
-        return cast("Mapping[str, object]", node).get("push") is True
+        return cast("Mapping[str, object]", node)
+
+    def can_push(self, login: str) -> bool:
+        """Whether `login` holds Write, Maintain or Admin on this repository.
+
+        `user.permissions.push` is true exactly for those roles and for a
+        custom role built on Write; Read and Triage are false. A reply without
+        the field reads as no access."""
+        return self._permissions(login).get("push") is True
+
+    def is_admin(self, login: str) -> bool:
+        """Whether `login` is an admin of this repository (the Admin role, or an
+        organisation owner). Maintain and Write are not. A reply without the
+        field reads as not an admin."""
+        return self._permissions(login).get("admin") is True
 
     def newest_status(
         self, sha: str, context: str, max_pages: int = 10

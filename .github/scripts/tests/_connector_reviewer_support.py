@@ -678,6 +678,9 @@ class _CliGitHub:
     def run_jobs(self, run_id):  # pragma: no cover - no runs, so never asked
         return []
 
+    def is_admin(self, login: str) -> bool:
+        return False  # nobody is an admin unless a test says so
+
     def can_push(self, login: str) -> bool:
         return True
 

@@ -775,10 +775,17 @@ runs:
         # SDK emits this one through stdlib `logging`, not loguru. The failing
         # lookup happened on every connector regardless.
         ATLAN_ENABLE_OBSERVABILITY_STORE_SINK: "false"
+        # e2e_ci_budgets.py (loaded below with -p) raises the full-DAG poll
+        # budgets on whatever harness the connector has locked, so a publish
+        # pool's expected cold start (a new node plus an image pull) does not
+        # trip the progress watchdog (FND-6519).
+        SDR_E2E_ROOT: ${{ github.action_path }}
       run: |
         mkdir -p results
         set +e
+        PYTHONPATH="$SDR_E2E_ROOT${PYTHONPATH:+:$PYTHONPATH}" \
         uv run pytest "${{ inputs.test-path }}" -v \
+          -p e2e_ci_budgets \
           --tb=short \
           --junit-xml=results/sdr-test-results.xml \
           ${{ inputs.pytest-extra-args }} \
