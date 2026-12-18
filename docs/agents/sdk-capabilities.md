@@ -5216,7 +5216,7 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 
 - **Import:** `from application_sdk.credentials.envelope import worker_public_key_advert`
 - **Signature:** `worker_public_key_advert() -> dict[str, Any] | None`
-- **Summary:** :meth:`AgentKeyPair.advert` for this worker, or ``None`` without a key.
+- **Summary:** :meth:`AgentKeyPair.advert` for this worker, or ``None`` when it reports
 - **Defined in:** `application_sdk/credentials/envelope.py`
 
 #### `legacy_credential_ref` (deprecated)
