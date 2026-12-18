@@ -148,7 +148,29 @@ class UnserializableValue(InternalError, TypeError):
 
 
 def orjson_default(obj: Any) -> Any:
-    """Prepare SQL values for JSON, retaining the public helper name.
+    """``orjson.dumps(..., default=orjson_default)`` hook, kept for callers still on orjson.
+
+    The SDK itself encodes with msgspec through a private hook that renders
+    the same values (see :func:`_msgspec_default`). This public helper keeps
+    its orjson contract until downstream callers migrate (FND-6483): where the
+    msgspec hook returns ``msgspec.Raw`` (a ``Decimal`` written with its own
+    digits), this returns the ``orjson.Fragment`` orjson needs, with the same
+    bytes. Every other return value, and every raise, is identical.
+    """
+    value = _msgspec_default(obj)
+    if isinstance(value, msgspec.Raw):
+        # Imported here, not at module level: only a caller still on orjson
+        # reaches this branch, and orjson leaves the SDK in FND-6484.
+        # conformance: ignore[O008] FND-6484 compat shim for callers still on orjson
+        import orjson  # noqa: PLC0415 - only callers still on orjson reach this
+
+        # conformance: ignore[O007] FND-6484 orjson default= hooks must return a Fragment
+        return orjson.Fragment(bytes(memoryview(value)))
+    return value
+
+
+def _msgspec_default(obj: object) -> object:
+    """Prepare SQL values for JSON: the SDK's msgspec ``enc_hook``.
 
     msgspec handles decimals and bytes natively as strings and base64.
     Apply our wire conventions before encoding so the hook is not bypassed.
@@ -199,7 +221,7 @@ def raw_record_bytes(record: dict[str, Any]) -> bytes:
     """Encode one source record as a raw-JSONL line, newline included.
 
     The shared encoder for every raw-JSONL writer (``SqlApp``'s extract is the
-    first). Non-JSON types go through :func:`orjson_default`. Non-finite
+    first). Non-JSON types go through :func:`_msgspec_default`. Non-finite
     floats are rewritten first, because msgspec encodes a native ``float``
     itself and writes ``NaN``, ``Infinity`` and ``-Infinity`` as ``null`` —
     the same bytes as SQL NULL. Drivers return them as ``float`` for DOUBLE,
@@ -217,7 +239,7 @@ def raw_record_bytes(record: dict[str, Any]) -> bytes:
 
     Raises:
         UnserializableValue: a value is a type neither msgspec nor
-            :func:`orjson_default` can render.
+            :func:`_msgspec_default` can render.
     """
     if all(type(key) is str and _plain_value(value) for key, value in record.items()):
         return _asset_encoder.encode(record) + b"\n"
@@ -225,7 +247,7 @@ def raw_record_bytes(record: dict[str, Any]) -> bytes:
 
 
 _PLAIN_TYPES = frozenset((str, bool, type(None)))
-_asset_encoder = msgspec.json.Encoder(enc_hook=orjson_default)
+_asset_encoder = msgspec.json.Encoder(enc_hook=_msgspec_default)
 
 
 def _plain_value(value: object) -> bool:
@@ -268,7 +290,7 @@ def _prepare_json(value: object, *, raw: bool) -> object:
     if isinstance(value, float):
         return _prepare_float(value, raw=raw)
     if isinstance(value, (Decimal, bytes, bytearray)):
-        return orjson_default(value)
+        return _msgspec_default(value)
     if type(value) is datetime:
         return value.isoformat()
     if isinstance(value, dict):
@@ -287,9 +309,9 @@ def _prepare_json(value: object, *, raw: bool) -> object:
 
 
 def _decimal_to_json(value: Decimal) -> float | str | msgspec.Raw:
-    """Render *value* for :func:`orjson_default` without changing what it says.
+    """Render *value* for :func:`_msgspec_default` without changing what it says.
 
-    See :func:`orjson_default` for the three cases. The ``float`` case is
+    See :func:`_msgspec_default` for the three cases. The ``float`` case is
     checked by reading msgspec's own output for the ``float`` (its shortest
     round-trip text, which ``repr`` matches) back as a ``Decimal``: equal means
     the bytes written already state the exact value.
@@ -303,6 +325,10 @@ def _decimal_to_json(value: Decimal) -> float | str | msgspec.Raw:
         # unreadable.
         return str(value)
     if Decimal(repr(as_float)) == value:
+        # Written as a native float of that size is (see _prepare_float), so a
+        # large value keeps orjson's exponent text: ``1e+22``, not ``1e22``.
+        if abs(as_float) >= 1e16:
+            return msgspec.Raw(float.__repr__(as_float).encode("ascii"))
         return as_float
     # str() of a finite Decimal is always a valid JSON number ("1E+2",
     # "0E-7", "-0.1"), so the fragment cannot corrupt the document.
@@ -592,6 +618,35 @@ def _checked_line(line: bytes, asset: object, entity_type: str | None) -> bytes:
     return line
 
 
+# An integer outside msgspec's 64-bit range has at least 20 digits. Checking the
+# bytes first keeps the common case (no such run) free of a second walk.
+_WIDE_INT_DIGITS = re.compile(rb"\d{20,}")
+_INT_RANGE = (-(2**63), 2**64)
+
+
+def _wide_ints_as_floats(value: dict[str, Any], line: bytes) -> dict[str, Any]:
+    """Turn integers outside the 64-bit range back into the floats orjson gave.
+
+    ``orjson.loads`` read such an integer as the nearest ``float``; msgspec
+    reads it exactly, and the flattened entity path then rejects the wide
+    ``int`` as unserializable. Converting here keeps a ``to_nested_bytes``
+    asset that carried one emitting what it emitted before.
+    """
+    if not _WIDE_INT_DIGITS.search(line):
+        return value
+    return {k: _floats_for_wide_ints(v) for k, v in value.items()}
+
+
+def _floats_for_wide_ints(value: object) -> object:
+    if type(value) is int and not _INT_RANGE[0] <= value < _INT_RANGE[1]:
+        return float(value)
+    if isinstance(value, dict):
+        return {k: _floats_for_wide_ints(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_floats_for_wide_ints(v) for v in value]
+    return value
+
+
 def _nested_dict(asset: object, entity_type: str | None) -> dict[str, Any]:
     """The nested-format dict for *asset*, by the same ordered dispatch.
 
@@ -606,7 +661,7 @@ def _nested_dict(asset: object, entity_type: str | None) -> dict[str, Any]:
     """
     if isinstance(asset, NestedBytesAsset):
         line = _checked_line(asset.to_nested_bytes(), asset, entity_type)
-        return msgspec.json.decode(line)
+        return _wide_ints_as_floats(msgspec.json.decode(line), line)
     if isinstance(asset, NestedDictAsset):
         return asset.to_nested_dict()
     if isinstance(asset, ModelDumpAsset):

@@ -4698,6 +4698,14 @@ def test_p059_fires_on_str_field_decoded(tmp_path: Path) -> None:
         "def f(m):\n    return ExtractInput(credentials_json=m.model_dump_json())\n",
         "def f(i: ExtractInput, M):\n    return M.model_validate_json(i.credentials_json)\n",
         "import json\ndef f(i: ExtractInput):\n    i.credentials_json = json.dumps({})\n",
+        # msgspec, through every binding form an app can import it with.
+        "import msgspec\nx = ExtractInput(credentials_json=msgspec.json.encode({}).decode())\n",
+        "import msgspec as ms\nx = ExtractInput(credentials_json=ms.json.encode({}).decode())\n",
+        "from msgspec import json as j\nx = ExtractInput(credentials_json=j.encode({}).decode())\n",
+        "import msgspec.json as mj\nx = ExtractInput(credentials_json=mj.encode({}).decode())\n",
+        "from msgspec.json import encode as enc\nx = ExtractInput(credentials_json=enc({}).decode())\n",
+        "import msgspec as ms\ndef f(i: ExtractInput):\n    return ms.json.decode(i.credentials_json)\n",
+        "from msgspec.json import decode\ndef f(i: ExtractInput):\n    return decode(i.credentials_json)\n",
     ],
 )
 def test_p059_evidence_forms(tmp_path: Path, code: str) -> None:

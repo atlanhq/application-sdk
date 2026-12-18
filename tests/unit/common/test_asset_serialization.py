@@ -238,6 +238,34 @@ BOTH_ENVELOPES = pytest.mark.parametrize(
 )
 
 
+class WideIntBytesAsset:
+    """A ``NestedBytesAsset`` carrying an integer past the 64-bit range."""
+
+    def to_nested_bytes(self) -> bytes:
+        return b'{"typeName":"Table","attributes":{"rowCount":18446744073709551616,"name":"t"}}'
+
+
+class TestWideIntegerInNestedBytes:
+    """orjson read a >64-bit integer as a float; the entity must still serialise."""
+
+    def test_flattened_path_writes_the_float_orjson_gave(self):
+        out = entity_bytes(WideIntBytesAsset(), envelope=FLATTENED_ENVELOPE)
+
+        assert b"1.8446744073709552e+19" in out
+        assert msgspec.json.decode(out)["attributes"]["rowCount"] == float(2**64)
+
+    def test_ordinary_digits_in_a_string_are_left_alone(self):
+        class LongDigitString:
+            def to_nested_bytes(self) -> bytes:
+                return b'{"typeName":"Table","attributes":{"name":"123456789012345678901234"}}'
+
+        out = msgspec.json.decode(
+            entity_bytes(LongDigitString(), envelope=FLATTENED_ENVELOPE)
+        )
+
+        assert out["attributes"]["name"] == "123456789012345678901234"
+
+
 class TestPlaceholderGuid:
     """FND-2720: pyatlan's ``@init_guid`` random guid never reaches the output.
 
@@ -717,9 +745,34 @@ class TestOrjsonDefault:
     def test_decimal_with_more_digits_than_a_float_keeps_them_in_the_text(self):
         value = Decimal("0.12345678901234567890123")
 
-        raw = msgspec.json.encode(orjson_default(value))
+        raw = raw_record_bytes({"n": value})
 
-        assert Decimal(raw.decode()) == value
+        assert raw == b'{"n":0.12345678901234567890123}\n'
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (Decimal("9007199254740993"), b'{"n":9007199254740993}'),
+            (Decimal("0.12345678901234567890123"), b'{"n":0.12345678901234567890123}'),
+            (Decimal("1.5"), b'{"n":1.5}'),
+            (Decimal("NaN"), b'{"n":"NaN"}'),
+            (b"hello", b'{"n":"hello"}'),
+        ],
+    )
+    def test_orjson_default_still_works_as_an_orjson_default_hook(
+        self, value, expected
+    ):
+        # Callers still on orjson pass it as ``default=``; msgspec.Raw is not
+        # something orjson can encode, so the hook must hand back a Fragment.
+        orjson = pytest.importorskip("orjson")
+
+        assert orjson.dumps({"n": value}, default=orjson_default) == expected
+
+    def test_large_decimal_keeps_the_exponent_sign_a_float_gets(self):
+        # Decimal("1E+22") reads back exactly as a float; it must be written
+        # the way a native float of that size is ("1e+22"), not as "1e22".
+        assert raw_record_bytes({"n": Decimal("1E+22")}) == b'{"n":1e+22}\n'
+        assert raw_record_bytes({"n": 1e22}) == b'{"n":1e+22}\n'
 
     @pytest.mark.parametrize(
         ("text", "expected"),

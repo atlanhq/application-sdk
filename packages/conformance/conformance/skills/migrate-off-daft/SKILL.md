@@ -65,7 +65,9 @@ these rule ids is still reported.
 ## The cliff, precisely
 
 One commit, one release: `41f32e1d` — *remove daft entirely, replace with
-pyarrow/msgspec/duckdb* (#2300) — shipped in **v3.20.0** (2026-06-25). Nothing
+pyarrow/orjson/duckdb* (#2300) — shipped in **v3.20.0** (2026-06-25). (A later
+release moved the SDK from orjson to `msgspec.json`; that migration is separate
+from this cliff — reproduce 3.20 behaviour against orjson.) Nothing
 was staged in 3.19.x or 3.21.x, so an app crossing 3.19 → 3.20+ hits every
 change below simultaneously. Judge exposure from **`uv.lock`** (the resolved
 version), not the declared floor — floors are usually loose, and an app whose

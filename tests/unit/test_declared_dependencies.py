@@ -78,7 +78,6 @@ CONSUMER_SUPPLIED: dict[str, str] = {
 
 #: Core dependencies with no import site, and why they are declared anyway.
 NO_IMPORT_SITE: dict[str, str] = {
-    "orjson": "FND-6484: temporary compatibility for downstream imports until the fleet migrates",
     "atlan-application-sdk-api": "ships part of application_sdk/ itself",
     "anyio": "published CVE floor on an httpx / starlette dependency",
     "authlib": "published CVE floor on a pyatlan dependency",

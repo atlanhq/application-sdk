@@ -115,7 +115,7 @@ def _bound_call_attr(
 
 
 def _call_object_argument(call: ast.Call) -> ast.expr | None:
-    """Return the object expression passed to stdlib ``json.dumps``."""
+    """Return the object passed to ``json.dumps`` or ``msgspec.json.encode`` (``obj``)."""
     if call.args:
         return call.args[0]
     return next(
@@ -211,8 +211,12 @@ def _attempted_msgspec_arguments(
         if _contains_raise(stmt):
             break
         for call in _iter_unconditional_calls(stmt):
-            if _is_msgspec_encode_call(call, origins, shadowed) and call.args:
-                attempted.add(ast.dump(call.args[0], include_attributes=False))
+            if not _is_msgspec_encode_call(call, origins, shadowed):
+                continue
+            # Positional or ``obj=``: the same lookup the stdlib side uses.
+            argument = _call_object_argument(call)
+            if argument is not None:
+                attempted.add(ast.dump(argument, include_attributes=False))
     return attempted
 
 

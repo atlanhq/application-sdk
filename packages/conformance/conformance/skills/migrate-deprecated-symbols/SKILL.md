@@ -304,7 +304,12 @@ fixed in this skill, except the **owner decisions**.
   convert each batch to pandas on its own (one `pandas.read_parquet` of the
   whole file can type a column differently and loses partial progress); where
   it called `read()`, read all files into one pyarrow table and convert once.
-  `JsonFileReader` becomes an `msgspec` line loop. Keep what the app does today:
+  `JsonFileReader` becomes an `msgspec` line loop. One value changes type:
+  an integer outside the 64-bit range (for example `18446744073709551616`)
+  decodes as the exact `int`, where the old orjson-based reader gave the
+  nearest `float`. If the app compares, formats or hashes such values, decide
+  which it wants, convert explicitly, and add a regression test with that
+  input. Keep what the app does today:
   - the deprecated writers uploaded every chunk as they wrote it, so a
     reader in another task or another app found the files in the store;
     hand the ref on, or deliver it from `run()` with `upload_refs` at the

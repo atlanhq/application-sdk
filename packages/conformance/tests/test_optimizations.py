@@ -108,6 +108,20 @@ def test_o001_silent_on_json_dumps_typeerror_fallback() -> None:
     assert _ids(src) == []
 
 
+def test_o001_silent_on_typeerror_fallback_with_obj_keyword() -> None:
+    # msgspec.json.encode(obj=...) is the same attempt as the positional form.
+    src = (
+        "import json\n"
+        "import msgspec\n\n"
+        "def write_record(data):\n"
+        "    try:\n"
+        "        msgspec.json.encode(obj=data)\n"
+        "    except TypeError:\n"
+        "        return json.dumps(obj=data)\n"
+    )
+    assert _ids(src) == []
+
+
 def test_o001_fires_for_non_fallback_json_serialization() -> None:
     src = (
         "import json\n"

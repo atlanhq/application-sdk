@@ -59,3 +59,32 @@ dev=["orjson==3.13.0"]
             "pyproject.toml",
         )
     )
+
+
+def test_o007_call_suppression_leaves_the_import_finding():
+    findings = scan_text(
+        "import orjson\norjson.dumps(data)  # conformance: ignore[O007] pending migration",
+        "app/x.py",
+    )
+    assert sorted((f.rule_id, f.suppressed) for f in findings) == [
+        ("O007", True),
+        ("O008", False),
+    ]
+
+
+def test_d019_inline_suppression_marks_only_that_entry():
+    src = """[project]
+name="demo-app"
+dependencies=[
+    "atlan-application-sdk>=3,<4",
+    "orjson>=3",  # conformance: ignore[D019] pinned until the fleet migrates
+]
+[dependency-groups]
+dev=["orjson==3.13.0"]
+"""
+    findings = [
+        f
+        for f in scan_project(src, "pyproject.toml", sdk_managed_packages=set())
+        if f.rule_id == "D019"
+    ]
+    assert sorted(f.suppressed for f in findings) == [False, True]

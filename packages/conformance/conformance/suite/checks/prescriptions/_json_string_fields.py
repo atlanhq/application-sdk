@@ -63,23 +63,49 @@ def _is_text_field(annotation: ast.expr) -> bool:
     return elem is not None and _is_str_node(elem)
 
 
+# msgspec bindings ride in the same alias set as the stdlib modules, tagged so
+# they can never equal a bare identifier: ``msgspec:ms`` for ``import msgspec
+# as ms`` (``ms.json.encode``), ``msgspec.json:j`` for ``from msgspec import
+# json as j`` or ``import msgspec.json as j`` (``j.encode``).
+_MSGSPEC_ROOT = "msgspec:"
+_MSGSPEC_JSON = "msgspec.json:"
+_MSGSPEC_FUNCTION = {"dumps": "encode", "loads": "decode"}
+
+
 def _json_module_aliases(tree: ast.AST) -> frozenset[str]:
-    aliases = set(_JSON_MODULES)
+    aliases = {*_JSON_MODULES, _MSGSPEC_ROOT + "msgspec"}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name in _JSON_MODULES and alias.asname:
                     aliases.add(alias.asname)
+                elif alias.name == "msgspec" and alias.asname:
+                    aliases.add(_MSGSPEC_ROOT + alias.asname)
+                elif alias.name == "msgspec.json" and alias.asname:
+                    aliases.add(_MSGSPEC_JSON + alias.asname)
+        elif isinstance(node, ast.ImportFrom) and node.module == "msgspec":
+            for alias in node.names:
+                if alias.name == "json":
+                    aliases.add(_MSGSPEC_JSON + (alias.asname or alias.name))
     return frozenset(aliases)
 
 
 def _json_function_aliases(tree: ast.AST, name: str) -> set[str]:
+    """Bare names bound to stdlib ``dumps``/``loads`` or msgspec ``encode``/``decode``."""
     aliases: set[str] = set()
+    msgspec_name = _MSGSPEC_FUNCTION[name]
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module in _JSON_MODULES:
-            for alias in node.names:
-                if alias.name == name:
-                    aliases.add(alias.asname or alias.name)
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        if node.module in _JSON_MODULES:
+            wanted = name
+        elif node.module == "msgspec.json":
+            wanted = msgspec_name
+        else:
+            continue
+        for alias in node.names:
+            if alias.name == wanted:
+                aliases.add(alias.asname or alias.name)
     return aliases
 
 
@@ -89,14 +115,15 @@ def _is_json_call(
     if not isinstance(node, ast.Call):
         return False
     func = node.func
-    if isinstance(func, ast.Attribute) and func.attr == (
-        "encode" if name == "dumps" else "decode"
-    ):
+    if isinstance(func, ast.Attribute) and func.attr == _MSGSPEC_FUNCTION[name]:
+        value = func.value
+        if isinstance(value, ast.Name):
+            return _MSGSPEC_JSON + value.id in modules
         return (
-            isinstance(func.value, ast.Attribute)
-            and func.value.attr == "json"
-            and isinstance(func.value.value, ast.Name)
-            and func.value.value.id == "msgspec"
+            isinstance(value, ast.Attribute)
+            and value.attr == "json"
+            and isinstance(value.value, ast.Name)
+            and _MSGSPEC_ROOT + value.value.id in modules
         )
     if isinstance(func, ast.Attribute) and func.attr == name:
         return isinstance(func.value, ast.Name) and func.value.id in modules
