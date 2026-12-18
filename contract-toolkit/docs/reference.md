@@ -3020,9 +3020,10 @@ pipeline {
 Default `null` omits the arg, so a publish node that does not set it renders
 exactly as before. It changes only that arg. Set it on the node
 (`extraNodes["publish"]`) or via `pipeline.publish.appendOnlyConfig`. Writing
-`append_only_config` into `args` as well (for example after `...super.args`) is
-refused at eval time as a duplicate key. `LineagePublishNode.appendOnlyConfig`
-takes the same two forms.
+`append_only_config` into an `args` block that spreads `...super.args` as well is
+refused at eval time as a duplicate key; an `args` amend without the spread
+replaces the typed value (as it does for every typed publish arg), so do not set
+the key there. `LineagePublishNode.appendOnlyConfig` takes the same two forms.
 
 #### `ZeroOutSpec` — zero-out for cross-connection enrichers
 

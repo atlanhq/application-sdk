@@ -2759,8 +2759,10 @@ open class PublishNode extends DAGNode {
   ///
   /// Default `null` omits the arg and publish keeps its normal delete behaviour,
   /// so a node that does not set it renders exactly as before. Changes only that
-  /// one arg. Setting `append_only_config` in `args` as well (for example after
-  /// `...super.args`) is refused at eval time as a duplicate key. Settable
+  /// one arg. Setting `append_only_config` in an `args` block that spreads
+  /// `...super.args` as well is refused at eval time as a duplicate key; an
+  /// `args` amend without the spread replaces the typed value, as it does for
+  /// every typed publish arg, so do not set the key there. Settable
   /// directly on the node (`extraNodes["publish"]`) or, for the typed pipeline,
   /// via `PublishStep.appendOnlyConfig`.
   appendOnlyConfig: (AppendOnlySpec|DagRef)? = null
