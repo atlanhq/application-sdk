@@ -599,6 +599,9 @@ def _fat_directory(root: Path, *, files: int, per_file: int) -> int:
 
 #: Runs per side of the memory comparison; see the test's docstring.
 _PEAK_RUNS = 3
+#: Fixed headroom for the large run over the small one, in bytes. Far below one
+#: file of the large artifact (~200 KB), so materialising a file still fails.
+_PEAK_GROWTH_SLACK = 64 * 1024
 
 
 def test_memory_does_not_scale_with_the_artifact(tmp_path: Path) -> None:
@@ -639,9 +642,16 @@ def test_memory_does_not_scale_with_the_artifact(tmp_path: Path) -> None:
         f"peak {peaks['large']} is not a small fraction of {large_bytes} bytes on "
         f"disk — the scan is holding the artifact rather than streaming it"
     )
-    assert peaks["large"] < peaks["small"] * 3, (
+    # Growth is judged against the small run with a fixed allowance as well as
+    # a ratio: the small peak is a few kilobytes, so a ratio alone swings with
+    # allocator noise (Windows / Python 3.11 read 3.1x for a scan whose absolute
+    # peak fell). Holding even one ~200 KB file of the large artifact still
+    # exceeds both bounds.
+    allowed = max(peaks["small"] * 3, peaks["small"] + _PEAK_GROWTH_SLACK)
+    assert peaks["large"] < allowed, (
         f"100x the records took {peaks['large'] / max(peaks['small'], 1):.1f}x the "
-        f"peak memory — the scan is not constant-memory"
+        f"peak memory ({peaks['large']} vs {peaks['small']} bytes) — the scan is "
+        f"not constant-memory"
     )
 
 
