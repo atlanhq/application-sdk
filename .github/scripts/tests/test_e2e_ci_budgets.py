@@ -55,21 +55,37 @@ def _only_e2e_base() -> tuple[tuple[str, str], ...]:
     return (("application_sdk.testing.e2e.base", "BaseE2ETest"),)
 
 
-def test_raises_the_harness_defaults() -> None:
-    before = BaseE2ETest.ae_poll_timeout_seconds
+def test_raises_a_budget_below_the_target() -> None:
+    """Set below the target explicitly, so the test does not depend on what the
+    harness default happens to be (the fixture restores it afterwards)."""
+    BaseE2ETest.ae_poll_timeout_seconds = 600
+    BaseE2ETest.ae_stall_grace_seconds = 180
 
     changed = budgets.raise_budgets(_only_e2e_base())
 
     assert BaseE2ETest.ae_poll_timeout_seconds == budgets.AE_POLL_TIMEOUT_SECONDS
     assert BaseE2ETest.ae_stall_grace_seconds == budgets.AE_STALL_GRACE_SECONDS
     assert changed["BaseE2ETest.ae_poll_timeout_seconds"] == (
-        before,
+        600,
         budgets.AE_POLL_TIMEOUT_SECONDS,
     )
+    assert changed["BaseE2ETest.ae_stall_grace_seconds"] == (
+        180,
+        budgets.AE_STALL_GRACE_SECONDS,
+    )
+
+
+def test_the_harness_default_is_never_left_below_the_target() -> None:
+    """Whatever the installed harness defaults to, the result is at least the target."""
+    budgets.raise_budgets(_only_e2e_base())
+
+    assert BaseE2ETest.ae_poll_timeout_seconds >= budgets.AE_POLL_TIMEOUT_SECONDS
+    assert BaseE2ETest.ae_stall_grace_seconds >= budgets.AE_STALL_GRACE_SECONDS
 
 
 def test_the_derived_watchdog_rises_to_ten_minutes() -> None:
     """The watchdog is not pinned; it follows the raised ceiling."""
+    BaseE2ETest.ae_poll_timeout_seconds = 600
     budgets.raise_budgets(_only_e2e_base())
 
     assert _derive_progress_stall_seconds(BaseE2ETest.ae_poll_timeout_seconds) == 600
