@@ -36,7 +36,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.preflight` | _(no description)_ | 78 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 31 |
-| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 149 |
+| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 150 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 32 |
 | `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 528 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
@@ -11042,6 +11042,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Also importable from:** `application_sdk.storage.batch`
 - **Signature:** `list_data_objects(prefix: str = '', store: BoundStore | ObjectStore | None = None, *, normalize: bool = True)`
 - **Summary:** List data objects under *prefix*, pairing each with its sidecar flag.
+- **Defined in:** `application_sdk/storage/batch.py`
+
+#### `list_folders`
+
+- **Import:** `from application_sdk.storage import list_folders`
+- **Also importable from:** `application_sdk.storage.batch`
+- **Signature:** `list_folders(prefix: str = '', *, store: BoundStore | ObjectStore | None = None, normalize: bool = True)`
+- **Summary:** List the names of the folders directly under *prefix*, one level deep.
 - **Defined in:** `application_sdk/storage/batch.py`
 
 #### `list_keys`

@@ -136,7 +136,7 @@ jobs:
 
       - name: Post sticky comment on failure
         if: failure() && github.event.pull_request.head.repo.fork == false
-        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
         with:
           header: generated-artifact-freshness
           message: |
@@ -173,7 +173,7 @@ jobs:
 
       - name: Clear sticky comment when fresh
         if: success() && github.event.pull_request.head.repo.fork == false
-        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
         with:
           header: generated-artifact-freshness
           delete: true
