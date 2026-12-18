@@ -193,16 +193,88 @@ facts {
   }
 
   ["AssetSelection fieldMappings refuses a key the widget never looks up"] {
-    module.catch(() ->
-      new App.AssetSelection { title = "x"; fieldMappings { ["exclude-table-regex"] = "y" } }.ui.fieldMappings
-    ).contains("Expected value of type")
+    local m = appWith(new Mapping {
+      ["asset-selection"] = (selection(new Mapping { ["include-schema-regex"] = regex(false) })) {
+        fieldMappings { ["exclude-table-regex"] = "include-schema-regex" }
+      }
+    })
+    module.catch(() -> forceAll(m)).contains("Expected value of type")
+    module.catch(() -> forceAll(m)).contains("exclude-table-regex")
   }
 
-  ["A multi-select DropDown accepts default = \"\" and still refuses any other hand-set default"] {
-    new App.DropDown { title = "x"; possibleValues { ["A"] = "A" }; multiSelect = true; default = "" }.default == ""
-    module.catch(() ->
-      new App.DropDown { title = "x"; possibleValues { ["A"] = "A" }; multiSelect = true; default = "A" }.default
-    ).contains("DropDown `default` cannot be set by hand when `multiSelect` is true")
+  ["Control: the same AssetSelection with a fieldMappings key the widget looks up generates"] {
+    local m = appWith(new Mapping {
+      ["asset-selection"] = (selection(new Mapping { ["include-schema-regex"] = regex(false) })) {
+        fieldMappings { ["exclude-schema-regex"] = "exclude-schema-copy" }
+      }
+    })
+    forceAll(m).containsKey("app/generated/nested-widgets-test.json")
+  }
+
+  ["A multi-select DropDown refuses a hand-set default other than \"\""] {
+    local m = appWith(new Mapping {
+      ["kinds"] = new App.DropDown { title = "x"; possibleValues { ["A"] = "A" }; multiSelect = true; default = "A" }
+    })
+    module.catch(() -> forceAll(m)).contains("DropDown `default` cannot be set by hand when `multiSelect` is true")
+  }
+
+  ["Control: the same multi-select DropDown with default = \"\" generates it"] {
+    local m = appWith(new Mapping {
+      ["kinds"] = new App.DropDown { title = "x"; possibleValues { ["A"] = "A" }; multiSelect = true; default = "" }
+    })
+    parser.parse(forceAll(m)["app/generated/nested-widgets-test.json"])["config"]["properties"]["kinds"]["default"] == ""
+  }
+
+  // ── Nested/top-level type compatibility ────────────────────────────────────
+  ["Accepted: a nested SqlTree (dict[str, str]) under a renamed slot with a hidden APITree copy (dict[str, Any])"] {
+    local m = appWith(new Mapping {
+      ["catalog-tree"] = new App.APITree { title = "Catalogs"; credentialType = "c"; hide = true }
+      ["asset-selection"] = (selection(new Mapping {
+        ["catalog-tree"] = new App.SqlTree { title = ""; sqlQuery = "show atlan schemas" }
+      })) { fieldMappings { ["include-filter"] = "catalog-tree" } }
+    })
+    forceAll(m)["app/generated/_input.py"].contains("catalog_tree: Annotated[dict[str, Any], MaxItems(1000)]")
+  }
+
+  ["Refused: the reverse, a nested APITree (dict[str, Any]) with a hidden SqlTree copy (dict[str, str])"] {
+    local m = appWith(new Mapping {
+      ["catalog-tree"] = new App.SqlTree { title = "Catalogs"; sqlQuery = "show atlan schemas"; hide = true }
+      ["asset-selection"] = (selection(new Mapping {
+        ["catalog-tree"] = new App.APITree { title = ""; credentialType = "c" }
+      })) { fieldMappings { ["include-filter"] = "catalog-tree" } }
+    })
+    module.catch(() -> forceAll(m)).contains(
+      "AssetSelection 'asset-selection' nests 'catalog-tree' (nested `Annotated[dict[str, Any], MaxItems(1000)]`, top-level `Annotated[dict[str, str], MaxItems(1000)]`)")
+  }
+
+  ["Accepted: a top-level union that includes the nested type (TagsInput acceptString copy of a text input)"] {
+    local m = appWith(new Mapping {
+      ["users"] = new App.TagsInput { title = "Users"; hide = true; acceptString = true }
+      ["scope"] = new App.CriteriaBuilder {
+        title = "Scope"
+        inputs { ["users"] = new App.TextInput { title = ""; defaultValue = "" } }
+        criteria { new { label = "User"; options { new { label = "Is"; field = "users" } } } }
+      }
+    })
+    forceAll(m).containsKey("app/generated/nested-widgets-test.json")
+  }
+
+  ["Accepted: a nested input that generates no field (includeInInput = false) is not compared"] {
+    local m = appWith(new Mapping {
+      ["scope"] = new App.CriteriaBuilder {
+        title = "Scope"
+        inputs {
+          ["include-schema-regex"] = new App.DropDown {
+            title = ""
+            possibleValues { ["A"] = "A" }
+            multiSelect = true
+            includeInInput = false
+          }
+        }
+        criteria { new { label = "Schema"; options { new { label = "Is"; field = "include-schema-regex" } } } }
+      }
+    })
+    forceAll(m).containsKey("app/generated/nested-widgets-test.json")
   }
 
   ["Control: the same contract with every nested key declared at the top level generates"] {
@@ -255,7 +327,7 @@ facts {
       }
     })
     module.catch(() -> forceAll(m)).contains(
-      "CriteriaBuilder 'scope' nests 'asset-type' (nested `Annotated[list[str], MaxItems(1000)] | Literal[\"\"]`, top-level `str`), whose nested input submits a different type")
+      "CriteriaBuilder 'scope' nests 'asset-type' (nested `Annotated[list[str], MaxItems(1000)] | Literal[\"\"]`, top-level `str`), whose nested input submits values the `_input.py` field its top-level copy generates does not accept")
   }
 
   ["Control: the same nested multi-select with a hidden multi-select top-level copy generates list[str]"] {
@@ -296,9 +368,16 @@ facts {
     m.output.files["app/generated/_input.py"].text.contains("kinds: Annotated[list[str], MaxItems(1000)] = Field(default_factory=list)")
   }
 
-  ["CriteriaBuilder refuses an empty criteria list and a group with no options"] {
-    module.catch(() -> new App.CriteriaBuilder { title = "x"; inputs {}; criteria {} }.ui.criteria).contains("Type constraint `!isEmpty` violated")
-    module.catch(() -> new App.CriteriaGroup { label = "x"; options {} }.options).contains("Type constraint `!isEmpty` violated")
+  ["CriteriaBuilder refuses an empty criteria list"] {
+    local m = appWith(new Mapping { ["scope"] = (criteriaOn) { criteria = new Listing {} } })
+    module.catch(() -> forceAll(m)).contains("Type constraint `!isEmpty` violated")
+  }
+
+  ["CriteriaBuilder refuses a group with no options"] {
+    local m = appWith(new Mapping {
+      ["scope"] = (criteriaOn) { criteria = new Listing { new App.CriteriaGroup { label = "Schema"; options = new Listing {} } } }
+    })
+    module.catch(() -> forceAll(m)).contains("Type constraint `!isEmpty` violated")
   }
 
   ["Control: a CriteriaBuilder whose option fields and nested keys are declared generates"] {
@@ -355,8 +434,51 @@ facts {
   }
 
   ["TextBoxInput autoSize refuses a row bound below 1"] {
-    module.catch(() -> new App.TextBoxInput { title = "x"; autoSize { minRows = 0 } }.ui.autoSize.minRows).contains("Type constraint `this > 0` violated")
-    module.catch(() -> new App.TextBoxInput { title = "x"; autoSize { maxRows = 0 } }.ui.autoSize.maxRows).contains("Type constraint `this > 0` violated")
+    local lo = appWith(new Mapping { ["notes"] = new App.TextBoxInput { title = "Notes"; autoSize { minRows = 0 } } })
+    local hi = appWith(new Mapping { ["notes"] = new App.TextBoxInput { title = "Notes"; autoSize { maxRows = 0 } } })
+    module.catch(() -> forceAll(lo)).contains("Type constraint `this > 0` violated")
+    module.catch(() -> forceAll(hi)).contains("Type constraint `this > 0` violated")
+  }
+
+  ["Control: the same TextBoxInput with row bounds of at least 1 generates them"] {
+    local m = appWith(new Mapping { ["notes"] = new App.TextBoxInput { title = "Notes"; autoSize { minRows = 1; maxRows = 8 } } })
+    parser.parse(forceAll(m)["app/generated/nested-widgets-test.json"])["config"]["properties"]["notes"]["ui"]["autoSize"]["maxRows"] == 8
+  }
+
+  ["TextBoxInput defaultValue is also the _input.py and _e2e_substitutions.py default"] {
+    local files = forceAll(appWith(new Mapping { ["notes"] = new App.TextBoxInput { title = "Notes"; defaultValue = "abc" } }))
+    files["app/generated/_input.py"].contains("notes: str = \"abc\"")
+    files["app/generated/_e2e_substitutions.py"].contains("default=\"abc\"")
+  }
+
+  ["Control: a TextBoxInput without defaultValue keeps the \"\" defaults"] {
+    local files = forceAll(appWith(new Mapping { ["notes"] = new App.TextBoxInput { title = "Notes" } }))
+    files["app/generated/_input.py"].contains("notes: str = \"\"")
+    !files["app/generated/_e2e_substitutions.py"].contains("abc")
+  }
+
+  // ── Placement: only at the top level of uiConfig ───────────────────────────
+  ["A CriteriaBuilder nested in a NestedInput is refused"] {
+    local m = appWith(new Mapping {
+      ["group"] = new App.NestedInput { title = "Group"; inputs { ["scope"] = criteriaOn } }
+    })
+    module.catch(() -> forceAll(m)).contains(
+      "'group.scope' nest an AssetSelection, a CriteriaBuilder or a SageV2 with `cred` inside another widget")
+  }
+
+  ["A SageV2 with cred nested in a NestedInput is refused"] {
+    local m = appWith(new Mapping {
+      ["group"] = new App.NestedInput { title = "Group"; inputs { ["check"] = new App.SageV2 { title = ""; cred = "credential-guid" } } }
+    })
+    module.catch(() -> forceAll(m)).contains(
+      "'group.check' nest an AssetSelection, a CriteriaBuilder or a SageV2 with `cred` inside another widget")
+  }
+
+  ["Control: a NestedInput holding a SageV2 without cred generates"] {
+    local m = appWith(new Mapping {
+      ["group"] = new App.NestedInput { title = "Group"; inputs { ["check"] = new App.SageV2 { title = "" } } }
+    })
+    forceAll(m).containsKey("app/generated/nested-widgets-test.json")
   }
 
   ["TagsInput acceptString types _input.py list[str] | str; _e2e_substitutions.py stays list[str]"] {

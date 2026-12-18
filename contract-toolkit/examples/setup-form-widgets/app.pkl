@@ -156,6 +156,10 @@ uiConfig = new UIConfig {
     }
   }
   rules {
+    // `required` here is the show/hide list: the frontend reads `anyOf` only to
+    // reveal these fields when the toggle is on, never to validate them, so the
+    // valueless `sync-scope` and `sync-audit-trail` belong in it too, or they
+    // would show while sync is off.
     new UIRule {
       whenInputs { ["enable-sync"] = "true" }
       required { "sync-scope"; "sync-audit-trail"; "sync-audit-database" }

@@ -2419,7 +2419,7 @@ class UIRule {
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `TextInput` | `input` | `str` | `placeholderText`, `defaultValue`, `validationRules`, `validation` |
-| `TextBoxInput` | `TextInput` | `str` | Multi-line. `validation`, `autoSize` (`TextAreaAutoSize { minRows; maxRows }`, each at least 1, renders `ui.autoSize`; display only), `defaultValue` (renders `default`). Both unset by default, emitting no key. |
+| `TextBoxInput` | `TextInput` | `str` | Multi-line. `validation`, `autoSize` (`TextAreaAutoSize { minRows; maxRows }`, each at least 1, renders `ui.autoSize`; display only), `defaultValue` (renders `default`, and is the default of the `_input.py` and `_e2e_substitutions.py` fields, as for `TextInput`). Both unset by default, emitting no key. |
 | `PasswordInput` | `password` | `str` | Masked input |
 | `NumericInput` | `inputNumber` | `int` | `default`, `placeholderValue` |
 | `InputRepeater` | `inputRepeater` | `list[str]` | Repeatable text inputs. `placeholderText`, `validationRules` |
@@ -2809,12 +2809,27 @@ Rules, each checked at eval time:
   input only when it is not. Keep the top-level copy hidden and the nested one
   visible; the nested one usually sets `emitUiLabel = false`, as the row
   already names it.
-- A nested input must generate the same `_input.py` type as its top-level copy,
-  because the value it submits is validated against the field the top-level
-  copy generates. For a nested multi-select `DropDown` (`list[str]`), make the
-  top-level copy a hidden multi-select `DropDown`, not a `TextInput` (`str`).
-  Copies that generate no field (`includeInInput = false`, or a base-provided
-  field such as `include-filter`) are not compared.
+- The `_input.py` type the top-level copy generates must accept every value the
+  nested input submits, because that value is validated against the top-level
+  copy's field. The types are compared arm by arm (an arm is one member of an
+  `A | B` union): every arm of the nested type must be accepted by some arm of
+  the top-level type, where an arm accepts another when they are identical,
+  when it is the same type with `Any` where the other has a concrete type
+  (`Annotated[dict[str, Any], ...]` accepts `Annotated[dict[str, str], ...]`), or
+  when it is `str` and the other is a string `Literal[...]`. So a hidden
+  `APITree` copy of a nested `SqlTree` is accepted, and a hidden `TextInput`
+  (`str`) copy of a nested multi-select `DropDown` (`list[str] | Literal[""]`)
+  is refused: make that copy a hidden multi-select `DropDown`. Nothing is
+  compared when either copy generates no field (`includeInInput = false`, or a
+  base-provided field such as `include-filter`).
+- `AssetSelection`, `CriteriaBuilder` and a `SageV2` that sets `cred` may only
+  be declared at the top level of `uiConfig` (a step's `inputs`), not inside a
+  `NestedInput`, `Repeater` or another nested-input widget: these checks read
+  the top-level form, and nested keys live under a nested form state.
+- Listing the widget's own key in a `UIRule.required` is how it is shown only
+  when the rule matches: the frontend uses `anyOf` only to show and hide fields
+  (`formBlock.vue` `isImplied`), never to validate them, and the widget's own
+  `required` stays `false`, so a valueless widget there blocks nothing.
 - An `AssetSelection` condition's `property` must be a top-level form property,
   or start with `labFlag` / `featureFlag` (the form then reads `value` as a flag
   name). A branch keyed on anything else never matches.

@@ -916,10 +916,12 @@ names a property the form does not declare. See
 (filter rows grouped by attribute) draw nested inputs, and the value of each is
 saved under the nested input's own key. Declare every nested key at the top
 level too, usually hidden: that copy is what the form saves and what becomes
-the manifest arg and `_input.py` field, so it must generate the same
-`_input.py` type as the nested input. Evaluation fails on a nested key with no
-top-level copy or a different type, a nested input hidden in any branch, an
-`AssetSelection` key that is not one of the slots it draws (rename a slot with
+the manifest arg and `_input.py` field, so its `_input.py` type must accept what
+the nested input submits (an identical type, the same type with `Any`, or a
+union holding it). Evaluation fails on a nested key with no top-level copy, a
+top-level copy whose type does not accept the nested one, a nested input hidden
+in any branch, one of these widgets declared below the top level of `uiConfig`,
+an `AssetSelection` key that is not one of the slots it draws (rename a slot with
 `fieldMappings`), an `AssetSelection` condition on a property the form does not
 declare, and a `CriteriaBuilder` option whose `field` is not among its `inputs`. Both widgets,
 and `Header` (a section heading), hold no value: they add no manifest arg or
