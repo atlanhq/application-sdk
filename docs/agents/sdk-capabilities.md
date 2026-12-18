@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 74 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 61 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 252 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 251 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 85 |
@@ -1624,7 +1624,7 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 
 - **Import:** `from application_sdk.common.asset_serialization import UnserializableValue`
 - **Signature:** `class UnserializableValue(type_name: str) -> None`
-- **Summary:** A nested value ``json_enc_hook`` cannot render, naming its type.
+- **Summary:** A nested value ``_json_enc_hook`` cannot render, naming its type.
 - **Defined in:** `application_sdk/common/asset_serialization.py`
 
 #### `WorkflowError`
@@ -2169,13 +2169,6 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Summary:** Iterate over all table qualified names in scope.
 - **Defined in:** `application_sdk/common/incremental/state/table_scope.py`
 
-#### `json_enc_hook`
-
-- **Import:** `from application_sdk.common.asset_serialization import json_enc_hook`
-- **Signature:** `json_enc_hook(obj: object) -> object`
-- **Summary:** Prepare SQL values for JSON: the SDK's msgspec ``enc_hook``.
-- **Defined in:** `application_sdk/common/asset_serialization.py`
-
 #### `json_scan`
 
 - **Import:** `from application_sdk.common.incremental.storage.duckdb_utils import json_scan`
@@ -2596,7 +2589,7 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 
 #### `orjson_default` (deprecated)
 
-- **Deprecated:** orjson_default is deprecated. Use json_enc_hook with msgspec.json or raw_record_bytes for SQL rows. Will be removed in v3.68.0. Do not use in new code.
+- **Deprecated:** orjson_default is deprecated. Use raw_record_bytes for SQL rows: passing a hook to msgspec does not convert Decimal or bytes, which msgspec encodes natively. Will be removed in v3.68.0. Do not use in new code.
 - **Import:** `from application_sdk.common.asset_serialization import orjson_default`
 - **Signature:** `orjson_default(obj: Any) -> Any`
 - **Summary:** Keep the legacy encoder's Fragment contract until consumers migrate.
@@ -11590,7 +11583,7 @@ SQL metadata extractor templates and their contracts
 
 #### `_orjson_default` (deprecated)
 
-- **Deprecated:** _orjson_default is deprecated. Use application_sdk.common.asset_serialization.json_enc_hook with msgspec.json or raw_record_bytes for SQL rows. Will be removed in v3.68.0. Do not use in new code.
+- **Deprecated:** _orjson_default is deprecated. Use application_sdk.common.asset_serialization.raw_record_bytes for SQL rows: passing a hook to msgspec does not convert Decimal or bytes, which msgspec encodes natively. Will be removed in v3.68.0. Do not use in new code.
 - **Import:** `from application_sdk.templates.sql_app import _orjson_default`
 - **Signature:** `_orjson_default(obj: object) -> object`
 - **Summary:** Preserve the historical SQL template import and its Fragment return type.

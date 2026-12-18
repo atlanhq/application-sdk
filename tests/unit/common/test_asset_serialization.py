@@ -25,8 +25,8 @@ from application_sdk.common.asset_serialization import (
     ModelDumpAsset,
     NestedBytesAsset,
     NestedDictAsset,
+    _json_enc_hook,
     entity_bytes,
-    json_enc_hook,
     orjson_default,
     raw_record_bytes,
 )
@@ -76,7 +76,7 @@ class NotAnAsset:
 
 
 class Unrenderable:
-    """A nested value neither msgspec nor ``json_enc_hook`` can render.
+    """A nested value neither msgspec nor ``_json_enc_hook`` can render.
 
     Deliberately not a ``dataclass``: msgspec serialises those natively, so
     ``NotAnAsset`` would sail through as a nested value even though it is
@@ -724,15 +724,15 @@ class TestRawRecordBytes:
 
 class TestJsonEncHook:
     def test_decimal_becomes_float(self):
-        assert json_enc_hook(Decimal("1.5")) == 1.5
+        assert _json_enc_hook(Decimal("1.5")) == 1.5
 
     @pytest.mark.parametrize("text", ["1.5", "1.50", "0.1", "42", "-0", "1E+2"])
     def test_decimal_a_float_states_exactly_keeps_its_old_bytes(self, text):
         # Values whose float text already says the exact number must not
         # change bytes: raw JSONL feeds change detection between runs.
-        assert msgspec.json.encode(json_enc_hook(Decimal(text))) == msgspec.json.encode(
-            float(text)
-        )
+        assert msgspec.json.encode(
+            _json_enc_hook(Decimal(text))
+        ) == msgspec.json.encode(float(text))
 
     def test_decimal_past_2_53_round_trips_to_the_same_integer(self):
         # float() would give 9007199254740992.0 — one digit off.
@@ -768,9 +768,19 @@ class TestJsonEncHook:
         from application_sdk.templates.sql_app import _orjson_default
 
         for hook in (orjson_default, _orjson_default):
-            with pytest.warns(DeprecationWarning, match="json_enc_hook"):
+            with pytest.warns(DeprecationWarning, match="raw_record_bytes"):
                 assert orjson.dumps({"n": value}, default=hook) == expected
-        assert msgspec.json.encode({"n": json_enc_hook(value)}) == expected
+        assert msgspec.json.encode({"n": _json_enc_hook(value)}) == expected
+
+    def test_msgspec_never_calls_an_enc_hook_for_decimal_or_bytes(self):
+        # Why the hook is private and SQL rows go through raw_record_bytes:
+        # msgspec encodes these types natively, so a hook passed as enc_hook
+        # is skipped and decimals become strings, bytes become base64.
+        row = {"n": Decimal("1.5"), "b": b"hi"}
+        hooked = msgspec.json.Encoder(enc_hook=_json_enc_hook).encode(row)
+
+        assert hooked == b'{"n":"1.5","b":"aGk="}'
+        assert raw_record_bytes(row) == b'{"n":1.5,"b":"hi"}\n'
 
     def test_large_decimal_keeps_the_exponent_sign_a_float_gets(self):
         # Decimal("1E+22") reads back exactly as a float; it must be written
@@ -799,18 +809,18 @@ class TestJsonEncHook:
         assert out["n"] == "1E+400"
 
     def test_bytes_become_text(self):
-        assert json_enc_hook(b"hello") == "hello"
+        assert _json_enc_hook(b"hello") == "hello"
 
     def test_bytearray_becomes_text(self):
-        assert json_enc_hook(bytearray(b"hello")) == "hello"
+        assert _json_enc_hook(bytearray(b"hello")) == "hello"
 
     def test_undecodable_bytes_are_replaced_not_raised(self):
-        assert json_enc_hook(b"\xff") == "�"
+        assert _json_enc_hook(b"\xff") == "�"
 
     def test_undecodable_bytes_log_the_replacement_warning(self, monkeypatch):
         monkeypatch.setattr(sql_typecasters, "_replacement_total", 0)
         with patch.object(sql_typecasters, "logger") as mock_logger:
-            out = json_enc_hook(b"caf\xe9")
+            out = _json_enc_hook(b"caf\xe9")
 
         assert out == "caf�"
         mock_logger.warning.assert_called_once()
@@ -822,14 +832,14 @@ class TestJsonEncHook:
     def test_valid_utf8_bytes_log_nothing(self, monkeypatch):
         monkeypatch.setattr(sql_typecasters, "_replacement_total", 0)
         with patch.object(sql_typecasters, "logger") as mock_logger:
-            out = json_enc_hook("café".encode())
+            out = _json_enc_hook("café".encode())
 
         assert out == "café"
         mock_logger.warning.assert_not_called()
 
     def test_unknown_type_raises_typeerror_for_the_orjson_protocol(self):
         with pytest.raises(TypeError):
-            json_enc_hook(NotAnAsset(name="x"))
+            _json_enc_hook(NotAnAsset(name="x"))
 
     def test_dict_branch_uses_the_default(self):
         payload = {"attributes": {"rows": Decimal("42"), "blob": b"bin"}}
