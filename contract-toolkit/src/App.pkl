@@ -594,6 +594,87 @@ credentialCommonFields: Listing<CredentialFieldEntry> = new Listing {}
 /// Additional fields nested under a shared top-level `extra` object in the credential payload.
 credentialSharedExtraFields: Listing<CredentialFieldEntry> = new Listing {}
 
+/// Show-when rules for the credential form: each [UIRule] shows the fields in
+/// its `required` list only while every field in its `whenInputs` has the given
+/// value. Default: none, and the form is unchanged.
+///
+/// Name fields by their path in the credential body: `"auth-type"`, a
+/// `credentialCommonFields` name such as `"host"`, an auth option key such as
+/// `"basic"`, or `"extra.<name>"` for a `credentialSharedExtraFields` field.
+///
+/// ```pkl
+/// credentialRules {
+///   // host appears only for a private network link
+///   new UIRule { whenInputs { ["extra.connect_type"] = "private" }; required { "host" } }
+///   // private_link appears only when network_config is private_link
+///   new UIRule {
+///     whenInputs { ["extra.network_config"] = "private_link" }
+///     required { "extra.private_link" }
+///   }
+/// }
+/// ```
+///
+/// Each rule renders as one `anyOf` branch,
+/// `{"properties": {<field>: {"const": <value>}}, "required": [...]}`, which
+/// the frontend reads as a visibility rule, not a validation rule: it hides
+/// every field any branch names, then shows the names of each branch whose
+/// values match. A hidden field is not rendered, so its own `required` flag and
+/// `ui.rules` do not run. Where the branch goes depends on its paths:
+///
+/// - When every `whenInputs` key and every `required` name is an
+///   `extra.<name>` shared extra field, the branch goes on the shared `extra`
+///   section's own `anyOf`, with the `extra.` prefix dropped. That is the only
+///   level at which the frontend can hide a field of that section.
+/// - Otherwise it is appended to the form's top-level `anyOf`, after the
+///   auth-type branches, and its `required` names must be top-level properties
+///   (common fields or auth option keys). A `whenInputs` key may still be
+///   `"auth-type"`, a common field or an `extra.<name>` shared extra field.
+///
+/// A `whenInputs` value is not checked against the field's options, so a rule
+/// can keep a pane visible for a legacy auth type that saved credentials still
+/// carry but the radio no longer offers (`["auth-type"] = "token"`).
+///
+/// Refused at evaluation: a name that is not a property of the form at that
+/// level; a rule that shows a shared extra field but tests a field outside the
+/// section; a `ConditionalFieldSpec` in `required` (it renders no `ui`, which
+/// the frontend writes to); and any rule together with `credentialUrlGroup`.
+///
+/// The submitted credential body does not change: a hidden field keeps its
+/// value, including its `default`. Neither do the field definitions. Caveat:
+/// the SDK's `/validate` required-field check (`application_sdk.credentials.
+/// requirements`) demands every `required = true` field with no non-empty
+/// default, shown or not, and reads only top-level rules. Declare such a field
+/// that a rule shows `required = false` and put the requirement in its
+/// `validationRules`, which the frontend runs only while the field is shown.
+///
+/// A field a rule shows may also set `isHidden = true`: the frontend still
+/// shows it whenever a branch matches (it rewrites `ui.hidden` at run time),
+/// while readers of the static JSON, such as the private-link check that looks
+/// for a visible `host`, keep treating it as hidden.
+///
+/// Refused when no primary credential config is emitted (a bundle root, or no
+/// `uiConfig` / `credentialAuthOptions`). See [CredentialConfig.rules] for
+/// additional configs.
+credentialRules: Listing<UIRule> = new Listing {}
+
+/// Where the shared `extra` section (`credentialSharedExtraFields`) sits in the
+/// credential form. The frontend renders properties in declaration order.
+///
+/// - `"afterAuthOptions"` (default): after the auth-type radio and its panes.
+///   Output is unchanged.
+/// - `"beforeCommonFields"`: right after the hidden `name` / `connector` /
+///   `connectorType` properties, before `credentialCommonFields` and the
+///   auth-type radio. Use it when a shared extra field drives what a common
+///   field shows (see `credentialRules`), so the toggle sits above the field it
+///   reveals.
+///
+/// Only the key order of `config.properties` changes; the section, its fields,
+/// the stored `extra.*` paths and the generated `_e2e_credential.py` do not.
+/// Refused when `credentialSharedExtraFields` is empty (nothing to place), with
+/// `credentialUrlGroup` (the JDBC form renders its own `extra` section), and
+/// when no primary credential config is emitted.
+credentialSharedExtraPosition: SharedExtraPosition = "afterAuthOptions"
+
 /// Auth type options. Each key becomes a radio option.
 credentialAuthOptions: Mapping<String, AuthOption>?
 
@@ -1974,6 +2055,10 @@ class NamedProperty {
 /// Entry type accepted inside credential auth-option field listings.
 typealias CredentialFieldEntry = FieldSpec|ConditionalFieldSpec|NamedWidget|NamedProperty
 
+/// Where a credential form's shared `extra` section is placed. See
+/// `credentialSharedExtraPosition`.
+typealias SharedExtraPosition = "afterAuthOptions"|"beforeCommonFields"
+
 /// An auth type option for the credential form.
 open class AuthOption {
   label: String
@@ -2061,6 +2146,15 @@ class CredentialConfig {
 
   /// Fields nested under a shared top-level `extra` object.
   sharedExtraFields: Listing<CredentialFieldEntry> = new Listing {}
+
+  /// Show-when rules, routed and checked as the top-level `credentialRules`
+  /// (paths name this config's `commonFields`, `authOptions` keys and
+  /// `"extra.<name>"` for `sharedExtraFields`). Default: none.
+  rules: Listing<UIRule> = new Listing {}
+
+  /// Position of the shared `extra` section. See the top-level
+  /// `credentialSharedExtraPosition`. Default `"afterAuthOptions"`.
+  sharedExtraPosition: SharedExtraPosition = "afterAuthOptions"
 
   /// Label of the auth-type radio.
   authTitle: String = "Authentication"
@@ -2155,6 +2249,23 @@ class AdvancedJDBCUrlGroup {
   /// the URL. Without it a semicolon-delimited URL entered in URL mode does not
   /// parse, and the host/port/database fields it feeds stay empty.
   isDelimitedBySemicolons: Boolean = false
+
+  /// Store the URL input's value with `urlAddonBefore` in front of it. Default
+  /// `false`: output is unchanged.
+  ///
+  /// Renders `ui.shouldOmitAddOnBeforeFromValue: true` on both conditions of
+  /// `jdbcUrl.properties["extra.compiled_url"]`. Despite the key's name, the
+  /// frontend's `input.vue` reads it to *add* the prefix to the stored value:
+  /// what the user types in URL mode is saved as `urlAddonBefore` + the input
+  /// (a prefix the user also typed is not doubled), and the input shows the
+  /// stored value with the prefix stripped. Without it, `extra.compiled_url`
+  /// holds exactly what was typed. Use it when the app parses
+  /// `extra.compiled_url` as a full URL that starts with the driver prefix.
+  ///
+  /// Only `extra.compiled_url`'s two `ui` mappings change. In Host mode the
+  /// `AdvancedJDBCUrlGroup` widget builds `extra.compiled_url` from `protocol`
+  /// either way; the flag then only hides the prefix in the disabled URL box.
+  urlAddonBeforeInValue: Boolean = false
 
   urlHelp: String?
 
@@ -3941,6 +4052,7 @@ local function renderCompiledUrlField(
         when (group.urlHelp != null) { ["help"] = group.urlHelp }
         when (group.urlPlaceholder != null) { ["placeholder"] = group.urlPlaceholder }
         ["addonBefore"] = group.urlAddonBefore
+        when (group.urlAddonBeforeInValue) { ["shouldOmitAddOnBeforeFromValue"] = true }
         ["rules"] = new Listing {
           new Dynamic { required = true; message = "Please enter a valid URL" }
         }
@@ -3952,6 +4064,7 @@ local function renderCompiledUrlField(
       ["ui"] = new Mapping {
         ["label"] = group.urlLabel
         ["addonBefore"] = group.urlAddonBefore
+        when (group.urlAddonBeforeInValue) { ["shouldOmitAddOnBeforeFromValue"] = true }
         ["disabled"] = true
       }
     }
@@ -4289,6 +4402,8 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   sharedExtraFields = credentialSharedExtraFields
   authTitle = credentialAuthTitle
   authDefault = credentialAuthDefault
+  rules = credentialRules
+  sharedExtraPosition = credentialSharedExtraPosition
   authRules = credentialAuthRules
   authPlaceholder = credentialAuthPlaceholder
   authWidth = credentialAuthWidth
@@ -4299,12 +4414,129 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   connectorTypeDefault = credentialConnectorTypeDefault
 }
 
+// ── Credential show-when rules (`credentialRules` / `CredentialConfig.rules`) ──
+
+local sharedExtraPrefix: String = "extra."
+
+/// Whether `path` names one of `c.sharedExtraFields` as `extra.<name>`.
+local function isSharedExtraPath(c: CredentialConfig, path: String): Boolean =
+  path.startsWith(sharedExtraPrefix)
+    && c.sharedExtraFields.toList().any((f) -> f.name == path.drop(sharedExtraPrefix.length))
+
+/// A rule goes on the shared `extra` section when every path it names is a
+/// shared extra field: the frontend evaluates a section's `anyOf` against that
+/// section's own fields, and hides only properties of the level it sits on.
+local function isSectionRule(c: CredentialConfig, r: UIRule): Boolean =
+  !r.whenInputs.isEmpty
+    && r.whenInputs.keys.every((k) -> isSharedExtraPath(c, k))
+    && r.required.toList().every((n) -> isSharedExtraPath(c, n))
+
+/// One rule as an `anyOf` branch, its paths relative to the level it sits on.
+local function renderCredentialRule(r: UIRule, strip: Boolean): Mapping<String, Any> =
+  let (rel = (p: String) -> if (strip) p.drop(sharedExtraPrefix.length) else p)
+  new Mapping {
+    ["properties"] = new Mapping {
+      for (k, v in r.whenInputs) {
+        [rel.apply(k)] = new Mapping { ["const"] = v }
+      }
+    }
+    ["required"] = new Listing {
+      for (n in r.required) { rel.apply(n) }
+    }
+  }
+
+/// Whether a credential field renders a `ui` mapping. The frontend sets
+/// `ui.hidden` on every property a rule names, so one without `ui` breaks it.
+local function rendersUi(f: CredentialFieldEntry): Boolean =
+  if (f is ConditionalFieldSpec) false
+  else if (f is NamedProperty) (f as NamedProperty).property.containsKey("ui")
+  else true
+
+/// Refuse a rule the frontend would ignore or trip over, and the placements
+/// that have no effect. `label` names the config in messages.
+local function credentialRulesCheck(c: CredentialConfig, urlGroup: AdvancedJDBCUrlGroup?, label: String): Any =
+  let (rules = c.rules.toList())
+  let (common = c.commonFields.toList())
+  let (rootNames = common.map((f) -> f.name) + c.authOptions.keys.toList())
+  let (rootKeys = List("auth-type") + common.map((f) -> f.name))
+  let (fieldAt = (path: String) ->
+    if (isSharedExtraPath(c, path))
+      c.sharedExtraFields.toList().find((f) -> f.name == path.drop(sharedExtraPrefix.length))
+    else common.findOrNull((f) -> f.name == path))
+  let (empty = rules.filter((r) -> r.whenInputs.isEmpty || r.required.isEmpty))
+  let (rootRules = rules.filter((r) -> !isSectionRule(c, r)))
+  let (badKeys = rootRules.flatMap((r) -> r.whenInputs.keys.toList())
+    .filter((k) -> !rootKeys.contains(k) && !isSharedExtraPath(c, k)).distinct)
+  let (mixed = rootRules.flatMap((r) -> r.required.toList())
+    .filter((n) -> isSharedExtraPath(c, n)).distinct)
+  let (badNames = rootRules.flatMap((r) -> r.required.toList())
+    .filter((n) -> !rootNames.contains(n) && !isSharedExtraPath(c, n)).distinct)
+  let (noUi = rules.flatMap((r) -> r.required.toList()).distinct
+    .filter((n) -> let (f = fieldAt.apply(n)) f != null && !rendersUi(f)))
+  if (urlGroup != null && !rules.isEmpty)
+    throw("\(label): credentialRules cannot be combined with credentialUrlGroup. The JDBC "
+      + "Host/URL form renders its own `jdbcUrl` group, whose `anyOf` the toolkit derives from "
+      + "the auth options, so the rules would not reach the fields they name.")
+  else if (urlGroup != null && c.sharedExtraPosition != "afterAuthOptions")
+    throw("\(label): credentialSharedExtraPosition cannot be combined with credentialUrlGroup. "
+      + "The JDBC Host/URL form renders its `extra` section inside `jdbcUrl` "
+      + "(AdvancedJDBCUrlGroup.extraFields), so there is no shared section to place.")
+  else if (c.sharedExtraPosition != "afterAuthOptions" && c.sharedExtraFields.isEmpty)
+    throw("\(label): the shared extra position is \"\(c.sharedExtraPosition)\" but the config has "
+      + "no shared extra fields, so there is no `extra` section to place. Remove the position or "
+      + "declare the shared extra fields.")
+  else if (!empty.isEmpty)
+    throw("\(label): every credential rule needs at least one `whenInputs` entry and one "
+      + "`required` name. A rule with no condition matches nothing, and one with no names shows nothing.")
+  else if (!badKeys.isEmpty)
+    throw("\(label): credential rule condition(s) \(badKeys.map((k) -> "`\(k)`").join(", ")) do not name "
+      + "a field of this credential form. A `whenInputs` key must be \"auth-type\", a common field name, "
+      + "or \"extra.<name>\" for a shared extra field.")
+  else if (!mixed.isEmpty)
+    throw("\(label): credential rule(s) show the shared extra field(s) "
+      + "\(mixed.map((n) -> "`\(n)`").join(", ")) but test a field outside the shared `extra` section. "
+      + "The frontend evaluates a rule on the level that holds the fields it shows, so a rule that "
+      + "shows an `extra.<name>` field may only test `extra.<name>` fields. Split the rule.")
+  else if (!badNames.isEmpty)
+    throw("\(label): credential rule name(s) \(badNames.map((n) -> "`\(n)`").join(", ")) are not a "
+      + "property of this credential form. A `required` name must be a common field, an auth option "
+      + "key, or \"extra.<name>\" for a shared extra field; the frontend silently ignores any other name.")
+  else if (!noUi.isEmpty)
+    throw("\(label): credential rule name(s) \(noUi.map((n) -> "`\(n)`").join(", ")) render no `ui` "
+      + "mapping (a ConditionalFieldSpec, or a NamedProperty without `ui`). The frontend sets "
+      + "`ui.hidden` on every name a rule shows, which fails on such a property. Use a FieldSpec.")
+  else null
+
 /// Render one credential configmap. `urlGroup` is the primary's JDBC Host↔URL
 /// form (`credentialUrlGroup`); additional configs pass null.
 local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDBCUrlGroup?): Mapping<String, Any> =
   // Same rule as `credentialAuthHidden` (a one-option radio adds nothing),
   // unless the config forces it.
   let (authHidden = c.authHidden ?? (c.authOptions.length == 1))
+  let (_rulesCheck = credentialRulesCheck(c, urlGroup, c.name))
+  let (sectionRules = c.rules.toList().filter((r) -> isSectionRule(c, r)))
+  let (rootRules = c.rules.toList().filter((r) -> !isSectionRule(c, r)))
+  let (sharedExtra = new Mapping {
+    ["type"] = "object"
+    ["ui"] = new Mapping {
+      ["widget"] = "nested"
+      ["label"] = ""
+      ["header"] = "Advanced"
+      ["hidden"] = false
+    }
+    ["properties"] = new Mapping {
+      for (f in c.sharedExtraFields) {
+        [f.name] = renderAnyField(f)
+      }
+    }
+    when (!sectionRules.isEmpty) {
+      ["anyOf"] = new Listing {
+        for (r in sectionRules) { renderCredentialRule(r, true) }
+      }
+    }
+  })
+  let (extraFirst = !c.sharedExtraFields.isEmpty && urlGroup == null
+    && c.sharedExtraPosition == "beforeCommonFields")
   new Mapping {
   when (c.wrapper) {
     ["icon"] = c.icon ?? icon
@@ -4333,6 +4565,9 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
           ["required"] = false
           ["ui"] = new Mapping { ["key"] = "_host"; ["label"] = "connectorType"; ["placeholder"] = "connectorType"; ["hidden"] = true }
         }
+      }
+      when (extraFirst) {
+        ["extra"] = sharedExtra
       }
       when (urlGroup == null) {
         for (f in c.commonFields) {
@@ -4372,21 +4607,8 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
           [k] = renderAuthOption(opt)
         }
       }
-      when (!c.sharedExtraFields.isEmpty && urlGroup == null) {
-        ["extra"] = new Mapping {
-          ["type"] = "object"
-          ["ui"] = new Mapping {
-            ["widget"] = "nested"
-            ["label"] = ""
-            ["header"] = "Advanced"
-            ["hidden"] = false
-          }
-          ["properties"] = new Mapping {
-            for (f in c.sharedExtraFields) {
-              [f.name] = renderAnyField(f)
-            }
-          }
-        }
+      when (!c.sharedExtraFields.isEmpty && urlGroup == null && !extraFirst) {
+        ["extra"] = sharedExtra
       }
     }
     when (urlGroup == null) {
@@ -4404,6 +4626,7 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
             }
           }
         }
+        for (r in rootRules) { renderCredentialRule(r, false) }
       }
     }
   }
@@ -7370,6 +7593,20 @@ local _additionalCredentialConfigsCheck: Any =
       + "`connectorDefault`, `connectorTypeDefault` or `namePlaceholder`, which only the hidden identity properties carry. Remove them.")
   else null
 
+/// Refuse primary-form rules or a shared extra position that no primary
+/// credential config would carry: a contract with no `uiConfig` /
+/// `credentialAuthOptions` renders none, and a bundle root only re-exports the
+/// credential configs its entrypoint contracts render, so they would vanish.
+local _credentialRulesPlacementCheck: Any =
+  let (set = (if (credentialRules.isEmpty) List() else List("credentialRules"))
+    + (if (credentialSharedExtraPosition == "afterAuthOptions") List() else List("credentialSharedExtraPosition")))
+  if (set.isEmpty || (entrypoints.isEmpty && primaryConfigmapWritten)) null
+  else throw("\(set.join(" and ")) set on a contract that emits no primary credential config "
+    + "(it needs a uiConfig, hasCredentialConfig = true and credentialAuthOptions), so "
+    + (if (set.length == 1) "it" else "they") + " would be dropped. On a bundle, set "
+    + (if (set.length == 1) "it" else "them") + " on each entrypoint contract that renders the "
+    + "credential config; for an additional config use CredentialConfig.rules / sharedExtraPosition.")
+
 hidden _credentialConflictCheck: Any =
   if (!credentialConflictNames.isEmpty)
     throw("App.pkl found credential config filename(s) generated with different content: \(credentialConflictNames.join(", ")). "
@@ -7385,6 +7622,7 @@ output =
   let (_connectorCheck = connectorInvariant)
   let (_credCheck = _credentialConflictCheck)
   let (_addCredCheck = _additionalCredentialConfigsCheck)
+  let (_credRulesPlacementCheck = _credentialRulesPlacementCheck)
   // Forced here because nothing that renders atlan.yaml reads it, so it would
   // otherwise never be evaluated.
   let (_sysAppCheck = _systemAppCheck)

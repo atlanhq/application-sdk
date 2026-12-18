@@ -181,6 +181,30 @@ and every per-mode/per-auth condition, and the frontend's
 flag is opt-in, defaults to `false`, and is omitted (not emitted as `false`)
 when unset, so existing generated output is unchanged.
 
+`credentialRules` (and `CredentialConfig.rules` on an additional config) shows
+fields only while other fields have given values. Each rule is a `UIRule`
+whose paths name the credential body: `"auth-type"`, a common field, an auth
+option key, or `"extra.<name>"` for a `credentialSharedExtraFields` field. It
+renders as one `anyOf` branch, which the frontend reads as visibility (a hidden
+field is not rendered, so its rules do not run). A rule over shared extra fields
+only goes on the `extra` section's own `anyOf`; any other rule is appended to the
+top-level `anyOf` after the auth-type branches. Values are not checked against
+options, so a rule can keep a pane visible for a legacy auth type. Names that are
+not properties at that level, a mixed rule, a `ConditionalFieldSpec` target and
+`credentialUrlGroup` are refused at eval time. Declare a field a rule shows
+`required = false` with its requirement in `validationRules`: the SDK's
+`/validate` check demands every `required = true` field with no default.
+`credentialSharedExtraPosition = "beforeCommonFields"` moves the shared `extra`
+section above the common fields and the auth radio (default
+`"afterAuthOptions"`), so a toggle can sit above the field it reveals; stored
+paths and `_e2e_credential.py` do not change. On a `credentialUrlGroup`,
+`urlAddonBeforeInValue = true` renders `ui.shouldOmitAddOnBeforeFromValue` on
+both `extra.compiled_url` conditions: the frontend then saves the URL typed in
+URL mode with `urlAddonBefore` in front and shows it without the prefix. All
+three default to today's output; the `bundle` example's crawler uses the first
+two and the `full` example the third. See
+[Credential show-when rules](docs/reference.md#credential-show-when-rules-and-shared-extra-position).
+
 ### Manifest (`app/generated/manifest.json`)
 
 Automation Engine DAG template. Auto-derived from the declared workflow params and the typed `pipeline` block. Heracles substitutes `{{param}}` placeholders with form values before sending to AE.

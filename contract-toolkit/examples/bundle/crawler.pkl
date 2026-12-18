@@ -5,6 +5,10 @@
 /// `bundle:crawler`, queue `atlan-bundle`, and configmap
 /// `atlan-connectors-bundle`, which the miner shares. It sets none of them.
 ///
+/// Its credential form also shows show-when rules (`credentialRules`) and a
+/// shared `extra` section placed above the common fields
+/// (`credentialSharedExtraPosition`).
+///
 /// This is a toolkit example (an executable fixture), not a deployed app: it shows
 /// the derived names a new app gets. A deployed app that switches to them keeps its
 /// old names in the root `legacy` block, with `switchOver = true` in that release
@@ -20,6 +24,41 @@ credentialConnectorType = "jdbc"
 
 credentialCommonFields {
   new FieldSpec { name = "host"; displayName = "Host"; width = 6 }
+  // Shown only for a private network link (see credentialRules below). Its
+  // rule runs only while it is shown; `required = false` keeps the SDK's
+  // /validate check, which does not read show-when rules, from demanding it.
+  new FieldSpec {
+    name = "private_host"
+    displayName = "Private endpoint host"
+    required = false
+    width = 6
+    validationRules {
+      new { required = true; message = "Please enter a valid private endpoint host"; trigger = "blur" }
+    }
+  }
+}
+
+// Stored under the credential's top-level `extra` object. Placed above the
+// common fields because `connect_type` decides whether `private_host` shows.
+credentialSharedExtraFields {
+  new FieldSpec {
+    name = "connect_type"
+    displayName = "Connectivity"
+    fieldType = "select"
+    options { "public"; "private" }
+    optionLabels { ["public"] = "Public network"; ["private"] = "Private network link" }
+    defaultValue = "public"
+  }
+  new FieldSpec { name = "private_link_id"; displayName = "Private link ID"; required = false }
+}
+credentialSharedExtraPosition = "beforeCommonFields"
+
+// Show-when rules. The first shows a top-level field and renders on the form's
+// top-level `anyOf`; the second names only shared extra fields, so it renders on
+// the `extra` section's own `anyOf`, where the frontend can hide them.
+credentialRules {
+  new UIRule { whenInputs { ["extra.connect_type"] = "private" }; required { "private_host" } }
+  new UIRule { whenInputs { ["extra.connect_type"] = "private" }; required { "extra.private_link_id" } }
 }
 
 credentialAuthOptions {
