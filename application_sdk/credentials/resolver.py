@@ -271,5 +271,13 @@ def _open_sealed(ref: CredentialRef) -> CredentialRef:
     if opened.is_populated():
         return ref.model_copy(update={"agent_spec": opened, "credential_guid": ""})
     if ref.credential_guid:
-        return ref.model_copy(update={"agent_spec": None})
+        # The GUID route, as from_workflow_args builds it for a plaintext
+        # placeholder: named by the GUID, an "unknown" (raw) type.
+        return ref.model_copy(
+            update={
+                "agent_spec": None,
+                "name": ref.name or ref.credential_guid,
+                "credential_type": ref.credential_type or "unknown",
+            }
+        )
     raise CredentialRoutingError()

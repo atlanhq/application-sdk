@@ -325,8 +325,24 @@ class TestSealAndOpen:
 
     @pytest.mark.parametrize(
         "change",
-        [{"v": 2}, {"v": 3}, {"alg": "RSA-OAEP"}, {"ct": 7}, {"kid": None}],
-        ids=["v2-with-v1-alg", "version", "alg", "ct-type", "kid-missing"],
+        [
+            {"v": 2},
+            {"v": 3},
+            {"alg": "RSA-OAEP"},
+            {"ct": 7},
+            {"kid": None},
+            {"kid": ""},
+            {"kid": "not/a+key+id!!!!"},
+        ],
+        ids=[
+            "v2-with-v1-alg",
+            "version",
+            "alg",
+            "ct-type",
+            "kid-missing",
+            "kid-empty",
+            "kid-format",
+        ],
     )
     def test_unsupported_or_malformed_envelope(self, change: dict[str, Any]) -> None:
         pair = derive_key_pair(_SECRET)
@@ -717,6 +733,35 @@ class TestResolution:
         routed = by_guid.await_args.args[0]
         assert routed.agent_spec is None and routed.credential_guid == "guid-1"
 
+    async def test_sealed_placeholder_guid_fallback_resolves_as_raw(
+        self, worker_env: AgentKeyPair
+    ) -> None:
+        import warnings
+        from unittest import mock
+
+        from application_sdk.credentials.ref import CredentialRef
+        from application_sdk.credentials.resolver import CredentialResolver
+        from application_sdk.credentials.types import RawCredential
+
+        sealed = _sealed_agent_json(worker_env, {"agent-name": "a"})
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            ref = CredentialRef.from_workflow_args(
+                {
+                    "extraction_method": "agent",
+                    "agent_json": sealed,
+                    "credential_guid": "guid-1",
+                }
+            )
+        resolver = CredentialResolver(_store_with())
+        with mock.patch.object(
+            resolver, "_resolve_by_guid", mock.AsyncMock(return_value={"k": "v"})
+        ):
+            credential = await resolver.resolve(ref)
+        # The typed path takes the same raw route as a plaintext placeholder.
+        assert isinstance(credential, RawCredential)
+        assert credential.data == {"k": "v"}
+
     async def test_sealed_spec_on_a_direct_run_does_not_name_a_credential(
         self, worker_env: AgentKeyPair
     ) -> None:
@@ -914,6 +959,17 @@ class TestPlaintextReceived:
         metrics.create_counter.side_effect = RuntimeError("backend down")
         spec = AgentCredentialSpec.model_validate(CLOUDSQL_POSTGRES_AGENT_JSON)
         assert open_agent_spec(spec) is spec
+
+    def test_same_plaintext_spec_counted_once_across_readers(
+        self, worker_env: AgentKeyPair, metrics: Any, warnings: Any
+    ) -> None:
+        # The SDR source opens the spec, then its secret-store probe opens it
+        # again: one plaintext receipt, not two.
+        spec = AgentCredentialSpec.model_validate(CLOUDSQL_POSTGRES_AGENT_JSON)
+        open_agent_spec(spec)
+        open_agent_spec(spec)
+        assert metrics.create_counter.return_value.add.call_count == 1
+        warnings.assert_called_once()
 
     async def test_resolution_counts_once(
         self, worker_env: AgentKeyPair, metrics: Any

@@ -80,6 +80,7 @@ import base64
 import binascii
 import hashlib
 import os
+import re
 import time
 import weakref
 from collections.abc import Mapping, Sequence
@@ -181,6 +182,9 @@ _KEY_LEN = 32
 _KEM_SEED_LEN = 64
 _IV_LEN = 12
 _KID_LEN = 16
+#: A key id as :func:`key_id` / :func:`kem_key_id` write it: unpadded
+#: URL-safe base64, :data:`_KID_LEN` characters.
+_KID_RE = re.compile(rf"[A-Za-z0-9_-]{{{_KID_LEN}}}")
 _ENVELOPE_FIELDS = ("kid", "epk", "iv", "ct")
 _ENVELOPE_FIELDS_V2 = ("kid", "epk", "kem_ct", "iv", "ct")
 
@@ -194,6 +198,13 @@ _S = TypeVar("_S", bound="AgentCredentialSpec")
 #: (a resolver behind an activity that already opened it) is a no-op rather
 #: than a plaintext receipt.
 _OPENED: weakref.WeakValueDictionary[int, AgentCredentialSpec] = (
+    weakref.WeakValueDictionary()
+)
+
+#: Plaintext specs already warned about and counted, by identity, so one
+#: activity that passes the same spec through several readers (the SDR source,
+#: then its secret-store probe) counts it once.
+_NOTED: weakref.WeakValueDictionary[int, AgentCredentialSpec] = (
     weakref.WeakValueDictionary()
 )
 
@@ -554,6 +565,11 @@ def _suite(envelope: Mapping[str, Any]) -> int:
             f"agent_json envelope (v={version}) is missing a field or carries "
             "one that is not a string"
         )
+    if not _KID_RE.fullmatch(envelope["kid"]):
+        # Not a rotation: no worker key has this id, on any replica.
+        raise _envelope_error(
+            f"agent_json envelope (v={version}) carries a malformed key id"
+        )
     return version
 
 
@@ -658,10 +674,11 @@ def _record_plaintext_received() -> None:
 
 def _note_plaintext(spec: AgentCredentialSpec) -> None:
     """Warn and count when a key-holding worker gets a populated plaintext spec."""
-    if _OPENED.get(id(spec)) is spec or not spec.is_populated():
+    if _OPENED.get(id(spec)) is spec or _NOTED.get(id(spec)) is spec:
         return
-    if _reported_key_pair() is None:
+    if not spec.is_populated() or _reported_key_pair() is None:
         return
+    _NOTED[id(spec)] = spec
     logger.warning(
         "agent_json for agent %s arrived unsealed, although this worker holds a "
         "key and reports it: the sender did not seal it, so the configuration "
