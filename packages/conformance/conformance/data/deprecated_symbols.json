@@ -593,11 +593,11 @@
     {
       "kind": "function",
       "marker_via": "decorator",
-      "message": "orjson_default is deprecated. Use json_enc_hook with msgspec.json or raw_record_bytes for SQL rows. Will be removed in v4.0.0.",
+      "message": "orjson_default is deprecated. Use json_enc_hook with msgspec.json or raw_record_bytes for SQL rows. Will be removed in v3.68.0.",
       "migration_target": true,
       "module": "application_sdk.common.asset_serialization",
       "owner": null,
-      "removal_version": "4.0.0",
+      "removal_version": "3.68.0",
       "symbol": "orjson_default"
     },
     {
@@ -3603,11 +3603,11 @@
     {
       "kind": "function",
       "marker_via": "decorator",
-      "message": "_orjson_default is deprecated. Use application_sdk.common.asset_serialization.json_enc_hook with msgspec.json or raw_record_bytes for SQL rows. Will be removed in v4.0.0.",
+      "message": "_orjson_default is deprecated. Use application_sdk.common.asset_serialization.json_enc_hook with msgspec.json or raw_record_bytes for SQL rows. Will be removed in v3.68.0.",
       "migration_target": true,
       "module": "application_sdk.templates.sql_app",
       "owner": null,
-      "removal_version": "4.0.0",
+      "removal_version": "3.68.0",
       "symbol": "_orjson_default"
     },
     {

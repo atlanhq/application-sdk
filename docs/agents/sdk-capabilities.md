@@ -2596,7 +2596,7 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 
 #### `orjson_default` (deprecated)
 
-- **Deprecated:** orjson_default is deprecated. Use json_enc_hook with msgspec.json or raw_record_bytes for SQL rows. Will be removed in v4.0.0. Do not use in new code.
+- **Deprecated:** orjson_default is deprecated. Use json_enc_hook with msgspec.json or raw_record_bytes for SQL rows. Will be removed in v3.68.0. Do not use in new code.
 - **Import:** `from application_sdk.common.asset_serialization import orjson_default`
 - **Signature:** `orjson_default(obj: Any) -> Any`
 - **Summary:** Keep the legacy encoder's Fragment contract until consumers migrate.
@@ -11590,7 +11590,7 @@ SQL metadata extractor templates and their contracts
 
 #### `_orjson_default` (deprecated)
 
-- **Deprecated:** _orjson_default is deprecated. Use application_sdk.common.asset_serialization.json_enc_hook with msgspec.json or raw_record_bytes for SQL rows. Will be removed in v4.0.0. Do not use in new code.
+- **Deprecated:** _orjson_default is deprecated. Use application_sdk.common.asset_serialization.json_enc_hook with msgspec.json or raw_record_bytes for SQL rows. Will be removed in v3.68.0. Do not use in new code.
 - **Import:** `from application_sdk.templates.sql_app import _orjson_default`
 - **Signature:** `_orjson_default(obj: object) -> object`
 - **Summary:** Preserve the historical SQL template import and its Fragment return type.

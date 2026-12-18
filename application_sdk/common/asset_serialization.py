@@ -151,7 +151,7 @@ class UnserializableValue(InternalError, TypeError):
 
 @deprecated(
     "orjson_default is deprecated. Use json_enc_hook with msgspec.json or "
-    "raw_record_bytes for SQL rows. Will be removed in v4.0.0."
+    "raw_record_bytes for SQL rows. Will be removed in v3.68.0."
 )
 def orjson_default(obj: Any) -> Any:
     """Keep the legacy encoder's Fragment contract until consumers migrate."""

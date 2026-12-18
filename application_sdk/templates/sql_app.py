@@ -195,7 +195,7 @@ __all__ = [
 @deprecated(
     "_orjson_default is deprecated. Use application_sdk.common.asset_serialization."
     "json_enc_hook with msgspec.json or raw_record_bytes for SQL rows. "
-    "Will be removed in v4.0.0."
+    "Will be removed in v3.68.0."
 )
 def _orjson_default(obj: object) -> object:
     """Preserve the historical SQL template import and its Fragment return type."""
