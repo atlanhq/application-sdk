@@ -2742,6 +2742,29 @@ open class PublishNode extends DAGNode {
   /// routing a raw JSON string through `LineagePublishNode.extraArgs`.
   zeroOutConfig: ZeroOutSpec? = null
 
+  /// Append-only config, rendered as `args["append_only_config"]` when set.
+  ///
+  /// Publish normally deletes an entity of a type the run did not see again; for
+  /// each listed type it keeps the entity instead (see `AppendOnlySpec`). Two
+  /// forms:
+  ///
+  /// - `new AppendOnlySpec { types { "DatabricksGenieAgent" } }` renders the
+  ///   literal `{"types": [...]}`: the same types on every run.
+  /// - A `DagRef` such as `"$.extract.outputs.append_only_config"` renders that
+  ///   string. Automation Engine resolves it to the upstream node's output value
+  ///   (the object itself, not a string) before it starts publish, so the
+  ///   upstream app decides the types per run. The output must exist (Automation
+  ///   Engine fails the node when the path matches nothing) and must be a
+  ///   `{"types": [...]}` object or `{}`; publish reads `{}` as "append-only off".
+  ///
+  /// Default `null` omits the arg and publish keeps its normal delete behaviour,
+  /// so a node that does not set it renders exactly as before. Changes only that
+  /// one arg. Setting `append_only_config` in `args` as well (for example after
+  /// `...super.args`) is refused at eval time as a duplicate key. Settable
+  /// directly on the node (`extraNodes["publish"]`) or, for the typed pipeline,
+  /// via `PublishStep.appendOnlyConfig`.
+  appendOnlyConfig: (AppendOnlySpec|DagRef)? = null
+
   displayName = "Publish to Atlas"
   workflowType = "PublishWorkflow"
   appName = "publish"
@@ -2758,6 +2781,9 @@ open class PublishNode extends DAGNode {
     }
     when (zeroOutConfig != null) {
       ["zero_out_config"] = renderZeroOutConfig(zeroOutConfig!!)
+    }
+    when (appendOnlyConfig != null) {
+      ["append_only_config"] = renderAppendOnlyConfig(appendOnlyConfig!!)
     }
     ["connection_cache_enabled"] = connectionCacheEnabled
     ["connection_cache_via_app_enabled"] = connectionCacheViaAppEnabled
@@ -3266,8 +3292,10 @@ open class LineageNode extends DAGNode {
 /// entities a run only ever sees in part, such as the assets a query-history
 /// window happened to touch.
 ///
-/// Set it via `LineagePublishNode.appendOnlyConfig`. Unset (the default) omits the
-/// arg, which is how append-only stays off in publish.
+/// Set it via `PublishNode.appendOnlyConfig` or `LineagePublishNode.appendOnlyConfig`.
+/// Unset (the default) omits the arg, which is how append-only stays off in
+/// publish. When the type list is only known at run time (an upstream node
+/// decides it per run), set the property to a `DagRef` instead of a spec.
 class AppendOnlySpec {
   /// Atlas type names to keep when they drop out of a run, e.g.
   /// `{ "DatabricksDashboard" }`. Publish refuses a name that is not
@@ -3276,6 +3304,12 @@ class AppendOnlySpec {
   /// publish accepts an empty list but it does nothing, so it is refused here.
   types: Listing<AtlasIdentifier>(!isEmpty, isDistinct)
 }
+
+/// Render an `appendOnlyConfig` value as `args["append_only_config"]`: a spec
+/// becomes `{"types": [...]}`, a `DagRef` stays the string Automation Engine
+/// (`$.node.outputs.*`) or Heracles (`{{param}}`) resolves at run time.
+const local function renderAppendOnlyConfig(v: AppendOnlySpec|DagRef): Any =
+  if (v is AppendOnlySpec) new Mapping { ["types"] = v.types } else v
 
 /// Pre-built lineage publish node.
 open class LineagePublishNode extends DAGNode {
@@ -3334,8 +3368,10 @@ open class LineagePublishNode extends DAGNode {
 
   cacheNamespace: String = "lineage"
 
-  /// Append-only spec, rendered as `args["append_only_config"]` (`{"types": [...]}`)
-  /// when set. See `AppendOnlySpec`.
+  /// Append-only spec, rendered as `args["append_only_config"]` when set: an
+  /// `AppendOnlySpec` renders `{"types": [...]}`, a `DagRef` (for example
+  /// `"$.extract.outputs.append_only_config"`) renders that string, which the DAG
+  /// resolves at run time. See `AppendOnlySpec` and `PublishNode.appendOnlyConfig`.
   ///
   /// Use it when the lineage publish carries entity types a run sees only in part
   /// (for example usage entities read from a query-history window), so an entity
@@ -3343,7 +3379,7 @@ open class LineagePublishNode extends DAGNode {
   /// omits the arg and publish keeps its normal delete behaviour, so a node that
   /// does not set it renders exactly as before. Changes only that one arg. Setting
   /// the same key in `extraArgs` as well is refused at eval time.
-  appendOnlyConfig: AppendOnlySpec? = null
+  appendOnlyConfig: (AppendOnlySpec|DagRef)? = null
 
   extraArgs: Mapping<String, Any> = new Mapping {}
 
@@ -3364,7 +3400,7 @@ open class LineagePublishNode extends DAGNode {
     ["connection_cache_via_app_enabled"] = connectionCacheViaAppEnabled
     ["current_state_via_app_enabled"] = currentStateViaAppEnabled
     when (appendOnlyConfig != null) {
-      ["append_only_config"] = new Mapping { ["types"] = appendOnlyConfig!!.types }
+      ["append_only_config"] = renderAppendOnlyConfig(appendOnlyConfig!!)
     }
     ...extraArgs
   }
@@ -3514,6 +3550,16 @@ class PublishStep {
   /// the shape and `PublishNode.zeroOutConfig` for the full semantics; this
   /// property is passed straight through to the generated node.
   zeroOutConfig: ZeroOutSpec? = null
+
+  /// Append-only config for the generated publish node, emitted as its
+  /// `args["append_only_config"]`: an `AppendOnlySpec` (fixed types) or a
+  /// `DagRef` to an upstream output that holds the spec per run.
+  ///
+  /// Defaults to `null`, which omits the arg and keeps publish's normal delete
+  /// behaviour, so existing generated manifests are unchanged. See
+  /// `PublishNode.appendOnlyConfig` for the full semantics; this property is
+  /// passed straight through to the generated node.
+  appendOnlyConfig: (AppendOnlySpec|DagRef)? = null
 
   /// Optional lineage-publish sub-step. When set, adds a `"lineage-publish"`
   /// node after the main publish step.
@@ -4933,6 +4979,7 @@ local function generateDAG(): Mapping<String, Any> = new Mapping {
           connectionEntity = ps.connectionEntity
           transformedNonDataPrefix = ps.transformedNonDataPrefix
           zeroOutConfig = ps.zeroOutConfig
+          appendOnlyConfig = ps.appendOnlyConfig
         })
   }
   when (pipeline.publish != null && pipeline.publish!!.lineagePublish != null) {
@@ -5452,6 +5499,10 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
       // a JSON array, which Heracles decodes into a list. Single select (and a
       // multiSelect whose `mode` key is suppressed) stays `str` below.
       new InputsPkg.StringOrListField { default = "" }
+    else if (u is Widgets.ConnectionTreeSelector)
+      // Always multi-select: the form posts the checked qualified names as a JSON
+      // array, which Heracles decodes into a list (the same as above).
+      new InputsPkg.StringOrListField { default = "" }
     else if (u is Widgets.TagsInput || u is Widgets.InputRepeater)
       new InputsPkg.ListField { items = new InputsPkg.StringField {} }
     else if (u is Widgets.DropDown)
@@ -5488,7 +5539,7 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
     else if (u is Widgets.NestedInput || u is Widgets.APITree || u is Widgets.ApiTreeSelect || u is Widgets.DsnTreeMap || u is Widgets.AgentSelector)
       new InputsPkg.JsonObjectField { coerceJsonString = true }
     else
-      // ConnectionSelector, ConnectionTreeSelector, CredentialInput, PasswordInput, TextBoxInput,
+      // ConnectionSelector, CredentialInput, PasswordInput, TextBoxInput,
       // CloudProvider, Sage, SageV2, InfoBanner, GlossarySelector, CustomWidget, ...
       new InputsPkg.StringField { default = "" })
   (base) {

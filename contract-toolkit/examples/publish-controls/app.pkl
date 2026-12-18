@@ -1,6 +1,7 @@
 /// Minimal example demonstrating publish input opt-out, publish executor
 /// templating, the optional non-data prefix hand-off, the typed zero-out spec,
-/// a lineage publish with a typed append-only spec, compact activity labels, and workflow-safe error handling for
+/// append-only config (a per-run upstream output on the publish node, a fixed
+/// typed spec on the lineage publish), compact activity labels, and workflow-safe error handling for
 /// toolkit-managed extract/publish nodes.
 ///
 /// The app keeps the standard extract -> publish DAG, suppresses toolkit
@@ -49,6 +50,10 @@ pipeline {
         ["classifications"] = new Listing {}
       }
     }
+    // Append-only types decided per run by the extract workflow: a `DagRef` to
+    // its `append_only_config` output (`{"types": [...]}`, or `{}` for off),
+    // which Automation Engine resolves to the object before publish starts.
+    appendOnlyConfig = "$.extract.outputs.append_only_config"
     errorHandling = new ErrorHandlingConfig {
       startToCloseTimeoutSeconds = 14400
     }

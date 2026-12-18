@@ -1035,6 +1035,7 @@ class PublishStep {
   connectionEntity: String? = "{{connection}}"  // args["connection_entity"]; null omits it AND sets connection_creation_enabled=false
   transformedNonDataPrefix: String? = null      // args["transformed_nondata_prefix"]; null omits it
   zeroOutConfig: ZeroOutSpec? = null            // args["zero_out_config"]; null omits it (zero-out off in publish)
+  appendOnlyConfig: (AppendOnlySpec|DagRef)? = null  // args["append_only_config"]; null omits it (see PublishNode)
   lineagePublish: LineagePublishStep?    // opt-in lineage publish (default-off)
   errorHandling: ErrorHandlingConfig? = new ErrorHandlingConfig {
     startToCloseTimeoutSeconds = 259200  // 72h default — AE's 2h is too tight for large tenants
@@ -2381,7 +2382,7 @@ them.
 | `ConnectionCreator` | `connection` | `Connection \| None` | `placeholderText` |
 | `ConnectionSelector` | `connectionSelector` | `str`; `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` (and `emitMode`, the default) | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
 | `ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` or `list[ConnectionRef]` | Emits `ui.shouldIncludeConnectionInfo = true`. Use when the workflow needs both `attributes.qualifiedName` and `attributes.defaultCredentialGuid` from the selected connection. Supports `multiSelect`, `connectorFilter`, `connectorFilters`, `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `displayOnlyMultiConnections`, `emitMode`, `emitStart` |
-| `ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` | Pick connections from a tree grouped by connector. `connectorNames`, `restrictToSingleConnector`, `placeholderText`. Settings below. |
+| `ConnectionTreeSelector` | `ConnectionTreeSelector` | `str \| Annotated[list[str], MaxItems(1000)]` | Pick connections from a tree grouped by connector. `connectorNames`, `restrictToSingleConnector`, `placeholderText`. Settings below. |
 | `CredentialInput` | `credential` | `str` | `credType` (required), `placeholderText`, `authTypeVsLabel`, `hiddenFields`, `additionalDisplayFields` — triggers credential form fetch |
 | `APITokenSelector` | `apiTokenSelect` | `str` | Select existing API token. `placeholderText` |
 
@@ -2452,12 +2453,22 @@ connections as checkable leaves. Use it when a workflow runs over several
 existing connections, possibly across connectors, and a flat
 `ConnectionSelector` list is too long to scan.
 
-The submitted value is a JSON-encoded array of the checked connections'
-qualified names, for example `["default/bigquery/1700000000"]`. The property is
-`type: "string"`, so the generated `_input.py` field is `str = ""` (the same as
-a single-select `ConnectionSelector`) and the app decodes the array. The manifest passes it as
-`{{<key>}}` like any other field. Like the other connection pickers, it is not
-written to `_e2e_substitutions.py`.
+The form posts the checked connections' qualified names as a JSON-encoded
+array, for example `["default/bigquery/1700000000"]`, in a `type: "string"`
+property. The manifest passes it as `{{<key>}}` like any other field, and
+Heracles decodes a parameter that starts with `[` back into a list before it
+substitutes the manifest, so the app receives a `list[str]`. The generated
+`_input.py` field is therefore `str | Annotated[list[str], MaxItems(1000)] = ""`,
+the same as a multi-select `ConnectionSelector`: the list arm takes the decoded
+value, and the `str` arm keeps a `/v1/app` caller that sends the JSON-encoded
+string valid, because Heracles validates raw inputs against the served
+input-contract schema (now `anyOf` string or array of strings) before it
+decodes them. Pydantic keeps whichever arm matches. This changed in FND-6512:
+before it the field was `str`, which the decoded list fails; an app whose
+runtime input type is its own class (not the generated one) only sees the served
+schema widen. Only `_input.py` changes; the form property and the manifest arg
+do not. Like the other connection pickers, it is not written to
+`_e2e_substitutions.py`.
 
 Settings. Each one is optional; unset emits no key, so output only changes for
 the settings an app sets.
@@ -2919,6 +2930,7 @@ class PublishNode extends DAGNode {
   connectionCreationEnabled: Boolean = connectionEntity != null
   transformedNonDataPrefix: String? = null
   zeroOutConfig: ZeroOutSpec? = null
+  appendOnlyConfig: (AppendOnlySpec|DagRef)? = null
   displayName = "Publish to Atlas"
   workflowType = "PublishWorkflow"
   appName = "publish"
@@ -2935,6 +2947,9 @@ class PublishNode extends DAGNode {
     }
     when (zeroOutConfig != null) {
       ["zero_out_config"] = <RenderDirective serializing the spec>
+    }
+    when (appendOnlyConfig != null) {
+      ["append_only_config"] = <{"types": [...]} for a spec, the string for a DagRef>
     }
   }
   dependsOn { upstream }
@@ -2977,6 +2992,37 @@ pointing it at an output key the extract workflow never populates leaves publish
 resolving a prefix that does not exist. It does not affect
 `transformed_data_prefix`, the publish state / current-state args, or any other
 node. See [`examples/publish-controls/`](../examples/publish-controls/).
+
+`appendOnlyConfig` renders the publish app's `append_only_config` (publish
+`PublishAppConfig.append_only_config: AppendOnlySpec | None`): for each listed
+Atlas type, an entity the run did not see again is kept instead of deleted (see
+[`AppendOnlySpec`](#lineagepublishnode)). It takes one of two forms:
+
+- `new AppendOnlySpec { types { "DatabricksGenieAgent" } }` renders the literal
+  `{"types": [...]}`: the same types on every run.
+- A `DagRef` such as `"$.extract.outputs.append_only_config"` renders that
+  string. Automation Engine resolves a `$.` arg to the upstream node's output
+  value (the object itself, not a JSON string) before it starts publish, so the
+  upstream app decides the types per run, for example only while a lane cannot
+  prove its full inventory. The output must exist (Automation Engine fails the
+  node when the path matches nothing) and hold `{"types": [...]}` or `{}`;
+  publish reads `{}` as "append-only off". An exact `{{param}}` placeholder is a
+  `DagRef` too. Any other string is refused at eval time.
+
+```pkl
+pipeline {
+  publish {
+    appendOnlyConfig = "$.extract.outputs.append_only_config"
+  }
+}
+```
+
+Default `null` omits the arg, so a publish node that does not set it renders
+exactly as before. It changes only that arg. Set it on the node
+(`extraNodes["publish"]`) or via `pipeline.publish.appendOnlyConfig`. Writing
+`append_only_config` into `args` as well (for example after `...super.args`) is
+refused at eval time as a duplicate key. `LineagePublishNode.appendOnlyConfig`
+takes the same two forms.
 
 #### `ZeroOutSpec` — zero-out for cross-connection enrichers
 
@@ -3637,7 +3683,7 @@ class LineagePublishNode extends DAGNode {
   connectionCacheViaAppEnabled: Boolean = true
   currentStateViaAppEnabled: Boolean = true
   cacheNamespace: String = "lineage"
-  appendOnlyConfig: AppendOnlySpec? = null   // -> append_only_config; null omits it
+  appendOnlyConfig: (AppendOnlySpec|DagRef)? = null   // -> append_only_config; null omits it
   extraArgs: Mapping<String, Any> = new Mapping {}
 }
 
@@ -3658,7 +3704,10 @@ only that arg. `types` must be non-empty (publish accepts an empty list, but it
 does nothing), distinct, and Atlas identifiers (publish itself refuses anything
 but `[A-Za-z0-9_]+`, because the names go into its diff query). Setting
 `append_only_config` in `extraArgs` as well is refused at eval time.
-`LineagePublishStep` inherits the property.
+`LineagePublishStep` inherits the property. A `DagRef` (for example
+`"$.extract.outputs.lineage_append_only_config"`) renders as that string, which
+the DAG resolves at run time; see `PublishNode.appendOnlyConfig` for that form.
+`PublishNode` and `PublishStep` take the same property.
 
 Use `upstream`, `assetPublishNode`, and `extractNode` only when your DAG uses
 non-standard node ids. Use `waitForAssetPublish = false` when the Lineage app

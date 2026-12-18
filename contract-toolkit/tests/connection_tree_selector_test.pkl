@@ -3,9 +3,12 @@
 // The frontend component (`ConnectionTreeSelector`) reads `ui.connectorNames`,
 // `ui.shouldRestrictToSingleConnector` and `ui.shouldIncludeConnectionInfo`.
 // The widget exposes the first two; the third changes the submitted value to
-// connection objects and is not exposed. The value is a JSON-encoded array of
-// qualified names in a `type: "string"` field, so `_input.py` types it `str`,
-// the same as a single-select `ConnectionSelector`.
+// connection objects and is not exposed. The form posts a JSON-encoded array of
+// qualified names in a `type: "string"` field; Heracles decodes it into a list
+// before it substitutes the manifest, and its `/v1/app` API validates the raw
+// (still JSON-encoded) value first. So `_input.py` types it
+// `str | Annotated[list[str], MaxItems(1000)]`, the same as a multi-select
+// `ConnectionSelector` (FND-6512; it was `str` before).
 
 amends "pkl:test"
 
@@ -76,10 +79,24 @@ facts {
     !plainUi.containsKey("start")
   }
 
-  ["ConnectionTreeSelector is a plain str field in _input.py and a manifest arg"] {
-    exampleInputPy.contains("    connections: str = \"\"\n")
-    exampleInputPy.contains("    any_connections: str = \"\"\n")
+  ["ConnectionTreeSelector is str or a bounded list of str in _input.py, defaulting to \"\""] {
+    exampleInputPy.contains("    connections: str | Annotated[list[str], MaxItems(1000)] = \"\"\n")
+    exampleInputPy.contains("    any_connections: str | Annotated[list[str], MaxItems(1000)] = \"\"\n")
+    exampleInputPy.contains("from typing import Annotated\n")
+    exampleInputPy.contains("MaxItems")
+  }
+
+  // Only the Python type changes: the form property and the manifest arg stay
+  // as they were.
+  ["ConnectionTreeSelector is still a string form property and a {{param}} manifest arg"] {
+    exampleProps["connections"]["type"] == "string"
     exampleManifest.contains("\"connections\": \"{{connections}}\"")
+    exampleManifest.contains("\"any_connections\": \"{{any_connections}}\"")
+  }
+
+  ["a form-required ConnectionTreeSelector gets the same union and \"\" default"] {
+    formFixture.output.files["app/generated/_input.py"].text
+      .contains("    cross_connection_qualified_names: str | Annotated[list[str], MaxItems(1000)] = \"\"\n")
   }
 
   // Same treatment as ConnectionSelector: a connection picker is not an e2e

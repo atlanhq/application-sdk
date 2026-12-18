@@ -1301,12 +1301,17 @@ class ApiTreeSelect extends UIElement {
 /// runs over several existing connections, possibly across connectors, and the
 /// flat `ConnectionSelector` list is too long to scan.
 ///
-/// The submitted value is a JSON-encoded array of the checked connections'
-/// qualified names, for example `["default/bigquery/1700000000"]`. The field
-/// is `type: "string"`, so the generated `_input.py` field is `str = ""`, the
-/// same as a single-select `ConnectionSelector`; the app decodes the array
-/// itself. Like the other connection pickers, the field is not written to
-/// `_e2e_substitutions.py`.
+/// The form posts the checked connections' qualified names as a JSON-encoded
+/// array, for example `["default/bigquery/1700000000"]`, in a `type: "string"`
+/// property. Heracles decodes a parameter that starts with `[` back into a list
+/// before it substitutes the manifest, so the app receives a `list[str]`. The
+/// generated `_input.py` field is therefore
+/// `str | Annotated[list[str], MaxItems(1000)] = ""`, the same as a multi-select
+/// `ConnectionSelector`: the list arm takes the decoded value, and the `str` arm
+/// keeps a `/v1/app` caller that sends the JSON-encoded string valid (Heracles
+/// validates raw inputs against the served schema before it decodes them).
+/// Before FND-6512 the field was `str`. Like the other connection pickers, the
+/// field is not written to `_e2e_substitutions.py`.
 ///
 /// Every setting below is optional and renders a `ui` key only when set.
 class ConnectionTreeSelector extends UIElement {

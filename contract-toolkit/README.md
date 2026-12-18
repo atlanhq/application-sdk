@@ -395,7 +395,9 @@ Attribute and type names are charset-checked (`[A-Za-z_][A-Za-z0-9_]*`), and the
 
 Because a raw `ZeroOutSpec` dropped straight into an `args` mapping would render with Pkl property names and with its zero values stripped — a manifest that generates cleanly and then misbehaves in publish — generation fails with a pointer to `zeroOutConfig` instead. Apps that previously hand-wrote this JSON as a raw Pkl string plus a post-generate merge script should delete both and set the typed property. See [`examples/publish-controls/`](examples/publish-controls/).
 
-**Append-only lineage publish.** `LineagePublishNode.appendOnlyConfig = new AppendOnlySpec { types { "DatabricksDashboard" } }` renders `append_only_config: {"types": [...]}` on the lineage publish node: publish keeps an entity of a listed type that a run did not see again, instead of deleting it. Use it for entity types one run sees only in part (usage entities from a query-history window). Unset (the default) omits the arg. `types` must be non-empty, distinct Atlas identifiers. See [`docs/reference.md`](docs/reference.md#lineagepublishnode).
+**Append-only publish.** `LineagePublishNode.appendOnlyConfig = new AppendOnlySpec { types { "DatabricksDashboard" } }` renders `append_only_config: {"types": [...]}` on the lineage publish node: publish keeps an entity of a listed type that a run did not see again, instead of deleting it. Use it for entity types one run sees only in part (usage entities from a query-history window). Unset (the default) omits the arg. `types` must be non-empty, distinct Atlas identifiers. See [`docs/reference.md`](docs/reference.md#lineagepublishnode).
+
+The asset publish takes the same property: `PublishNode.appendOnlyConfig`, or `pipeline.publish.appendOnlyConfig`. On either publish node the value can also be a `DagRef` when the upstream app decides the types per run: `appendOnlyConfig = "$.extract.outputs.append_only_config"` renders that string, and Automation Engine resolves it to the extract node's output object (`{"types": [...]}`, or `{}`, which publish reads as off) before publish starts. Any other string is refused at eval time. See [`docs/reference.md`](docs/reference.md#publishnode).
 
 The toolkit can append a run-level notification node when an app opts in:
 
@@ -805,7 +807,7 @@ placeholders when migrating it. See `docs/reference.md`.
 | `Widgets.ConnectionCreator` | `connection` | `Connection \| None` |
 | `Widgets.ConnectionSelector` | `connectionSelector` | `str`; `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` (and `emitMode`, the default) |
 | `Widgets.ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` |
-| `Widgets.ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` |
+| `Widgets.ConnectionTreeSelector` | `ConnectionTreeSelector` | `str \| Annotated[list[str], MaxItems(1000)]` |
 | `Widgets.CredentialInput` | `credential` | `str` |
 | `Widgets.APITokenSelector` | `apiTokenSelect` | `str` |
 
@@ -826,8 +828,10 @@ field was `str` before. See `docs/reference.md` and the
 node per connector. It takes optional `connectorNames` (which connectors the
 tree shows), `restrictToSingleConnector` (once a connection is checked, other
 connectors' connections become uncheckable) and `placeholderText`; each renders
-into `ui` only when set. The value is a JSON-encoded array of qualified names,
-typed `str` in `_input.py`. See `docs/reference.md` and the
+into `ui` only when set. The form posts a JSON-encoded array of qualified names
+that Heracles decodes into a list, so `_input.py` types it
+`str | Annotated[list[str], MaxItems(1000)] = ""`, like a multi-select
+`ConnectionSelector` (FND-6512; it was `str` before). See `docs/reference.md` and the
 [`connection-tree`](examples/connection-tree/) example.
 
 ### Trees & Filters

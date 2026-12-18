@@ -1,0 +1,117 @@
+// FND-6512 follow-up: `appendOnlyConfig` on `PublishNode` / `PublishStep`, and a
+// `DagRef` form on both publish nodes.
+//
+// A crawler can decide its append-only types per run and hand them to publish as
+// an output (`$.extract.outputs.append_only_config`). Automation Engine resolves a
+// `$.` arg to the upstream output's value (the object, not a string) before it
+// starts publish, and publish reads `{}` as "append-only off". So the property
+// takes either a fixed `AppendOnlySpec` (rendered `{"types": [...]}`) or a
+// `DagRef` (rendered as the string). Unset omits the arg, so contracts that do
+// not set it render exactly as before.
+
+amends "pkl:test"
+
+import "pkl:json"
+import "../examples/publish-controls/app.pkl" as publishControlsApp
+import "../examples/minimal/app.pkl" as minimalApp
+import "fixtures/extra_nodes_publish_override.pkl" as overrideApp
+import "fixtures/lineage_publish_pipeline.pkl" as lineagePipelineApp
+import "../src/App.pkl" as App
+
+local function dagOf(m: Module) =
+  new json.Parser { useMapping = true }.parse(m.output.files["app/generated/manifest.json"].text)["dag"]
+
+local function render(m: Module) = m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local function err(m: Module): String = module.catch(() -> render(m))
+
+local ref = "$.extract.outputs.append_only_config"
+
+local exampleDag = dagOf(publishControlsApp)
+
+// The publish-controls example with the typed pipeline publish's value replaced.
+local function withStepValue(v: Any) = (publishControlsApp) {
+  pipeline { publish { appendOnlyConfig = v } }
+}
+
+// The extraNodes publish override with `appendOnlyConfig` set to `v`.
+local function withNodeValue(v: Any) = (overrideApp) {
+  extraNodes { ["publish"] { appendOnlyConfig = v } }
+}
+
+local function publishArgs(m: Module) = dagOf(m)["publish"]["inputs"]["args"]
+
+facts {
+  ["A DagRef on PublishStep renders the reference string on the publish node"] {
+    exampleDag["publish"]["inputs"]["args"]["append_only_config"] == ref
+  }
+
+  ["A DagRef on an extraNodes PublishNode renders the reference string"] {
+    publishArgs(withNodeValue(ref))["append_only_config"] == ref
+  }
+
+  ["An exact {{param}} placeholder is a DagRef too"] {
+    publishArgs(withNodeValue("{{append-only-config}}"))["append_only_config"] == "{{append-only-config}}"
+  }
+
+  ["An AppendOnlySpec on PublishNode or PublishStep renders the literal object"] {
+    let (node = publishArgs(withNodeValue(new App.AppendOnlySpec { types { "DatabricksGenieAgent"; "DatabricksDashboard" } }))["append_only_config"])
+      node["types"].toList() == List("DatabricksGenieAgent", "DatabricksDashboard")
+    let (step = publishArgs(withStepValue(new App.AppendOnlySpec { types { "Table" } }))["append_only_config"])
+      step["types"].toList() == List("Table")
+  }
+
+  ["A DagRef on LineagePublishNode renders the reference string"] {
+    dagOf((publishControlsApp) {
+      extraNodes { ["lineage-publish"] { appendOnlyConfig = "$.extract.outputs.lineage_append_only_config" } }
+    })["lineage-publish"]["inputs"]["args"]["append_only_config"] == "$.extract.outputs.lineage_append_only_config"
+  }
+
+  ["An unset appendOnlyConfig omits the arg on PublishStep and PublishNode"] {
+    !publishArgs(withStepValue(null)).containsKey("append_only_config")
+    !publishArgs(overrideApp).containsKey("append_only_config")
+    !minimalApp.output.files["app/generated/manifest.json"].text.contains("append_only_config")
+    !lineagePipelineApp.output.files["app/generated/manifest.json"].text.contains("append_only_config")
+  }
+
+  ["appendOnlyConfig changes only that one arg"] {
+    let (with = publishArgs(publishControlsApp).toMap())
+    let (without = publishArgs(withStepValue(null)).toMap())
+      with.remove("append_only_config") == without
+    dagOf(withStepValue(null))["extract"] == exampleDag["extract"]
+    dagOf(withStepValue(null))["lineage-publish"] == exampleDag["lineage-publish"]
+  }
+
+  ["A plain string that is not a DAG reference is refused"] {
+    err(withNodeValue("DatabricksDashboard")).contains("DagRef")
+    err(withStepValue("types: Table")).contains("DagRef")
+  }
+
+  ["Setting append_only_config in args after ...super.args as well is refused"] {
+    err((overrideApp) {
+      extraNodes {
+        ["publish"] = new App.PublishNode {
+          appendOnlyConfig = ref
+          args {
+            ...super.args
+            ["append_only_config"] = ref
+          }
+        }
+      }
+    }).contains("Duplicate definition of member `\"append_only_config\"`")
+  }
+
+  ["Control: the same override with the reference set only on the typed property generates"] {
+    render((overrideApp) {
+      extraNodes {
+        ["publish"] = new App.PublishNode {
+          appendOnlyConfig = ref
+          args {
+            ...super.args
+            ["tag_pipeline_enabled"] = true
+          }
+        }
+      }
+    }).containsKey("app/generated/manifest.json")
+  }
+}
