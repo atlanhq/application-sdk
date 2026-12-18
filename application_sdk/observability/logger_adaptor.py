@@ -1722,7 +1722,7 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         Primary use case is lazy=True for performance-critical debug paths where
         the argument expression is expensive to compute:
 
-            self.logger.opt(lazy=True).debug("record {data}", data=lambda: json.dumps(record))
+            self.logger.opt(lazy=True).debug("record {data}", data=lambda: msgspec.json.encode(record).decode())
 
         The lambda is evaluated only when DEBUG is enabled. Use loguru's {key}
         format (not %-style) when passing lazy kwargs.

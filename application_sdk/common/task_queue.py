@@ -76,13 +76,15 @@ with no signal here, so read that entry before changing either.
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+import msgspec
+
 from application_sdk._logging import get_logger
+from application_sdk.common._json_text import ascii_json_text
 
 __all__ = [
     "APP_NAME_TOKEN",
@@ -366,7 +368,7 @@ def resolve_manifest_tokens(
     deployment_fill = deployment_name or (deployment_fallback or "default")
 
     try:
-        manifest = json.loads(raw)
+        manifest = msgspec.json.decode(raw)
         parse_error = False
     except (ValueError, UnicodeDecodeError):
         manifest = None
@@ -383,9 +385,8 @@ def resolve_manifest_tokens(
             app_name_fill,
             deployment_fill,
         )
-        # ensure_ascii preserves the byte-for-byte ASCII shape of the toolkit's
-        # own json.dumps output, so the reserialize is a no-op save the stamp.
-        raw = json.dumps(manifest, ensure_ascii=True).encode()
+        # Keep the toolkit's spacing and ASCII escapes after stamping.
+        raw = ascii_json_text(manifest).encode("ascii")
     else:
         # A manifest whose task_queue fields cannot be located is served back
         # unstamped and logged at ERROR. That is either a parse failure (the

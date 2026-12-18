@@ -24,7 +24,7 @@ import threading
 from pathlib import Path
 from typing import Any, ClassVar
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.clients.sql import BaseSQLClient
@@ -129,7 +129,7 @@ async def test_transform_entity_does_not_block_the_loop(
     raw_dir.mkdir(parents=True)
     with (raw_dir / "records.json").open("wb") as f:
         for name in ("prod", "stage"):
-            f.write(orjson.dumps({"database_name": name}))
+            f.write(msgspec.json.encode({"database_name": name}))
             f.write(b"\n")
 
     result = await app.probe.run(
@@ -148,7 +148,10 @@ async def test_transform_entity_does_not_block_the_loop(
 async def test_extract_entity_does_not_block_the_loop(
     app: _SlowMapperApp, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real_dumps = orjson.dumps
+    from application_sdk.common.asset_serialization import (
+        raw_record_bytes as real_dumps,
+    )
+
     slowed = {"done": False}
 
     def _slow_dumps(*args: Any, **kwargs: Any) -> bytes:
@@ -159,7 +162,7 @@ async def test_extract_entity_does_not_block_the_loop(
         return real_dumps(*args, **kwargs)
 
     monkeypatch.setattr(
-        "application_sdk.templates._sql_app_entity.orjson.dumps", _slow_dumps
+        "application_sdk.templates._sql_app_entity.raw_record_bytes", _slow_dumps
     )
 
     result = await app.probe.run(

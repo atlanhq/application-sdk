@@ -19,8 +19,9 @@ real output, from ``{field: (format, [field names])}``.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
+
+import msgspec
 
 from conformance.suite.checks.artifact_schema_writer import scan_all
 from conformance.suite.checks.artifact_schema_writer._declarations import (
@@ -43,7 +44,7 @@ def _write_schemas(path: Path, schemas: dict[str, tuple[str, list[str]]]) -> Non
     """Write a well-formed declarations envelope from ``{field: (format, names)}``."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        json.dumps(
+        msgspec.json.encode(
             {
                 "version": 1,
                 "schemas": {
@@ -63,7 +64,7 @@ def _write_schemas(path: Path, schemas: dict[str, tuple[str, list[str]]]) -> Non
                     for field, (fmt, names) in schemas.items()
                 },
             }
-        ),
+        ).decode(),
         encoding="utf-8",
     )
 
@@ -505,7 +506,7 @@ def test_declared_nested_paths_satisfy_their_top_level_field(tmp_path: Path) -> 
     )
     # Re-write with a nested path so the top-level truncation is what matches.
     path = tmp_path / "app" / "generated" / "artifact_schemas.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = msgspec.json.decode(path.read_text(encoding="utf-8"))
     data["schemas"]["transformed_entities"]["fields"].append(
         {
             "name": "attributes.qualifiedName",
@@ -514,7 +515,7 @@ def test_declared_nested_paths_satisfy_their_top_level_field(tmp_path: Path) -> 
             "description": "Stable identity of the entity.",
         }
     )
-    path.write_text(json.dumps(data), encoding="utf-8")
+    path.write_text(msgspec.json.encode(data).decode(), encoding="utf-8")
 
     src = _writer_source(
         filename="entities.ndjson",

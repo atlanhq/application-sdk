@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
+import msgspec
 import pydantic
 import pytest
 from pydantic import Field
@@ -276,7 +276,7 @@ def test_seed_dag_takes_run_scoped_args_from_the_substitutions_hook(
 ) -> None:
     manifest = tmp_path / "manifest.json"
     manifest.write_text(
-        json.dumps(
+        msgspec.json.encode(
             {
                 "dag": {
                     "delete": {
@@ -290,7 +290,7 @@ def test_seed_dag_takes_run_scoped_args_from_the_substitutions_hook(
                     }
                 }
             }
-        )
+        ).decode()
     )
 
     class _WithManifest(_SystemSuite):
@@ -324,7 +324,7 @@ def _manifest(tmp_path: Path, dag: dict[str, Any] | None = None) -> str:
             "inputs": {"task_queue": _QUEUE, "args": {}},
         }
     }
-    manifest.write_text(json.dumps({"dag": dag or default}))
+    manifest.write_text(msgspec.json.encode({"dag": dag or default}).decode())
     return str(manifest)
 
 

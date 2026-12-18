@@ -60,7 +60,7 @@ is receiver-blind and that shape is dominated by lookalikes passing something
 else first (``zipfile_handle.open(member)``).
 
 The remedy in the message is site-specific.  When the read feeds
-``orjson.loads`` / ``json.loads`` — both accept ``bytes`` natively — the fix is
+``msgspec.json.decode`` / ``json.loads`` — both accept ``bytes`` natively — the fix is
 ``read_bytes()``, not an added ``encoding=`` kwarg: the decode is a wasted round
 trip *and* the entire source of the locale dependency.  Everywhere else the
 remedy names ``encoding="utf-8"`` and the shared ``safe_read_text`` helper.
@@ -364,10 +364,19 @@ def _is_read_text_call(node: ast.AST) -> bool:
 def _parser_name(func: ast.expr) -> str | None:
     """Return the display name of a bytes-accepting parser call, else ``None``.
 
-    Matches ``orjson.loads(...)`` / ``json.loads(...)`` by attribute and a bare
+    Matches ``msgspec.json.decode(...)`` / ``json.loads(...)`` by attribute and a bare
     imported ``loads(...)`` by name.  The receiver is included when there is one
     so the remedy can name the parser it actually saw.
     """
+    if (
+        isinstance(func, ast.Attribute)
+        and func.attr == "decode"
+        and isinstance(func.value, ast.Attribute)
+        and func.value.attr == "json"
+        and isinstance(func.value.value, ast.Name)
+        and func.value.value.id == "msgspec"
+    ):
+        return "msgspec.json.decode"
     if isinstance(func, ast.Attribute) and func.attr in _BYTES_PARSERS:
         receiver = func.value
         if isinstance(receiver, ast.Name):

@@ -19,8 +19,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import msgspec
 import obstore
-import orjson
 import pytest
 
 from application_sdk import constants
@@ -126,7 +126,7 @@ class TestGetBytesAndGetJson:
 
     async def test_get_json_on_non_json_raises(self, store) -> None:
         await _put("not-json.txt", b"plain text", store)
-        with pytest.raises(orjson.JSONDecodeError):
+        with pytest.raises(msgspec.DecodeError):
             await get_json("not-json.txt", store=store)
 
     async def test_store_is_keyword_only(self, store) -> None:
@@ -639,18 +639,18 @@ class TestPutJson:
         payload = {"workflow_id": "wf-1", "count": 42}
         await put_json("configs/wf-1.json", payload, store)
         raw = await _get_bytes("configs/wf-1.json", store)
-        assert raw == orjson.dumps(payload)
+        assert raw == msgspec.json.encode(payload)
 
     async def test_normalises_staging_path_by_default(self, store) -> None:
         staging = os.path.join(constants.TEMPORARY_PATH, "configs/wf-2.json")
         await put_json(staging, {"x": 1}, store)
         raw = await _get_bytes("configs/wf-2.json", store)
-        assert raw == orjson.dumps({"x": 1})
+        assert raw == msgspec.json.encode({"x": 1})
 
     async def test_normalize_false_uses_exact_key(self, store) -> None:
         await put_json("exact/key.json", [1, 2, 3], store, normalize=False)
         raw = await _get_bytes("exact/key.json", store, normalize=False)
-        assert raw == orjson.dumps([1, 2, 3])
+        assert raw == msgspec.json.encode([1, 2, 3])
 
     async def test_accepts_list_and_primitives(self, store) -> None:
         for value, key in [
@@ -662,14 +662,16 @@ class TestPutJson:
         ]:
             await put_json(key, value, store)
             raw = await _get_bytes(key, store)
-            assert raw == orjson.dumps(value), f"serialisation mismatch for key={key!r}"
+            assert raw == msgspec.json.encode(value), (
+                f"serialisation mismatch for key={key!r}"
+            )
 
     async def test_writes_tuples_as_arrays(self, store) -> None:
         """A tuple keeps its items, so it is written, not refused: apps pass
         pydantic ``Tuple`` fields through ``model_dump()`` (FND-5458 audit)."""
         await put_json("tuples.json", {"cands": [("g", "q", "t")]}, store)
         raw = await _get_bytes("tuples.json", store)
-        assert orjson.loads(raw) == {"cands": [["g", "q", "t"]]}
+        assert msgspec.json.decode(raw) == {"cands": [["g", "q", "t"]]}
 
     async def test_writes_str_and_int_enums_as_their_value(self, store) -> None:
         """A StrEnum/IntEnum member is a str/int, written as its value."""
@@ -682,14 +684,14 @@ class TestPutJson:
 
         await put_json("enums.json", {"c": Colour.RED, "s": Size.BIG}, store)
         raw = await _get_bytes("enums.json", store)
-        assert orjson.loads(raw) == {"c": "red", "s": 3}
+        assert msgspec.json.decode(raw) == {"c": "red", "s": 3}
 
     async def test_writes_a_value_shared_by_two_branches(self, store) -> None:
         """Only a container inside itself is a cycle, not one seen twice."""
         shared = {"x": [1, 2]}
         await put_json("shared.json", {"a": shared, "b": [shared, shared]}, store)
         raw = await _get_bytes("shared.json", store)
-        assert orjson.loads(raw)["b"] == [{"x": [1, 2]}, {"x": [1, 2]}]
+        assert msgspec.json.decode(raw)["b"] == [{"x": [1, 2]}, {"x": [1, 2]}]
 
     async def test_depth_matches_the_encoder_limit(self, store) -> None:
         def nested(levels: int) -> list:

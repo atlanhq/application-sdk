@@ -8,9 +8,10 @@ entrypoints) and the scripted ``TenantRoutes`` stand-in used by
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
+
+import msgspec
 
 from application_sdk.testing._setup_routes import (
     AppIdentity,
@@ -121,7 +122,7 @@ def _configmap_response(
         "apiVersion": "v1",
         "kind": "ConfigMap",
         "metadata": {"name": name},
-        "data": {"config": json.dumps(schema)},
+        "data": {"config": msgspec.json.encode(schema).decode()},
     }
 
 
@@ -179,7 +180,9 @@ def _write_bundle(root: Path) -> None:
     # atlan-clickhouse-app and atlan-mysql-app.
     (generated).mkdir(parents=True)
     (generated / "atlan-connectors-clickhouse.json").write_text(
-        json.dumps({"connector": "clickhouse", "config": {"properties": {}}})
+        msgspec.json.encode(
+            {"connector": "clickhouse", "config": {"properties": {}}}
+        ).decode()
     )
     for entrypoint, config_id in (
         ("crawler", "clickhouse-crawler"),
@@ -191,10 +194,10 @@ def _write_bundle(root: Path) -> None:
         # A bundle emits one per entrypoint. It sorts FIRST of the three —
         # see `_write_flat` and TestNonFormSiblings for why that matters.
         (directory / "artifact_schemas.json").write_text(
-            json.dumps({"version": 1, "artifacts": {}})
+            msgspec.json.encode({"version": 1, "artifacts": {}}).decode()
         )
         (directory / f"{config_id}.json").write_text(
-            json.dumps(_workflow_config(config_id))
+            msgspec.json.encode(_workflow_config(config_id)).decode()
         )
 
 
@@ -211,13 +214,17 @@ def _write_flat(root: Path) -> None:
     # manifest, then the form. Both of the first two sort BEFORE `mysql.json`,
     # which is the whole point — see TestNonFormSiblings.
     (generated / "artifact_schemas.json").write_text(
-        json.dumps({"version": 1, "artifacts": {}})
+        msgspec.json.encode({"version": 1, "artifacts": {}}).decode()
     )
     # Real shape: a `config`, no top-level `id`.
     (generated / "atlan-connectors-mysql.json").write_text(
-        json.dumps({"connector": "mysql", "config": {"properties": {"host": {}}}})
+        msgspec.json.encode(
+            {"connector": "mysql", "config": {"properties": {"host": {}}}}
+        ).decode()
     )
-    (generated / "mysql.json").write_text(json.dumps(_workflow_config("mysql")))
+    (generated / "mysql.json").write_text(
+        msgspec.json.encode(_workflow_config("mysql")).decode()
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -13,9 +13,9 @@ name-first pick that keeps the *next* new sibling from repeating FND-1682.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from application_sdk.common._generated_tree import (
@@ -33,7 +33,9 @@ def _write(directory: Path, *names: str) -> None:
     """Create *names* under *directory* with throwaway JSON content."""
     directory.mkdir(parents=True, exist_ok=True)
     for name in names:
-        (directory / name).write_text(json.dumps({"stem": Path(name).stem}))
+        (directory / name).write_text(
+            msgspec.json.encode({"stem": Path(name).stem}).decode()
+        )
 
 
 class TestIsFormConfigMap:

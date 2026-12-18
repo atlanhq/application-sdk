@@ -40,7 +40,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any, Final, TypeVar, get_args
 
-import orjson
+import msgspec
 from pydantic import BaseModel, ValidationError
 
 from application_sdk._logging import get_logger
@@ -154,9 +154,9 @@ def _declares_sources(value: Any) -> bool:
     """Whether *value* opts into declared sources (``format`` / ``value-sources``)."""
     if isinstance(value, str):
         try:
-            value = orjson.loads(value)
+            value = msgspec.json.decode(value)
         except (
-            orjson.JSONDecodeError
+            msgspec.DecodeError
         ):  # conformance: ignore[E002] not JSON: not a declared payload
             return False
     return isinstance(value, dict) and any(key in value for key in DECLARED_SOURCE_KEYS)

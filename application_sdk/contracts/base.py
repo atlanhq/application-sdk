@@ -58,6 +58,7 @@ Evolution:
 
 import hashlib
 import inspect
+import math
 import posixpath
 import re
 import sys
@@ -65,8 +66,8 @@ import types
 import typing
 import warnings
 from collections.abc import Iterable
-from dataclasses import dataclass, is_dataclass
-from datetime import timedelta
+from dataclasses import dataclass, fields, is_dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from ipaddress import (
@@ -92,7 +93,7 @@ from typing import (
     runtime_checkable,
 )
 
-import orjson
+import msgspec
 import typing_extensions
 from pydantic import (
     AnyUrl,
@@ -248,7 +249,7 @@ class OutputStatus(SerializableEnum):
 # Canonical encoding for Input.config_hash()
 # =============================================================================
 
-#: Types orjson cannot encode natively whose ``str()`` depends only on the
+#: Types whose canonical representation depends only on the
 #: value, never on the process (no hash seed, no ``id()``), so it is a
 #: canonical form. ``SecretStr`` / ``SecretBytes`` render masked: a changed
 #: secret leaves the hash alone, which keeps secrets out of the workflow IDs
@@ -275,28 +276,47 @@ _STR_CANONICAL_TYPES: tuple[type, ...] = (
 )
 
 
-#: Marks the ``TypeError`` :func:`_canonical_default` raises, so
-#: ``config_hash()`` can tell it apart from orjson's own encoder errors after
-#: orjson wraps it. A plain ``TypeError``, not a subclass: it never escapes
-#: ``config_hash()``, and every SDK exception class must be an ``AppError``.
 _NO_CANONICAL_FORM = "has no canonical form"
 
 
 def _canonical_default(obj: object) -> object:
-    """orjson ``default=`` hook giving every non-native value one canonical form.
+    """Normalize values before encoding to keep existing config hashes stable.
 
-    orjson encodes str, int, float, bool, None, dict, list, tuple, datetime,
-    date, time, UUID, Enum and dataclasses itself; everything else lands here.
     A set's iteration order follows the per-process string hash seed, so its
     members are sorted by their own canonical encoding: a total order for any
     member type, including members that do not compare (Enums, mixed types).
     """
+    if type(obj) is int and not -(2**63) <= obj < 2**64:
+        raise TypeError("Integer exceeds the config hash range")
+    if is_dataclass(obj) and not isinstance(obj, type):
+        # Sorting applies to mappings, but a dataclass historically retained
+        # declaration order. Encode each field canonically before wrapping it.
+        record = {
+            field.name: msgspec.Raw(_canonical_json(getattr(obj, field.name)))
+            for field in fields(obj)
+            if not field.name.startswith("_")
+        }
+        return msgspec.Raw(msgspec.json.encode(record))
+    if isinstance(obj, dict):
+        return {key: _canonical_default(val) for key, val in obj.items()}
+    if isinstance(obj, (tuple, list)):
+        return [_canonical_default(item) for item in obj]
+    if isinstance(obj, float) and abs(obj) >= 1e16 and math.isfinite(obj):
+        # Config hashes historically include the plus sign in positive exponents.
+        # Only a finite built-in float's numeric representation can enter Raw.
+        return msgspec.Raw(float.__repr__(obj).encode("ascii"))
+    if isinstance(obj, datetime):
+        return obj.isoformat()
     if isinstance(obj, BaseModel):
-        return obj.model_dump()
+        return _canonical_default(obj.model_dump())
     if isinstance(obj, set | frozenset):
-        return sorted(obj, key=_canonical_json)
+        return [_canonical_default(item) for item in sorted(obj, key=_canonical_json)]
     if isinstance(obj, _STR_CANONICAL_TYPES):
         return str(obj)
+    return obj
+
+
+def _unsupported_config_value(obj: object) -> object:
     raise TypeError(
         f"a value of type {type(obj).__module__}.{type(obj).__qualname__}"
         f" {_NO_CANONICAL_FORM}; exclude the field via _config_hash_exclude or"
@@ -306,7 +326,9 @@ def _canonical_default(obj: object) -> object:
 
 def _canonical_json(value: object) -> bytes:
     """Encode ``value`` to bytes that are equal in every process for equal values."""
-    return orjson.dumps(value, option=orjson.OPT_SORT_KEYS, default=_canonical_default)
+    return msgspec.json.encode(
+        _canonical_default(value), order="sorted", enc_hook=_unsupported_config_value
+    )
 
 
 # =============================================================================
@@ -601,15 +623,8 @@ class Input(BaseModel):
 
         try:
             content = _canonical_json(data)
-        except orjson.JSONEncodeError as exc:
-            # orjson wraps whatever ``default=`` raised, once per nesting
-            # level (a set member encodes through a nested dumps call).
-            # Surface our own message, which names the type and never the
-            # value; any other cause stays on the traceback only.
-            cause: BaseException | None = exc.__cause__
-            while isinstance(cause, orjson.JSONEncodeError) and cause.__cause__:
-                cause = cause.__cause__
-            detail = str(cause) if _NO_CANONICAL_FORM in str(cause) else ""
+        except (TypeError, msgspec.EncodeError, RecursionError) as exc:
+            detail = str(exc) if _NO_CANONICAL_FORM in str(exc) else ""
             raise TypeError(
                 f"{type(self).__name__}.config_hash() cannot hash this input"
                 + (f": {detail}" if detail else "")

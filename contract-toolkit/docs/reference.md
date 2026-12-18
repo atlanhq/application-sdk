@@ -25,7 +25,7 @@ as ruff does with its default settings:
   `__future__`, standard library, then third-party sections; `import x` before
   `from x import ...`; modules in order; names ordered constants, then classes,
   then the rest; one module imported once. `application_sdk` is third-party, as
-  it is in an app repo, so it shares a block with `pydantic` and `orjson`.
+  it is in an app repo, so it shares a block with `pydantic` and `msgspec`.
 - **Lines over 88 columns** are wrapped in ruff's order of preference. First,
   split the value's own brackets, with the arguments on one indented line if
   they fit, else one per line with a trailing comma. Next, wrap the value in

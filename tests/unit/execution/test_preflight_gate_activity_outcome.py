@@ -7,11 +7,11 @@ names the failed check and its reason.
 
 from __future__ import annotations
 
-import json
 import warnings
 from typing import Any
 from unittest import mock
 
+import msgspec
 import pytest
 
 from application_sdk.errors.categories import FailureCategory
@@ -222,7 +222,7 @@ class TestPreflightGateOutcomeEvent:
         assert ev["reason"] == "AUTH"
         # Pin the full row on the would_block path too, mirroring the block path,
         # so an error_code/duration_ms field drop is caught here as well.
-        assert json.loads(ev[CHECK_MATRIX_KEY]) == [
+        assert msgspec.json.decode(ev[CHECK_MATRIX_KEY]) == [
             {
                 "name": "auth",
                 "passed": False,
@@ -360,7 +360,7 @@ class TestPreflightGateOutcomeEvent:
         await _verdict_gate(out)(PreflightGateInput())
         ev = _outcome_event(capture_preflight_outcomes)
         assert isinstance(ev[CHECK_MATRIX_KEY], str)
-        assert json.loads(ev[CHECK_MATRIX_KEY]) == [
+        assert msgspec.json.decode(ev[CHECK_MATRIX_KEY]) == [
             {
                 "name": "auth",
                 "passed": False,
@@ -389,7 +389,7 @@ class TestPreflightGateOutcomeEvent:
         )
         with pytest.raises(ApplicationError):
             await _verdict_gate(out)(PreflightGateInput())
-        matrix = json.loads(
+        matrix = msgspec.json.decode(
             _outcome_event(capture_preflight_outcomes)[CHECK_MATRIX_KEY]
         )
         # Pin the full row on the block path too, so error_code/duration_ms drift
@@ -406,7 +406,7 @@ class TestPreflightGateOutcomeEvent:
     async def test_check_matrix_implausible_duration_coerced_to_sentinel(
         self, capture_preflight_outcomes
     ) -> None:
-        # nan/inf (orjson would emit null) and negatives collapse to the -1.0
+        # nan/inf (msgspec would emit null) and negatives collapse to the -1.0
         # "not measured" sentinel so the ClickHouse row stays numeric and
         # garbage never reads as a real duration; never raised (a raise here
         # would fail the gate open and lose the whole event).
@@ -420,7 +420,7 @@ class TestPreflightGateOutcomeEvent:
             ],
         )
         await _verdict_gate(out)(PreflightGateInput())
-        matrix = json.loads(
+        matrix = msgspec.json.decode(
             _outcome_event(capture_preflight_outcomes)[CHECK_MATRIX_KEY]
         )  # must parse
         assert [row["duration_ms"] for row in matrix] == [-1.0, -1.0, -1.0, -1.0]
@@ -447,7 +447,7 @@ class TestPreflightGateOutcomeEvent:
             ],
         )
         await _verdict_gate(out)(PreflightGateInput())
-        (row,) = json.loads(
+        (row,) = msgspec.json.decode(
             _outcome_event(capture_preflight_outcomes)[CHECK_MATRIX_KEY]
         )
         assert set(row) == {"name", "passed", "error_code", "duration_ms"}
@@ -488,7 +488,7 @@ class TestEmitPreflightCheckOutcome:
         assert kwargs["checks"] == 1
         assert kwargs[PREFLIGHT_SURFACE_KEY] == "http"
         assert kwargs["request_id"] == "r-1"
-        assert json.loads(kwargs[CHECK_MATRIX_KEY])[0]["name"] == "auth"
+        assert msgspec.json.decode(kwargs[CHECK_MATRIX_KEY])[0]["name"] == "auth"
         assert FAILURE_AUDIENCE_KEY not in kwargs
 
     def test_sdr_not_ready_is_error_with_reason_and_audience(self) -> None:

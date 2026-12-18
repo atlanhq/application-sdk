@@ -5,7 +5,7 @@ from types import ModuleType
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
-import orjson
+import msgspec
 import pytest
 from hypothesis import given
 
@@ -257,7 +257,7 @@ def test_dataframe_type_daft_emits_deprecation_warning() -> None:
 
 
 # ---------------------------------------------------------------------------
-# orjson-backed batched read tests
+# msgspec-backed batched read tests
 # ---------------------------------------------------------------------------
 
 
@@ -265,12 +265,12 @@ def _write_json_file(tmp_path: Path, name: str, records: list[dict]) -> str:
     """Write newline-delimited JSON and return its path."""
     path = tmp_path / name
     with open(path, "wb") as f:
-        f.writelines(orjson.dumps(record) + b"\n" for record in records)
+        f.writelines(msgspec.json.encode(record) + b"\n" for record in records)
     return str(path)
 
 
 async def test_read_batches_yields_dataframes(tmp_path: Path) -> None:
-    """_get_batched_dataframe yields pd.DataFrame batches via orjson line reading."""
+    """_get_batched_dataframe yields pd.DataFrame batches via msgspec line reading."""
     import pandas as pd
 
     records = [{"id": i, "name": f"item-{i}"} for i in range(5)]
@@ -366,12 +366,12 @@ async def test_read_batches_multiple_files(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# orjson-backed non-batched read test
+# msgspec-backed non-batched read test
 # ---------------------------------------------------------------------------
 
 
 async def test_read_returns_pandas_dataframe(tmp_path: Path) -> None:
-    """read() returns a pandas DataFrame built from orjson-decoded records."""
+    """read() returns a pandas DataFrame built from msgspec-decoded records."""
     import pandas as pd
 
     records = [{"id": i, "val": f"v{i}"} for i in range(4)]
@@ -415,7 +415,7 @@ async def test_read_returns_pandas_values_for_missing_keys(tmp_path: Path) -> No
 
 
 def test_deprecation_notice_says_to_fix_callers_of_pandas_coercion() -> None:
-    """The notice warns that orjson drops the pandas coercion and names the caller fixes."""
+    """The notice warns that msgspec drops the pandas coercion and names the caller fixes."""
     with pytest.warns(
         DeprecationWarning, match="JsonFileReader is deprecated"
     ) as caught:
@@ -680,11 +680,11 @@ async def test_read_batches_empty_json_file(tmp_path: Path) -> None:
 async def test_read_batches_malformed_jsonl_raises_format_read_error(
     tmp_path: Path,
 ) -> None:
-    """read_batches() wraps orjson.JSONDecodeError in FormatReadError.
+    """read_batches() wraps msgspec.DecodeError in FormatReadError.
 
-    The orjson contract requires JSONL (one JSON object per line). A malformed
-    line raises orjson.JSONDecodeError, which the reader must surface as
-    FormatReadError (not the raw orjson exception).
+    The msgspec contract requires JSONL (one JSON object per line). A malformed
+    line raises msgspec.DecodeError, which the reader must surface as
+    FormatReadError (not the raw msgspec exception).
     """
     from application_sdk.storage.formats.format_errors import FormatReadError
 
@@ -705,7 +705,7 @@ async def test_read_batches_malformed_jsonl_raises_format_read_error(
         with pytest.raises(FormatReadError) as exc_info:
             async for _ in reader.read_batches():
                 pass
-        assert isinstance(exc_info.value.cause, orjson.JSONDecodeError)
+        assert isinstance(exc_info.value.cause, msgspec.DecodeError)
 
 
 async def test_read_batches_skips_blank_lines(tmp_path: Path) -> None:

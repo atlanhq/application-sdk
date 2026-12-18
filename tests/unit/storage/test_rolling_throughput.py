@@ -5,7 +5,7 @@
 slower. Each test writes the same 200k rows (20 batches of 10k) through the
 deprecated writer, including its per-slice ``gc.collect()``, and through
 ``RollingFileWriter`` in the shape the migration guide documents — DataFrame
-batches for Parquet, ``list[dict]`` + orjson for JSON — and asserts the
+batches for Parquet, ``list[dict]`` + msgspec for JSON — and asserts the
 replacement is no slower.
 
 Uploads are excluded on both sides: ``RollingFileWriter`` leaves them to the
@@ -35,7 +35,7 @@ from typing import Any
 import pytest
 
 pd = pytest.importorskip("pandas")
-orjson = pytest.importorskip("orjson")
+msgspec = pytest.importorskip("msgspec")
 
 from application_sdk.storage.formats.json import JsonFileWriter  # noqa: E402
 from application_sdk.storage.formats.parquet import ParquetFileWriter  # noqa: E402
@@ -77,7 +77,7 @@ def _flush_jsonl(batches: list[list[dict[str, Any]]], path: str) -> None:
     with open(path, "wb") as fh:
         for batch in batches:
             for record in batch:
-                fh.write(orjson.dumps(record))
+                fh.write(msgspec.json.encode(record))
                 fh.write(b"\n")
 
 

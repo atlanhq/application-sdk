@@ -54,13 +54,14 @@ import ast
 import contextlib
 import importlib.resources as _ir
 import importlib.util
-import json
 import os
 import sys
 import typing
 from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
+
+import msgspec
 
 from conformance.suite.checks.prescriptions._error_code_prefix import (
     ClassRecord,
@@ -264,7 +265,7 @@ def build_sdk_contract_fields(sdk_pkg: Path) -> dict[str, object]:
 
 def serialize(table: dict[str, object]) -> str:
     """Deterministic JSON so ``--check`` is a stable staleness gate."""
-    return json.dumps(table, indent=2) + "\n"
+    return msgspec.json.format(msgspec.json.encode(table), indent=2).decode() + "\n"
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:

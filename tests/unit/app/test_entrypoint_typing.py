@@ -9,10 +9,11 @@ that uses both forms and checks the revealed types and the absence of errors.
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 from pathlib import Path
+
+import msgspec
 
 _PROBE = """
 from dataclasses import dataclass
@@ -55,7 +56,7 @@ def test_decorated_entrypoints_keep_the_method_signature(tmp_path: Path) -> None
     probe = tmp_path / "probe.py"
     probe.write_text(_PROBE, encoding="utf-8")
     (tmp_path / "pyrightconfig.json").write_text(
-        json.dumps({"pythonVersion": "3.11"}), encoding="utf-8"
+        msgspec.json.encode({"pythonVersion": "3.11"}).decode(), encoding="utf-8"
     )
 
     result = subprocess.run(
@@ -77,7 +78,7 @@ def test_decorated_entrypoints_keep_the_method_signature(tmp_path: Path) -> None
     )
     # 0: no errors, 1: errors reported. Anything else is pyright failing to run.
     assert result.returncode in (0, 1), result.stderr or result.stdout[:2000]
-    report = json.loads(result.stdout)
+    report = msgspec.json.decode(result.stdout)
     assert report["summary"]["filesAnalyzed"] == 1
 
     diagnostics = report["generalDiagnostics"]

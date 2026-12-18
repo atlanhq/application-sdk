@@ -172,9 +172,9 @@ async def test_read_json_object_raises_the_marker_without_a_cause(
 
     class _Request:
         async def json(self):
-            import json
+            import msgspec
 
-            return json.loads(body)
+            return msgspec.json.decode(body)
 
     with pytest.raises(RequestContractError, match=reason) as caught:
         await read_json_object(_Request())

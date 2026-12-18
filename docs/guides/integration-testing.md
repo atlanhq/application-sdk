@@ -31,7 +31,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-import orjson
+import msgspec
 import pytest
 import pytest_asyncio
 from application_sdk.dev import embedded_runtime
@@ -104,7 +104,7 @@ def infrastructure(store_root: Path) -> InfrastructureContext:
     """Mock infrastructure — seeds your credentials from env vars."""
     secrets: dict[str, str] = {}
     if os.environ.get("E2E_YOURAPP_HOST"):
-        secrets[_CREDENTIAL_KEY] = orjson.dumps({
+        secrets[_CREDENTIAL_KEY] = msgspec.json.encode({
             "host": os.environ["E2E_YOURAPP_HOST"],
             # ... rest of credential fields
         }).decode()

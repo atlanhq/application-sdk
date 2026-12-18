@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.app.base import App
@@ -133,14 +133,14 @@ def generated_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "application_sdk.validation.sources.CONTRACT_GENERATED_DIR", str(generated)
     )
     (generated / "artifact_schemas.json").write_bytes(
-        orjson.dumps({"version": 1, "schemas": _DECLARED})
+        msgspec.json.encode({"version": 1, "schemas": _DECLARED})
     )
     return generated
 
 
 def _ndjson(tmp_path: Path, name: str, records: list[dict[str, Any]]) -> str:
     path = tmp_path / name
-    path.write_bytes(b"\n".join(orjson.dumps(r) for r in records) + b"\n")
+    path.write_bytes(b"\n".join(msgspec.json.encode(r) for r in records) + b"\n")
     return str(path)
 
 
@@ -662,7 +662,7 @@ class TestBrokenValidatorAlwaysFailsOpen:
         # well-formed JSON, but a shape nobody promised — `_parse_schemas` raises
         # ArtifactDeclarationError rather than best-effort parsing it.
         (generated / "artifact_schemas.json").write_bytes(
-            orjson.dumps({"version": 999, "schemas": _DECLARED})
+            msgspec.json.encode({"version": 999, "schemas": _DECLARED})
         )
         monkeypatch.setattr(
             "application_sdk.validation.sources.CONTRACT_GENERATED_DIR", str(generated)
@@ -686,7 +686,7 @@ class TestBrokenValidatorAlwaysFailsOpen:
         generated = tmp_path / "generated"
         generated.mkdir()
         (generated / "artifact_schemas.json").write_bytes(
-            orjson.dumps({"version": 999, "schemas": _DECLARED})
+            msgspec.json.encode({"version": 999, "schemas": _DECLARED})
         )
         monkeypatch.setattr(
             "application_sdk.validation.sources.CONTRACT_GENERATED_DIR", str(generated)

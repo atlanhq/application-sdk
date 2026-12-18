@@ -7,9 +7,9 @@ grade, and every class that is not an SDK-harness class.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite.checks.e2e_system_app_base import (
@@ -392,5 +392,5 @@ def test_cli_default_scan_finds_e2e_suites(tmp_path: Path) -> None:
     _suite(tmp_path, _PLAIN_SUITE)
     sarif_file = tmp_path / "out.sarif"
     main(["--root", str(tmp_path), "--sarif-output", str(sarif_file)])
-    results = json.loads(sarif_file.read_text())["runs"][0]["results"]
+    results = msgspec.json.decode(sarif_file.read_text())["runs"][0]["results"]
     assert [r["ruleId"] for r in results] == [RULE_T026]

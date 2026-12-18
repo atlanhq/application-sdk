@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.scorecard.compute import build_scorecard
@@ -23,11 +23,11 @@ def test_vendored_schema_is_fresh() -> None:
     """The vendored scorecard-schema-1.0.json must match the model.
 
     Regenerate with:
-        uv run python -c "import json; from conformance.scorecard.validate \\
+        uv run python -c "import msgspec; from conformance.scorecard.validate \\
           import scorecard_json_schema, _SCHEMA_PATH; \\
-          _SCHEMA_PATH.write_text(json.dumps(scorecard_json_schema(), indent=2)+chr(10))"
+          _SCHEMA_PATH.write_bytes(msgspec.json.format(msgspec.json.encode(scorecard_json_schema()), indent=2)+bytes([10]))"
     """
-    vendored = json.loads(Path(_SCHEMA_PATH).read_text(encoding="utf-8"))
+    vendored = msgspec.json.decode(Path(_SCHEMA_PATH).read_text(encoding="utf-8"))
     assert vendored == scorecard_json_schema(), (
         "scorecard-schema-1.0.json is stale — regenerate it from the model"
     )

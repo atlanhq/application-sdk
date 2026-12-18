@@ -560,9 +560,9 @@ async def _publish_event_via_binding(
 
     event = _enrich_event_metadata(event)
 
-    import orjson  # lazy import: avoid top-level for interceptor module load time  # noqa: PLC0415 — cold path: only on auth refresh
+    import msgspec  # lazy import: avoid top-level for interceptor module load time  # noqa: PLC0415 — cold path: only on auth refresh
 
-    payload = orjson.dumps(event.model_dump(mode="json"))
+    payload = msgspec.json.encode(event.model_dump(mode="json"))
     binding_metadata: dict[str, str] = {"content-type": "application/json"}
 
     binding_metadata.update(await _get_event_auth_headers())

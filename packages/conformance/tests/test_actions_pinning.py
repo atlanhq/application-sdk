@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite.checks.actions_pinning import (
@@ -183,7 +183,7 @@ def test_main_sarif_output_validates(tmp_path: Path) -> None:
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     validate_sarif(report)
 
 
@@ -202,7 +202,7 @@ def test_main_c001_result_is_failing(tmp_path: Path) -> None:
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     failing = [
         r
         for r in report.runs[0].results

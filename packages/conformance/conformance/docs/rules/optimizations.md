@@ -5,7 +5,7 @@
 
 # Optimisation / Recommendation Rules (O-series)
 
-**6 rules** · Checker: `suite.checks.optimizations` (AST-based)
+**8 rules** · Checker: `suite.checks.optimizations` (AST-based)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -23,95 +23,49 @@ reassigned.
 
 | ID | Name | Tier | Scope | Category | Autofixable | Since |
 |---|---|---|---|---|---|---|
-| [O001](#o001) | `OrjsonOverStdlibJson` | `warn` | `both` | `canonical-dependency` | yes | 0.3.0 |
+| [O001](#o001) | `MsgspecOverStdlibJson` | `warn` | `both` | `canonical-dependency` | yes | 0.3.0 |
 | [O002](#o002) | `LegacyAssetSerialization` | `warn` | `app` | `asset-mapper` | — | 0.8.0 |
 | [O003](#o003) | `UntypedAssetMapperReturn` | `warn` | `app` | `asset-mapper` | — | 0.8.0 |
 | [O004](#o004) | `LegacyPyatlanAssetImport` | `warn` | `app` | `asset-mapper` | — | 0.8.0 |
 | [O005](#o005) | `UnresolvedAppNamePlaceholder` | `warn` | `both` | `dag-write-path` | yes | 0.18.0 |
 | [O006](#o006) | `DirectRocksdictImport` | `warn` | `app` | `canonical-dependency` | — | 0.18.0 |
+| [O007](#o007) | `ReplaceOrjson` | `warn` | `both` | `canonical-dependency` | yes | 0.68.0 |
+| [O008](#o008) | `OrjsonImport` | `warn` | `both` | `canonical-dependency` | yes | 0.68.0 |
 
 ---
 
-## O001 — `OrjsonOverStdlibJson` {#o001}
+## O001 — `MsgspecOverStdlibJson` {#o001}
 
 **Tier:** `warn` · **Scope:** `both` · **Category:** `canonical-dependency` · **Autofixable:** yes · **Since:** 0.3.0
 
-> json.dumps()/json.loads() — prefer orjson (a core SDK dependency, ~10x faster)
+> Prefer msgspec.json.encode and msgspec.json.decode on hot paths
 
-**Rationale:** orjson is already a core SDK dependency — zero incremental cost — and on hot paths the
-~10x throughput advantage compounds at fleet scale. WARN (not block) because orjson
-returns bytes not str and has a different option API, and rejects deeply nested values
-and integers above 64 bits, so each site needs human judgment before migrating.
+**Rationale:** The SDK provides msgspec for fast JSON handling. Check text and binary boundaries before
+changing an existing consumer.
 
 ### What correct looks like
 
-- **Compliant example:** atlan-metabase-app app/utils.py — `write_jsonl` and `read_jsonl` serialise with
-  `orjson.dumps` / `orjson.loads`, and the stdlib json module is imported nowhere under
-  app/. orjson is a core SDK dependency, so there is no install cost to paying for the
-  speed.
+- **Compliant example:** atlan-metabase-app app/utils.py — write_jsonl and read_jsonl process JSON lines as UTF-8
+  bytes.
 - **Fix by:** [`programs/areas/optimizations.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/optimizations.prose.md)
 - **Already correct when:** A justified inline `# conformance: ignore[O001] <reason>` IS the correct end state for a
-  `json.dumps` only when all three hold. (1) orjson cannot reproduce the call's output:
-  the call does not already pass both `separators=(",", ":")` and `ensure_ascii=False`,
-  or its input can hold an integer above 64 bits. A call that passes both on 64-bit-safe
-  input is byte-identical to `orjson.dumps(...).decode()` and makes the swap. (2) The
-  encoded string is stored as one attribute or field value, and a consumer outside the
-  app hashes or byte-compares that value as text. (3) The reason names the attribute key
-  or field and the location (repo and file:line) where that consumer hashes or compares
-  it as text. A `dumps` that serializes a whole entity or document does not qualify,
-  even when the document is later hashed: the publish app parses the document before it
-  diffs it, and there is no single attribute key to cite, so that site makes the swap. A
-  directive whose reason names no attribute key or no comparison location, or names a
-  consumer that only parses the JSON or sits inside the app, is unremediated: make the
-  swap.
+  `json.dumps` only when all three hold. (1) msgspec cannot reproduce the call's bytes.
+  Check compact separators and UTF-8 (`separators=(",", ":")` and `ensure_ascii=False`),
+  float formatting and any integer above 64 bits. A call verified against its actual
+  input is byte-identical to `msgspec.json.encode(...).decode()` and makes the swap. (2)
+  The encoded string is stored as one attribute or field value, and a consumer outside
+  the app hashes or byte-compares that value as text. (3) The reason names the attribute
+  key or field and the location (repo and file:line) where that consumer hashes or
+  compares it as text. A `dumps` that serializes a whole entity or document does not
+  qualify, even when the document is later hashed: the publish app parses the document
+  before it diffs it, and there is no single attribute key to cite, so that site makes
+  the swap. A directive whose reason names no attribute key or no comparison location,
+  or names a consumer that only parses the JSON or sits inside the app, is unremediated:
+  make the swap.
 
-`orjson` is already a core dependency of the application SDK, so it is available to
-every app, and it is generally *at least* 10x faster than the stdlib `json` module.
-Prefer `orjson.dumps` / `orjson.loads` for serialisation on any hot path.
-
-Only `json.dumps` and `json.loads` call sites are flagged, and only when `json` resolves
-to the stdlib module (an `import json` / `import json as …` / `from json import
-dumps|loads` binding).  Bare `.json()` attribute calls (e.g. `response.json()`) are
-never flagged. `json.JSONDecodeError` handling, `json.dump`/`json.load` (file-object
-APIs orjson does not provide), and custom `JSONEncoder` subclasses are out of scope.
-Python build hooks under `contract/templates/`, and hooks directly in `contract/` (such
-as `merge_manifest.py`, which `contract/post-generate.sh` runs), are also out of scope:
-they run with system Python outside the app's SDK environment, so they cannot rely on
-the SDK-provided `orjson` dependency.
-
-Autofixable per-site, not mechanically: `orjson` is not a drop-in replacement.
-`orjson.dumps` returns `bytes` (not `str`) and has no `indent=` / `sort_keys=` keyword
-surface (use `option=orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS` for those); `default=`
-may be passed by keyword or positionally.  It rejects some inputs stdlib accepts, and
-unit tests with small values rarely reach them: a value nested 254 or more levels deep
-raises `TypeError: Recursion limit reached`, and an integer above 64 bits cannot be
-serialized.  A blind `json.`→`orjson.` swap silently changes `str`→`bytes` and breaks
-callers — each site needs human judgement. The encoded bytes also change on any call
-that does not already pass `separators=(",", ":")` and `ensure_ascii=False`: orjson is
-always compact and always writes non-ASCII as UTF-8, with no option for either.  The
-parsed value is identical, so tests that compare parsed JSON pass; a consumer that
-hashes, commits or byte-compares the output sees the difference.
-
-Before swapping a call that serializes source-system or API payloads, check whether the
-value can reach those limits.  If it can, do not keep stdlib `json` as a fallback by
-default.  First ask whether the app needs the deeply nested part at all.  Source
-payloads often carry subtrees the app never reads (for example formula expression trees
-in a BI tool's metadata), and dropping them before serialization removes the limit,
-shrinks the stored output and keeps the orjson path.  In a prior incident, a bare swap
-on such a path turned a successful extract into a failure on every retry, and the only
-field in that payload that grows without bound was a subtree the app stored but never
-read.  If the app genuinely needs the deeply nested value, or must carry integers above
-64 bits, the site may have to stay on stdlib `json`.  That is a design decision for a
-human reviewer, not a remediated end state: it does not meet *Already correct when*, so
-the finding stays open unless the reviewer chooses to suppress it.
-
-No orjson call reproduces stdlib's default bytes: there is no separators option, no
-`ensure_ascii` option, `orjson.dumps` cannot serialize an integer above 64 bits, and
-rewriting orjson's text corrupts string values that contain `", "`. So a `json.dumps`
-whose output orjson cannot reproduce, and whose string is stored as one attribute or
-field value and hashed or byte-compared as text outside the app, stays on stdlib `json`
-behind a directive naming that attribute and where it is compared; see *Already correct
-when*.  A `dumps` that serializes a whole entity or document does not qualify.
+Use msgspec.json for runtime JSON. The encoder returns compact UTF-8 bytes. Verify the
+consumer, custom serialization and exact output before migrating. File APIs and
+system-Python contract build hooks are excluded. FND-6481.
 
 ---
 
@@ -354,5 +308,45 @@ so each call site needs review before migrating.  Suppress with `# conformance:
 ignore[O006] <reason>` when a from-scratch wrapper is deliberate (e.g. custom RocksDB
 tuning, or association-list output like `rocks_backed_dict.py`'s `append_to_key` that
 `SpillableDict` does not provide).
+
+---
+
+## O007 — `ReplaceOrjson` {#o007}
+
+**Tier:** `warn` · **Scope:** `both` · **Category:** `canonical-dependency` · **Autofixable:** yes · **Since:** 0.68.0
+
+> Replace orjson calls with msgspec.json
+
+**Rationale:** Downstream applications must run when the SDK removes orjson. The SDK provides
+msgspec.json for JSON input and output.
+
+### What correct looks like
+
+- **Compliant example:** atlan-metabase-app app/utils.py — JSON lines are written as bytes and read one line at a
+  time.
+- **Fix by:** [`programs/areas/optimizations.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/optimizations.prose.md)
+
+Use msgspec.json.encode and msgspec.json.decode. Review native handling of bytes,
+Decimal and datetime, exception handling, hooks, flags and raw fragments before changing
+wire formats. FND-6481.
+
+---
+
+## O008 — `OrjsonImport` {#o008}
+
+**Tier:** `warn` · **Scope:** `both` · **Category:** `canonical-dependency` · **Autofixable:** yes · **Since:** 0.68.0
+
+> Remove orjson imports
+
+**Rationale:** Downstream applications must run when the SDK removes orjson. The SDK provides
+msgspec.json for JSON input and output.
+
+### What correct looks like
+
+- **Compliant example:** atlan-metabase-app app/utils.py — the JSONL helpers share a module-level JSON import.
+- **Fix by:** [`programs/areas/optimizations.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/optimizations.prose.md)
+
+Replace uses first (O007), then remove stale imports including aliases and from-imports.
+The SDK is retiring this dependency. FND-6481.
 
 ---

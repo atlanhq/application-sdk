@@ -10,14 +10,13 @@ Endpoint reference: https://docs.dapr.io/reference/api/
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 from urllib.parse import quote
 
 import httpx
-import orjson
+import msgspec
 from httpx_retries import Retry, RetryTransport
 from opentelemetry import metrics as _otel_metrics
 from pydantic import BaseModel
@@ -704,9 +703,9 @@ class AsyncDaprClient:
             DaprBinaryPayloadError: If *data* is not valid UTF-8.
         """
         try:
-            parsed = orjson.loads(data)
+            parsed = msgspec.json.decode(data)
         # conformance: ignore[E009] not-JSON is the normal text path, handled below
-        except (json.JSONDecodeError, UnicodeDecodeError):
+        except (msgspec.DecodeError, UnicodeDecodeError):
             parsed = None
         if isinstance(parsed, (dict, list)):
             return parsed

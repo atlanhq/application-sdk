@@ -1,7 +1,8 @@
 """Unit tests for the parity test framework."""
 
-import json
 from pathlib import Path
+
+import msgspec
 
 from application_sdk.testing.parity.comparator import (
     compare_category,
@@ -134,7 +135,7 @@ class TestCompareCategory:
         f = directory / "chunk-0.json"
         mode = "a" if f.exists() else "w"
         with open(f, mode, encoding="utf-8") as fh:
-            fh.write(json.dumps(asset) + "\n")
+            fh.write(msgspec.json.encode(asset).decode() + "\n")
 
     def test_parity(self, tmp_path):
         baseline = tmp_path / "baseline"

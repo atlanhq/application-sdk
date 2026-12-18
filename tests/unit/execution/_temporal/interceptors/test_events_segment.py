@@ -241,12 +241,12 @@ class TestSegmentCountsOnlyPublishedEvents:
     async def test_empty_event_id_is_replaced_in_payload_and_label(self) -> None:
         """An ``event_id=""`` is regenerated, so the published payload and the
         Segment count carry the same, non-empty id to dedupe on."""
-        import orjson
+        import msgspec
 
         sent: list[dict[str, Any]] = []
 
         async def _invoke(*, operation, data, metadata):
-            sent.append(orjson.loads(data))
+            sent.append(msgspec.json.decode(data))
 
         event = self._event()
         event.metadata.event_id = ""

@@ -1,9 +1,9 @@
 """Unit tests for CredentialResolver."""
 
-import json
 from unittest.mock import AsyncMock
 
 import httpx
+import msgspec
 import pytest
 
 from application_sdk.credentials.errors import (
@@ -42,7 +42,10 @@ class TestNewPath:
     """Tests for the new (non-legacy) resolution path."""
 
     async def test_resolve_api_key(self, store, resolver):
-        store.set("prod-key", json.dumps({"type": "api_key", "api_key": "secret123"}))
+        store.set(
+            "prod-key",
+            msgspec.json.encode({"type": "api_key", "api_key": "secret123"}).decode(),
+        )
         ref = api_key_ref("prod-key")
         cred = await resolver.resolve(ref)
         assert isinstance(cred, ApiKeyCredential)
@@ -50,7 +53,10 @@ class TestNewPath:
 
     async def test_resolve_basic(self, store, resolver):
         store.set(
-            "db-creds", json.dumps({"type": "basic", "username": "u", "password": "p"})
+            "db-creds",
+            msgspec.json.encode(
+                {"type": "basic", "username": "u", "password": "p"}
+            ).decode(),
         )
         ref = basic_ref("db-creds")
         cred = await resolver.resolve(ref)
@@ -59,7 +65,9 @@ class TestNewPath:
 
     async def test_type_from_data_overrides_ref_type(self, store, resolver):
         """'type' field in JSON takes precedence over ref.credential_type."""
-        store.set("cred", json.dumps({"type": "api_key", "api_key": "k"}))
+        store.set(
+            "cred", msgspec.json.encode({"type": "api_key", "api_key": "k"}).decode()
+        )
         # Ref says basic, but data says api_key
         ref = CredentialRef(name="cred", credential_type="basic")
         cred = await resolver.resolve(ref)
@@ -77,14 +85,14 @@ class TestNewPath:
             await resolver.resolve(ref)
 
     async def test_unknown_type_raises(self, store, resolver):
-        store.set("cred", json.dumps({"type": "unknown_type_xyz"}))
+        store.set("cred", msgspec.json.encode({"type": "unknown_type_xyz"}).decode())
         ref = CredentialRef(name="cred", credential_type="unknown_type_xyz")
         with pytest.raises(CredentialParseError, match="No parser registered"):
             await resolver.resolve(ref)
 
     async def test_resolve_raw_returns_dict(self, store, resolver):
         data = {"type": "api_key", "api_key": "secret"}
-        store.set("my-key", json.dumps(data))
+        store.set("my-key", msgspec.json.encode(data).decode())
         ref = api_key_ref("my-key")
         raw = await resolver.resolve_raw(ref)
         assert isinstance(raw, dict)
@@ -105,7 +113,9 @@ class TestNamedPathColdStartRetry:
                 calls["n"] += 1
                 if calls["n"] < 3:  # sidecar still cold on the first two tries
                     raise SecretStoreUnavailableError(name)
-                return json.dumps({"type": "api_key", "api_key": "secret123"})
+                return msgspec.json.encode(
+                    {"type": "api_key", "api_key": "secret123"}
+                ).decode()
 
         resolver = CredentialResolver(ColdThenReady())  # type: ignore[arg-type]
 
@@ -424,7 +434,7 @@ class TestEndToEndCredentialResolution:
                 "extra": {"ssl_cert": "-----BEGIN CERT-----"},
             }
         }
-        secrets_file.write_text(json.dumps(sensitive_data))
+        secrets_file.write_text(msgspec.json.encode(sensitive_data).decode())
 
         # 2. Set up mock DaprCredentialVault that reads local secrets
         #    and returns config merged with secrets (simulating local env)
@@ -440,7 +450,7 @@ class TestEndToEndCredentialResolution:
         mock_client = MagicMock()
         mock_client.invoke_binding = AsyncMock(
             return_value=BindingResult(
-                data=json.dumps(non_sensitive_config).encode(), metadata={}
+                data=msgspec.json.encode(non_sensitive_config), metadata={}
             )
         )
         mock_client.close = AsyncMock()
@@ -489,7 +499,7 @@ def _secret_500(backend_message: str) -> httpx.HTTPStatusError:
     """A Dapr secrets-API 500 with ``ERR_SECRET_GET`` and *backend_message*."""
     req = httpx.Request("GET", "http://localhost:3500/v1.0/secrets/secretstore/x")
     body = {"errorCode": "ERR_SECRET_GET", "message": _DAPR_PREFIX + backend_message}
-    resp = httpx.Response(500, request=req, content=json.dumps(body).encode())
+    resp = httpx.Response(500, request=req, content=msgspec.json.encode(body))
     return httpx.HTTPStatusError("500", request=req, response=resp)
 
 
@@ -536,7 +546,7 @@ class TestClassifierVerdictSurvivesGuidResolution:
         dapr_client = MagicMock()
         dapr_client.invoke_binding = AsyncMock(
             return_value=BindingResult(
-                data=json.dumps({"credentialSource": "direct"}).encode(),
+                data=msgspec.json.encode({"credentialSource": "direct"}),
                 metadata={},
             )
         )
@@ -575,7 +585,7 @@ class TestClassifierVerdictSurvivesGuidResolution:
         dapr_client = MagicMock()
         dapr_client.invoke_binding = AsyncMock(
             return_value=BindingResult(
-                data=json.dumps({"credentialSource": "direct"}).encode(),
+                data=msgspec.json.encode({"credentialSource": "direct"}),
                 metadata={},
             )
         )
@@ -665,7 +675,7 @@ async def test_secret_key_absent_from_vault_error_text(case):
 
     def _error() -> httpx.HTTPStatusError:
         exc = _CLASSIFIER_CASES[case]()
-        message = json.loads(exc.response.content or b"{}").get("message")
+        message = msgspec.json.decode(exc.response.content or b"{}").get("message")
         req = httpx.Request(
             "GET", f"http://localhost:3500/v1.0/secrets/secretstore/{_BUNDLE_KEY}"
         )
@@ -677,14 +687,14 @@ async def test_secret_key_absent_from_vault_error_text(case):
             if message
             else None
         )
-        content = json.dumps(body).encode() if body else b""
+        content = msgspec.json.encode(body) if body else b""
         resp = httpx.Response(exc.response.status_code, request=req, content=content)
         return httpx.HTTPStatusError(f"error for {req.url}", request=req, response=resp)
 
     config = {"credentialSource": "agent", "secret-path": _BUNDLE_KEY}
     dapr_client = MagicMock()
     dapr_client.invoke_binding = AsyncMock(
-        return_value=BindingResult(data=json.dumps(config).encode(), metadata={})
+        return_value=BindingResult(data=msgspec.json.encode(config), metadata={})
     )
     dapr_client.get_secret = AsyncMock(side_effect=lambda **_: _raise(_error()))
 
@@ -719,7 +729,7 @@ def test_unconfigured_store_cause_omits_the_request_url():
         "GET", f"http://localhost:3500/v1.0/secrets/secretstore/{_BUNDLE_KEY}"
     )
     body = {"errorCode": "ERR_SECRET_STORES_NOT_CONFIGURED", "message": "none"}
-    resp = httpx.Response(500, request=req, content=json.dumps(body).encode())
+    resp = httpx.Response(500, request=req, content=msgspec.json.encode(body))
     raw = httpx.HTTPStatusError(
         f"Server error for url '{req.url}'", request=req, response=resp
     )

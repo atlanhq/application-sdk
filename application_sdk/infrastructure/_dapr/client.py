@@ -5,7 +5,7 @@ import warnings
 from typing import Any
 
 import httpx
-import orjson
+import msgspec
 from typing_extensions import deprecated
 
 from application_sdk import _deprecation
@@ -129,7 +129,7 @@ class DaprStateStore:
                 key=key,
             )
             if data:
-                return orjson.loads(data)
+                return msgspec.json.decode(data)
             return None
         # conformance: ignore[E004] re-raises as typed StateStoreUnavailableError with cause chain; traceback preserved
         except Exception as e:
@@ -220,8 +220,8 @@ def dapr_error_detail(exc: Exception) -> str | None:
     if not text:
         return None
     try:
-        body = orjson.loads(text)
-    except orjson.JSONDecodeError:
+        body = msgspec.json.decode(text)
+    except (msgspec.DecodeError, UnicodeDecodeError):
         body = None  # a non-JSON body is returned verbatim below
     if isinstance(body, dict) and (body.get("errorCode") or body.get("message")):
         code = body.get("errorCode") or "unknown"
@@ -406,9 +406,9 @@ def _secret_error_detail(name: str, exc: Exception) -> str:
         return type(exc).__name__
     status = exc.response.status_code
     try:
-        body = orjson.loads(exc.response.content)
+        body = msgspec.json.decode(exc.response.content)
     # conformance: ignore[E009] a non-JSON body is reported by status only; its text may carry the key
-    except orjson.JSONDecodeError:
+    except (msgspec.DecodeError, UnicodeDecodeError):
         body = None
     if not isinstance(body, dict):
         return f"HTTP {status}"
@@ -432,9 +432,9 @@ def is_secret_absent_response(name: str, response: httpx.Response) -> bool:
     if response.status_code < 500:
         return False
     try:
-        body = orjson.loads(response.content)
+        body = msgspec.json.decode(response.content)
     # conformance: ignore[E009] a non-JSON body is not a not-found answer; the caller replays it
-    except orjson.JSONDecodeError:
+    except (msgspec.DecodeError, UnicodeDecodeError):
         return False
     return (
         isinstance(body, dict)
@@ -583,7 +583,7 @@ class DaprSecretStore:
           — returns the JSON string value directly.
         * **Multi-key** (``multiValued: true`` in Dapr component config):
           ``{"user": "u", "pass": "p"}`` — serialises the dict as a JSON
-          string so callers can ``json.loads`` it uniformly.
+          string so callers can ``msgspec.json.decode`` it uniformly.
 
         This mirrors v2's ``SecretStore._process_secret_data`` which
         handled both formats transparently.
@@ -602,7 +602,7 @@ class DaprSecretStore:
             # Multi-key: Dapr returned individual key-value pairs
             # (e.g. {"username": "real", "password": "pw"}).
             # Serialise as JSON so the caller can parse uniformly.
-            return orjson.dumps(result).decode()
+            return msgspec.json.encode(result).decode()
         except SecretNotFoundError:
             raise
         # conformance: ignore[E004] re-raises as typed SecretStore(Unavailable)Error via the shared classifier; cause chain preserved
@@ -695,7 +695,7 @@ class DaprPubSub:
         """
         # Outside the try: a caller's bad value is not a broker outage (FND-5458).
         NonJsonValueError.check(data, target=topic, operation="publish")
-        body = orjson.dumps(data).decode()
+        body = msgspec.json.encode(data).decode()
         try:
             await self._client.publish_event(
                 pubsub_name=self._pubsub_name,

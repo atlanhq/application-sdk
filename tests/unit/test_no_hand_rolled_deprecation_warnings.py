@@ -109,26 +109,6 @@ _LEGACY_SITES: frozenset[_Site] = frozenset(
             "9718ffc6f202",
         ),
         (
-            "application_sdk/storage/formats/json.py",
-            "JsonFileReader.__init__",
-            "27120ea2cdef",
-        ),
-        (
-            "application_sdk/storage/formats/json.py",
-            "JsonFileReader.__init__",
-            "cd8191967eaf",
-        ),
-        (
-            "application_sdk/storage/formats/json.py",
-            "JsonFileWriter.__init__",
-            "27120ea2cdef",
-        ),
-        (
-            "application_sdk/storage/formats/json.py",
-            "JsonFileWriter.__init__",
-            "f2940fa3b7e4",
-        ),
-        (
             "application_sdk/storage/formats/parquet.py",
             "ParquetFileReader.__init__",
             "4d0f89fb7f27",

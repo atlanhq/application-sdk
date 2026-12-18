@@ -64,7 +64,6 @@ PROVIDED_BY: dict[str, str] = {
     "pydantic-core": "pydantic",  # pydantic's own core (PydanticCustomError, ...)
     "botocore": "boto3",  # boto3's exceptions and config types are botocore's
     "azure-core": "azure-identity",  # azure-identity credentials are azure-core types
-    "msgspec": "pyatlan",  # pyatlan_v9 assets are msgspec Structs
 }
 
 #: Imported only by code that runs inside the consuming app's environment,
@@ -297,15 +296,15 @@ def test_module_imports_skip_type_checking_and_relative_imports() -> None:
         "import yaml\n"
         "from . import sibling\n"
         "from typing import TYPE_CHECKING\n"
-        "if TYPE_CHECKING:\n    import pandas\nelse:\n    import orjson\n"
+        "if TYPE_CHECKING:\n    import pandas\nelse:\n    import msgspec\n"
         "def f():\n    from opentelemetry.sdk.trace import TracerProvider\n"
     )
     modules = _module_imports(ast.parse(src))
-    assert modules == ["yaml", "typing", "orjson", "opentelemetry.sdk.trace"]
+    assert modules == ["yaml", "typing", "msgspec", "opentelemetry.sdk.trace"]
     assert [_dist_for(m) for m in modules] == [
         "pyyaml",
         None,
-        "orjson",
+        "msgspec",
         "opentelemetry-sdk",
     ]
 
@@ -442,13 +441,13 @@ def test_guarded_imports_finds_imports_under_an_import_error_handler() -> None:
         "def f():\n    try:\n        from certifi import where\n"
         "    except (OSError, ModuleNotFoundError):\n        pass\n"
         "try:\n    import yaml\nexcept ValueError:\n    pass\n"
-        "try:\n    import orjson\nexcept ImportError:\n    pass\nelse:\n"
+        "try:\n    import msgspec\nexcept ImportError:\n    pass\nelse:\n"
         "    import pyarrow\n"
     )
     assert sorted(_guarded_imports(ast.parse(src))) == [
         (2, "rocksdict"),
         (7, "certifi"),
-        (15, "orjson"),
+        (15, "msgspec"),
     ]
 
 
@@ -469,11 +468,11 @@ def test_guarded_imports_resolves_aliased_import_error_handlers() -> None:
         "Absent = Gone\n"
         "try:\n    import rocksdict\nexcept Missing:\n    pass\n"
         "try:\n    import certifi\nexcept Absent:\n    pass\n"
-        "try:\n    import orjson\nexcept builtins.ImportError:\n    pass\n"
+        "try:\n    import msgspec\nexcept builtins.ImportError:\n    pass\n"
         "try:\n    import yaml\nexcept builtins.ValueError:\n    pass\n"
     )
     assert sorted(_guarded_imports(ast.parse(src))) == [
         (6, "rocksdict"),
         (10, "certifi"),
-        (14, "orjson"),
+        (14, "msgspec"),
     ]

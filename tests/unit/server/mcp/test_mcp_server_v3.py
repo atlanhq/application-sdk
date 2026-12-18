@@ -36,10 +36,10 @@ Test Case Summary:
 """
 
 import asyncio
-import json
 import os
 from collections.abc import AsyncIterator
 
+import msgspec
 import pytest
 from fastmcp import Client
 
@@ -96,7 +96,7 @@ class TestToolDiscovery:
 
         assert set(tool.input_schema["properties"]) == {"input"}
         assert tool.input_schema["required"] == ["input"]
-        assert "self" not in json.dumps(tool.input_schema)
+        assert "self" not in msgspec.json.encode(tool.input_schema).decode()
 
     async def test_name_and_description_from_decorator(
         self, mcp_server: MCPServer

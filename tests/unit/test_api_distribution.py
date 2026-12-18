@@ -436,7 +436,7 @@ _STORAGE_SETTINGS_ENV = {
 #: imports the object store's read and write path, reads every setting through
 #: it, then lets ``constants`` load and prints both values per setting.
 _READERS_AGREE = r"""
-import importlib.abc, json, sys
+import importlib.abc, msgspec, sys
 _ABSENT = (
     "application_sdk.observability", "application_sdk.infrastructure",
     "application_sdk.constants", "loguru", "dotenv", "dapr", "temporalio",
@@ -474,7 +474,7 @@ readers = {
 fallback = {name: read() for name, read in readers.items()}
 sys.meta_path.remove(absent)
 import application_sdk.constants as constants
-print(json.dumps({n: [v, getattr(constants, n)] for n, v in fallback.items()}))
+print(msgspec.json.encode({n: [v, getattr(constants, n)] for n, v in fallback.items()}).decode())
 """
 
 
@@ -482,10 +482,11 @@ print(json.dumps({n: [v, getattr(constants, n)] for n, v in fallback.items()}))
 def test_the_storage_settings_readers_agree_with_constants(overridden: bool) -> None:
     """Without ``constants`` loaded (as on the API host), each reader reads the
     same variable with the same default as ``constants`` does."""
-    import json
     import os
     import subprocess
     import sys
+
+    import msgspec
 
     env = {
         k: v
@@ -504,5 +505,5 @@ def test_the_storage_settings_readers_agree_with_constants(overridden: bool) -> 
         check=False,
     )
     assert out.returncode == 0, out.stderr[-2000:]
-    pairs = json.loads(out.stdout.strip().splitlines()[-1])
+    pairs = msgspec.json.decode(out.stdout.strip().splitlines()[-1])
     assert {n: a for n, (a, b) in pairs.items() if a != b} == {}

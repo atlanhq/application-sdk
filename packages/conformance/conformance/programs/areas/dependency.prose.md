@@ -18,7 +18,7 @@ findings in the working tree, as reported by `suite.runner --series D`.
 
 The fingerprint-set of all unsuppressed FAILING D-series results.  Extends to
 include WARNING results in strict mode —
-D002/D003/D004/D006/D007/D008/D012/D013/D014/D015/D016/D017/D018 are WARN-tier, so they are
+D002/D003/D004/D006/D007/D008/D012/D013/D014/D015/D016/D017/D018/D019 are WARN-tier, so they are
 processed in strict mode; D001, D005, D009, D010 and D011 are BLOCK-tier and
 processed in both modes.
 
@@ -555,3 +555,8 @@ The justification must describe *why* the deviation is acceptable here, not
 merely that the rule is being suppressed.  Route every suppression to residue
 for human audit.  D001, D009 and D011 are BLOCK-tier and have no suppress path in
 default mode.
+
+- **D019 OrjsonDependency** (FND-6481) — resolve O007 and O008 first, then remove
+  orjson from project requirements, extras and dependency groups. Use the SDK
+  version that provides msgspec. Run `uv lock`, check for remaining transitive
+  parents, rerun detection and run the app tests. Report remaining parents.

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, cast
 
-import orjson
+import msgspec
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -306,8 +306,8 @@ class AgentCredentialSpec(BaseModel):
             if not data or data.strip() in ("", "{}"):
                 return {"agent-name": ""}
             try:
-                parsed = orjson.loads(data)
-            # conformance: ignore[E004] convert-and-rethrow: orjson parse failure is immediately re-raised as typed CredentialParseError
+                parsed = msgspec.json.decode(data)
+            # conformance: ignore[E004] convert-and-rethrow: msgspec parse failure is immediately re-raised as typed CredentialParseError
             except Exception as exc:
                 from application_sdk.credentials.errors import (  # noqa: PLC0415 — circular: credentials/__init__.py loads sibling modules
                     CredentialParseError,
@@ -404,7 +404,10 @@ class AgentCredentialSpec(BaseModel):
         cached = self.__dict__.get("_hash_cache")
         if cached is None:
             cached = hash(
-                orjson.dumps(self.model_dump(mode="json"), option=orjson.OPT_SORT_KEYS)
+                msgspec.json.encode(
+                    self.model_dump(mode="json"),
+                    order="sorted",
+                )
             )
             object.__setattr__(self, "_hash_cache", cached)
         return cached

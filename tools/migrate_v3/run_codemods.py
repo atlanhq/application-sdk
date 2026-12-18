@@ -39,7 +39,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import libcst as cst
-import orjson
+import msgspec
 
 from application_sdk.observability.logger_adaptor import get_logger
 from tools.migrate_v3 import iter_py_files
@@ -104,7 +104,7 @@ class RunResult:
     def write_report(self, path: Path) -> None:
         """Write a ``migration_report.json`` to *path*."""
         path.write_text(
-            orjson.dumps(self.to_dict(), option=orjson.OPT_INDENT_2).decode(),
+            msgspec.json.format(msgspec.json.encode(self.to_dict()), indent=2).decode(),
             encoding="utf-8",
         )
 
@@ -135,8 +135,8 @@ def _run_pyright(root: Path) -> list[str]:
         return ["pyright timed out after 120 s"]
 
     try:
-        data = orjson.loads(result.stdout)
-    except orjson.JSONDecodeError as exc:
+        data = msgspec.json.decode(result.stdout)
+    except msgspec.DecodeError as exc:
         # Pyright may not support --outputjson; fall back to stderr text
         logger.debug(
             "pyright --outputjson not parseable, falling back to stderr: %s",

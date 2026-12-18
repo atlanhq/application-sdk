@@ -15,13 +15,14 @@ Usage::
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
+
+import msgspec
 
 import conformance.suite.checks.logging as logging_checks
 import conformance.suite.checks.sdr as sdr_checks
@@ -884,7 +885,10 @@ def main(argv: list[str] | None = None) -> int:
     for result in report.runs[0].results:
         if result.rule_id == "F019":
             result.properties["atlan/analysisStatus"] = "unresolved"
-    payload = json.dumps(report.model_dump(by_alias=True, exclude_none=True), indent=2)
+    payload = msgspec.json.format(
+        msgspec.json.encode(report.model_dump(by_alias=True, exclude_none=True)),
+        indent=2,
+    ).decode()
 
     if args.output:
         Path(args.output).write_text(payload, encoding="utf-8")

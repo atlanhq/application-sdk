@@ -1,11 +1,11 @@
 """Unit tests for MockSecretStore, EnvironmentSecretStore, and get_deployment_secret."""
 
-import json
 import os
 import warnings
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+import msgspec
 import pytest
 
 from application_sdk.errors.categories import FailureCategory
@@ -420,7 +420,9 @@ class TestGetDeploymentSecret:
         bundle = {"DB_HOST": "db.example.com", "DB_PORT": "5432"}
         mock_client = MagicMock(
             get_secret=AsyncMock(
-                return_value={"ATLAN_DEPLOYMENT_SECRETS": json.dumps(bundle)}
+                return_value={
+                    "ATLAN_DEPLOYMENT_SECRETS": msgspec.json.encode(bundle).decode()
+                }
             ),
             close=AsyncMock(),
         )
@@ -451,9 +453,9 @@ class TestGetDeploymentSecret:
             get_secret=AsyncMock(
                 side_effect=[
                     {
-                        "ATLAN_DEPLOYMENT_SECRETS": json.dumps(
+                        "ATLAN_DEPLOYMENT_SECRETS": msgspec.json.encode(
                             {"OTHER_KEY": "other_value"}
-                        )
+                        ).decode()
                     },
                     {"DB_PORT": "5432"},
                 ]
@@ -508,8 +510,12 @@ class TestGetDeploymentSecretSingleEntryFallback:
         mock_client = MagicMock(
             get_secret=AsyncMock(
                 side_effect=[
-                    {"ATLAN_DEPLOYMENT_SECRETS": json.dumps({"OTHER": "x"})},
-                    {"DB_PORT": json.dumps({"user": "admin"})},
+                    {
+                        "ATLAN_DEPLOYMENT_SECRETS": msgspec.json.encode(
+                            {"OTHER": "x"}
+                        ).decode()
+                    },
+                    {"DB_PORT": msgspec.json.encode({"user": "admin"}).decode()},
                 ]
             ),
             close=AsyncMock(),
@@ -525,7 +531,7 @@ class TestGetDeploymentSecretSingleEntryFallback:
             result = await get_deployment_secret("DB_PORT", raise_on_error=False)
 
         assert result != "admin"
-        assert result == json.dumps({"user": "admin"})
+        assert result == msgspec.json.encode({"user": "admin"}).decode()
 
 
 def _dapr_secret_error(
@@ -586,7 +592,11 @@ class TestGetDeploymentSecretRaiseOnError:
     ) -> None:
         client = _client(
             httpx.ConnectError("connection refused"),
-            {"ATLAN_DEPLOYMENT_SECRETS": json.dumps({"DB_HOST": "db.example.com"})},
+            {
+                "ATLAN_DEPLOYMENT_SECRETS": msgspec.json.encode(
+                    {"DB_HOST": "db.example.com"}
+                ).decode()
+            },
         )
         with _patch_client(client):
             result = await get_deployment_secret("DB_HOST", raise_on_error=True)
@@ -609,7 +619,7 @@ class TestGetDeploymentSecretRaiseOnError:
 
     async def test_missing_key_raises_not_found(self) -> None:
         client = _client(
-            {"ATLAN_DEPLOYMENT_SECRETS": json.dumps({"OTHER": "x"})},
+            {"ATLAN_DEPLOYMENT_SECRETS": msgspec.json.encode({"OTHER": "x"}).decode()},
             _not_found("DB_HOST"),
         )
         with _patch_client(client), pytest.raises(SecretNotFoundError) as ei:
@@ -683,7 +693,9 @@ class TestGetDeploymentSecretDeprecatedDefault:
         assert result is None
 
     async def test_explicit_false_does_not_warn(self) -> None:
-        client = _client({"ATLAN_DEPLOYMENT_SECRETS": json.dumps({"K": "v"})})
+        client = _client(
+            {"ATLAN_DEPLOYMENT_SECRETS": msgspec.json.encode({"K": "v"}).decode()}
+        )
         with _patch_client(client), warnings.catch_warnings():
             warnings.simplefilter("error", DeprecationWarning)
             result = await get_deployment_secret("K", raise_on_error=False)
@@ -713,7 +725,11 @@ class TestGetDeploymentSecretEmptyValueIsAbsent:
 
     async def test_empty_bundle_value_falls_through_to_single_key(self) -> None:
         client = _client(
-            {"ATLAN_DEPLOYMENT_SECRETS": json.dumps({"DB_PASSWORD": ""})},
+            {
+                "ATLAN_DEPLOYMENT_SECRETS": msgspec.json.encode(
+                    {"DB_PASSWORD": ""}
+                ).decode()
+            },
             {"DB_PASSWORD": "pw"},
         )
         with _patch_client(client):

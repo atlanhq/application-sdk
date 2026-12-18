@@ -312,9 +312,9 @@ class TestRecordObservation:
             sizing_module.record_observation(self._obs())
         msg, payload = mock_log.info.call_args[0]
         assert "activity_sizing_observation" in msg
-        import orjson
+        import msgspec
 
-        parsed = orjson.loads(payload)
+        parsed = msgspec.json.decode(payload)
         assert parsed["activity_type"] == "merge"
         assert parsed["peak_source"] == "watermark"
         assert parsed["mean_cpu_cores"] == pytest.approx(0.5)

@@ -7,7 +7,6 @@ either place, with the task queue stamped as for a generated manifest.
 
 from __future__ import annotations
 
-import json
 import sys
 import types
 import warnings
@@ -15,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+import msgspec
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
@@ -94,7 +94,9 @@ def generated(tmp_path: Path) -> Path:
     gen = tmp_path / "generated"
     for entrypoint in ("computed", "static"):
         (gen / entrypoint).mkdir(parents=True)
-        (gen / entrypoint / "manifest.json").write_text(json.dumps(_GENERATED))
+        (gen / entrypoint / "manifest.json").write_text(
+            msgspec.json.encode(_GENERATED).decode()
+        )
     return gen
 
 
@@ -128,7 +130,7 @@ REQUESTS = [
     (
         "GET",
         "/workflows/v1/manifest?entrypoint=computed&fe_inputs="
-        + quote(json.dumps(_FE_INPUTS)),
+        + quote(msgspec.json.encode(_FE_INPUTS).decode()),
         None,
     ),
     (
@@ -235,7 +237,7 @@ def test_oversized_get_fe_inputs_is_refused_before_the_handler_runs(
     generated: Path, monkeypatch: pytest.MonkeyPatch, surface: int
 ) -> None:
     client = _clients(_ComputingHandler(), generated, monkeypatch)[surface]
-    big = quote(json.dumps({"policy_id": "x" * 9000}))
+    big = quote(msgspec.json.encode({"policy_id": "x" * 9000}).decode())
     response = client.get(f"/manifest?entrypoint=computed&fe_inputs={big}")
     assert response.status_code == 413
 

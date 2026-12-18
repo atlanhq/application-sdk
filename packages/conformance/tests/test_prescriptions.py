@@ -9,9 +9,9 @@ negatives are guarded.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite.checks.prescriptions import main, scan_all, scan_text
@@ -146,7 +146,7 @@ def test_p001_result_is_failing_disposition(tmp_path: Path) -> None:
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     dispositions = [derive_disposition(r) for r in report.runs[0].results]
     assert dispositions == [Disposition.FAILING]
 
@@ -165,7 +165,7 @@ def test_p001_sarif_output_validates(tmp_path: Path) -> None:
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     validate_sarif(report)
 
 
@@ -801,7 +801,7 @@ def test_p003_result_is_failing_disposition(tmp_path: Path) -> None:
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     dispositions = [derive_disposition(r) for r in report.runs[0].results]
     assert Disposition.FAILING in dispositions
 
@@ -822,7 +822,7 @@ def test_p003_sarif_output_validates(tmp_path: Path) -> None:
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     validate_sarif(report)
 
 
@@ -1770,7 +1770,7 @@ def test_p002_result_is_failing_disposition(tmp_path: Path) -> None:
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     dispositions = [derive_disposition(r) for r in report.runs[0].results]
     assert dispositions == [Disposition.FAILING]
 
@@ -1792,7 +1792,7 @@ def test_p002_sarif_output_validates(tmp_path: Path) -> None:
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     validate_sarif(report)
 
 
@@ -2209,7 +2209,7 @@ def test_p013_result_is_failing_disposition(tmp_path: Path) -> None:
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     p013_results = [r for r in report.runs[0].results if r.rule_id == "P013"]
     assert len(p013_results) >= 1
     assert all(derive_disposition(r) == Disposition.FAILING for r in p013_results)
@@ -2435,7 +2435,7 @@ def test_p014_result_is_failing_disposition(tmp_path: Path) -> None:
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     p014_results = [r for r in report.runs[0].results if r.rule_id == "P014"]
     assert len(p014_results) >= 1
     assert all(derive_disposition(r) == Disposition.FAILING for r in p014_results)
@@ -2971,7 +2971,7 @@ def test_p015_result_is_warning_disposition(tmp_path: Path) -> None:
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     p015_results = [r for r in report.runs[0].results if r.rule_id == "P015"]
     assert len(p015_results) >= 1
     assert all(derive_disposition(r) == Disposition.WARNING for r in p015_results)

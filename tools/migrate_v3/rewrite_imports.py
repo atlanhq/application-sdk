@@ -79,7 +79,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import libcst as cst
-import orjson
+import msgspec
 from libcst.metadata import GlobalScope, MetadataWrapper, ScopeProvider
 
 from application_sdk.observability.logger_adaptor import get_logger
@@ -951,7 +951,7 @@ def main(argv: list[str] | None = None) -> int:
     mapping: dict[str, str] | None = None
     if args.internal_map is not None:
         try:
-            mapping = orjson.loads(args.internal_map)
+            mapping = msgspec.json.decode(args.internal_map)
         except ValueError as exc:
             logger.error("--internal-map is not valid JSON: %s", exc, exc_info=True)
             return 2

@@ -9,7 +9,7 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
 
-import orjson
+import msgspec
 
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.testing.parity.models import AssetDiff, CategoryResult, FieldDiff
@@ -34,8 +34,8 @@ def load_ndjson(directory: Path) -> list[dict[str, Any]]:
                 if not line:
                     continue
                 try:
-                    assets.append(orjson.loads(line))
-                except orjson.JSONDecodeError:
+                    assets.append(msgspec.json.decode(line))
+                except (msgspec.DecodeError, UnicodeDecodeError):
                     logger.warning(
                         "Skipping malformed JSON at %s:%d",
                         json_file.name,

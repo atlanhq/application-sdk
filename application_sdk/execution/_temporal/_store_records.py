@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 from urllib.parse import unquote
 
-import orjson
+import msgspec
 
 from application_sdk.errors.leaves import DataIntegrityError, UnimplementedError
 
@@ -95,8 +95,8 @@ def lookup(
     for segment in path[1:]:
         if isinstance(value, (str, bytes)):
             try:
-                value = orjson.loads(value)
-            except orjson.JSONDecodeError:
+                value = msgspec.json.decode(value)
+            except (msgspec.DecodeError, UnicodeDecodeError):
                 return MISSING
         if not isinstance(value, Mapping) or segment not in value:
             return MISSING
@@ -163,8 +163,8 @@ def count_jsonl(
         if not line.strip():
             continue
         try:
-            record = orjson.loads(line)
-        except orjson.JSONDecodeError as exc:
+            record = msgspec.json.decode(line)
+        except (msgspec.DecodeError, UnicodeDecodeError) as exc:
             raise MalformedRecordsError(message="a line is not valid JSON") from exc
         if not isinstance(record, dict):
             raise MalformedRecordsError(message="a line is not a JSON object")

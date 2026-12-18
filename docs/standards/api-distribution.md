@@ -83,7 +83,7 @@ that needs a declared dependency or a guarded fallback.
 
 ## Dependencies
 
-- **core** (always installed): fastapi, pydantic, orjson, httpx,
+- **core** (always installed): fastapi, pydantic, msgspec, httpx,
   python-multipart. It covers the handler surface, errors, credential specs,
   the shared routes and `run_in_thread`. Measured at 62 MB on an api-only install.
 - **extras**, one per seed group, with the same pins as `atlan-application-sdk`:

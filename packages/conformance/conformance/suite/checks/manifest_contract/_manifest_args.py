@@ -20,11 +20,12 @@ when comparing an arg key against a Python contract field name.
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+import msgspec
 
 _PLACEHOLDER_RE = re.compile(r"^\{\{([^{}]+)\}\}$")
 
@@ -109,8 +110,8 @@ def collect_arg_keys(path: Path, root: Path) -> ManifestArgs | None:
     manifest shape beats a false positive.
     """
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        data = msgspec.json.decode(path.read_text(encoding="utf-8"))
+    except (OSError, msgspec.DecodeError, UnicodeDecodeError):
         return None
 
     dag = data.get("dag")

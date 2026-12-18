@@ -1,9 +1,9 @@
 """Tests for the metadata comparison engine."""
 
-import json
 import os
 import tempfile
 
+import msgspec
 import pytest
 
 from application_sdk.testing.integration._errors import ComparisonInputError
@@ -354,7 +354,7 @@ class TestLoadExpectedData:
         """Valid JSON file loads correctly."""
         data = {"Table": [{"attributes": {"name": "orders"}}]}
         with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
-            json.dump(data, f)
+            f.write(msgspec.json.encode(data).decode())
             f.flush()
             result = load_expected_data(f.name)
 
@@ -369,7 +369,7 @@ class TestLoadExpectedData:
     def test_invalid_json_structure(self):
         """Non-dict JSON raises ValueError."""
         with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
-            json.dump([1, 2, 3], f)
+            f.write(msgspec.json.encode([1, 2, 3]).decode())
             f.flush()
 
         with pytest.raises(ComparisonInputError, match="JSON object"):
@@ -392,7 +392,7 @@ class TestLoadActualOutput:
                 {"typeName": "Table", "attributes": {"name": "users"}},
             ]
             with open(os.path.join(workflow_dir, "table.json"), "wb") as f:
-                f.writelines(json.dumps(r).encode() + b"\n" for r in records)
+                f.writelines(msgspec.json.encode(r) + b"\n" for r in records)
 
             result = load_actual_output(tmpdir, "wf1", "run1")
             assert len(result) == 2

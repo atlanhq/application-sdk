@@ -66,7 +66,7 @@ from typing import Any, TypeVar
 from urllib.parse import quote
 
 import httpx
-import orjson
+import msgspec
 from obstore.exceptions import (  # noqa: F401 — importable from here in past releases
     PermissionDeniedError,
     UnauthenticatedError,
@@ -202,8 +202,8 @@ class CloudStore:
             extra = {}
         if isinstance(extra, str):
             try:
-                extra = orjson.loads(extra) if extra else {}
-            except orjson.JSONDecodeError as exc:
+                extra = msgspec.json.decode(extra) if extra else {}
+            except msgspec.DecodeError as exc:
                 raise StorageConfigError(
                     f"Invalid JSON in 'extra' field: {exc}"
                 ) from exc

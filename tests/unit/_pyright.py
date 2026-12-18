@@ -10,12 +10,13 @@ will.
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+
+import msgspec
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -50,7 +51,7 @@ def run_pyright(project: Path, files: dict[str, str]) -> PyrightReport:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(code, encoding="utf-8")
     (project / "pyrightconfig.json").write_text(
-        json.dumps(pyright_config()), encoding="utf-8"
+        msgspec.json.encode(pyright_config()).decode(), encoding="utf-8"
     )
 
     result = subprocess.run(
@@ -72,7 +73,7 @@ def run_pyright(project: Path, files: dict[str, str]) -> PyrightReport:
     )
     # 0: no errors, 1: errors reported. Anything else is pyright failing to run.
     assert result.returncode in (0, 1), result.stderr or result.stdout[:2000]
-    report = json.loads(result.stdout)
+    report = msgspec.json.decode(result.stdout)
     errors = [
         f"{Path(d['file']).relative_to(project).as_posix()}:"
         f"{d['range']['start']['line'] + 1}: {d['message']} ({d.get('rule', '')})"

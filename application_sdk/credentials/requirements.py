@@ -31,7 +31,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-import orjson
+import msgspec
 
 from application_sdk._logging import get_logger
 
@@ -313,8 +313,8 @@ def _auth_type_object(value: object) -> Mapping[str, Any] | None:
         return value
     if isinstance(value, str) and value.lstrip().startswith("{"):
         try:
-            decoded = orjson.loads(value)
-        except orjson.JSONDecodeError:
+            decoded = msgspec.json.decode(value)
+        except msgspec.DecodeError:
             # Not an object after all: left as the plain value it was sent as.
             return None
         return decoded if isinstance(decoded, Mapping) else None
@@ -337,8 +337,8 @@ def credential_from_pairs(pairs: list[Any]) -> dict[str, Any]:
 
 def _load_json(path: Path) -> Mapping[str, Any] | None:
     try:
-        loaded = orjson.loads(path.read_bytes())
-    except (OSError, orjson.JSONDecodeError):
+        loaded = msgspec.json.decode(path.read_bytes())
+    except (OSError, msgspec.DecodeError):
         # A generated form, not a credential: its parse error is safe to keep.
         logger.warning(
             "Unreadable generated form %s; skipping its checks",

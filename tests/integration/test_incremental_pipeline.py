@@ -12,9 +12,9 @@ Simulates multiple incremental runs to verify state transitions.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from application_sdk import constants
@@ -35,7 +35,7 @@ def _table_entity(qn: str, state: str = "CREATED") -> dict:
         "typeName": "Table",
         "status": "ACTIVE",
         "attributes": {"qualifiedName": qn, "name": qn.split("/")[-1]},
-        "customAttributes": json.dumps({"incremental_state": state}),
+        "customAttributes": msgspec.json.encode({"incremental_state": state}).decode(),
     }
 
 
@@ -65,7 +65,7 @@ def _write_jsonl(path: Path, entities: list[dict]) -> None:
     """Write JSONL file (one JSON object per line)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        "\n".join(json.dumps(e) for e in entities),
+        "\n".join(msgspec.json.encode(e).decode() for e in entities),
         encoding="utf-8",
     )
 
@@ -73,7 +73,7 @@ def _write_jsonl(path: Path, entities: list[dict]) -> None:
 def _read_jsonl(path: Path) -> list[dict]:
     """Read JSONL file."""
     lines = path.read_text(encoding="utf-8").strip().split("\n")
-    return [json.loads(line) for line in lines if line.strip()]
+    return [msgspec.json.decode(line) for line in lines if line.strip()]
 
 
 def _count_jsonl(directory: Path) -> int:
@@ -244,7 +244,7 @@ async def test_incremental_two_run_simulation(tmp_path, infra):
     assert deleted_table_qns == {"db/schema/t3"}
 
     # Verify metadata.json
-    meta = json.loads((diff_dir / "metadata.json").read_text())
+    meta = msgspec.json.decode((diff_dir / "metadata.json").read_text())
     assert meta["is_incremental"] is True
     assert meta["tables_deleted"] == 1
     assert meta["columns_deleted"] == 3
@@ -352,7 +352,7 @@ async def test_first_run_no_previous_state(tmp_path, infra):
     assert result.is_incremental is True
 
     # metadata.json still written
-    meta = json.loads((diff_dir / "metadata.json").read_text())
+    meta = msgspec.json.decode((diff_dir / "metadata.json").read_text())
     assert meta["tables_deleted"] == 0
 
 
@@ -420,7 +420,7 @@ async def test_incremental_diff_with_s3_roundtrip(tmp_path, store, infra):
     # Verify metadata.json survived roundtrip
     meta_files = list(download_dir.rglob("metadata.json"))
     assert len(meta_files) == 1
-    meta = json.loads(meta_files[0].read_text())
+    meta = msgspec.json.decode(meta_files[0].read_text())
     assert meta["tables_deleted"] == 1
     assert meta["columns_deleted"] == 2
 

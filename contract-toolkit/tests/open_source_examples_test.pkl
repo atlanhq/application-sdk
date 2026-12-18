@@ -151,15 +151,15 @@ facts {
   }
 
   ["Full example emits isort-compatible SDK input imports"] {
-    // orjson (third-party) is the sanctioned JSON entrypoint (O001); the
+    // msgspec (third-party) is the sanctioned JSON entrypoint (O001); the
     // module-level logger backs the coercion validator's observable fallback
     // (E007). Both are emitted only because the full example has a
     // JSON-object-string coercion field. In an app `application_sdk` is
-    // third-party, so ruff sorts it into one block with orjson and pydantic.
+    // third-party, so ruff sorts it into one block with msgspec and pydantic.
     fullInputPy.contains(
       "from __future__ import annotations\n\n" +
       "from typing import Annotated, Any, ClassVar\n\n" +
-      "import orjson\n" +
+      "import msgspec\n" +
       "from application_sdk.contracts.types import FileReference, MaxItems\n" +
       "from application_sdk.credentials.ref import CredentialRef\n" +
       "from application_sdk.observability.logger_adaptor import get_logger\n" +
@@ -174,11 +174,11 @@ facts {
     fullInputPy.contains("    mapping_file: FileReference | None = None\n")
   }
 
-  ["JSON-object-string coercion uses orjson and logs its fallback"] {
-    // O001: orjson, not stdlib json. E007: the parse-failure fallback is
+  ["JSON-object-string coercion uses msgspec and logs its fallback"] {
+    // O001: msgspec, not stdlib json. E007: the parse-failure fallback is
     // logged (observable) rather than a silent return.
-    fullInputPy.contains("parsed = orjson.loads(stripped)")
-    fullInputPy.contains("except orjson.JSONDecodeError:")
+    fullInputPy.contains("parsed = msgspec.json.decode(stripped)")
+    fullInputPy.contains("except msgspec.DecodeError:")
     fullInputPy.contains("logger.debug(")
     !fullInputPy.contains("= json.loads(")
   }

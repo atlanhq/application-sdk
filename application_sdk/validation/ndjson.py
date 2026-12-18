@@ -3,7 +3,7 @@
 This is the cheap half of the two-seam design. NDJSON is checked by streaming the
 artifact line by line and asserting, per record, that every declared field is
 present and carries a JSON value the declared logical type accepts. One pass,
-constant memory, **zero new dependencies** — stdlib plus ``orjson``, which is
+constant memory, **zero new dependencies** — stdlib plus ``msgspec``, which is
 already core. A caller that only ever sees JSON must never load a dataframe
 library to answer "is ``START_TIME`` a timestamp?", and
 ``tests/unit/validation/test_ndjson_validator.py`` proves that of the real call
@@ -60,7 +60,7 @@ from datetime import date, datetime, time
 from pathlib import Path
 from typing import Final
 
-import orjson
+import msgspec
 
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.validation._ndjson_walk import (
@@ -228,8 +228,8 @@ def _is_json(value: object) -> bool:
     if not isinstance(value, str):
         return False
     try:
-        orjson.loads(value)
-    except orjson.JSONDecodeError:
+        msgspec.json.decode(value)
+    except (msgspec.DecodeError, UnicodeDecodeError):
         # conformance: ignore[E007] as in `_parses_as` — the decode failing is the predicate's answer, it surfaces as a reported type_mismatch, and logging it would be one line per record
         return False
     return True
@@ -613,8 +613,8 @@ class NdjsonValidator:
             for file_path, line_no, raw in iter_ndjson_lines(path):
                 report.total += 1
                 try:
-                    record = orjson.loads(raw)
-                except orjson.JSONDecodeError as exc:
+                    record = msgspec.json.decode(raw)
+                except (msgspec.DecodeError, UnicodeDecodeError) as exc:
                     report.add_failure(
                         ArtifactValidationFailure(
                             kind="undecodable",

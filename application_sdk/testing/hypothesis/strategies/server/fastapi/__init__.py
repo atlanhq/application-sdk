@@ -7,8 +7,7 @@
     ``Event``) that no v3 route accepts; nothing in the SDK imports them.
 """
 
-import json
-
+import msgspec
 from hypothesis import strategies as st
 
 from application_sdk import _deprecation
@@ -42,7 +41,7 @@ _metadata_strategy = st.fixed_dictionaries(
                     )
                 ),
                 min_size=1,
-            ).map(json.dumps),
+            ).map(lambda value: msgspec.json.encode(value).decode()),
         ),
         "exclude-filter": st.one_of(
             st.just("{}"),
@@ -50,7 +49,7 @@ _metadata_strategy = st.fixed_dictionaries(
                 keys=st.text(min_size=1),
                 values=st.lists(st.text(min_size=0)),
                 min_size=1,
-            ).map(json.dumps),
+            ).map(lambda value: msgspec.json.encode(value).decode()),
         ),
         "temp-table-regex": st.one_of(
             st.just(""),

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.common.transforms import transform_agent_credentials
@@ -172,7 +172,7 @@ class TestOpenAPIPayload:
             credential_body=None,
         )
         params = _params(result)
-        conn_json = orjson.loads(params["connection"])
+        conn_json = msgspec.json.decode(params["connection"])
         assert conn_json["typeName"] == "Connection"
         assert conn_json["attributes"]["qualifiedName"] == "default/openapi/e2e-ci-1234"
 
@@ -319,7 +319,7 @@ class TestSQLPayloadWithCredential:
             credential_body=self._make_credential(),
         )
         params = _params(result)
-        agent_json = orjson.loads(params["agent-json"])
+        agent_json = msgspec.json.decode(params["agent-json"])
         assert agent_json["host"] == "db.example.com"
         assert agent_json["agent-name"] == "mysql-e2e-ci-1234"
 
@@ -490,7 +490,7 @@ class TestAgentJsonInjection:
 
     def test_blob_written_from_agent_json(self) -> None:
         params = _params(self._build(agent_json=_BUNDLE_AGENT_JSON))
-        blob = orjson.loads(params["agent-json"])
+        blob = msgspec.json.decode(params["agent-json"])
         assert blob["secret-path"] == "salesforce-credentials"
         assert blob["extra"]["client_id"] == "client_id"
 
@@ -558,7 +558,7 @@ class TestAgentJsonInjection:
             ]
         ]
         assert names.count("agent-json") == 1
-        blob = orjson.loads(_params(result)["agent-json"])
+        blob = msgspec.json.decode(_params(result)["agent-json"])
         assert blob["host"] == "my.instance.example.com"  # passed dict wins
 
 

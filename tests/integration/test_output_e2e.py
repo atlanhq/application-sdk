@@ -7,12 +7,12 @@ booting a server per test.
 """
 
 import asyncio
-import json
 import os
 from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
+import msgspec
 import pytest
 from temporalio import activity, workflow
 from temporalio.worker import (
@@ -339,7 +339,7 @@ class CrossWorkerCleanupApp(App):
         os.makedirs(directory, exist_ok=True)
         path = os.path.join(directory, "raw.json")
         with open(path, "w") as f:
-            f.write(json.dumps({"rows": input.rows}) + "\n")
+            f.write(msgspec.json.encode({"rows": input.rows}).decode() + "\n")
         return ExtractOutput(raw=FileReference(local_path=path))
 
     @entrypoint

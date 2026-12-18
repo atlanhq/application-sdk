@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-import orjson
+import msgspec
 from typing_extensions import deprecated
 
 from application_sdk.testing.full_dag._errors import AgentSpecRequiredError
@@ -416,7 +416,7 @@ def build_ae_payload(
             when ``None`` (the derived basic shape is used).
 
     Returns:
-        Dict ready to ``orjson.dumps`` and POST to
+        Dict ready to ``msgspec.json.encode`` and POST to
         ``/api/service/package-workflows?submit=true``.
     """
     if mode is RunMode.AGENT and agent is None:
@@ -458,14 +458,17 @@ def build_ae_payload(
             }
         )
         parameters.append(
-            {"name": "agent-json", "value": orjson.dumps(submit_agent_json).decode()}
+            {
+                "name": "agent-json",
+                "value": msgspec.json.encode(submit_agent_json).decode(),
+            }
         )
 
     # Connection (full nested JSON string)
     parameters.append(
         {
             "name": "connection",
-            "value": orjson.dumps(
+            "value": msgspec.json.encode(
                 {"attributes": connection.attributes(), "typeName": "Connection"}
             ).decode(),
         }
@@ -552,15 +555,15 @@ def build_ae_payload(
             {"name": "connection.category", "value": attrs["category"]},
             {
                 "name": "connection.adminUsers",
-                "value": orjson.dumps(attrs["adminUsers"]).decode(),
+                "value": msgspec.json.encode(attrs["adminUsers"]).decode(),
             },
             {
                 "name": "connection.adminGroups",
-                "value": orjson.dumps(attrs["adminGroups"]).decode(),
+                "value": msgspec.json.encode(attrs["adminGroups"]).decode(),
             },
             {
                 "name": "connection.adminRoles",
-                "value": orjson.dumps(attrs["adminRoles"]).decode(),
+                "value": msgspec.json.encode(attrs["adminRoles"]).decode(),
             },
         ]
     )

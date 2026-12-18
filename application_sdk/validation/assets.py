@@ -58,7 +58,6 @@ from pathlib import Path
 from typing import Final
 
 import msgspec
-import orjson
 from pyatlan_v9.model.assets import Asset
 from pyatlan_v9.model.assets.referenceable import RelatedReferenceable
 from pyatlan_v9.model.transform import from_atlas_json
@@ -640,7 +639,7 @@ def _probe_type_name(raw: bytes) -> str:
     failure still attributes to an asset type. ``""`` when even that is unreadable."""
     try:
         return _TYPE_NAME_PROBE.decode(raw).typeName
-    except (msgspec.DecodeError, msgspec.ValidationError):
+    except (msgspec.DecodeError, UnicodeDecodeError):
         return ""  # conformance: ignore[E007] the full decode failure is already recorded; "" is the documented "type unknown" value
 
 
@@ -1150,7 +1149,7 @@ def asset_validation_matrix_json(
     carry the full totals, and the human-readable ``format_report()`` still rides in
     the WARNING body for flagged runs.
 
-    Not internally guarded (``orjson.dumps`` can raise): the emitting hook wraps the
+    Not internally guarded (``msgspec.json.encode`` can raise): the emitting hook wraps the
     whole emit in ``try/except``, so a raise here is caught there and never blocks
     the handoff.
     """
@@ -1180,7 +1179,7 @@ def asset_validation_matrix_json(
                 "line": o.line,
             }
         )
-    return orjson.dumps(rows).decode()
+    return msgspec.json.encode(rows).decode()
 
 
 ASSET_VALIDATION_SUMMARY_MAX_ROWS: Final = 100
@@ -1329,7 +1328,7 @@ def asset_validation_summary_json(
                 + overflow_references,
             }
         )
-    return orjson.dumps(rows).decode()
+    return msgspec.json.encode(rows).decode()
 
 
 @dataclass(frozen=True)

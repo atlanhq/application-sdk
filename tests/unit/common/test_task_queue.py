@@ -9,10 +9,10 @@ satisfy one side and quietly break the other.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from unittest.mock import patch
 
+import msgspec
 import pytest
 
 from application_sdk.common.task_queue import (
@@ -43,7 +43,7 @@ class DeploymentEnv:
 
 def _manifest_bytes(task_queue: str, app_name: str = "{app_name}") -> bytes:
     """A minimal DAG manifest in the shape the contract toolkit emits."""
-    return json.dumps(
+    return msgspec.json.encode(
         {
             "execution_mode": "dag",
             "dag": {
@@ -55,11 +55,11 @@ def _manifest_bytes(task_queue: str, app_name: str = "{app_name}") -> bytes:
                 }
             },
         }
-    ).encode()
+    )
 
 
 def _served_queue(raw: bytes) -> str:
-    return json.loads(raw)["dag"]["extract"]["task_queue"]
+    return msgspec.json.decode(raw)["dag"]["extract"]["task_queue"]
 
 
 class TestDeriveTaskQueue:
@@ -279,7 +279,7 @@ class TestManifestResidualTokens:
         observability and stripped failure attribution."""
         DeploymentEnv("dbt", "prod").apply(monkeypatch)
         resolution = resolve_manifest_tokens(_manifest_bytes("atlan-dbt-prod"))
-        node = json.loads(resolution.raw)["dag"]["extract"]
+        node = msgspec.json.decode(resolution.raw)["dag"]["extract"]
         assert node["app_name"] == "dbt"
         assert node["inputs"]["args"]["app_name"] == "dbt"
         # Filled, but still reported: the committed manifest is stale.
@@ -296,7 +296,9 @@ class TestManifestResidualTokens:
             _manifest_bytes("atlan-dbt-prod"), app_name="dbt"
         )
         assert resolution.app_name == "dbt"
-        assert json.loads(resolution.raw)["dag"]["extract"]["app_name"] == "dbt"
+        assert (
+            msgspec.json.decode(resolution.raw)["dag"]["extract"]["app_name"] == "dbt"
+        )
 
     def test_baked_app_name_passes_through(
         self, monkeypatch: pytest.MonkeyPatch
@@ -307,7 +309,7 @@ class TestManifestResidualTokens:
         raw = resolve_manifest_tokens(
             _manifest_bytes("atlan-dbt-prod", app_name="baked-name")
         ).raw
-        assert json.loads(raw)["dag"]["extract"]["app_name"] == "baked-name"
+        assert msgspec.json.decode(raw)["dag"]["extract"]["app_name"] == "baked-name"
 
     def test_another_apps_queue_is_token_filled_not_normalised(
         self, monkeypatch: pytest.MonkeyPatch
@@ -388,7 +390,7 @@ class TestQueueStampIsFieldAware:
         manifest — including a foreign node whose baked queue equals this app's env
         name — and re-pointed it at this app's worker."""
         DeploymentEnv("dbt", "prod").apply(monkeypatch)
-        manifest = json.dumps(
+        manifest = msgspec.json.encode(
             {
                 "execution_mode": "dag",
                 "dag": {
@@ -404,8 +406,8 @@ class TestQueueStampIsFieldAware:
                     },
                 },
             }
-        ).encode()
-        served = json.loads(resolve_manifest_tokens(manifest).raw)["dag"]
+        )
+        served = msgspec.json.decode(resolve_manifest_tokens(manifest).raw)["dag"]
         assert served["extract"]["task_queue"] == "atlan-dbt-prod"
         # The foreign node is token-filled like any residual, never normalised
         # to this app's stamped queue — and crucially never double-stamped.
@@ -417,7 +419,7 @@ class TestQueueStampIsFieldAware:
         """Free-text fields are not queues. A description mentioning the template
         must pass through untouched even though it matches the byte pattern."""
         DeploymentEnv("dbt", "prod").apply(monkeypatch)
-        manifest = json.dumps(
+        manifest = msgspec.json.encode(
             {
                 "execution_mode": "dag",
                 "dag": {
@@ -428,8 +430,10 @@ class TestQueueStampIsFieldAware:
                     }
                 },
             }
-        ).encode()
-        node = json.loads(resolve_manifest_tokens(manifest).raw)["dag"]["extract"]
+        )
+        node = msgspec.json.decode(resolve_manifest_tokens(manifest).raw)["dag"][
+            "extract"
+        ]
         assert node["task_queue"] == "atlan-dbt-prod"
         # The description is a residual field, not a queue: its {deployment_name}
         # is token-filled like any other, but it is never *stamped* — had it been
@@ -444,7 +448,7 @@ class TestQueueStampIsFieldAware:
         (an explicit override), a description holding the template must not track
         the stamp — only a real ``task_queue`` field may."""
         DeploymentEnv("dbt", "prod").apply(monkeypatch)
-        manifest = json.dumps(
+        manifest = msgspec.json.encode(
             {
                 "execution_mode": "dag",
                 "dag": {
@@ -455,8 +459,8 @@ class TestQueueStampIsFieldAware:
                     }
                 },
             }
-        ).encode()
-        node = json.loads(
+        )
+        node = msgspec.json.decode(
             resolve_manifest_tokens(manifest, task_queue="atlan-dbt-ci").raw
         )["dag"]["extract"]
         # The real queue field is stamped with the override...
@@ -471,7 +475,7 @@ class TestQueueStampIsFieldAware:
         ``dag.<node>.inputs.task_queue``, and top level; the field-aware stamp
         reaches all of them, not just the first nesting level."""
         DeploymentEnv("dbt", "prod").apply(monkeypatch)
-        manifest = json.dumps(
+        manifest = msgspec.json.encode(
             {
                 "execution_mode": "dag",
                 "task_queue": "atlan-dbt-{deployment_name}",
@@ -483,8 +487,8 @@ class TestQueueStampIsFieldAware:
                     }
                 },
             }
-        ).encode()
-        served = json.loads(resolve_manifest_tokens(manifest).raw)
+        )
+        served = msgspec.json.decode(resolve_manifest_tokens(manifest).raw)
         assert served["task_queue"] == "atlan-dbt-prod"
         assert served["dag"]["extract"]["task_queue"] == "atlan-dbt-prod"
         assert served["dag"]["extract"]["inputs"]["task_queue"] == "atlan-dbt-prod"
@@ -542,3 +546,11 @@ class TestQueueStampIsFieldAware:
         assert resolution.raw == malformed
         assert b"custom-prod-queue" not in resolution.raw
         assert resolution.task_queue == "custom-{deployment_name}-queue"
+
+
+def test_manifest_stamp_preserves_ascii_escapes_and_separator_spacing() -> None:
+    raw = '{"label": "café 📦", "items": [true, null], "name": "{app_name}"}'.encode()
+    served = resolve_manifest_tokens(raw, app_name="demo", from_process_env=False)
+    assert served.raw == (
+        rb'{"label": "caf\u00e9 \ud83d\udce6", "items": [true, null], "name": "demo"}'
+    )

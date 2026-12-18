@@ -45,7 +45,7 @@ import traceback
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-import orjson
+import msgspec
 
 from application_sdk.common.transforms import transform_agent_credentials
 from application_sdk.credentials.errors import (
@@ -317,9 +317,9 @@ def _pick_key(secret: Any, name: str, key: str, field: str) -> Any:
     bundle: Any = secret
     if isinstance(secret, str):
         try:
-            bundle = orjson.loads(secret)
+            bundle = msgspec.json.decode(secret)
         except (
-            orjson.JSONDecodeError
+            msgspec.DecodeError
         ):  # conformance: ignore[E002] not JSON: a single-value secret, handled below
             bundle = None
     if isinstance(bundle, dict) and key in bundle:
@@ -437,8 +437,8 @@ async def _fetch_bundle(secret_store: SecretStore, secret_path: str) -> dict[str
         # Some SecretStore backends may return a dict directly; accept it.
         return raw
     try:
-        bundle = orjson.loads(raw)
-    except orjson.JSONDecodeError as exc:
+        bundle = msgspec.json.decode(raw)
+    except msgspec.DecodeError as exc:
         raise CredentialParseError(
             f"Agent secret bundle at '{secret_path}' is not valid JSON: {exc}",
             credential_name=secret_path,

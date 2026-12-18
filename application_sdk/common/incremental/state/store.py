@@ -51,8 +51,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import msgspec
 import obstore
-import orjson
 
 from application_sdk._runtime.offload import run_in_thread
 from application_sdk.common._listing import prune_internal_dirs
@@ -316,7 +316,7 @@ class CurrentStateStore:
 
     def _parse_manifest(self, raw: bytes) -> tuple[str | None, list[str]]:
         try:
-            doc = orjson.loads(raw)
+            doc = msgspec.json.decode(raw)
             if not isinstance(doc, dict) or doc.get("version") != _MANIFEST_VERSION:
                 raise ValueError(f"unsupported manifest version: {doc!r:.80}")
             keys = doc["keys"]
@@ -455,7 +455,7 @@ class CurrentStateStore:
             "committed_at": datetime.now(UTC).isoformat(),
             "keys": {k: sizes.get(k, 0) for k in relative},
         }
-        await _put(self.manifest_key, orjson.dumps(manifest), self._store)
+        await _put(self.manifest_key, msgspec.json.encode(manifest), self._store)
         logger.info(
             "Current-state committed: %d key(s) under %s (run %s)",
             len(relative),

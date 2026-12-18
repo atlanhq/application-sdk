@@ -38,8 +38,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import msgspec
 import obstore
-import orjson
 
 from application_sdk._logging import get_logger
 from application_sdk._runtime.offload import run_in_thread
@@ -140,7 +140,7 @@ def _load_transfer_state(state_path: Path) -> dict | None:
     """
     try:
         raw = state_path.read_bytes()
-        state = orjson.loads(raw)
+        state = msgspec.json.decode(raw)
         if not isinstance(state, dict):
             return None
         if not isinstance(state.get("key"), str):
@@ -189,7 +189,7 @@ def _save_transfer_state(state_path: Path, state: dict) -> None:
         0o600,
     )
     try:
-        os.write(fd, orjson.dumps(state))
+        os.write(fd, msgspec.json.encode(state))
     finally:
         os.close(fd)
     os.replace(tmp, state_path)

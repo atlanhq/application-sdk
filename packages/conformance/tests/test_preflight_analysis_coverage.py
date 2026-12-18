@@ -10,8 +10,7 @@ selection is proven in ``test_preflight_f019_per_behaviour``. Nothing is
 executed on either path; whether the scenarios pass is the test gate's measure.
 """
 
-import json
-
+import msgspec
 import pytest
 
 from conformance.suite.checks.preflight._common import build_registry, coverage_findings
@@ -191,7 +190,7 @@ def _f019_files(repo, *extra):
     )
     return {
         row["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
-        for row in json.loads(output.read_text())["runs"][0]["results"]
+        for row in msgspec.json.decode(output.read_text())["runs"][0]["results"]
     }
 
 

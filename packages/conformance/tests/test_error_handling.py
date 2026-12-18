@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite.checks.error_handling import (
@@ -5764,7 +5764,7 @@ except:  # conformance: ignore[E001] test
             str(src_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     p001_results = [r for r in report.runs[0].results if r.rule_id == "E001"]
     assert p001_results, "No E001 result in SARIF"
     suppressed = [r for r in p001_results if r.suppressions]
@@ -5858,7 +5858,7 @@ except:
             str(src_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     validate_sarif(report)
 
 
@@ -5883,7 +5883,7 @@ except:
             str(src_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     failing = [
         r
         for r in report.runs[0].results
@@ -5963,7 +5963,7 @@ def test_runner_exclude_drops_prefixed_paths(tmp_path: Path) -> None:
         ]
     )
 
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     uris = {
         r.locations[0].physical_location.artifact_location.uri
         for r in report.runs[0].results
@@ -6011,7 +6011,7 @@ def test_runner_exclude_matches_on_path_component_boundary(tmp_path: Path) -> No
         ]
     )
 
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     uris = {
         r.locations[0].physical_location.artifact_location.uri
         for r in report.runs[0].results

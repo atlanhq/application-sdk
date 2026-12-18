@@ -51,7 +51,7 @@ synchronous scans, so per ADR-0020 the interceptor — not each validator — ow
 offload decision, and it makes two different ones:
 
 * A :class:`~application_sdk.validation.sources.ContractSource` field map is an
-  NDJSON stream over ``orjson`` or a parquet footer read — pure Python over bytes,
+  NDJSON stream over ``msgspec`` or a parquet footer read — pure Python over bytes,
   so it rides :func:`~application_sdk._runtime.offload.run_in_thread`.
 * A :class:`~application_sdk.validation.sources.ModelSource` decode enters
   third-party C extensions (``msgspec`` via ``pyatlan_v9``), where a native fault is

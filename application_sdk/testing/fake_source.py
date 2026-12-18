@@ -71,7 +71,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, Any, Generic, Self, TypeVar
 from urllib.parse import parse_qs, urlsplit
 
-import orjson
+import msgspec
 
 from application_sdk import _deprecation
 from application_sdk.observability.logger_adaptor import get_logger
@@ -146,7 +146,7 @@ class FakeRequest:
         if not self.body:
             return default
         try:
-            return orjson.loads(self.body)
+            return msgspec.json.decode(self.body)
         except (ValueError, UnicodeDecodeError):
             return default  # conformance: ignore[E007] a malformed body is the handler's call, not the fake's: it branches on ``default`` to pick a status code, and a log here would fire on every deliberate negative-path test
 
@@ -210,7 +210,7 @@ class FakeResponse:
         headers: Mapping[str, str] | None = None,
         **header_kwargs: str,
     ) -> FakeResponse:
-        """A JSON response; ``body`` is serialised with :func:`orjson.dumps`."""
+        """A JSON response; ``body`` is serialised with :func:`msgspec.json.encode`."""
         return cls(
             status=status,
             body=body,
@@ -268,7 +268,10 @@ class FakeResponse:
             # OPT_NON_STR_KEYS keeps stdlib json's coercion of non-str dict keys:
             # a handler replaying a captured payload keyed by int would otherwise
             # raise where it previously serialised.
-            orjson.dumps(body, default=str, option=orjson.OPT_NON_STR_KEYS),
+            msgspec.json.encode(
+                body,
+                enc_hook=str,
+            ),
             content_type or default_content_type,
         )
 
@@ -639,15 +642,17 @@ class HttpFakeSource:
                 # Wrap the listening socket so every accepted connection is TLS.
                 # Handshake is deferred to get_request (do_handshake_on_connect=
                 # False) so a TCP peer that never speaks TLS cannot stall
-                # serve_forever, and therefore stop(), inside accept(). TLS 1.2
-                # is the floor: a test fake has no reason to speak 1.0/1.1, and
-                # leaving them enabled trips CodeQL py/insecure-protocol. Set it
-                # through minimum_version only: ssl.OP_NO_TLS* is deprecated, and
-                # the suite fails a DeprecationWarning raised from SDK code.
+                # serve_forever, and therefore stop(), inside accept().
+                # Apply a secure floor before binding TLS, preserving a caller's
+                # stricter minimum. Fail before serving an unusable TLS range.
                 tls = self.ssl_context
-                if tls.minimum_version < ssl.TLSVersion.TLSv1_2:
-                    tls.minimum_version = ssl.TLSVersion.TLSv1_2
-                server.socket = tls.wrap_socket(  # codeql[py/insecure-protocol]
+                tls.minimum_version = max(tls.minimum_version, ssl.TLSVersion.TLSv1_2)
+                if (
+                    tls.maximum_version != ssl.TLSVersion.MAXIMUM_SUPPORTED
+                    and tls.maximum_version < tls.minimum_version
+                ):
+                    raise ValueError("Fake source requires TLS 1.2 or later")
+                server.socket = tls.wrap_socket(
                     server.socket, server_side=True, do_handshake_on_connect=False
                 )
             thread = threading.Thread(

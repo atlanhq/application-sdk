@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Generic, Protocol, TypeVar
 if TYPE_CHECKING:
     from application_sdk.storage.ops import BoundStore
 
-import orjson
+import msgspec
 
 from application_sdk import _deprecation
 from application_sdk._context_errors import ObjectStoreNotConfiguredError
@@ -459,7 +459,7 @@ def _write_and_upload_batch(
     try:
         with gzip.open(local_path, "wb") as fh:
             for record in records:
-                fh.write(orjson.dumps(record) + b"\n")
+                fh.write(msgspec.json.encode(record) + b"\n")
     except BaseException:
         if os.path.exists(local_path):
             os.unlink(local_path)
@@ -1139,7 +1139,7 @@ class AtlanObservability(Generic[T], ABC):
                             file=gzip.open(local_path, "wb"),
                         )
 
-                    current_writer.file.write(orjson.dumps(record) + b"\n")
+                    current_writer.file.write(msgspec.json.encode(record) + b"\n")
 
                 except Exception:
                     self_failure_logger.warning(

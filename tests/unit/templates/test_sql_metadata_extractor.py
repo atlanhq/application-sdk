@@ -159,14 +159,14 @@ class TestExtractionInputAgentJsonValidation:
 
     def test_direct_mode_nulls_invalid_agent_json(self) -> None:
         """agent_json with placeholder values (port='port') is accepted in direct mode."""
-        import json
+        import msgspec
 
         inp = ExtractionInput.model_validate(
             {
                 "extraction_method": "direct",
-                "agent_json": json.dumps(
+                "agent_json": msgspec.json.encode(
                     {"host": "host", "port": "port", "agent-name": "test"}
-                ),
+                ).decode(),
                 "credential_guid": "test-guid",
             }
         )
@@ -175,12 +175,12 @@ class TestExtractionInputAgentJsonValidation:
 
     def test_agent_mode_validates_agent_json(self) -> None:
         """agent_json is validated normally when extraction_method is agent."""
-        import json
+        import msgspec
 
         inp = ExtractionInput.model_validate(
             {
                 "extraction_method": "agent",
-                "agent_json": json.dumps(
+                "agent_json": msgspec.json.encode(
                     {
                         "host": "db.example.com",
                         "port": 5432,
@@ -188,7 +188,7 @@ class TestExtractionInputAgentJsonValidation:
                         "secret-manager": "awssecretmanager",
                         "auth-type": "basic",
                     }
-                ),
+                ).decode(),
             }
         )
         assert inp.agent_json is not None

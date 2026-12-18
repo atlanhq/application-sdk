@@ -14,9 +14,9 @@ boundary a consumer actually reads. (FND-957)
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable
 
+import msgspec
 import pytest
 
 from application_sdk.errors.base import AppError
@@ -40,7 +40,7 @@ class TestFailureEnvelopeWireContract:
         Asserted as an exact set, not a subset: a *removed* field breaks a
         reader just as surely as a renamed one, and a subset check would miss it.
         """
-        payload = json.loads(
+        payload = msgspec.json.decode(
             AuthError(message="bad creds").to_failure_details().model_dump_json()
         )
         assert set(payload) == {
@@ -76,7 +76,7 @@ class TestFailureEnvelopeWireContract:
         member's name and value diverge. Going through ``model_dump_json`` is
         what actually pins the wire.
         """
-        payload = json.loads(factory().to_failure_details().model_dump_json())
+        payload = msgspec.json.decode(factory().to_failure_details().model_dump_json())
         assert payload["category"] == wire
 
     @pytest.mark.parametrize(
@@ -100,7 +100,7 @@ class TestFailureEnvelopeWireContract:
         leaf, off the serialised payload, and cover all three members: a
         renamed member now reddens here instead of at a consumer.
         """
-        payload = json.loads(factory().to_failure_details().model_dump_json())
+        payload = msgspec.json.decode(factory().to_failure_details().model_dump_json())
         assert payload["audience"] == wire
 
     def test_every_audience_member_is_covered_by_the_pins_above(self) -> None:
@@ -158,7 +158,7 @@ class TestFailureEnvelopeWireContract:
 
     def test_storage_evidence_keys_reach_the_wire(self) -> None:
         """The fields a consumer branches on instead of parsing the message."""
-        payload = json.loads(
+        payload = msgspec.json.decode(
             StorageBucketRelocationError(
                 "bucket relocating",
                 key="artifacts/k.json",

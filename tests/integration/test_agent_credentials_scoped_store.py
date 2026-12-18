@@ -14,9 +14,9 @@ the fleet unseen. Every test here runs against the refusing store.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 import pytest_asyncio
 
@@ -49,7 +49,9 @@ async def scoped_dapr(tmp_path_factory):
 
     root = tmp_path_factory.mktemp("scoped-dapr")
     secrets = root / "secrets.json"
-    secrets.write_text(json.dumps({ALLOWED_SECRET: ALLOWED_SECRET_VALUE}))
+    secrets.write_text(
+        msgspec.json.encode({ALLOWED_SECRET: ALLOWED_SECRET_VALUE}).decode()
+    )
     components = root / "components"
     components.mkdir()
     (components / "secretstore.yaml").write_text(
@@ -199,7 +201,7 @@ class TestLegacySingleKeyBridge:
 def test_fixture_files_are_self_contained() -> None:
     """The harness writes its own store and config; nothing leaks into the
     shared ``tests/integration/secrets.json``."""
-    shared = json.loads(
+    shared = msgspec.json.decode(
         (Path(__file__).parent / "secrets.json").read_text(encoding="utf-8")
     )
     assert ALLOWED_SECRET not in shared

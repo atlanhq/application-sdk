@@ -13,11 +13,12 @@ the producer and reader can never disagree about the format.
 from __future__ import annotations
 
 import importlib.resources as _ir
-import json
 import os
 import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+import msgspec
 
 from conformance import __version__
 from conformance.suite.schema.disposition import RuleScope
@@ -103,7 +104,12 @@ def serialize(ledger: ContractLedger) -> str:
             key=lambda r: (r["contract"], r["field"]),
         ),
     }
-    return json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    return (
+        msgspec.json.format(
+            msgspec.json.encode(payload, order="sorted"), indent=2
+        ).decode()
+        + "\n"
+    )
 
 
 def _parse(payload: dict) -> ContractLedger:
@@ -161,8 +167,8 @@ def load_ledger(
         print(f"warning: could not read contract ledger: {exc}", file=sys.stderr)  # noqa: T201 — stderr diagnostic; stdout carries the SARIF report
         return ContractLedger(version=LEDGER_VERSION, fields=[])
     try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as exc:
+        payload = msgspec.json.decode(text)
+    except msgspec.DecodeError as exc:
         print(  # noqa: T201 — stderr diagnostic; stdout carries the SARIF report
             f"warning: contract ledger is malformed JSON ({exc}); "
             "B005/B006 contract-compat checks are disabled until it is regenerated "
@@ -211,11 +217,11 @@ def load_sdk_ledger() -> ContractLedger:
         )
         return ContractLedger(version=LEDGER_VERSION, fields=[])
     try:
-        return _parse(json.loads(source.read_text(encoding="utf-8")))
+        return _parse(msgspec.json.decode(source.read_text(encoding="utf-8")))
     except (
         OSError,
         UnicodeDecodeError,
-        json.JSONDecodeError,
+        msgspec.DecodeError,
         KeyError,
         TypeError,
         AttributeError,

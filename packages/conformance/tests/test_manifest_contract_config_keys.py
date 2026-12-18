@@ -31,9 +31,9 @@ names ``ExtractionInput``'s fields as remediation advice, so
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite.checks.manifest_contract import scan_all
@@ -48,7 +48,7 @@ from tests._helpers import extract_node, write_py
 
 def _write_manifest(path: Path, dag: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"dag": dag}), encoding="utf-8")
+    path.write_text(msgspec.json.encode({"dag": dag}).decode(), encoding="utf-8")
 
 
 def _only(findings: list, rule_id: str) -> list:
@@ -335,9 +335,9 @@ def _write_config(directory: Path, properties: dict) -> None:
     """A generated connector config JSON (``config.properties`` shape)."""
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "myapp.json").write_text(
-        json.dumps(
+        msgspec.json.encode(
             {"id": "myapp", "name": "myapp", "config": {"properties": properties}}
-        ),
+        ).decode(),
         encoding="utf-8",
     )
 

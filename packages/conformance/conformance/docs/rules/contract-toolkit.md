@@ -1507,10 +1507,9 @@ rename.
 
 ### What correct looks like
 
-- **Compliant example:** atlan-metabase-app app/contracts.py — the extract_metadata and extract_lineage
-  entrypoints bind MetabaseInput/MetabaseOutput and
-  MetabaseLineageInput/MetabaseLineageOutput, one uniquely named class per entrypoint
-  and direction, so no two contracts share a ledger key.
+- **Compliant example:** atlan-metabase-app app/contracts.py — `MetabaseInput` and `MetabaseOutput` are distinct
+  from `LineageInputTaskInput` and `LineageInputTaskOutput`. Unique contract class names
+  avoid ledger key collisions.
 - **Fix by:** [`programs/areas/contract-toolkit.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/contract-toolkit.prose.md)
 
 Two or more entrypoints bind Input or Output contract classes that are declared in

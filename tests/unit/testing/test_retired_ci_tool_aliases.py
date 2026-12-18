@@ -127,11 +127,11 @@ def test_the_parity_cli_still_runs_and_warns(
 def _committed_manifest_entries() -> list[dict[str, str]]:
     from pathlib import Path
 
-    import orjson
+    import msgspec
 
     root = Path(__file__).resolve().parents[3]
     path = root / "packages/conformance/conformance/data/deprecated_symbols.json"
-    return orjson.loads(path.read_bytes())["symbols"]
+    return msgspec.json.decode(path.read_bytes())["symbols"]
 
 
 def test_no_retired_entry_shadows_a_supported_parent_name() -> None:

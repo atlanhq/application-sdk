@@ -8,7 +8,7 @@ an error.
 
 from __future__ import annotations
 
-import json
+import msgspec
 
 from application_sdk.testing.integration.source import DataForgeSource
 
@@ -24,9 +24,9 @@ def test_public_reexport_is_the_same_class():
 def test_reads_the_dataforge_raw_json_blob():
     env = {
         "E2E_SOURCE_DATASOURCE": "postgres",
-        "E2E_SOURCE_RAW_JSON": json.dumps(
+        "E2E_SOURCE_RAW_JSON": msgspec.json.encode(
             {"host": "db.internal", "port": "5432", "username": "u", "password": "p"}
-        ),
+        ).decode(),
     }
     src = DataForgeSource.from_env(environ=env)
 
@@ -56,7 +56,7 @@ def test_blob_wins_over_flat_vars_on_collision():
     # (fetch) is authoritative, so it wins here too.
     env = {
         "E2E_SOURCE_DATASOURCE": "postgres",
-        "E2E_SOURCE_RAW_JSON": json.dumps({"host": "from-dataforge"}),
+        "E2E_SOURCE_RAW_JSON": msgspec.json.encode({"host": "from-dataforge"}).decode(),
         "E2E_POSTGRES_HOST": "from-static",
     }
     assert DataForgeSource.from_env(environ=env).get("host") == "from-dataforge"
@@ -65,7 +65,9 @@ def test_blob_wins_over_flat_vars_on_collision():
 def test_lookup_is_case_and_separator_insensitive_with_aliases():
     env = {
         "E2E_SOURCE_DATASOURCE": "postgres",
-        "E2E_SOURCE_RAW_JSON": json.dumps({"iam_role_arn": "arn:aws:iam::1:role/x"}),
+        "E2E_SOURCE_RAW_JSON": msgspec.json.encode(
+            {"iam_role_arn": "arn:aws:iam::1:role/x"}
+        ).decode(),
     }
     src = DataForgeSource.from_env(environ=env)
 
@@ -81,15 +83,15 @@ def test_alias_ordering_prefers_the_first_name_that_resolves():
     # Only the canonical field present: the alias falls back to it.
     env = {
         "E2E_SOURCE_DATASOURCE": "postgres",
-        "E2E_SOURCE_RAW_JSON": json.dumps({"host": "canonical"}),
+        "E2E_SOURCE_RAW_JSON": msgspec.json.encode({"host": "canonical"}).decode(),
     }
     src = DataForgeSource.from_env(environ=env)
     assert src.get("basic_auth_host", "host") == "canonical"
 
     # Both present: the first (most-specific) name wins.
-    env["E2E_SOURCE_RAW_JSON"] = json.dumps(
+    env["E2E_SOURCE_RAW_JSON"] = msgspec.json.encode(
         {"host": "canonical", "basic_auth_host": "specific"}
-    )
+    ).decode()
     src = DataForgeSource.from_env(environ=env)
     assert src.get("basic_auth_host", "host") == "specific"
 
@@ -113,7 +115,7 @@ def test_blob_loads_with_no_datasource_anywhere():
     # No datasource argument and no breadcrumb: the blob still resolves; the
     # flat pass is skipped (there is no prefix to scope it to).
     env = {
-        "E2E_SOURCE_RAW_JSON": json.dumps({"host": "db.internal"}),
+        "E2E_SOURCE_RAW_JSON": msgspec.json.encode({"host": "db.internal"}).decode(),
         "E2E_POSTGRES_HOST": "ignored",
     }
     src = DataForgeSource.from_env(environ=env)
@@ -140,7 +142,9 @@ def test_var_exactly_equal_to_the_prefix_is_not_a_field():
     env = {
         "E2E_POSTGRES_": "weird",
         "E2E_POSTGRES_HOST": "db.internal",
-        "E2E_SOURCE_RAW_JSON": json.dumps({"": "also-weird", "port": "5432"}),
+        "E2E_SOURCE_RAW_JSON": msgspec.json.encode(
+            {"": "also-weird", "port": "5432"}
+        ).decode(),
     }
     src = DataForgeSource.from_env("postgres", environ=env)
 
@@ -153,7 +157,9 @@ def test_blob_field_left_empty_is_not_backfilled_by_a_flat_var():
     # the fetch's explicit "this field is empty" beats a stale flat var.
     env = {
         "E2E_SOURCE_DATASOURCE": "postgres",
-        "E2E_SOURCE_RAW_JSON": json.dumps({"host": "db", "password": ""}),
+        "E2E_SOURCE_RAW_JSON": msgspec.json.encode(
+            {"host": "db", "password": ""}
+        ).decode(),
         "E2E_POSTGRES_PASSWORD": "stale-static",
     }
     src = DataForgeSource.from_env(environ=env)
@@ -187,7 +193,7 @@ def test_require_with_no_arguments_is_false():
     # fields: a bare require() is vacuous, and vacuous must not gate green.
     env = {
         "E2E_SOURCE_DATASOURCE": "postgres",
-        "E2E_SOURCE_RAW_JSON": json.dumps({"host": "db.internal"}),
+        "E2E_SOURCE_RAW_JSON": msgspec.json.encode({"host": "db.internal"}).decode(),
     }
     src = DataForgeSource.from_env(environ=env)
 
@@ -211,9 +217,9 @@ def test_datasource_prefix_scoping_never_leaks_unrelated_env():
 def test_empty_and_null_fields_are_dropped():
     env = {
         "E2E_SOURCE_DATASOURCE": "postgres",
-        "E2E_SOURCE_RAW_JSON": json.dumps(
+        "E2E_SOURCE_RAW_JSON": msgspec.json.encode(
             {"host": "db", "password": "", "extra": None}
-        ),
+        ).decode(),
     }
     src = DataForgeSource.from_env(environ=env)
 
@@ -240,9 +246,9 @@ def test_non_scalar_blob_values_are_skipped_but_reserve_the_key():
     # stays RESERVED, so a flat var can't backfill it with a divergent scalar.
     env = {
         "E2E_SOURCE_DATASOURCE": "postgres",
-        "E2E_SOURCE_RAW_JSON": json.dumps(
+        "E2E_SOURCE_RAW_JSON": msgspec.json.encode(
             {"host": "db.internal", "region": {"name": "us-east-1"}}
-        ),
+        ).decode(),
         "E2E_POSTGRES_REGION": "flat-region",
     }
     src = DataForgeSource.from_env(environ=env)

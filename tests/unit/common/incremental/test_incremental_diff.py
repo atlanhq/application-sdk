@@ -7,9 +7,10 @@ Tests cover:
 - _write_metadata: metadata.json generation for Argo routing
 """
 
-import json
 import tempfile
 from pathlib import Path
+
+import msgspec
 
 from application_sdk.common.incremental.models import IncrementalDiffResult, TableScope
 from application_sdk.common.incremental.state.incremental_diff import (
@@ -23,18 +24,20 @@ from application_sdk.common.incremental.state.table_scope import add_table_to_sc
 
 
 def _make_table_entity(qualified_name: str, state: str = "CREATED") -> str:
-    return json.dumps(
+    return msgspec.json.encode(
         {
             "typeName": "Table",
             "status": "ACTIVE",
             "attributes": {"qualifiedName": qualified_name, "name": qualified_name},
-            "customAttributes": json.dumps({"incremental_state": state}),
+            "customAttributes": msgspec.json.encode(
+                {"incremental_state": state}
+            ).decode(),
         }
-    )
+    ).decode()
 
 
 def _make_column_entity(qualified_name: str, table_qualified_name: str) -> str:
-    return json.dumps(
+    return msgspec.json.encode(
         {
             "typeName": "Column",
             "status": "ACTIVE",
@@ -45,7 +48,7 @@ def _make_column_entity(qualified_name: str, table_qualified_name: str) -> str:
             },
             "customAttributes": "{}",
         }
-    )
+    ).decode()
 
 
 def _write_entities(directory: Path, entity_type: str, lines: list[str]) -> None:
@@ -333,7 +336,10 @@ class TestWriteMetadata:
             meta_path = diff_dir / "metadata.json"
             assert meta_path.exists()
 
-            meta = json.loads(meta_path.read_text())
+            meta = msgspec.json.decode(meta_path.read_text())
+            assert meta_path.read_bytes() == msgspec.json.format(
+                msgspec.json.encode(meta), indent=2
+            )
             assert meta["is_incremental"] is True
             assert meta["tables_created"] == 5
             assert meta["tables_deleted"] == 2
@@ -347,7 +353,7 @@ class TestWriteMetadata:
         diff_dir = tmp_path
         _write_metadata(diff_dir, IncrementalDiffResult(is_incremental=True))
 
-        meta = json.loads((diff_dir / "metadata.json").read_text())
+        meta = msgspec.json.decode((diff_dir / "metadata.json").read_text())
         assert set(meta) == {
             "is_incremental",
             "tables_created",
@@ -444,7 +450,7 @@ class TestCreateIncrementalDiffWithDeletions:
             assert result.is_incremental is True
 
             # metadata.json should exist
-            meta = json.loads((diff_dir / "metadata.json").read_text())
+            meta = msgspec.json.decode((diff_dir / "metadata.json").read_text())
             assert meta["tables_deleted"] == 1
             assert meta["columns_deleted"] == 2
 

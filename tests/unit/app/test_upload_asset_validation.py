@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import asyncio
 import faulthandler
-import json
 import os
 import shutil
 import time
@@ -37,6 +36,7 @@ import tracemalloc
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import msgspec
 import pytest
 from pyatlan_v9.model.assets import Column, Database, Schema, Table
 
@@ -94,7 +94,9 @@ def _spill_then_hang(path, source, **kwargs):
     for store in stores:
         store["k"] = "v"
     ready = Path(path).parent / "spill_dirs.json"
-    ready.write_text(json.dumps([store._temp_dir for store in stores]))
+    ready.write_text(
+        msgspec.json.encode([store._temp_dir for store in stores]).decode()
+    )
     time.sleep(3600)
 
 
@@ -110,7 +112,9 @@ def _spill_then_finish(path, source, **kwargs):
 
     stores = [SpillableDict(), SpillableDict()]
     ready = Path(path).parent / "spill_dirs.json"
-    ready.write_text(json.dumps([store._temp_dir for store in stores]))
+    ready.write_text(
+        msgspec.json.encode([store._temp_dir for store in stores]).decode()
+    )
     release = Path(path).parent / "release"
     deadline = time.monotonic() + 60
     while not release.exists() and time.monotonic() < deadline:
@@ -292,7 +296,7 @@ class TestWarnOnInvalidTransformedAssets:
             assert ev["assets_orphaned"] == 0
             assert ev["assets_undeserializable"] == 0
             # matrix is present and empty for a clean batch
-            assert json.loads(ev[ASSET_VALIDATION_MATRIX_KEY]) == []
+            assert msgspec.json.decode(ev[ASSET_VALIDATION_MATRIX_KEY]) == []
 
     async def test_invalid_asset_emits_flagged_event_and_warns(
         self, tmp_path: Path
@@ -305,7 +309,7 @@ class TestWarnOnInvalidTransformedAssets:
             ev = _outcome_event(logger)
             assert ev["outcome"] == "flagged"
             assert ev["assets_invalid"] == 1
-            matrix = json.loads(ev[ASSET_VALIDATION_MATRIX_KEY])
+            matrix = msgspec.json.decode(ev[ASSET_VALIDATION_MATRIX_KEY])
             # A lone Table also orphans its (absent) parent Schema when the
             # referential pass runs, so filter to the per-asset invalid row.
             invalid_rows = [r for r in matrix if r["kind"] == "invalid"]
@@ -344,7 +348,8 @@ class TestWarnOnInvalidTransformedAssets:
             ev = _outcome_event(logger)
             assert ev["outcome"] == "flagged"
             details = {
-                row["detail"] for row in json.loads(ev[ASSET_VALIDATION_SUMMARY_KEY])
+                row["detail"]
+                for row in msgspec.json.decode(ev[ASSET_VALIDATION_SUMMARY_KEY])
             }
             assert "required_for_creation:database" in details
 
@@ -374,7 +379,7 @@ class TestWarnOnInvalidTransformedAssets:
             ev = _outcome_event(logger)
             assert ev["outcome"] == "flagged"
             assert ev["assets_orphaned"] == 1
-            matrix = json.loads(ev[ASSET_VALIDATION_MATRIX_KEY])
+            matrix = msgspec.json.decode(ev[ASSET_VALIDATION_MATRIX_KEY])
             orphan_rows = [r for r in matrix if r["kind"] == "orphan"]
             assert len(orphan_rows) == 1
             assert orphan_rows[0]["reference_count"] == 1
@@ -599,7 +604,7 @@ class TestWarnOnInvalidTransformedAssets:
             ):
                 await _warn_on_invalid_transformed_assets(str(data), APP)
             assert "timed out" in logger.warning.call_args.args[0]
-        spill_dirs = json.loads((data / "spill_dirs.json").read_text())
+        spill_dirs = msgspec.json.decode((data / "spill_dirs.json").read_text())
         assert len(spill_dirs) == 2
         # The child opened its stores under the per-call dir, not the system tmp.
         for spill_dir in spill_dirs:

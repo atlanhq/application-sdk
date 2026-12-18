@@ -2084,10 +2084,10 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="K027",
         canonical_reference=(
-            "atlan-metabase-app app/contracts.py — the extract_metadata and "
-            "extract_lineage entrypoints bind MetabaseInput/MetabaseOutput and "
-            "MetabaseLineageInput/MetabaseLineageOutput, one uniquely named class per "
-            "entrypoint and direction, so no two contracts share a ledger key."
+            "atlan-metabase-app app/contracts.py — `MetabaseInput` and "
+            "`MetabaseOutput` are distinct from `LineageInputTaskInput` and "
+            "`LineageInputTaskOutput`. Unique contract class names avoid ledger key "
+            "collisions."
         ),
         scope=RuleScope.APP,
         name="EntrypointContractClassNameCollision",

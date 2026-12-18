@@ -13,7 +13,7 @@ the filter can tell you the field survives.
 
 from __future__ import annotations
 
-import orjson
+import msgspec
 
 from application_sdk.observability.events import (
     ARTIFACT_VALIDATION_EVENT,
@@ -111,7 +111,7 @@ def test_matrix_is_present_on_every_outcome() -> None:
         fields = artifact_validation_event_fields(report)
         matrix = fields["artifact_validation_matrix"]
         assert isinstance(matrix, str)
-        assert isinstance(orjson.loads(matrix), list), outcome
+        assert isinstance(msgspec.json.decode(matrix), list), outcome
     assert (
         artifact_validation_event_fields(_REPORTS["clean"])[
             "artifact_validation_matrix"

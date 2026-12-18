@@ -15,11 +15,12 @@ CLI entry point: conformance renovate-scan
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
+
+import msgspec
 
 from conformance.renovate.classify import classify, parse_refusal_options
 from conformance.renovate.models import (
@@ -384,11 +385,11 @@ def main(argv: list[str] | None = None) -> int:
         repo = slug.replace("_", "/", 1)  # atlanhq_my-app → atlanhq/my-app
 
         try:
-            # read_bytes(), not read_text(): json.loads accepts bytes natively,
+            # read_bytes(), not read_text(): msgspec.json.decode accepts bytes natively,
             # so decoding first is a wasted round trip *and* would decode with
             # the platform locale (cp1252 on Windows) unless told otherwise.
-            open_prs_raw: list[dict] = json.loads(open_file.read_bytes())
-        except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+            open_prs_raw: list[dict] = msgspec.json.decode(open_file.read_bytes())
+        except (msgspec.DecodeError, UnicodeDecodeError, OSError) as exc:
             print(f"Warning: skipping {open_file}: {exc}", file=sys.stderr)
             continue
 
@@ -397,8 +398,8 @@ def main(argv: list[str] | None = None) -> int:
             merged_file = merged_dir / open_file.name
             if merged_file.exists():
                 try:
-                    merged_raw = json.loads(merged_file.read_bytes())
-                except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+                    merged_raw = msgspec.json.decode(merged_file.read_bytes())
+                except (msgspec.DecodeError, UnicodeDecodeError, OSError):
                     pass
 
         report = _build_repo_report(repo, open_prs_raw, merged_raw)
@@ -407,7 +408,10 @@ def main(argv: list[str] | None = None) -> int:
         # Per-repo output.
         repo_path = out_dir / "repos" / f"{slug}.json"
         repo_path.write_text(
-            json.dumps(_report_to_dict(report), indent=2), encoding="utf-8"
+            msgspec.json.format(
+                msgspec.json.encode(_report_to_dict(report)), indent=2
+            ).decode(),
+            encoding="utf-8",
         )
 
         # Append-only history.
@@ -420,7 +424,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         history_path = out_dir / f"history_{slug}.jsonl"
         with history_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(history_entry) + "\n")
+            fh.write(msgspec.json.encode(history_entry).decode() + "\n")
 
         print(
             f"{repo}: {report.summary.open_total} open "
@@ -432,7 +436,10 @@ def main(argv: list[str] | None = None) -> int:
     # Fleet aggregate.
     fleet = _build_fleet(reports)
     (out_dir / "fleet.json").write_text(
-        json.dumps(_fleet_to_dict(fleet), indent=2), encoding="utf-8"
+        msgspec.json.format(
+            msgspec.json.encode(_fleet_to_dict(fleet)), indent=2
+        ).decode(),
+        encoding="utf-8",
     )
 
     # Fleet history.
@@ -443,7 +450,7 @@ def main(argv: list[str] | None = None) -> int:
         "totalOpenPRs": fleet.total_open_prs,
     }
     with (out_dir / "history_fleet.jsonl").open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(fleet_history) + "\n")
+        fh.write(msgspec.json.encode(fleet_history).decode() + "\n")
 
     print(
         f"Fleet: {fleet.fleet_size} repos, {fleet.total_open_prs} open PRs, "

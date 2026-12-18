@@ -11,7 +11,7 @@ import threading
 import warnings
 from typing import Literal, overload
 
-import orjson
+import msgspec
 from pydantic import BaseModel
 
 from application_sdk import _deprecation, constants
@@ -384,8 +384,8 @@ def _upload_response_key(response: dict | str | BaseModel) -> str:
     """
     if isinstance(response, str):
         try:
-            response = orjson.loads(response)
-        except orjson.JSONDecodeError as e:
+            response = msgspec.json.decode(response)
+        except msgspec.DecodeError as e:
             from application_sdk.common.errors import JsonParseError  # noqa: PLC0415
 
             raise JsonParseError(cause=e) from e
@@ -456,9 +456,9 @@ async def _download_upload(key: str, local_path: str) -> None:
 def _is_upload_reference(value: str) -> bool:
     """Whether *value* is an Atlan upload-store reference (JSON with a file key)."""
     try:
-        parsed = orjson.loads(value)
+        parsed = msgspec.json.decode(value)
     # conformance: ignore[E002] value isn't a JSON file-reference; the caller falls through to the objectstore:// check
-    except (orjson.JSONDecodeError, TypeError):
+    except (msgspec.DecodeError, TypeError):
         return False
     return isinstance(parsed, dict) and ("key" in parsed or "fileKey" in parsed)
 

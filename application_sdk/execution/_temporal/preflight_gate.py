@@ -43,7 +43,7 @@ from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-import orjson
+import msgspec
 from pydantic import BaseModel, Field, ValidationError
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
@@ -1122,7 +1122,7 @@ def _warmup_fields(warmup: WarmupWait) -> WarmupFields:
     return WarmupFields(
         outcome=warmup.outcome,
         duration_ms=warmup.duration_ms,
-        transitions=orjson.dumps(
+        transitions=msgspec.json.encode(
             [
                 {"state": t.state.value, "at_ms": t.at_ms}
                 for t in warmup.transitions[:WARMUP_TRANSITIONS_MAX]

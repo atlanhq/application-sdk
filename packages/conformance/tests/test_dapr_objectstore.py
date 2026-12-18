@@ -157,7 +157,7 @@ def test_runner_exclude_drops_findings_anchored_under_the_prefix(
     K029 discovers the repo root, which no prefix excludes, so the runner must
     filter at the finding level for ``--exclude`` to apply to every check.
     """
-    import json
+    import msgspec
 
     from conformance.suite.runner import main as runner_main
 
@@ -175,7 +175,7 @@ def test_runner_exclude_drops_findings_anchored_under_the_prefix(
         runner_main(
             ["--repo", str(tmp_path), "--rule", _RULE, "--output", str(out), *extra]
         )
-        results = json.loads(out.read_text())["runs"][0]["results"]
+        results = msgspec.json.decode(out.read_text())["runs"][0]["results"]
         return {
             r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
             for r in results

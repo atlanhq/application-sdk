@@ -57,14 +57,13 @@ Design constraints:
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import signal
 import sys
 from typing import Any
 
-import orjson
+import msgspec
 
 from application_sdk._env import env_str
 from application_sdk.constants import LOG_FLUSH_INTERVAL_SECONDS, _resolve_log_level
@@ -237,10 +236,10 @@ def _format_line(raw: str) -> tuple[str, str]:
     """
     raw = raw.rstrip("\n")
     try:
-        record = orjson.loads(raw)
+        record = msgspec.json.decode(raw)
         if not isinstance(record, dict):
             return "info", raw
-    except (json.JSONDecodeError, ValueError):
+    except ValueError:
         # conformance: ignore[E007] non-JSON daprd lines are expected; the raw line is still returned and forwarded verbatim at INFO, so nothing is hidden and this module has no logger
         return "info", raw
 

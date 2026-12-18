@@ -10,10 +10,10 @@ Dockerfile and tests workflow, log calls, and the runner wiring.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from textwrap import dedent
 
+import msgspec
 import pytest
 
 from conformance.suite import runner
@@ -69,7 +69,10 @@ def _node(
 def _manifest(root: Path, rel: str, dag: dict) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"dag": dag}, indent=2), encoding="utf-8")
+    path.write_text(
+        msgspec.json.format(msgspec.json.encode({"dag": dag}), indent=2).decode(),
+        encoding="utf-8",
+    )
 
 
 def _scan(root: Path) -> list:
@@ -556,7 +559,11 @@ def test_stale_contract_generated_beside_app_generated_is_read(tmp_path: Path) -
 
 @pytest.mark.parametrize(
     "content",
-    ["{not json", json.dumps({"no": "dag"}), json.dumps({"dag": {"x": 1}})],
+    [
+        "{not json",
+        msgspec.json.encode({"no": "dag"}).decode(),
+        msgspec.json.encode({"dag": {"x": 1}}).decode(),
+    ],
 )
 def test_unreadable_manifest_shapes_are_skipped(tmp_path: Path, content: str) -> None:
     root = _repo(tmp_path, name="mysql")

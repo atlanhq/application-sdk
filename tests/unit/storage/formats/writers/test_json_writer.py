@@ -161,7 +161,7 @@ def test_init_daft_dataframe_type_emits_deprecation_and_routes_to_pandas(
 
 
 # ---------------------------------------------------------------------------
-# orjson.dumps: pandas.Timestamp regression (Fix BLDX-1470)
+# msgspec.json.encode: pandas.Timestamp regression (Fix BLDX-1470)
 # ---------------------------------------------------------------------------
 
 
@@ -180,10 +180,10 @@ async def test_write_chunk_handles_pandas_timestamp(tmp_path: Path) -> None:
     # Must not raise TypeError: Type is not JSON serializable: Timestamp
     await writer._write_chunk(df, out_file)
 
-    import orjson
+    import msgspec
 
     with open(out_file, "rb") as f:
-        record = orjson.loads(f.read().strip())
+        record = msgspec.json.decode(f.read().strip())
     assert record["name"] == "a"
     assert "2024-01-01" in record["ts"]
 

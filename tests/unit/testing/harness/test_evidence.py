@@ -27,10 +27,10 @@ the thing it exists to do.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
+import msgspec
 import pytest
 
 from application_sdk.testing.harness.cluster import PodPhase, PodState
@@ -126,9 +126,9 @@ def test_a_json_artifact_stays_parseable_after_redaction() -> None:
     """A masked value inside valid JSON beats a valid secret inside broken JSON,
     but a bundle whose machine-readable half stopped parsing at the redaction
     step is strictly worse than either."""
-    body = json.dumps({"apiKey": "abc123", "host": "db1"})
+    body = msgspec.json.encode({"apiKey": "abc123", "host": "db1"}).decode()
 
-    parsed = json.loads(redact_text(body))
+    parsed = msgspec.json.decode(redact_text(body))
 
     assert parsed == {"apiKey": PLACEHOLDER, "host": "db1"}
 
@@ -336,7 +336,7 @@ def test_write_bundle_redacts_without_being_asked(tmp_path: Path) -> None:
 def test_the_report_is_machine_readable(tmp_path: Path) -> None:
     write_bundle(_bundle(), tmp_path)
 
-    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    report = msgspec.json.decode((tmp_path / "report.json").read_text(encoding="utf-8"))
 
     assert report["label"] == "TestPostgresE2E — postgres"
     assert [finding["subject"] for finding in report["findings"]] == ["Table", "Column"]
@@ -364,7 +364,7 @@ def test_the_bundle_round_trips_non_ascii(tmp_path: Path) -> None:
 
     write_bundle(bundle, tmp_path)
 
-    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    report = msgspec.json.decode((tmp_path / "report.json").read_text(encoding="utf-8"))
     assert report["label"] == "Suite — postgres"
     assert report["readings"]["note"] == "naïve"
     assert (tmp_path / "logs" / "pod-worker.log").read_text(

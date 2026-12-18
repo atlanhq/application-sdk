@@ -22,7 +22,7 @@ from __future__ import annotations
 import dataclasses
 from typing import Any
 
-import orjson
+import msgspec
 import pytest
 from pyatlan_v9.model.assets import Column, Table, View
 from pyatlan_v9.model.transform import to_atlas_format
@@ -135,9 +135,14 @@ class TestPyatlanFlattenContract:
         assert explicit_null.description is None
 
         # to_nested_bytes keeps the distinction...
-        assert "description" not in orjson.loads(unset.to_nested_bytes())["attributes"]
         assert (
-            orjson.loads(explicit_null.to_nested_bytes())["attributes"]["description"]
+            "description"
+            not in msgspec.json.decode(unset.to_nested_bytes())["attributes"]
+        )
+        assert (
+            msgspec.json.decode(explicit_null.to_nested_bytes())["attributes"][
+                "description"
+            ]
             is None
         )
 
@@ -313,7 +318,7 @@ class TestBothFlattenPathsAgree:
         asset = factory()
 
         via_pyatlan = to_atlas_format(asset)
-        via_generic = flatten_envelope(orjson.loads(asset.to_nested_bytes()))
+        via_generic = flatten_envelope(msgspec.json.decode(asset.to_nested_bytes()))
 
         assert via_generic == via_pyatlan
 
@@ -322,7 +327,7 @@ class TestBothFlattenPathsAgree:
         asset.description = None
 
         via_pyatlan = to_atlas_format(asset)
-        via_generic = flatten_envelope(orjson.loads(asset.to_nested_bytes()))
+        via_generic = flatten_envelope(msgspec.json.decode(asset.to_nested_bytes()))
 
         assert via_pyatlan["attributes"]["description"] is None
         assert via_generic == via_pyatlan
@@ -358,14 +363,14 @@ class TestDictMapperNullsSurvive:
         }
 
     def test_null_attributes_reach_the_wire_under_the_default(self):
-        out = orjson.loads(entity_bytes(self._clickhouse_table()))
+        out = msgspec.json.decode(entity_bytes(self._clickhouse_table()))
 
         assert out["attributes"]["rowCount"] is None
         assert out["attributes"]["sizeBytes"] is None
         assert out["attributes"]["atlanSchema"] is None
 
     def test_null_custom_attributes_reach_the_wire(self):
-        out = orjson.loads(entity_bytes(self._clickhouse_table()))
+        out = msgspec.json.decode(entity_bytes(self._clickhouse_table()))
 
         assert out["customAttributes"]["clickhouse_parts"] is None
 
@@ -389,7 +394,7 @@ class TestSqlDialect:
         asset = _table()
         asset.table_definition = "CREATE TABLE ..."
 
-        out = orjson.loads(
+        out = msgspec.json.decode(
             entity_bytes(asset, envelope=EntityEnvelopePolicy(sql_dialect="teradata"))
         )
 
@@ -399,7 +404,7 @@ class TestSqlDialect:
         asset = _view()
         asset.definition = "CREATE VIEW ..."
 
-        out = orjson.loads(
+        out = msgspec.json.decode(
             entity_bytes(asset, envelope=EntityEnvelopePolicy(sql_dialect="teradata"))
         )
 
@@ -408,7 +413,7 @@ class TestSqlDialect:
     def test_not_stamped_on_an_asset_with_no_ddl(self):
         """On an asset with no definition it is noise every downstream diff
         would have to carry."""
-        out = orjson.loads(
+        out = msgspec.json.decode(
             entity_bytes(
                 _column(), envelope=EntityEnvelopePolicy(sql_dialect="teradata")
             )
@@ -440,7 +445,7 @@ class TestSqlDialect:
             },
         }
 
-        out = orjson.loads(
+        out = msgspec.json.decode(
             entity_bytes(payload, envelope=EntityEnvelopePolicy(sql_dialect="teradata"))
         )
 
@@ -455,7 +460,7 @@ class TestSqlDialect:
         asset = _view()
         asset.definition = "CREATE VIEW ..."
 
-        out = orjson.loads(
+        out = msgspec.json.decode(
             entity_bytes(
                 asset,
                 envelope=EntityEnvelopePolicy(
@@ -470,7 +475,7 @@ class TestSqlDialect:
 
 class TestDecorations:
     def test_land_at_the_entity_root_not_in_attributes(self):
-        out = orjson.loads(
+        out = msgspec.json.decode(
             entity_bytes(
                 _view(),
                 decorations=EntityDecorations(
@@ -484,7 +489,7 @@ class TestDecorations:
         assert "defaultCatalogName" not in out["attributes"]
 
     def test_unset_fields_are_omitted(self):
-        out = orjson.loads(
+        out = msgspec.json.decode(
             entity_bytes(
                 _view(), decorations=EntityDecorations(default_catalog_name="db")
             )
@@ -498,13 +503,15 @@ class TestDecorations:
         # placeholder guid per call, so two instances never compare equal.
         asset = _view()
 
-        decorated = orjson.loads(entity_bytes(asset, decorations=EntityDecorations()))
-        plain = orjson.loads(entity_bytes(asset))
+        decorated = msgspec.json.decode(
+            entity_bytes(asset, decorations=EntityDecorations())
+        )
+        plain = msgspec.json.decode(entity_bytes(asset))
 
         assert decorated == plain
 
     def test_applied_under_the_pyatlan_lever_too(self):
-        out = orjson.loads(
+        out = msgspec.json.decode(
             entity_bytes(
                 _view(),
                 envelope=PYATLAN_ENVELOPE,
@@ -545,7 +552,7 @@ class TestPolicyDefaults:
 
 class TestEntityBytesEnvelopeIntegration:
     def test_default_flattens_a_v9_asset(self):
-        out = orjson.loads(entity_bytes(_column()))
+        out = msgspec.json.decode(entity_bytes(_column()))
 
         assert out["attributes"]["table"]["uniqueAttributes"] == {
             "qualifiedName": TABLE_QN
@@ -553,7 +560,7 @@ class TestEntityBytesEnvelopeIntegration:
         assert "relationshipAttributes" not in out
 
     def test_lever_keeps_the_nested_shape(self):
-        out = orjson.loads(entity_bytes(_column(), envelope=PYATLAN_ENVELOPE))
+        out = msgspec.json.decode(entity_bytes(_column(), envelope=PYATLAN_ENVELOPE))
 
         assert out["relationshipAttributes"]["table"]["uniqueAttributes"] == {
             "qualifiedName": TABLE_QN
@@ -567,7 +574,7 @@ class TestEntityBytesEnvelopeIntegration:
             "relationshipAttributes": {"table": {"typeName": "Table"}},
         }
 
-        out = orjson.loads(entity_bytes(payload))
+        out = msgspec.json.decode(entity_bytes(payload))
 
         assert out["attributes"]["table"] == {"typeName": "Table"}
         assert "relationshipAttributes" not in out
@@ -575,7 +582,7 @@ class TestEntityBytesEnvelopeIntegration:
     def test_framework_attributes_survive_the_envelope_pass(self):
         """connectionName (FND-2056) is stamped before dispatch; flattening
         must not drop it on the way out."""
-        out = orjson.loads(entity_bytes(_column(), connection_name="my-conn"))
+        out = msgspec.json.decode(entity_bytes(_column(), connection_name="my-conn"))
 
         assert out["attributes"]["connectionName"] == "my-conn"
 

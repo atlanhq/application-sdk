@@ -6,10 +6,10 @@ structure (UI copy removed).
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, ClassVar
 
+import msgspec
 import pytest
 
 from application_sdk.common.transforms import transform_agent_credentials
@@ -247,7 +247,9 @@ def test_an_unselected_auth_type_object_is_left_alone() -> None:
 
 def test_fixture_is_the_real_generated_shape() -> None:
     """Guards the fixture against hand edits that drop its structure."""
-    data = json.loads((_GENERATED / "atlan-connectors-bigquery.json").read_text())
+    data = msgspec.json.decode(
+        (_GENERATED / "atlan-connectors-bigquery.json").read_text()
+    )
     props = data["config"]["properties"]
     assert props["auth-type"]["enum"] == ["basic", "gcp-wif"]
     assert props["gcp-wif"]["properties"]["extra"]["properties"]["atlan_oauth_id"][

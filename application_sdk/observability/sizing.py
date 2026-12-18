@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
-import orjson
+import msgspec
 
 from application_sdk.observability import sizing_sink
 from application_sdk.observability.cgroup import ContainerTrace
@@ -343,7 +343,7 @@ def record_observation(observation: SizingObservation) -> None:
         # One JSON object per line, so a log pipeline lifts the dataset with one grep.
         _logger.info(
             "activity_sizing_observation %s",
-            orjson.dumps(payload, default=str).decode(),
+            msgspec.json.encode(payload, enc_hook=str).decode(),
         )
 
         # Durable copy for fitting: this survives log retention, the line above

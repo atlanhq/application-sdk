@@ -16,8 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
 
+import msgspec
 import obstore
-import orjson
 import pytest
 
 from application_sdk.storage import batch, integrity, transfer
@@ -822,7 +822,7 @@ class TestChunkedDownloadValidation:
         # object's generation as far as an unpinned download could tell.
         out.write_bytes(b"\x00" * len(self.CONTENT))
         state.write_bytes(
-            orjson.dumps(
+            msgspec.json.encode(
                 {
                     "key": "np/data.bin",
                     "file_size": len(self.CONTENT),
@@ -865,7 +865,7 @@ class TestChunkedDownloadValidation:
         _part_path(out).parent.mkdir(parents=True, exist_ok=True)
         _part_path(out).write_bytes(b"\x00" * len(self.CONTENT))
         state.write_bytes(
-            orjson.dumps(
+            msgspec.json.encode(
                 {
                     "key": "p/data.bin",
                     "file_size": len(self.CONTENT),

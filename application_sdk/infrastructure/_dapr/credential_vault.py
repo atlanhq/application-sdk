@@ -10,7 +10,7 @@ import re
 from enum import Enum
 from typing import Any
 
-import orjson
+import msgspec
 from typing_extensions import deprecated
 
 from application_sdk import _deprecation
@@ -367,7 +367,7 @@ class DaprCredentialVault:
         )
         normalized_key = normalize_key(raw_path)
 
-        data = orjson.dumps({"key": normalized_key})
+        data = msgspec.json.encode({"key": normalized_key})
         metadata = {
             "key": normalized_key,
             "fileName": normalized_key,
@@ -412,7 +412,7 @@ class DaprCredentialVault:
             )
             if response is not None:
                 if response.data is not None:
-                    return orjson.loads(response.data)
+                    return msgspec.json.decode(response.data)
                 saw_empty_reply = True
             raise _ConfigNotYetReadError(
                 "credential config absent or empty on this read"
@@ -529,7 +529,7 @@ class DaprCredentialVault:
             logger.debug("No local secrets file found")
             return {}
         try:
-            all_secrets = orjson.loads(secrets_file.read_bytes())
+            all_secrets = msgspec.json.decode(secrets_file.read_bytes())
             secret = all_secrets.get(secret_key, {})
             if not secret:
                 logger.debug("No local secret for key %s", secret_key)

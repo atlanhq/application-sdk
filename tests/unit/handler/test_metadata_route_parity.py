@@ -10,10 +10,10 @@ the app's worker does not poll.
 
 from __future__ import annotations
 
-import json
 import warnings
 from pathlib import Path
 
+import msgspec
 import pytest
 from fastapi.testclient import TestClient
 
@@ -35,10 +35,14 @@ _MANIFEST = {
 def generated(tmp_path: Path) -> Path:
     gen = tmp_path / "generated"
     gen.mkdir()
-    (gen / "manifest.json").write_text(json.dumps(_MANIFEST))
-    (gen / "parity.json").write_text(json.dumps({"config": {"properties": {"a": 1}}}))
+    (gen / "manifest.json").write_text(msgspec.json.encode(_MANIFEST).decode())
+    (gen / "parity.json").write_text(
+        msgspec.json.encode({"config": {"properties": {"a": 1}}}).decode()
+    )
     (gen / "atlan-connectors-parity.json").write_text(
-        json.dumps({"config": {"cred": True}, "defaultConnectorType": "parity"})
+        msgspec.json.encode(
+            {"config": {"cred": True}, "defaultConnectorType": "parity"}
+        ).decode()
     )
     return gen
 
@@ -121,7 +125,7 @@ def test_the_host_resolves_an_app_id_to_the_single_form(
     _, host = clients
     response = host.get("/workflows/v1/configmap/atlan-parity")
     assert response.status_code == 200
-    config = json.loads(response.json()["data"]["data"]["config"])
+    config = msgspec.json.decode(response.json()["data"]["data"]["config"])
     assert config == {"properties": {"a": 1}}
 
 
@@ -197,8 +201,10 @@ def bundle_clients(
     for ep in ("crawler", "miner"):
         ep_dir = gen / ep
         ep_dir.mkdir(parents=True)
-        (ep_dir / "manifest.json").write_text(json.dumps(_MANIFEST))
-        (ep_dir / f"parity-{ep}.json").write_text(json.dumps({"config": {"form": ep}}))
+        (ep_dir / "manifest.json").write_text(msgspec.json.encode(_MANIFEST).decode())
+        (ep_dir / f"parity-{ep}.json").write_text(
+            msgspec.json.encode({"config": {"form": ep}}).decode()
+        )
     monkeypatch.setenv("ATLAN_APPLICATION_NAME", "parity")
     monkeypatch.setattr(svc_module, "CONTRACT_GENERATED_DIR", gen)
     with warnings.catch_warnings():
@@ -224,7 +230,7 @@ def test_worker_and_host_resolve_an_unmatched_id_through_its_entrypoint(
     assert w.status_code == 200
     configmap = w.json()["data"]
     assert configmap["metadata"]["name"] == "parity-miner"
-    assert json.loads(configmap["data"]["config"]) == {"form": "miner"}
+    assert msgspec.json.decode(configmap["data"]["config"]) == {"form": "miner"}
 
 
 @pytest.fixture
@@ -240,10 +246,16 @@ def shared_stem_clients(
     for ep in ("alpha", "beta"):
         ep_dir = gen / ep
         ep_dir.mkdir(parents=True)
-        (ep_dir / "manifest.json").write_text(json.dumps(_MANIFEST))
-        (ep_dir / "form.json").write_text(json.dumps({"config": {"form": ep}}))
-    (gen / "flat.json").write_text(json.dumps({"config": {"form": "flat"}}))
-    (gen / "beta" / "flat.json").write_text(json.dumps({"config": {"form": "nested"}}))
+        (ep_dir / "manifest.json").write_text(msgspec.json.encode(_MANIFEST).decode())
+        (ep_dir / "form.json").write_text(
+            msgspec.json.encode({"config": {"form": ep}}).decode()
+        )
+    (gen / "flat.json").write_text(
+        msgspec.json.encode({"config": {"form": "flat"}}).decode()
+    )
+    (gen / "beta" / "flat.json").write_text(
+        msgspec.json.encode({"config": {"form": "nested"}}).decode()
+    )
     monkeypatch.setenv("ATLAN_APPLICATION_NAME", "parity")
     monkeypatch.setattr(svc_module, "CONTRACT_GENERATED_DIR", gen)
     with warnings.catch_warnings():
@@ -259,7 +271,7 @@ def shared_stem_clients(
 def _served_form(client: TestClient, path: str) -> object:
     response = client.get(path)
     assert response.status_code == 200, response.text
-    return json.loads(response.json()["data"]["data"]["config"])
+    return msgspec.json.decode(response.json()["data"]["data"]["config"])
 
 
 @pytest.mark.parametrize("ep", ["alpha", "beta"])

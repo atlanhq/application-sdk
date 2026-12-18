@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import orjson
+import msgspec
 
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.testing.harness.seed._spec import ResolvedSeedSpec
@@ -178,7 +178,7 @@ def ndjson_bytes(assets: Sequence[Asset]) -> bytes:
         Newline-delimited JSON, one record per asset, with a trailing newline —
         the shape ``iter_ndjson_lines`` and publish's own reader both accept.
     """
-    return b"".join(orjson.dumps(record) + b"\n" for record in _records(assets))
+    return b"".join(msgspec.json.encode(record) + b"\n" for record in _records(assets))
 
 
 def _records(assets: Sequence[Asset]) -> Iterator[dict[str, Any]]:

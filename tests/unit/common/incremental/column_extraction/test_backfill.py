@@ -13,11 +13,11 @@ pattern). No real RocksDB / S3 / threads.
 
 from __future__ import annotations
 
-import json
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+import msgspec
 import pytest
 
 from application_sdk.common.incremental.column_extraction.backfill import (
@@ -54,7 +54,10 @@ def _table_record(qn: str, type_name: str = "Table") -> dict:
 
 def _write_jsonl(path: Path, records: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+    path.write_text(
+        "\n".join(msgspec.json.encode(r).decode() for r in records) + "\n",
+        encoding="utf-8",
+    )
 
 
 # ---------------------------------------------------------------------------

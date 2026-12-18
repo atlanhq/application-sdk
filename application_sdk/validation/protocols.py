@@ -110,7 +110,7 @@ class FormatValidator(Protocol):
     that the expensive mechanism is never on the cheap path:
 
     * **NDJSON** streams line by line — one pass, constant memory, no dataframe,
-      stdlib and ``orjson`` only, so **zero new dependencies**.
+      stdlib and ``msgspec`` only, so **zero new dependencies**.
     * **parquet** reads the schema from the file footer and diffs it — *metadata
       only, no rows read*. ``pyarrow`` is an extra, so it is imported lazily and
       degrades to skip-with-warning when absent.

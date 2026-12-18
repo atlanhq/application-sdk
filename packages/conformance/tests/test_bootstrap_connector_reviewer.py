@@ -17,12 +17,12 @@ symlink is followed out of the repository.
 
 from __future__ import annotations
 
-import json
 import os
 import pathlib
 import re
 from importlib.resources import files
 
+import msgspec
 import pytest
 import yaml
 
@@ -144,7 +144,7 @@ def _tree(root: pathlib.Path) -> dict[str, str]:
 
 
 def _manifest(capsys: pytest.CaptureFixture[str]) -> dict:
-    return json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    return msgspec.json.decode(capsys.readouterr().out.strip().splitlines()[-1])
 
 
 def _c002(root: pathlib.Path) -> list[str]:
@@ -1051,11 +1051,11 @@ def test_removing_the_kit_leaves_no_empty_directories(repo: pathlib.Path) -> Non
 
 
 def _settings(repo: pathlib.Path) -> dict:
-    return json.loads((repo / ".claude/settings.json").read_text())
+    return msgspec.json.decode((repo / ".claude/settings.json").read_text())
 
 
 def _seed_settings(repo: pathlib.Path, settings: object) -> str:
-    text = json.dumps(settings, indent=2) + "\n"
+    text = msgspec.json.format(msgspec.json.encode(settings), indent=2).decode() + "\n"
     _write(repo, ".claude/settings.json", text)
     return text
 
@@ -1210,7 +1210,7 @@ def test_settings_without_the_kit_hook_are_left_byte_for_byte(
 ) -> None:
     """Nothing to remove means nothing to rewrite, odd shapes and all."""
     # Four-space indent: a rewrite would be visible even with equal content.
-    text = json.dumps(settings, indent=4) + "\n"
+    text = msgspec.json.format(msgspec.json.encode(settings), indent=4).decode() + "\n"
     _write(repo, ".claude/settings.json", text)
 
     assert _cmd_bootstrap(["--resync", "--json"]) == 0
@@ -1288,7 +1288,7 @@ def _assert_folder_removed(
     assert _cmd_bootstrap([*argv, "--json"]) == 0
 
     out = capsys.readouterr().out
-    touched = json.loads(out.strip().splitlines()[-1])["touched"]
+    touched = msgspec.json.decode(out.strip().splitlines()[-1])["touched"]
     for rel in files:
         assert rel in touched, rel
         assert f"removed: {repo / rel}  (retired file)" in out, rel
@@ -1562,7 +1562,7 @@ def test_empty_directories_left_by_a_checkout_are_removed_silently(
     out = capsys.readouterr().out
     assert not (repo / ".mothership").exists()
     assert "removed:" not in out
-    manifest = json.loads(out.strip().splitlines()[-1])
+    manifest = msgspec.json.decode(out.strip().splitlines()[-1])
     assert not [p for p in manifest["touched"] if p.startswith(".mothership")]
 
 
@@ -1675,7 +1675,7 @@ def _assert_moved_to_the_connector_reviewer(root: pathlib.Path) -> None:
     # Out: every plain file of the old kit, and its hook entry.
     for rel in _MOTHERSHIP_KIT_FILES:
         assert not (root / rel).exists(), rel
-    assert json.loads((root / ".claude/settings.json").read_text()) == {
+    assert msgspec.json.decode((root / ".claude/settings.json").read_text()) == {
         "permissions": {"allow": ["Bash(uv run pytest:*)"]}
     }
 
@@ -1724,7 +1724,7 @@ def test_resync_moves_a_repo_with_a_real_rule_and_removes_its_rules_folder(
 ) -> None:
     assert _cmd_bootstrap(["--resync", "--json"]) == 0
     out = capsys.readouterr().out
-    touched = json.loads(out.strip().splitlines()[-1])["touched"]
+    touched = msgspec.json.decode(out.strip().splitlines()[-1])["touched"]
 
     _assert_moved_to_the_connector_reviewer(real_rule_repo)
     # The real rule goes with the placeholder and the manifest.

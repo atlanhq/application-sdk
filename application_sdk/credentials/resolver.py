@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import orjson
+import msgspec
 
 from application_sdk.credentials.errors import (
     CredentialError,
@@ -176,8 +176,8 @@ class CredentialResolver:
             ) from exc
 
         try:
-            data: dict[str, Any] = orjson.loads(raw)
-        except orjson.JSONDecodeError as exc:
+            data: dict[str, Any] = msgspec.json.decode(raw)
+        except msgspec.DecodeError as exc:
             raise CredentialParseError(
                 f"Credential '{ref.name}' is not valid JSON: {exc}",
                 credential_name=ref.name,

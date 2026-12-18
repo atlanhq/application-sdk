@@ -9,9 +9,9 @@ out — a --rule SARIF is context-sized for a model, not fleet-sized.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite import runner
@@ -41,7 +41,7 @@ def test_rule_scoped_run_reports_only_that_rule(app_repo: Path) -> None:
     _run(
         ["--repo", str(app_repo), "--rule", "E010", "--output", str(out), "--exit-zero"]
     )
-    doc = json.loads(out.read_text())
+    doc = msgspec.json.decode(out.read_text())
     run = doc["runs"][0]
     assert {r["ruleId"] for r in run["results"]} == {"E010"}
 
@@ -53,7 +53,7 @@ def test_rule_scoped_sarif_squeezes_the_catalog(app_repo: Path) -> None:
     _run(
         ["--repo", str(app_repo), "--rule", "E010", "--output", str(out), "--exit-zero"]
     )
-    rules = json.loads(out.read_text())["runs"][0]["tool"]["driver"]["rules"]
+    rules = msgspec.json.decode(out.read_text())["runs"][0]["tool"]["driver"]["rules"]
     assert [r["id"] for r in rules] == ["E010"]
 
 
@@ -72,7 +72,7 @@ def test_sibling_rules_from_the_same_series_pass_are_dropped(app_repo: Path) -> 
     )
     out = app_repo / "out.sarif"
     scoped_rc = _run(["--repo", str(app_repo), "--rule", "E010", "--output", str(out)])
-    doc = json.loads(out.read_text())
+    doc = msgspec.json.decode(out.read_text())
     assert {r["ruleId"] for r in doc["runs"][0]["results"]} == {"E010"}
     assert scoped_rc == 0
 
@@ -81,7 +81,8 @@ def test_sibling_rules_from_the_same_series_pass_are_dropped(app_repo: Path) -> 
         ["--repo", str(app_repo), "--series", "E", "--output", str(control)]
     )
     control_ids = {
-        r["ruleId"] for r in json.loads(control.read_text())["runs"][0]["results"]
+        r["ruleId"]
+        for r in msgspec.json.decode(control.read_text())["runs"][0]["results"]
     }
     assert "E002" in control_ids
     assert control_rc != 0
@@ -112,5 +113,5 @@ def test_multiple_rules_across_series_derive_both_series(app_repo: Path) -> None
             "--exit-zero",
         ]
     )
-    rules = json.loads(out.read_text())["runs"][0]["tool"]["driver"]["rules"]
+    rules = msgspec.json.decode(out.read_text())["runs"][0]["tool"]["driver"]["rules"]
     assert {r["id"] for r in rules} == {"E010", "L004"}

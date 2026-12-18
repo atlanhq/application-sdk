@@ -30,10 +30,11 @@ reflects the current contract.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
+
+import msgspec
 
 _OWN_NODE_ID = "extract"
 """The DAG node id the toolkit always gives an entry point's own node."""
@@ -120,8 +121,8 @@ def load_manifest_document(manifest_path: Path) -> dict[str, Any] | None:
     proves nothing.
     """
     try:
-        data: Any = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        data: Any = msgspec.json.decode(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, msgspec.DecodeError, UnicodeDecodeError):
         return None
     return data if isinstance(data, dict) else None
 
