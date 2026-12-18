@@ -162,10 +162,17 @@ class TestSdrTimeoutsAndRetries:
         )
 
     def test_auth_retry_is_fail_fast(self) -> None:
+        from datetime import timedelta
+
+        from application_sdk.errors.leaves import AuthError
         from application_sdk.execution._temporal import sdr
 
-        # test_auth must not retry on bad credentials -- one attempt, period.
-        assert sdr._AUTH_RETRY.maximum_attempts == 1
+        # One quick extra attempt for a retryable error (a transient network
+        # error, an agent_json key mismatch during a rotation). Bad
+        # credentials never retry: AuthError is non-retryable.
+        assert sdr._AUTH_RETRY.maximum_attempts == 2
+        assert sdr._AUTH_RETRY.initial_interval == timedelta(seconds=1)
+        assert AuthError.default_retryable is False
 
     def test_default_retry_is_bounded(self) -> None:
         from application_sdk.execution._temporal import sdr

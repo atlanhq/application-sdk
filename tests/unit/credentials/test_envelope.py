@@ -60,6 +60,10 @@ def worker_env(monkeypatch: pytest.MonkeyPatch) -> AgentKeyPair:
     monkeypatch.delenv(PREVIOUS_KEY_SEED_ENV, raising=False)
     monkeypatch.setenv("ATLAN_AUTH_CLIENT_ID", _CLIENT_ID)
     monkeypatch.setenv("ATLAN_AUTH_CLIENT_SECRET", _SECRET)
+    # Only an SDR agent reports a key; the hosted case is TestHostedWorker.
+    monkeypatch.setattr(
+        "application_sdk.credentials.envelope._is_sdr_agent", lambda: True
+    )
     return derive_key_pair(_SECRET, client_id=_CLIENT_ID)
 
 
@@ -401,6 +405,82 @@ class TestTokenRefreshKeyFields:
             "agent_json_key_kem_pub": "",
             "agent_json_key_since": "",
         }
+
+
+class TestHostedWorker:
+    """A hosted worker holds the client secret too, but reports no key."""
+
+    @pytest.fixture
+    def hosted(
+        self, worker_env: AgentKeyPair, monkeypatch: pytest.MonkeyPatch
+    ) -> AgentKeyPair:
+        monkeypatch.setattr(
+            "application_sdk.credentials.envelope._is_sdr_agent", lambda: False
+        )
+        return worker_env
+
+    def test_no_advert_and_empty_refresh_fields(self, hosted: AgentKeyPair) -> None:
+        assert worker_public_key_advert() is None
+        assert set(token_refresh_key_fields().values()) == {""}
+
+    def test_plaintext_is_not_flagged(self, hosted: AgentKeyPair) -> None:
+        from unittest import mock
+
+        spec = AgentCredentialSpec.model_validate(CLOUDSQL_POSTGRES_AGENT_JSON)
+        with mock.patch("application_sdk.credentials.envelope.logger") as log:
+            assert open_agent_spec(spec) is spec
+        log.warning.assert_not_called()
+
+    def test_is_sdr_agent_follows_the_sdk_gate(self) -> None:
+        from unittest import mock
+
+        from application_sdk.credentials import envelope
+
+        with mock.patch(
+            "application_sdk.credentials.envelope.is_sdr_worker", return_value=False
+        ):
+            assert envelope._is_sdr_agent() is False
+        with mock.patch(
+            "application_sdk.credentials.envelope.is_sdr_worker", return_value=True
+        ):
+            assert envelope._is_sdr_agent() is True
+
+
+class TestDerivationFailure:
+    """A worker that cannot derive its key reports none instead of failing."""
+
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            pytest.param(
+                __import__(
+                    "cryptography.exceptions", fromlist=["UnsupportedAlgorithm"]
+                ).UnsupportedAlgorithm("no ML-KEM"),
+                id="unsupported-algorithm",
+            ),
+            pytest.param(ValueError("bad key"), id="value-error"),
+        ],
+    )
+    def test_reports_no_key_and_warns_once(
+        self,
+        worker_env: AgentKeyPair,
+        monkeypatch: pytest.MonkeyPatch,
+        exc: Exception,
+    ) -> None:
+        from unittest import mock
+
+        from application_sdk.credentials import envelope
+
+        monkeypatch.setattr(envelope, "_derivation_failure_logged", False)
+
+        def _boom() -> AgentKeyPair:
+            raise exc
+
+        monkeypatch.setattr(envelope, "worker_key_pair", _boom)
+        with mock.patch("application_sdk.credentials.envelope.logger") as log:
+            assert worker_public_key_advert() is None
+            assert set(token_refresh_key_fields().values()) == {""}
+        log.warning.assert_called_once()
 
 
 class TestSpec:

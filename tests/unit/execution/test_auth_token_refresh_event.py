@@ -226,6 +226,9 @@ class TestEmitTokenRefreshEvent:
         monkeypatch.delenv(KEY_SEED_ENV, raising=False)
         monkeypatch.setenv("ATLAN_AUTH_CLIENT_ID", "oauth-client-test")
         monkeypatch.setenv("ATLAN_AUTH_CLIENT_SECRET", "test-secret")
+        monkeypatch.setattr(
+            "application_sdk.credentials.envelope._is_sdr_agent", lambda: True
+        )
         pair = derive_key_pair("test-secret", client_id="oauth-client-test")
         manager = _make_manager()
         expires_at = datetime(2026, 6, 15, 10, 30, 0, tzinfo=UTC)

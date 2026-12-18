@@ -87,7 +87,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from cryptography.exceptions import InvalidTag
+from cryptography.exceptions import InvalidTag, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric.mlkem import (
     MLKEM768PrivateKey,
@@ -102,6 +102,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from opentelemetry import metrics as _otel_metrics
 
 from application_sdk._logging import get_logger
+from application_sdk.common.atomic import is_sdr_worker
 from application_sdk.credentials.errors import (
     AgentJsonKeyMismatchError,
     CredentialParseError,
@@ -330,9 +331,47 @@ def worker_key_ring() -> tuple[AgentKeyPair, ...]:
     return tuple(ring)
 
 
+def _is_sdr_agent() -> bool:
+    """Whether this worker is an SDR agent, the only kind that reports a key.
+
+    A hosted worker may hold the OAuth client secret too (for Temporal auth),
+    but no sender seals for it, so it derives and reports nothing.
+    """
+    return is_sdr_worker()
+
+
+_derivation_failure_logged = False
+
+
+def _reported_key_pair() -> AgentKeyPair | None:
+    """The key this worker reports to Atlan, or ``None`` when it reports none.
+
+    ``None`` on a hosted worker, without a secret, or when derivation fails
+    (a ``cryptography`` backend without ML-KEM, say). A worker that cannot
+    derive its key cannot open an envelope either, so reporting none keeps
+    it on plaintext instead of stopping it from starting or dropping its
+    ``token_refresh`` heartbeat. Warned once per process.
+    """
+    global _derivation_failure_logged
+    if not _is_sdr_agent():
+        return None
+    try:
+        return worker_key_pair()
+    except (ValueError, UnsupportedAlgorithm):
+        if not _derivation_failure_logged:
+            _derivation_failure_logged = True
+            logger.warning(
+                "Could not derive the agent_json key; this worker reports no "
+                "key and receives agent_json unsealed",
+                exc_info=True,
+            )
+        return None
+
+
 def worker_public_key_advert() -> dict[str, Any] | None:
-    """:meth:`AgentKeyPair.advert` for this worker, or ``None`` without a key."""
-    pair = worker_key_pair()
+    """:meth:`AgentKeyPair.advert` for this worker, or ``None`` when it reports
+    no key (see :func:`_reported_key_pair`)."""
+    pair = _reported_key_pair()
     return pair.advert(since=_KEY_SINCE) if pair is not None else None
 
 
@@ -344,9 +383,11 @@ def token_refresh_key_fields() -> dict[str, str]:
     secret, or a downgrade) within a refresh. All empty without a key, which
     tells event-ingress to drop any key it holds for this worker.
     ``agent_json_key_alg`` stays the v1 suite, which released senders check;
-    ``agent_json_key_kem_kid`` / ``_kem_pub`` add the v2 keys.
+    ``agent_json_key_kem_kid`` / ``_kem_pub`` add the v2 keys. A hosted
+    worker, or one whose derivation fails, sends them all empty
+    (:func:`_reported_key_pair`).
     """
-    pair = worker_key_pair()
+    pair = _reported_key_pair()
     if pair is None:
         return {
             "agent_json_key_alg": "",
@@ -619,7 +660,7 @@ def _note_plaintext(spec: AgentCredentialSpec) -> None:
     """Warn and count when a key-holding worker gets a populated plaintext spec."""
     if _OPENED.get(id(spec)) is spec or not spec.is_populated():
         return
-    if worker_key_pair() is None:
+    if _reported_key_pair() is None:
         return
     logger.warning(
         "agent_json for agent %s arrived unsealed, although this worker holds a "

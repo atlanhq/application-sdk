@@ -315,9 +315,11 @@ _METADATA_START_TO_CLOSE, _METADATA_SCHEDULE_TO_CLOSE = _load_timeout_pair(
     "fetch_metadata", "METADATA"
 )
 
-# test_auth: fail-fast. A wrong password should not retry; transient network
-# errors get one extra attempt only because the user is sitting on the UI.
-_AUTH_RETRY = RetryPolicy(maximum_attempts=1)
+# test_auth: fail-fast. A wrong password is non-retryable (AuthError) and
+# never retries; a retryable error (a transient network error, an agent_json
+# key mismatch during a rotation) gets one quick extra attempt, because the
+# user is waiting on the UI. Temporal counts the first attempt.
+_AUTH_RETRY = RetryPolicy(maximum_attempts=2, initial_interval=timedelta(seconds=1))
 # preflight / fetch_metadata: brief retries against flaky sources, but bounded
 # by schedule_to_close above.
 _DEFAULT_RETRY = RetryPolicy(maximum_attempts=2, backoff_coefficient=2)
