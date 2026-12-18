@@ -2485,7 +2485,7 @@ explicit encoding is only as portable as the characters that happen to be in it.
 
 Fix it one of two ways, and the right one depends on what the text is for:
 
-* The value is parsed as JSON — `orjson.loads(path.read_text())` or
+* The value is parsed as JSON — `msgspec.json.decode(path.read_text())` or
   `json.loads(path.read_text())`.  Both parsers accept `bytes` natively, so use
   `path.read_bytes()`: the decode step is a wasted round trip *and* is the entire source
   of the locale dependency. Adding `encoding="utf-8"` here papers over a conversion that
@@ -3264,9 +3264,9 @@ A field on an `Input`/`Output` contract typed `str` or a list/set of `str` (bare
 bounded with `MaxItems`, or optional) whose value app code under the scanned tree (tests
 excluded) writes as JSON or reads back as JSON:
 
-* written: `Contract(FIELD=json.dumps(...))` (also `orjson.dumps(...)` with or without
-  `.decode()`, and `.model_dump_json()`), a list or set comprehension of those, `x.FIELD
-  = json.dumps(...)`, or a `field_validator` naming `FIELD` that returns
+* written: `Contract(FIELD=json.dumps(...))` (also `msgspec.json.encode(...)` with or
+  without `.decode()`, and `.model_dump_json()`), a list or set comprehension of those,
+  `x.FIELD = json.dumps(...)`, or a `field_validator` naming `FIELD` that returns
   `json.dumps(...)`;
 * read: `json.loads(x.FIELD)` (also `x.FIELD or default` and `getattr(x, 'FIELD')`),
   `json.loads(s) for s in x.FIELD`, `map(json.loads, x.FIELD)`,

@@ -7,10 +7,10 @@ decorations (FND-2137).
 
 from __future__ import annotations
 
-import json
 from typing import Any
 from unittest.mock import patch
 
+import msgspec
 import pytest
 
 from application_sdk.common.entity_envelope import (
@@ -99,7 +99,7 @@ class TestMapperResultSerialisation:
         result = await app.transform_databases(input_)
 
         assert result.total_record_count == 1
-        entity = json.loads(
+        entity = msgspec.json.decode(
             (tmp_path / "transformed" / "database" / "entities.json")
             .read_text()
             .strip()
@@ -107,7 +107,7 @@ class TestMapperResultSerialisation:
         assert entity["typeName"] == "Database"
         assert entity["attributes"]["qualifiedName"] == "default/mysql/1/db1"
         # The raw source column is nowhere in the transformed entity.
-        assert "junk" not in json.dumps(entity)
+        assert "junk" not in msgspec.json.encode(entity).decode()
 
     async def test_connection_name_lands_on_an_asset_mapper_result(self, tmp_path):
         """Previously injected only on the dict branch, so assets lost it."""
@@ -119,7 +119,7 @@ class TestMapperResultSerialisation:
 
         await app.transform_tables(input_)
 
-        entity = json.loads(
+        entity = msgspec.json.decode(
             (tmp_path / "transformed" / "table" / "entities.json").read_text().strip()
         )
         assert entity["attributes"]["connectionName"] == "My MySQL"
@@ -141,7 +141,9 @@ class TestMapperResultSerialisation:
         )
         assert result.total_record_count == 3
         assert len(lines) == 3
-        assert [json.loads(line)["typeName"] for line in lines] == ["Table"] * 3
+        assert [msgspec.json.decode(line)["typeName"] for line in lines] == [
+            "Table"
+        ] * 3
 
     async def test_unserialisable_mapper_result_fails_the_transform(self, tmp_path):
         """No silent fallback: an unrecognised return value fails the run."""
@@ -174,7 +176,7 @@ class TestMapperResultSerialisation:
 
         await app.transform_tables(input_)
 
-        entity = json.loads(
+        entity = msgspec.json.decode(
             (tmp_path / "transformed" / "table" / "entities.json").read_text().strip()
         )
         attributes = entity.pop("attributes")
@@ -223,7 +225,7 @@ class TestTransformStampsLastSync:
         await app.transform_tables(_make_task_input(output_path=str(tmp_path)))
 
         out = (tmp_path / "transformed" / "table" / "entities.json").read_text()
-        attributes = json.loads(out.strip())["attributes"]
+        attributes = msgspec.json.decode(out.strip())["attributes"]
         # parent_workflow_id, not workflow_id: the AE-dispatched run is what
         # is clickable from an asset, and the child id is not.
         assert attributes["lastSyncWorkflowName"] == (
@@ -248,7 +250,9 @@ class TestTransformStampsLastSync:
             .strip()
             .split("\n")
         )
-        stamps = {json.loads(line)["attributes"]["lastSyncRunAt"] for line in lines}
+        stamps = {
+            msgspec.json.decode(line)["attributes"]["lastSyncRunAt"] for line in lines
+        }
         assert len(stamps) == 1
 
     async def test_resolution_happens_once_per_activity(self, app, tmp_path):
@@ -320,7 +324,7 @@ class DecoratingSqlApp(AssetMapperSqlApp):
 
 def _one_entity(tmp_path, entity_type: str) -> dict[str, Any]:
     path = tmp_path / "transformed" / entity_type / "entities.json"
-    return json.loads(path.read_text().strip())
+    return msgspec.json.decode(path.read_text().strip())
 
 
 class TestTransformAppliesTheEnvelope:

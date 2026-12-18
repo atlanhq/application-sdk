@@ -124,9 +124,9 @@ async def test_interrupted_download_resumes_only_missing_ranges(local_store, tmp
     assert _part_path(dest).exists() and state_path.exists()
     assert not dest.exists()
 
-    import orjson
+    import msgspec
 
-    done_before = len(orjson.loads(state_path.read_bytes())["done"])
+    done_before = len(msgspec.json.decode(state_path.read_bytes())["done"])
     assert done_before == fail_after
 
     fetched: list[int] = []

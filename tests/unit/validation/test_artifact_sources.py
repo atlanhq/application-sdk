@@ -26,7 +26,7 @@ from __future__ import annotations
 import dataclasses
 from pathlib import Path
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.validation.artifacts import (
@@ -82,7 +82,7 @@ def generated_dir(tmp_path: Path) -> Path:
 
 def _write(path: Path, document: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(orjson.dumps(document))
+    path.write_bytes(msgspec.json.encode(document))
 
 
 def _valid_document(**overrides: object) -> dict:

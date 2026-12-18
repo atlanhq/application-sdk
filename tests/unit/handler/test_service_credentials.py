@@ -325,11 +325,11 @@ class TestProvisionLocalVault:
             int(guid, 16)  # raises ValueError if not valid hex
 
             # Verify secrets.json was written with sensitive fields
-            import orjson
+            import msgspec
 
             secrets_file = tmp_path / "local" / "dapr" / "secrets" / "secrets.json"
             assert secrets_file.exists()
-            all_secrets = orjson.loads(secrets_file.read_bytes())
+            all_secrets = msgspec.json.decode(secrets_file.read_bytes())
             assert guid in all_secrets
             stored_sensitive = all_secrets[guid]
             assert stored_sensitive["username"] == "admin"
@@ -394,10 +394,10 @@ class TestProvisionLocalVault:
             guid = response.json()["data"]["credential_guid"]
 
             # Check secrets.json for sensitive fields
-            import orjson
+            import msgspec
 
             secrets_file = tmp_path / "local" / "dapr" / "secrets" / "secrets.json"
-            all_secrets = orjson.loads(secrets_file.read_bytes())
+            all_secrets = msgspec.json.decode(secrets_file.read_bytes())
             sensitive = all_secrets[guid]
             assert set(sensitive.keys()) == {
                 "username",
@@ -454,10 +454,10 @@ class TestProvisionLocalVault:
             guid = response.json()["data"]["credential_guid"]
 
             # secrets.json should exist with empty sensitive dict
-            import orjson
+            import msgspec
 
             secrets_file = tmp_path / "local" / "dapr" / "secrets" / "secrets.json"
-            all_secrets = orjson.loads(secrets_file.read_bytes())
+            all_secrets = msgspec.json.decode(secrets_file.read_bytes())
             assert all_secrets[guid] == {}
         finally:
             self._restore(restore)
@@ -480,10 +480,10 @@ class TestProvisionLocalVault:
             assert response.status_code == 200
             guid = response.json()["data"]["credential_guid"]
 
-            import orjson
+            import msgspec
 
             secrets_file = tmp_path / "local" / "dapr" / "secrets" / "secrets.json"
-            all_secrets = orjson.loads(secrets_file.read_bytes())
+            all_secrets = msgspec.json.decode(secrets_file.read_bytes())
             assert all_secrets[guid] == {"username": "u"}
         finally:
             self._restore(restore)

@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Union
 
-import orjson
+import msgspec
 
 # The module, not ``TEMPORARY_PATH``: read when called, so a redirect of
 # ``constants.TEMPORARY_PATH`` (the testing kit's ``temporary_path``) applies.
@@ -274,7 +274,7 @@ class _SqlEntityIOMixin(_AppBase):
                     sql, batch_size=_EXTRACT_BATCH_SIZE
                 ):
                     # Serialise and write off the loop (ADR-0010): 10k
-                    # orjson.dumps calls per batch outlast the heartbeat
+                    # msgspec.json.encode calls per batch outlast the heartbeat
                     # interval on wide rows, and a batch has no byte bound, so
                     # its write to a slow or contended volume can too.
                     #
@@ -441,7 +441,7 @@ class _SqlEntityIOMixin(_AppBase):
                     line = line.strip()
                     if not line:
                         continue
-                    record = orjson.loads(line)
+                    record = msgspec.json.decode(line)
                     asset = mapper_fn(record, connection_qn)
                     # One seam owns the framework-injected attributes —
                     # connectionName (FND-2056) and lastSync* (FND-2097) —

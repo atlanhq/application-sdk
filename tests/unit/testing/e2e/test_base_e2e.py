@@ -12,11 +12,10 @@ and connector-config-name derivation. Setup tiers and warnings live in
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.testing.e2e._errors import (
@@ -101,7 +100,7 @@ class TestApplyMustacheSubs:
 
 def _write_manifest(tmp_path: Path, dag: dict[str, Any]) -> Path:
     manifest = tmp_path / "manifest.json"
-    manifest.write_text(json.dumps({"dag": dag}))
+    manifest.write_text(msgspec.json.encode({"dag": dag}).decode())
     return manifest
 
 
@@ -121,14 +120,14 @@ class TestSeedDagFromManifest:
 
     def test_missing_dag_key_raises(self, tmp_path: Path) -> None:
         manifest = tmp_path / "manifest.json"
-        manifest.write_text(json.dumps({"other_key": {}}))
+        manifest.write_text(msgspec.json.encode({"other_key": {}}).decode())
         self.harness.manifest_path = str(manifest)  # type: ignore[attr-defined]
         with pytest.raises(ManifestDagMissingError):
             self.harness._seed_dag_from_manifest("atlan-openapi-agent-1")
 
     def test_empty_dag_raises(self, tmp_path: Path) -> None:
         manifest = tmp_path / "manifest.json"
-        manifest.write_text(json.dumps({"dag": {}}))
+        manifest.write_text(msgspec.json.encode({"dag": {}}).decode())
         self.harness.manifest_path = str(manifest)  # type: ignore[attr-defined]
         with pytest.raises(ManifestDagMissingError):
             self.harness._seed_dag_from_manifest("atlan-openapi-agent-1")
@@ -536,7 +535,7 @@ class TestAgentJsonOverrideReachesPayload:
         params = _payload_params(harness._build_ae_payload("openapi-slug"))
 
         # The agent-json blob is the override verbatim, not the basic shape.
-        blob = orjson.loads(params["agent-json"])
+        blob = msgspec.json.decode(params["agent-json"])
         assert blob["auth-type"] == "keypair"
         assert blob["host"] == "db.example.com"
         assert blob["secret-path"] == "openapi-credentials"

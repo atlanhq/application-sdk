@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+import msgspec
 import pytest
 
 from application_sdk.errors.leaves import ColdStartRaceError, InvalidInputError
@@ -43,7 +43,7 @@ class TestProcessSecretData:
 
     def test_single_key_with_json_dict_value_is_unwrapped(self) -> None:
         nested = {"username": "u", "password": "p"}
-        result = _process_secret_data({"data": json.dumps(nested)})
+        result = _process_secret_data({"data": msgspec.json.encode(nested).decode()})
         assert result == nested
 
     def test_single_key_plain_value_returned_as_is(self) -> None:
@@ -144,7 +144,7 @@ class TestDaprCredentialVaultGetCredentials:
         """DIRECT source + multi-key bundle → bundle merged into config."""
         config = {"credentialSource": "direct", "host": "db.example.com"}
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(),
+            config_bytes=msgspec.json.encode(config),
             secret_data={"password": "secret_pass"},
         )
         with patch("application_sdk.constants.DEPLOYMENT_NAME", "production"):
@@ -172,7 +172,7 @@ class TestDaprCredentialVaultGetCredentials:
         """In LOCAL_ENVIRONMENT, _get_secret returns {} so no Dapr secret call is made."""
         config = {"credentialSource": "direct", "user": "admin"}
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(),
+            config_bytes=msgspec.json.encode(config),
             secret_data={"password": "should_not_appear"},
         )
         with patch("application_sdk.constants.DEPLOYMENT_NAME", "local"):
@@ -188,7 +188,7 @@ class TestDaprCredentialVaultGetCredentials:
         captured: list[str] = []
         config = {"credentialSource": "direct"}
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(),
+            config_bytes=msgspec.json.encode(config),
             secret_data={},
         )
         original_fetch = DaprCredentialVault._fetch_credential_config
@@ -227,7 +227,7 @@ class TestDaprCredentialVaultGetCredentials:
             "host": "host_ref",
         }
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(),
+            config_bytes=msgspec.json.encode(config),
             secret_data={"host_ref": "db.example.com"},
         )
         with patch("application_sdk.constants.DEPLOYMENT_NAME", "production"):
@@ -258,7 +258,7 @@ class TestDaprCredentialVaultGetCredentials:
         # Secret is stored as {"secret_key_ref": "actual_password"} so that
         # _resolve_credentials can match config["password"] == "secret_key_ref".
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(),
+            config_bytes=msgspec.json.encode(config),
             secret_data={"secret_key_ref": "actual_password"},
         )
         with patch("application_sdk.constants.DEPLOYMENT_NAME", "production"):
@@ -281,7 +281,7 @@ class TestDaprCredentialVaultGetCredentials:
             "password": "secret_key_ref",
         }
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
         mock_client.get_secret = AsyncMock(
             side_effect=httpx.ConnectError("all connection attempts failed")
@@ -311,7 +311,7 @@ class TestDaprCredentialVaultGetCredentials:
         req = httpx.Request("GET", "http://localhost/secret")
         resp = httpx.Response(403, request=req)
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
         mock_client.get_secret = AsyncMock(
             side_effect=httpx.HTTPStatusError("forbidden", request=req, response=resp)
@@ -450,7 +450,7 @@ class TestDaprCredentialVaultColdStartRetry:
         # Config-fetch (binding) succeeds immediately — this alone must not
         # arm the secret store's cold-start gate.
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
         mock_client.get_secret = AsyncMock(side_effect=_cold_then_ready)
 
@@ -466,7 +466,7 @@ class TestDaprCredentialVaultColdStartRetry:
     ) -> None:
         config = {"credentialSource": "direct", "host": "db.example.com"}
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
         mock_client.get_secret = AsyncMock(
             side_effect=httpx.ConnectError("all connection attempts failed")
@@ -495,7 +495,7 @@ class TestDaprCredentialVaultColdStartRetry:
             raise httpx.HTTPStatusError("forbidden", request=req, response=resp)
 
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
         mock_client.get_secret = AsyncMock(side_effect=_forbidden)
 
@@ -517,7 +517,7 @@ class TestDaprCredentialVaultColdStartRetry:
         """An empty-but-200 response is a genuine "no secret" — not an error."""
         config = {"credentialSource": "direct", "host": "db.example.com"}
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
 
         with patch("application_sdk.constants.DEPLOYMENT_NAME", "production"):
@@ -555,7 +555,7 @@ class TestDaprCredentialVaultColdStartRetry:
             },
         )
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
         mock_client.get_secret = AsyncMock(
             side_effect=httpx.HTTPStatusError(
@@ -588,7 +588,7 @@ class TestDaprCredentialVaultColdStartRetry:
             },
         )
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
         mock_client.get_secret = AsyncMock(
             side_effect=httpx.HTTPStatusError(
@@ -652,7 +652,7 @@ class TestFetchCredentialConfigColdStartRetry:
             calls["n"] += 1
             if calls["n"] < 3:
                 raise httpx.ConnectError("all connection attempts failed")
-            return BindingResult(data=json.dumps(config).encode(), metadata={})
+            return BindingResult(data=msgspec.json.encode(config), metadata={})
 
         mock_client = _make_mock_dapr_client(config_bytes=b"{}", secret_data={})
         mock_client.invoke_binding = AsyncMock(side_effect=_cold_then_ready)
@@ -790,7 +790,7 @@ class TestGetLocalSecret:
             "my-guid": {"username": "admin", "password": "secret"},
             "other-guid": {"api_key": "xyz"},
         }
-        secrets_file.write_text(json.dumps(secrets_data))
+        secrets_file.write_text(msgspec.json.encode(secrets_data).decode())
 
         vault = self._make_vault()
         monkeypatch.chdir(tmp_path)
@@ -803,7 +803,9 @@ class TestGetLocalSecret:
         secrets_dir = tmp_path / "local" / "dapr" / "secrets"
         secrets_dir.mkdir(parents=True)
         secrets_file = secrets_dir / "secrets.json"
-        secrets_file.write_text(json.dumps({"other-guid": {"key": "val"}}))
+        secrets_file.write_text(
+            msgspec.json.encode({"other-guid": {"key": "val"}}).decode()
+        )
 
         vault = self._make_vault()
         monkeypatch.chdir(tmp_path)
@@ -840,9 +842,9 @@ class TestGetLocalSecret:
         secrets_dir.mkdir(parents=True)
         secrets_file = secrets_dir / "secrets.json"
         secrets_file.write_text(
-            json.dumps(
+            msgspec.json.encode(
                 {"my-guid": {"username": "local-user", "password": "local-pass"}}
-            )
+            ).decode()
         )
 
         vault = self._make_vault()
@@ -1198,7 +1200,7 @@ class TestDaprCredentialVaultMissingConfigBlob:
             side_effect=[
                 _binding_500("error invoking output binding: object not found"),
                 _binding_500("error invoking output binding: object not found"),
-                BindingResult(data=json.dumps(config).encode(), metadata={}),
+                BindingResult(data=msgspec.json.encode(config), metadata={}),
             ]
         )
 

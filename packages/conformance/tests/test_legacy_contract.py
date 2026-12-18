@@ -15,10 +15,10 @@ Naming conventions
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from textwrap import dedent
 
+import msgspec
 import pytest
 
 from conformance.suite.checks.legacy_contract import discover, scan_path
@@ -964,7 +964,7 @@ def _detect(tmp_path: Path, contract: str) -> tuple[int, dict]:
     exit_code = main(
         ["--repo", str(tmp_path), "--rule", "K001,K002", "--output", str(out)]
     )
-    return exit_code, json.loads(out.read_text(encoding="utf-8"))
+    return exit_code, msgspec.json.decode(out.read_text(encoding="utf-8"))
 
 
 def test_unsuppressed_legacy_contract_fails_the_gate(tmp_path: Path) -> None:

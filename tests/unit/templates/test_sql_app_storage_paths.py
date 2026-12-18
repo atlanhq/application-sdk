@@ -7,8 +7,9 @@ and the legacy TransformInput fields.
 
 from __future__ import annotations
 
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import msgspec
 
 from application_sdk.contracts.storage import VerifyRefsOutput
 from application_sdk.contracts.types import (
@@ -785,7 +786,9 @@ class TestTransformConsumesRawFileReference:
         # and return count=0; we want to assert it uses input.raw_file.
         materialised = tmp_path / "interceptor-staged" / "raw-from-s3.jsonl"
         materialised.parent.mkdir(parents=True, exist_ok=True)
-        materialised.write_text(json.dumps({"database_name": "remote_db"}) + "\n")
+        materialised.write_text(
+            msgspec.json.encode({"database_name": "remote_db"}).decode() + "\n"
+        )
 
         input_ = _make_task_input(
             output_path=str(tmp_path),
@@ -800,7 +803,7 @@ class TestTransformConsumesRawFileReference:
 
         assert result.total_record_count == 1
         entities = (tmp_path / "transformed" / "database" / "entities.json").read_text()
-        assert json.loads(entities)["qualifiedName"].endswith("/remote_db")
+        assert msgspec.json.decode(entities)["qualifiedName"].endswith("/remote_db")
 
     async def test_transform_emits_transformed_file_reference(self, app, tmp_path):
         """transform_* must emit transformed_file pointing at entities.json

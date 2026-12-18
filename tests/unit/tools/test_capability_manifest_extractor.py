@@ -21,13 +21,13 @@ file path (same pattern used for .github/scripts/*.py in
 
 import importlib.util
 import inspect
-import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any, ClassVar, Dict  # noqa: UP035 — the rendered `Dict[...]` form is under test
 
+import msgspec
 import pytest
 
 _EXTRACTOR_DIR = (
@@ -733,7 +733,7 @@ def test_load_deprecations_keeps_module_level_names_only(tmp_path: Path) -> None
         }
 
     path.write_text(
-        json.dumps(
+        msgspec.json.encode(
             {
                 "symbols": [
                     record("class", "OldClass"),
@@ -745,7 +745,7 @@ def test_load_deprecations_keeps_module_level_names_only(tmp_path: Path) -> None
                     record("some_future_kind", "unknown"),
                 ]
             }
-        ),
+        ).decode(),
         encoding="utf-8",
     )
     assert extractor.load_deprecations(path) == {
@@ -760,7 +760,9 @@ def test_load_deprecations_reads_no_method_or_property_from_the_committed_table(
 ):
     """The committed table does hold methods and properties under bare names;
     none of them becomes a module-level deprecation."""
-    data = json.loads(extractor.DEPRECATED_SYMBOLS_PATH.read_text(encoding="utf-8"))
+    data = msgspec.json.decode(
+        extractor.DEPRECATED_SYMBOLS_PATH.read_text(encoding="utf-8")
+    )
     on_a_class = {
         f"{e['module']}:{e['symbol']}"
         for e in data["symbols"]
@@ -835,7 +837,7 @@ def test_render_marks_deprecated_symbols_and_contracts(tmp_path: Path) -> None:
         },
     }
     data_path = tmp_path / "normalized.json"
-    data_path.write_text(json.dumps(normalized), encoding="utf-8")
+    data_path.write_text(msgspec.json.encode(normalized).decode(), encoding="utf-8")
     purposes = tmp_path / "purposes.yaml"
     purposes.write_text("", encoding="utf-8")
 
@@ -875,7 +877,7 @@ def test_normalize_sorts_deprecated_symbols_after_the_rest(tmp_path: Path) -> No
         "contracts": {},
     }
     raw_path = tmp_path / "raw.json"
-    raw_path.write_text(json.dumps(raw), encoding="utf-8")
+    raw_path.write_text(msgspec.json.encode(raw).decode(), encoding="utf-8")
     out = subprocess.run(
         [
             sys.executable,
@@ -887,7 +889,7 @@ def test_normalize_sorts_deprecated_symbols_after_the_rest(tmp_path: Path) -> No
         text=True,
         check=True,
     ).stdout
-    names = [s["name"] for s in json.loads(out)["subpackages"]["a"]["symbols"]]
+    names = [s["name"] for s in msgspec.json.decode(out)["subpackages"]["a"]["symbols"]]
     assert names == ["Bnew", "Aold"]
 
 

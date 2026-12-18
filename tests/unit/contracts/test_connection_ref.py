@@ -15,7 +15,6 @@ from __future__ import annotations
 from typing import Any
 
 import msgspec
-import orjson
 import pytest
 from pyatlan_v9.model.transform import from_atlas_format, get_type, to_atlas_format
 from pydantic import ValidationError
@@ -474,7 +473,7 @@ class TestAdminListStatesEndToEnd:
         conn.admin_users = None
 
         ref = ConnectionRef.from_connection(conn)
-        wire = orjson.loads(orjson.dumps(ref.model_dump(by_alias=True)))
+        wire = msgspec.json.decode(msgspec.json.encode(ref.model_dump(by_alias=True)))
 
         assert "adminUsers" in wire["attributes"]
         assert wire["attributes"]["adminUsers"] is None

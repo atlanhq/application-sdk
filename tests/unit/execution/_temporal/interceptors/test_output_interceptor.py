@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-import orjson
+import msgspec
 import pytest
 from pydantic import BaseModel, Field
 
@@ -1033,7 +1033,7 @@ class TestSkippedRecordsThroughInterceptors:
         # The file keeps the nested record the mapper skipped, which the loop
         # (holding only the table) could not have supplied itself.
         (line,) = uploads[merged_key].splitlines()
-        assert orjson.loads(line) == {
+        assert msgspec.json.decode(line) == {
             "record_id": "c2",
             "entity_type": "Column",
             "reason": "blank_identity",
@@ -1135,7 +1135,8 @@ class TestFetchFailuresThroughInterceptors:
             "fetch-failures": {"path": merged_key, "display_name": "Fetch failures"}
         }
         ids = sorted(
-            orjson.loads(x)["record_id"] for x in uploads[merged_key].splitlines()
+            msgspec.json.decode(x)["record_id"]
+            for x in uploads[merged_key].splitlines()
         )
         assert ids == ["bx", "dx"]
 
@@ -1373,7 +1374,7 @@ class TestRunRecordsWithOutputSettingOff:
         (part_key,) = uploads
         assert part_key.startswith(f"{_RUN_PREFIX}/skipped-records/parts/")
         (line,) = uploads[part_key].splitlines()
-        assert orjson.loads(line)["record_id"] == "t0"
+        assert msgspec.json.decode(line)["record_id"] == "t0"
 
     async def test_fetch_failure_part_is_persisted(self, output_interceptor, uploads):
         async def extract(input):

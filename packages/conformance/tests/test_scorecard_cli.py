@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.scorecard.cli import _app_from_repo, main
@@ -51,7 +51,7 @@ def test_cli_per_tier_writes_valid_scorecard(tmp_path: Path) -> None:
         ]
     )
     assert rc == 0
-    sc = Scorecard.model_validate(json.loads(out.read_text(encoding="utf-8")))
+    sc = Scorecard.model_validate(msgspec.json.decode(out.read_text(encoding="utf-8")))
     assert sc.repo == "atlanhq/atlan-mysql-app"
     assert sc.app == "mysql"
     assert sc.commit_sha == "deadbeef"
@@ -79,7 +79,7 @@ def test_cli_with_e2e_junit_marks_e2e_applicable(tmp_path: Path) -> None:
         ]
     )
     assert rc == 0
-    sc = Scorecard.model_validate(json.loads(out.read_text(encoding="utf-8")))
+    sc = Scorecard.model_validate(msgspec.json.decode(out.read_text(encoding="utf-8")))
     assert next(t for t in sc.tiers if t.name == "e2e").applicable is True
     assert next(g for g in sc.gates if g.id == "e2e-present").status == "pass"
 
@@ -99,7 +99,9 @@ def _run(tmp_path: Path, out: Path, *extra: str) -> Scorecard:
         ]
     )
     assert rc == 0
-    return Scorecard.model_validate(json.loads(out.read_text(encoding="utf-8")))
+    return Scorecard.model_validate(
+        msgspec.json.decode(out.read_text(encoding="utf-8"))
+    )
 
 
 def _leg_junit(root: Path, leg: str, *, passed: int = 0, failed: int = 0) -> None:
@@ -173,7 +175,9 @@ def test_cli_cross_cloud_absent_is_omitted_not_empty(tmp_path: Path) -> None:
     out = tmp_path / "sc.json"
     sc = _run(tmp_path, out)
     assert sc.raw.cross_cloud is None
-    assert "crossCloud" not in json.loads(out.read_text(encoding="utf-8"))["raw"]
+    assert (
+        "crossCloud" not in msgspec.json.decode(out.read_text(encoding="utf-8"))["raw"]
+    )
 
 
 def test_cli_cross_cloud_empty_configured_records_the_degraded_state(
@@ -186,7 +190,7 @@ def test_cli_cross_cloud_empty_configured_records_the_degraded_state(
     assert sc.raw.cross_cloud.configured == []
     # observed stays absent — e2e told us nothing about what ran.
     assert sc.raw.cross_cloud.observed is None
-    raw = json.loads(out.read_text(encoding="utf-8"))["raw"]
+    raw = msgspec.json.decode(out.read_text(encoding="utf-8"))["raw"]
     assert raw["crossCloud"] == {"configured": []}
 
 
@@ -217,7 +221,9 @@ def _run_integration(tmp_path: Path, *extra: str, integration: Path) -> Scorecar
         ]
     )
     assert rc == 0
-    return Scorecard.model_validate(json.loads(out.read_text(encoding="utf-8")))
+    return Scorecard.model_validate(
+        msgspec.json.decode(out.read_text(encoding="utf-8"))
+    )
 
 
 def test_cli_failed_integration_job_without_junit_is_present_and_failing(
@@ -288,7 +294,7 @@ def test_cli_legacy_junit_alias_maps_to_unit(tmp_path: Path) -> None:
         ]
     )
     assert rc == 0
-    sc = Scorecard.model_validate(json.loads(out.read_text(encoding="utf-8")))
+    sc = Scorecard.model_validate(msgspec.json.decode(out.read_text(encoding="utf-8")))
     assert "unit" in sc.raw.coverage
 
 

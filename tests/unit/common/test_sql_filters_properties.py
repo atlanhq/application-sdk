@@ -16,9 +16,9 @@ connectors at runtime.  These properties pin the contract:
 
 from __future__ import annotations
 
-import json
 import re
 
+import msgspec
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -70,8 +70,8 @@ def _workflow_args(
     include: dict, exclude: dict, temp_regex: str | None, empty: bool, views: bool
 ) -> dict:
     metadata: dict = {
-        "include-filter": json.dumps(include),
-        "exclude-filter": json.dumps(exclude),
+        "include-filter": msgspec.json.encode(include).decode(),
+        "exclude-filter": msgspec.json.encode(exclude).decode(),
         "exclude_empty_tables": empty,
         "exclude_views": views,
     }

@@ -24,6 +24,7 @@ Public API:
     exists(key, store=None)           → bool
     delete_prefix(prefix, store=None) → int  (returns count deleted)
     list_keys(prefix, suffix=...)     → list[str]
+    list_folders(prefix)              → list[str]  (folder names, one level)
     list_keys_with_meta(prefix, ...)  → list[ObjectMeta(key, size, etag)]
     list_data_keys(prefix, ...)       → list[str]  (sidecars excluded)
     list_data_keys_with_meta(prefix)  → deprecated; use list_data_objects
@@ -146,6 +147,7 @@ if TYPE_CHECKING:
         list_data_keys,
         list_data_keys_with_meta,
         list_data_objects,
+        list_folders,
         list_keys,
         list_keys_with_meta,
         upload_file_from_bytes,
@@ -181,6 +183,7 @@ _LAZY: dict[str, tuple[str, str]] = {
         "list_data_keys_with_meta",
     ),
     "list_data_objects": ("application_sdk.storage.batch", "list_data_objects"),
+    "list_folders": ("application_sdk.storage.batch", "list_folders"),
     "list_keys": ("application_sdk.storage.batch", "list_keys"),
     "list_keys_with_meta": ("application_sdk.storage.batch", "list_keys_with_meta"),
     "upload_file_from_bytes": (
@@ -258,6 +261,7 @@ __all__ = [
     "get_bytes",
     "get_json",
     "list_keys",
+    "list_folders",
     "list_keys_with_meta",
     "list_data_keys",
     "list_data_keys_with_meta",

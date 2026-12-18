@@ -101,7 +101,7 @@ RULES: tuple[RuleDefinition, ...] = (
         id="D002",
         canonical_reference=(
             "atlan-openapi-app pyproject.toml — [project.dependencies] holds exactly "
-            "one entry, the SDK. orjson and the pyatlan models are imported under app/ "
+            "one entry, the SDK. msgspec and the pyatlan models are imported under app/ "
             "without being redeclared there or in any dependency group, so there is "
             "one place a version can move."
         ),
@@ -1311,6 +1311,24 @@ RULES: tuple[RuleDefinition, ...] = (
             "``[project.dependencies]`` on its own rather than keeping the extra.\n"
             "Cite: FND-4657."
         ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.PRESCRIPTION,
+            target="programs/areas/dependency.prose.md",
+        ),
+    ),
+    RuleDefinition(
+        id="D019",
+        name="OrjsonDependency",
+        tier=EnforcementTier.WARN,
+        scope=RuleScope.APP,
+        fix_locus=FixLocus.PACKAGING,
+        canonical_reference="atlan-openapi-app pyproject.toml — the application relies on the SDK for JSON support.",
+        category="canonical-dependency",
+        autofixable=True,
+        since="0.68.0",
+        rationale="Downstream applications must run when the SDK removes orjson. The SDK provides msgspec.json for JSON input and output.",
+        short_description="Remove orjson from app dependencies and dependency groups",
+        full_description="Migrate source and test imports first. Remove the requirement, regenerate the lockfile and check for other parents. FND-6481.",
         remediation_reference=RemediationReference(
             kind=RemediationKind.PRESCRIPTION,
             target="programs/areas/dependency.prose.md",

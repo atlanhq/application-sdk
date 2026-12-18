@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from unittest.mock import patch
 
+import msgspec
 import pytest
 from fastapi.testclient import TestClient
 
@@ -87,7 +87,7 @@ class TestConfigMapEndpoints:
             # is the envelope every other configmap uses, and the flattened
             # keys spare a client that does not unwrap it.
             assert data["data"]["build_id"] == "sdr-test-abc12345"
-            assert json.loads(data["data"]["config"])["build_id"] == (
+            assert msgspec.json.decode(data["data"]["config"])["build_id"] == (
                 "sdr-test-abc12345"
             )
         finally:
@@ -137,7 +137,7 @@ class TestConfigMapEndpoints:
         from application_sdk.handler import service as svc_module
 
         (tmp_path / f"{BUILD_IDENTITY_CONFIGMAP_ID}.json").write_text(
-            json.dumps({"config": {"build_id": "committed-lie"}})
+            msgspec.json.encode({"config": {"build_id": "committed-lie"}}).decode()
         )
         monkeypatch.setenv(BUILD_ID_ENV, "sdr-test-abc12345")
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -155,7 +155,7 @@ class TestConfigMapEndpoints:
         from application_sdk.handler import service as svc_module
 
         raw = {"config": {"key": "value"}}
-        (tmp_path / "my-config.json").write_text(json.dumps(raw))
+        (tmp_path / "my-config.json").write_text(msgspec.json.encode(raw).decode())
 
         original = svc_module.CONTRACT_GENERATED_DIR
         svc_module.CONTRACT_GENERATED_DIR = tmp_path
@@ -167,7 +167,7 @@ class TestConfigMapEndpoints:
             assert data["kind"] == "ConfigMap"
             assert data["apiVersion"] == "v1"
             assert data["metadata"]["name"] == "my-config"
-            parsed_config = json.loads(data["data"]["config"])
+            parsed_config = msgspec.json.decode(data["data"]["config"])
             assert parsed_config == {"key": "value"}
             # Absent from the file -> absent from the response.
             assert "defaultConnectorType" not in data["data"]
@@ -177,15 +177,15 @@ class TestConfigMapEndpoints:
     def test_configmap_reads_files_off_the_event_loop(self, tmp_path: Path) -> None:
         """The configmap route scans and reads the generated tree in a thread."""
         import asyncio
-        import json as json_module
 
         from application_sdk.handler import metadata_routes
         from application_sdk.handler import service as svc_module
 
-        (tmp_path / "my-config.json").write_text(json.dumps({"config": {"k": "v"}}))
+        (tmp_path / "my-config.json").write_text(
+            msgspec.json.encode({"config": {"k": "v"}}).decode()
+        )
         on_loop: list[bool] = []
         real_rglob = Path.rglob
-        real_load = json_module.load
 
         def _on_event_loop() -> bool:
             try:
@@ -198,9 +198,9 @@ class TestConfigMapEndpoints:
             on_loop.append(_on_event_loop())
             return real_rglob(self, pattern)
 
-        def _load(fp):
+        def _decode(data):
             on_loop.append(_on_event_loop())
-            return real_load(fp)
+            return msgspec.json.decode(data)
 
         original = svc_module.CONTRACT_GENERATED_DIR
         svc_module.CONTRACT_GENERATED_DIR = tmp_path
@@ -208,11 +208,14 @@ class TestConfigMapEndpoints:
             client = _make_client()
             with (
                 patch.object(Path, "rglob", _rglob),
-                patch.object(metadata_routes.json, "load", _load),
+                patch.object(metadata_routes, "msgspec", wraps=msgspec) as codec,
             ):
+                codec.json.decode.side_effect = _decode
                 response = client.get("/workflows/v1/configmap/my-config")
             assert response.status_code == 200
-            assert json.loads(response.json()["data"]["data"]["config"]) == {"k": "v"}
+            assert msgspec.json.decode(response.json()["data"]["data"]["config"]) == {
+                "k": "v"
+            }
             # One scan and one read happened, and neither on the event loop.
             assert len(on_loop) == 2
             assert not any(on_loop)
@@ -225,7 +228,7 @@ class TestConfigMapEndpoints:
         from application_sdk.handler import service as svc_module
 
         raw = {"defaultConnectorType": "jdbc", "config": {"key": "value"}}
-        (tmp_path / "my-config.json").write_text(json.dumps(raw))
+        (tmp_path / "my-config.json").write_text(msgspec.json.encode(raw).decode())
 
         original = svc_module.CONTRACT_GENERATED_DIR
         svc_module.CONTRACT_GENERATED_DIR = tmp_path
@@ -235,7 +238,7 @@ class TestConfigMapEndpoints:
             assert response.status_code == 200
             data = response.json()["data"]
             assert data["data"]["defaultConnectorType"] == "jdbc"
-            parsed_config = json.loads(data["data"]["config"])
+            parsed_config = msgspec.json.decode(data["data"]["config"])
             assert parsed_config == {"key": "value"}
         finally:
             svc_module.CONTRACT_GENERATED_DIR = original
@@ -268,9 +271,11 @@ class TestConfigMapEndpoints:
 
         crawler_dir = tmp_path / "crawler"
         crawler_dir.mkdir()
-        (crawler_dir / "manifest.json").write_text(json.dumps({"dag": {}}))
+        (crawler_dir / "manifest.json").write_text(
+            msgspec.json.encode({"dag": {}}).decode()
+        )
         (crawler_dir / "snowflake-crawler.json").write_text(
-            json.dumps({"config": {"key": "from-crawler-form"}})
+            msgspec.json.encode({"config": {"key": "from-crawler-form"}}).decode()
         )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -288,7 +293,7 @@ class TestConfigMapEndpoints:
             # Echoed back as the request id, not the file stem — the bare
             # marketplace id is what the caller asked for.
             assert data["metadata"]["name"] == "atlan-snowflake"
-            parsed_config = json.loads(data["data"]["config"])
+            parsed_config = msgspec.json.decode(data["data"]["config"])
             assert parsed_config["key"] == "from-crawler-form"
         finally:
             svc_module.CONTRACT_GENERATED_DIR = original
@@ -308,12 +313,12 @@ class TestConfigMapEndpoints:
 
         # Both an exact stem AND a default-entrypoint form file exist.
         (tmp_path / "snowflake.json").write_text(
-            json.dumps({"config": {"key": "exact"}})
+            msgspec.json.encode({"config": {"key": "exact"}}).decode()
         )
         crawler_dir = tmp_path / "crawler"
         crawler_dir.mkdir()
         (crawler_dir / "snowflake-crawler.json").write_text(
-            json.dumps({"config": {"key": "fallback"}})
+            msgspec.json.encode({"config": {"key": "fallback"}}).decode()
         )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -327,7 +332,9 @@ class TestConfigMapEndpoints:
             client = TestClient(svc, raise_server_exceptions=False)
             response = client.get("/workflows/v1/configmap/snowflake")
             assert response.status_code == 200
-            parsed_config = json.loads(response.json()["data"]["data"]["config"])
+            parsed_config = msgspec.json.decode(
+                response.json()["data"]["data"]["config"]
+            )
             assert parsed_config["key"] == "exact"
         finally:
             svc_module.CONTRACT_GENERATED_DIR = original
@@ -352,12 +359,14 @@ class TestConfigMapEndpoints:
 
         crawler_dir = tmp_path / "crawler"
         crawler_dir.mkdir()
-        (crawler_dir / "manifest.json").write_text(json.dumps({"dag": {}}))
+        (crawler_dir / "manifest.json").write_text(
+            msgspec.json.encode({"dag": {}}).decode()
+        )
         (crawler_dir / "atlan-connectors-snowflake.json").write_text(
-            json.dumps({"config": {"key": "credential-schema"}})
+            msgspec.json.encode({"config": {"key": "credential-schema"}}).decode()
         )
         (crawler_dir / "snowflake-crawler.json").write_text(
-            json.dumps({"config": {"key": "form-config"}})
+            msgspec.json.encode({"config": {"key": "form-config"}}).decode()
         )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -371,7 +380,9 @@ class TestConfigMapEndpoints:
             client = TestClient(svc, raise_server_exceptions=False)
             response = client.get("/workflows/v1/configmap/atlan-snowflake")
             assert response.status_code == 200
-            parsed_config = json.loads(response.json()["data"]["data"]["config"])
+            parsed_config = msgspec.json.decode(
+                response.json()["data"]["data"]["config"]
+            )
             assert parsed_config["key"] == "form-config"
         finally:
             svc_module.CONTRACT_GENERATED_DIR = original
@@ -406,12 +417,14 @@ class TestConfigMapEndpoints:
         # Flat layout: form + manifest + a credential template at the ROOT, with
         # NO per-entrypoint subdir. The credential file sorts before the form
         # (c < o) and must be skipped — exercising the csa-connectors- exclusion.
-        (tmp_path / "manifest.json").write_text(json.dumps({"dag": {}}))
+        (tmp_path / "manifest.json").write_text(
+            msgspec.json.encode({"dag": {}}).decode()
+        )
         (tmp_path / "csa-connectors-objectstore.json").write_text(
-            json.dumps({"config": {"key": "credential-schema"}})
+            msgspec.json.encode({"config": {"key": "credential-schema"}}).decode()
         )
         (tmp_path / "openapi.json").write_text(
-            json.dumps({"config": {"key": "flat-form"}})
+            msgspec.json.encode({"config": {"key": "flat-form"}}).decode()
         )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -425,7 +438,7 @@ class TestConfigMapEndpoints:
             assert response.status_code == 200
             data = response.json()["data"]
             assert data["metadata"]["name"] == "atlan-openapi"
-            parsed_config = json.loads(data["data"]["config"])
+            parsed_config = msgspec.json.decode(data["data"]["config"])
             assert parsed_config["key"] == "flat-form"
         finally:
             svc_module.CONTRACT_GENERATED_DIR = original
@@ -457,14 +470,16 @@ class TestConfigMapEndpoints:
         # Flat single-entrypoint layout, in the order `sorted()` sees it:
         # artifact_schemas < atlan-connectors-* < manifest < the form.
         (tmp_path / "artifact_schemas.json").write_text(
-            json.dumps({"version": "1.0", "artifacts": {}})
+            msgspec.json.encode({"version": "1.0", "artifacts": {}}).decode()
         )
         (tmp_path / "atlan-connectors-metabase.json").write_text(
-            json.dumps({"config": {"key": "credential-schema"}})
+            msgspec.json.encode({"config": {"key": "credential-schema"}}).decode()
         )
-        (tmp_path / "manifest.json").write_text(json.dumps({"dag": {}}))
+        (tmp_path / "manifest.json").write_text(
+            msgspec.json.encode({"dag": {}}).decode()
+        )
         (tmp_path / "metabase.json").write_text(
-            json.dumps({"config": {"key": "form-config"}})
+            msgspec.json.encode({"config": {"key": "form-config"}}).decode()
         )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -476,7 +491,9 @@ class TestConfigMapEndpoints:
             client = TestClient(svc, raise_server_exceptions=False)
             response = client.get("/workflows/v1/configmap/atlan-metabase")
             assert response.status_code == 200
-            parsed_config = json.loads(response.json()["data"]["data"]["config"])
+            parsed_config = msgspec.json.decode(
+                response.json()["data"]["data"]["config"]
+            )
             assert parsed_config["key"] == "form-config"
         finally:
             svc_module.CONTRACT_GENERATED_DIR = original
@@ -506,11 +523,13 @@ class TestConfigMapEndpoints:
         crawler_dir = tmp_path / "crawler"
         crawler_dir.mkdir()
         (crawler_dir / "aaa-unknown-sibling.json").write_text(
-            json.dumps({"config": {"key": "not-a-form"}})
+            msgspec.json.encode({"config": {"key": "not-a-form"}}).decode()
         )
-        (crawler_dir / "manifest.json").write_text(json.dumps({"dag": {}}))
+        (crawler_dir / "manifest.json").write_text(
+            msgspec.json.encode({"dag": {}}).decode()
+        )
         (crawler_dir / "crawler.json").write_text(
-            json.dumps({"config": {"key": "form-config"}})
+            msgspec.json.encode({"config": {"key": "form-config"}}).decode()
         )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -522,7 +541,9 @@ class TestConfigMapEndpoints:
             client = TestClient(svc, raise_server_exceptions=False)
             response = client.get("/workflows/v1/configmap/atlan-metabase")
             assert response.status_code == 200
-            parsed_config = json.loads(response.json()["data"]["data"]["config"])
+            parsed_config = msgspec.json.decode(
+                response.json()["data"]["data"]["config"]
+            )
             assert parsed_config["key"] == "form-config"
         finally:
             svc_module.CONTRACT_GENERATED_DIR = original
@@ -548,11 +569,13 @@ class TestConfigMapEndpoints:
         crawler_dir = tmp_path / "crawler"
         crawler_dir.mkdir()
         (crawler_dir / "aaa-unknown-sibling.json").write_text(
-            json.dumps({"config": {"key": "not-a-form"}})
+            msgspec.json.encode({"config": {"key": "not-a-form"}}).decode()
         )
-        (crawler_dir / "manifest.json").write_text(json.dumps({"dag": {}}))
+        (crawler_dir / "manifest.json").write_text(
+            msgspec.json.encode({"dag": {}}).decode()
+        )
         (crawler_dir / "snowflake-crawler.json").write_text(
-            json.dumps({"config": {"key": "form-config"}})
+            msgspec.json.encode({"config": {"key": "form-config"}}).decode()
         )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -564,7 +587,9 @@ class TestConfigMapEndpoints:
             client = TestClient(svc, raise_server_exceptions=False)
             response = client.get("/workflows/v1/configmap/atlan-snowflake")
             assert response.status_code == 200
-            parsed_config = json.loads(response.json()["data"]["data"]["config"])
+            parsed_config = msgspec.json.decode(
+                response.json()["data"]["data"]["config"]
+            )
             assert parsed_config["key"] == "form-config"
         finally:
             svc_module.CONTRACT_GENERATED_DIR = original
@@ -593,11 +618,13 @@ class TestConfigMapEndpoints:
         # Route/card-split shape: the form is named for the app, not the entry
         # point, so nothing here identifies itself and both files are eligible.
         (tmp_path / "aaa-unknown-sibling.json").write_text(
-            json.dumps({"config": {"key": "guessed"}})
+            msgspec.json.encode({"config": {"key": "guessed"}}).decode()
         )
-        (tmp_path / "manifest.json").write_text(json.dumps({"dag": {}}))
+        (tmp_path / "manifest.json").write_text(
+            msgspec.json.encode({"dag": {}}).decode()
+        )
         (tmp_path / "metabase.json").write_text(
-            json.dumps({"config": {"key": "the-real-form"}})
+            msgspec.json.encode({"config": {"key": "the-real-form"}}).decode()
         )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -611,7 +638,9 @@ class TestConfigMapEndpoints:
                 response = client.get("/workflows/v1/configmap/atlan-metabase")
             assert response.status_code == 200
             # Still served — the guess is the compatibility path, not an error.
-            parsed_config = json.loads(response.json()["data"]["data"]["config"])
+            parsed_config = msgspec.json.decode(
+                response.json()["data"]["data"]["config"]
+            )
             assert parsed_config["key"] == "guessed"
 
             warned = [
@@ -658,11 +687,13 @@ class TestConfigMapEndpoints:
         nested_dir = tmp_path / "crawler"
         nested_dir.mkdir()
         (nested_dir / "openapi.json").write_text(
-            json.dumps({"config": {"key": "nested-form"}})
+            msgspec.json.encode({"config": {"key": "nested-form"}}).decode()
         )
-        (tmp_path / "manifest.json").write_text(json.dumps({"dag": {}}))
+        (tmp_path / "manifest.json").write_text(
+            msgspec.json.encode({"dag": {}}).decode()
+        )
         (tmp_path / "openapi.json").write_text(
-            json.dumps({"config": {"key": "flat-form"}})
+            msgspec.json.encode({"config": {"key": "flat-form"}}).decode()
         )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -674,7 +705,9 @@ class TestConfigMapEndpoints:
             client = TestClient(svc, raise_server_exceptions=False)
             response = client.get("/workflows/v1/configmap/atlan-openapi")
             assert response.status_code == 200
-            parsed_config = json.loads(response.json()["data"]["data"]["config"])
+            parsed_config = msgspec.json.decode(
+                response.json()["data"]["data"]["config"]
+            )
             assert parsed_config["key"] == "nested-form"
         finally:
             svc_module.CONTRACT_GENERATED_DIR = original
@@ -700,9 +733,11 @@ class TestConfigMapEndpoints:
 
         crawler_dir = tmp_path / "crawler"
         crawler_dir.mkdir()
-        (crawler_dir / "manifest.json").write_text(json.dumps({"dag": {}}))
+        (crawler_dir / "manifest.json").write_text(
+            msgspec.json.encode({"dag": {}}).decode()
+        )
         (crawler_dir / "atlan-connectors-snowflake.json").write_text(
-            json.dumps({"config": {"key": "credential"}})
+            msgspec.json.encode({"config": {"key": "credential"}}).decode()
         )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -870,9 +905,11 @@ class TestConfigMapRequestedEntrypoint:
         for ep in ("crawler", "miner"):
             ep_dir = tmp_path / ep
             ep_dir.mkdir()
-            (ep_dir / "manifest.json").write_text(json.dumps({"dag": {}}))
+            (ep_dir / "manifest.json").write_text(
+                msgspec.json.encode({"dag": {}}).decode()
+            )
             (ep_dir / f"snowflake-{ep}.json").write_text(
-                json.dumps({"config": {"key": f"from-{ep}-form"}})
+                msgspec.json.encode({"config": {"key": f"from-{ep}-form"}}).decode()
             )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -888,7 +925,9 @@ class TestConfigMapRequestedEntrypoint:
     @staticmethod
     def _served(response) -> tuple[str, str]:
         data = response.json()["data"]
-        return data["metadata"]["name"], json.loads(data["data"]["config"])["key"]
+        return data["metadata"]["name"], msgspec.json.decode(data["data"]["config"])[
+            "key"
+        ]
 
     def test_serves_the_requested_entrypoint_form(self, client: TestClient) -> None:
         response = client.get(
@@ -1056,7 +1095,7 @@ class TestConfigEndpointPersistence:
             return real_read(path)
 
         async def _download(key: str, *, local_path: str, store: object) -> None:
-            Path(local_path).write_text(json.dumps({"k": "v"}))
+            Path(local_path).write_text(msgspec.json.encode({"k": "v"}).decode())
 
         app = create_app_handler_service(
             _TestHandler(), app_name="cfg-test", storage=MagicMock()
@@ -1140,7 +1179,7 @@ class TestConfigEndpointPersistence:
         """Full round-trip: object store returns bytes, endpoint deserializes them."""
         from unittest.mock import AsyncMock, MagicMock, patch
 
-        import orjson
+        import msgspec
 
         mock_storage = MagicMock()
         app = create_app_handler_service(
@@ -1149,7 +1188,7 @@ class TestConfigEndpointPersistence:
         client = TestClient(app)
 
         async def fake_download(key, *, local_path, store):
-            Path(local_path).write_bytes(orjson.dumps({"hello": "world"}))
+            Path(local_path).write_bytes(msgspec.json.encode({"hello": "world"}))
 
         with patch(
             "application_sdk.storage.ops.download_file",

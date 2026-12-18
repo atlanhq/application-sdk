@@ -20,7 +20,6 @@ import errno
 import http.client
 import http.server
 import ipaddress
-import json
 import socket
 import ssl
 import threading
@@ -31,6 +30,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import msgspec
 import pytest
 
 from application_sdk.testing import fake_source
@@ -141,7 +141,7 @@ def _request(
 
 def _json(url: str, **kwargs: Any) -> tuple[int, Any]:
     status, body, _ = _request(url, **kwargs)
-    return status, json.loads(body) if body else None
+    return status, msgspec.json.decode(body) if body else None
 
 
 def _connect(source: HttpFakeSource) -> http.client.HTTPConnection:
@@ -167,7 +167,7 @@ def _headers_only_request(
         connection.endheaders()
         response = connection.getresponse()
         body = response.read()
-        return response.status, json.loads(body) if body else None
+        return response.status, msgspec.json.decode(body) if body else None
     finally:
         if conn is None:
             connection.close()
@@ -192,7 +192,7 @@ def _chunked_request(
             connection.sock.shutdown(socket.SHUT_WR)
         response = connection.getresponse()
         body = response.read()
-        return response.status, json.loads(body) if body else None
+        return response.status, msgspec.json.decode(body) if body else None
     finally:
         connection.close()
 
@@ -318,7 +318,7 @@ class TestLifecycle:
             with urllib.request.urlopen(
                 f"{source.base_url}/ping", timeout=_CLIENT_TIMEOUT_SECONDS
             ) as resp:
-                assert json.loads(resp.read()) == {"ok": True}
+                assert msgspec.json.decode(resp.read()) == {"ok": True}
 
     @pytest.mark.parametrize("bind_host", ["127.0.0.1", "0.0.0.0"])  # noqa: S104 — the wildcard case is under test
     def test_starting_never_resolves_the_bound_address(self, bind_host: str) -> None:
@@ -350,7 +350,7 @@ class TestLifecycle:
         ``TestThreadTeardown``.
         """
         cert, key = _self_signed_cert(tmp_path, "127.0.0.1")
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
         ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
 
         source = HttpFakeSource(ssl_context=ctx, connection_timeout=60)
@@ -368,7 +368,30 @@ class TestLifecycle:
                 conn.request("GET", "/ping")
                 resp = conn.getresponse()
                 assert resp.status == 200
-                assert json.loads(resp.read()) == {"ok": True}
+                assert msgspec.json.decode(resp.read()) == {"ok": True}
+
+    @pytest.mark.parametrize(
+        ("requested", "expected"),
+        [
+            (ssl.TLSVersion.MINIMUM_SUPPORTED, ssl.TLSVersion.TLSv1_2),
+            (ssl.TLSVersion.TLSv1_3, ssl.TLSVersion.TLSv1_3),
+        ],
+    )
+    def test_tls_floor_keeps_stricter_contexts(
+        self, requested: ssl.TLSVersion, expected: ssl.TLSVersion
+    ) -> None:
+        context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        context.minimum_version = requested
+        with HttpFakeSource(ssl_context=context):
+            assert context.minimum_version == expected
+
+    def test_incompatible_tls_range_fails_before_serving(self) -> None:
+        context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
+        with pytest.raises(ValueError, match=r"TLS 1\.2"):
+            with HttpFakeSource(ssl_context=context):
+                pytest.fail("an incompatible TLS range must not start")
 
     def test_plain_http_stays_the_default(self) -> None:
         """No ssl_context means no behaviour change for every existing caller."""
@@ -389,7 +412,7 @@ class TestLifecycle:
             # PROTOCOL_TLS_CLIENT raises after bind: check_hostname needs a
             # hostname that a server-side wrap never has.
             source = HttpFakeSource(
-                port=chosen, ssl_context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                port=chosen, ssl_context=ssl.create_default_context()
             )
             try:
                 source.start()
@@ -598,7 +621,7 @@ class TestRequestBodyFraming:
             conn.request("POST", "/api/echo", body=iter([b"one-", b"two-", b"three"]))
             response = conn.getresponse()
             assert response.status == 200
-            assert json.loads(response.read()) == {"body": "one-two-three"}
+            assert msgspec.json.decode(response.read()) == {"body": "one-two-three"}
         finally:
             conn.close()
 
@@ -610,11 +633,11 @@ class TestRequestBodyFraming:
             conn.request("POST", "/api/echo", body=iter([b"payload"]))
             # Decoded, not byte-compared: the server owns response framing and
             # its JSON writer's whitespace is not part of the contract.
-            assert json.loads(conn.getresponse().read()) == {"body": "payload"}
+            assert msgspec.json.decode(conn.getresponse().read()) == {"body": "payload"}
             conn.request("GET", "/api/objects")
             following = conn.getresponse()
             assert following.status == 200
-            assert json.loads(following.read()) == {"items": OBJECTS}
+            assert msgspec.json.decode(following.read()) == {"items": OBJECTS}
         finally:
             conn.close()
 
@@ -622,7 +645,7 @@ class TestRequestBodyFraming:
         conn = _connect(echo)
         try:
             conn.request("POST", "/api/echo", body=iter([]))
-            assert json.loads(conn.getresponse().read()) == {"body": ""}
+            assert msgspec.json.decode(conn.getresponse().read()) == {"body": ""}
         finally:
             conn.close()
 
@@ -1083,7 +1106,7 @@ class TestThreadTeardown:
     ) -> None:
         """A TCP connect that never speaks TLS must not stall stop() in shutdown()."""
         cert, key = _self_signed_cert(tmp_path, "127.0.0.1")
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
         ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
         source = HttpFakeSource(ssl_context=ctx, connection_timeout=0.2)
         source.start()

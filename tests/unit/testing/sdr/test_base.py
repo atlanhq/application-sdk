@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, ClassVar
 from unittest.mock import MagicMock, patch
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.testing.integration.models import Scenario
@@ -27,7 +27,7 @@ def _write_manifest(tmp_path, extract_args: dict[str, Any]) -> str:
         },
     }
     path = tmp_path / "manifest.json"
-    path.write_bytes(orjson.dumps(manifest))
+    path.write_bytes(msgspec.json.encode(manifest))
     return str(path)
 
 
@@ -368,7 +368,7 @@ def test_manifest_without_extract_args_raises(
         "dag": {"extract": {"inputs": {"workflow_type": "X"}}},  # no `args`
     }
     path = tmp_path / "manifest.json"
-    path.write_bytes(orjson.dumps(manifest))
+    path.write_bytes(msgspec.json.encode(manifest))
 
     class _NoArgsManifestSuite(BaseSDRIntegrationTest):
         manifest_path = str(path)

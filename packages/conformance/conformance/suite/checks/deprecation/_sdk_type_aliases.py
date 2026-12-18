@@ -28,10 +28,11 @@ from __future__ import annotations
 import ast
 import copy
 import importlib.resources as _ir
-import json
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+
+import msgspec
 
 SDK_PACKAGE = "application_sdk"
 
@@ -181,15 +182,20 @@ def serialize(table: dict[str, TypeAliasDef]) -> str:
         "type_aliases": {q: ast.unparse(a.value) for q, a in table.items()},
         "type_params": {q: list(a.params) for q, a in table.items() if a.params},
     }
-    return json.dumps(data, indent=2, sort_keys=True) + "\n"
+    return (
+        msgspec.json.format(
+            msgspec.json.encode(data, order="sorted"), indent=2
+        ).decode()
+        + "\n"
+    )
 
 
 @lru_cache(maxsize=1)
 def load_sdk_type_aliases() -> dict[str, TypeAliasDef]:
     """The committed table, parsed; empty when absent or unparseable."""
     try:
-        data = json.loads(DATA_PATH.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, ValueError):
+        data = msgspec.json.decode(DATA_PATH.read_text(encoding="utf-8"))
+    except (OSError, msgspec.DecodeError, ValueError):
         return {}
     raw = data.get("type_aliases") if isinstance(data, dict) else None
     if not isinstance(raw, dict):

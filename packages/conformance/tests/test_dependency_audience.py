@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import ast
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite.checks.error_handling import scan_path, scan_text
@@ -256,7 +256,7 @@ def test_cli_follows_an_app_intermediate_in_another_module(tmp_path) -> None:
 
     main([str(tmp_path / "app"), "--root", str(tmp_path), "--sarif-output", str(sarif)])
 
-    results = json.loads(sarif.read_text())["runs"][0]["results"]
+    results = msgspec.json.decode(sarif.read_text())["runs"][0]["results"]
     assert [r["ruleId"] for r in results if r["ruleId"] == "E021"] == ["E021"]
 
 

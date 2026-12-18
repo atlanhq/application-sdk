@@ -1,10 +1,10 @@
 import os
-import warnings
 from collections.abc import AsyncIterator, Generator
 from typing import TYPE_CHECKING, Any
 
-import orjson
+import msgspec
 
+from application_sdk._deprecation import warn_deprecated
 from application_sdk._runtime.offload import run_in_thread
 from application_sdk.common.atomic import disk_full_guard
 from application_sdk.common.file_ops import SafeFileOps
@@ -43,7 +43,7 @@ logger = get_logger(__name__)
 
 
 class JsonFileReader(_DataFrameFileReader):
-    """JSON File Reader class to read data from JSON files using orjson.
+    """JSON File Reader class to read data from JSON files using msgspec.
 
     Supports reading both single files and directories containing multiple JSON files.
     Follows Python's file I/O pattern with read/close semantics and supports context managers.
@@ -103,23 +103,11 @@ class JsonFileReader(_DataFrameFileReader):
         Raises:
             ValueError: When path is not provided or when single file path is combined with file_names
         """
-        warnings.warn(
-            "JsonFileReader is deprecated and will be removed in v4.0. "
-            "Migrate now: declare the upstream artifact as a FileReference "
-            "field on your task's typed Input — the SDK's activity "
-            "interceptor auto-materialises it to a local path before the "
-            "task runs (with sha256 sidecar verification + parallel "
-            "transfers), then read it directly with orjson / json. "
-            "This reader coerces values through pandas (an int column "
-            "with a missing key comes back as float, 3 → 3.0; the missing "
-            "key as NaN); orjson returns the values in the file. Fix "
-            "callers that relied on the coercion: row.get(key) for an "
-            "optional key (row[key] raises KeyError), `is None` for "
-            "NaN checks, and record any value formatted into a published "
-            "key or name, since 3.0 becomes 3. See "
-            "docs/agents/coding-standards.md.",
-            DeprecationWarning,
-            stacklevel=2,
+        warn_deprecated(
+            "JsonFileReader",
+            "FileReference and msgspec.json.decode",
+            "4.0.0",
+            note="declare the upstream artifact as a FileReference field on your task's typed Input — the SDK's activity interceptor auto-materialises it to a local path before the task runs (with sha256 sidecar verification + parallel transfers), then read it directly with msgspec / json. This reader coerces values through pandas (an int column with a missing key comes back as float, 3 → 3.0; the missing key as NaN); msgspec returns the values in the file. Fix callers that relied on the coercion: row.get(key) for an optional key (row[key] raises KeyError), `is None` for NaN checks, and record any value formatted into a published key or name, since 3.0 becomes 3. See docs/agents/coding-standards.md.",
         )
         self.extension = JSON_FILE_EXTENSION
 
@@ -138,20 +126,18 @@ class JsonFileReader(_DataFrameFileReader):
         self.cleanup_on_close = cleanup_on_close
 
         if dataframe_type == DataframeType.daft:
-            import warnings as _warnings  # noqa: PLC0415
-
-            _warnings.warn(
-                "DataframeType.daft is deprecated and will be removed in v4.0; "
-                "use DataframeType.pandas. Routing to the pandas/orjson path.",
-                DeprecationWarning,
-                stacklevel=2,
+            warn_deprecated(
+                "DataframeType.daft",
+                "DataframeType.pandas",
+                "4.0.0",
+                note="Routing to the pandas/msgspec path",
             )
             self.dataframe_type = DataframeType.pandas
 
     async def _get_batched_dataframe(
         self,
     ) -> AsyncIterator["pd.DataFrame"]:
-        """Read data from JSON files line-by-line via orjson, yielding pd.DataFrame batches."""
+        """Read data from JSON files line-by-line via msgspec, yielding pd.DataFrame batches."""
         try:
             import pandas as pd  # noqa: PLC0415 — optional dep: pandas
 
@@ -166,7 +152,7 @@ class JsonFileReader(_DataFrameFileReader):
             chunk_size = self.chunk_size or 100000
 
             # Files must be JSONL (one JSON object per line). Multi-line JSON
-            # arrays are not supported and will raise orjson.JSONDecodeError.
+            # arrays are not supported and will raise msgspec.DecodeError.
             def _iter_batches() -> Generator[list[dict], None, None]:
                 batch: list[dict] = []
                 for json_file in json_files:
@@ -175,7 +161,7 @@ class JsonFileReader(_DataFrameFileReader):
                             line = line.strip()
                             if not line:
                                 continue
-                            batch.append(orjson.loads(line))
+                            batch.append(msgspec.json.decode(line))
                             if len(batch) >= chunk_size:
                                 yield batch
                                 batch = []
@@ -189,7 +175,7 @@ class JsonFileReader(_DataFrameFileReader):
                 return None if records is None else pd.DataFrame(records)
 
             # Offloaded per batch: filling one batch is a tight loop of blocking
-            # reads and orjson parses that does not yield until chunk_size
+            # reads and msgspec parses that does not yield until chunk_size
             # records are in hand — at the 100k default that is well past the
             # heartbeat interval, so inline it starves the auto-heartbeat and
             # gets a healthy activity killed (ADR-0010).
@@ -211,7 +197,7 @@ class JsonFileReader(_DataFrameFileReader):
             raise FormatReadError(cause=e) from e
 
     async def _get_dataframe(self) -> "pd.DataFrame":
-        """Read data from JSON files using orjson line-by-line into a pandas DataFrame."""
+        """Read data from JSON files using msgspec line-by-line into a pandas DataFrame."""
         try:
             import pandas as pd  # noqa: PLC0415 — optional dep: pandas
 
@@ -233,7 +219,7 @@ class JsonFileReader(_DataFrameFileReader):
                         for line in f:
                             line = line.strip()
                             if line:
-                                all_records.append(orjson.loads(line))
+                                all_records.append(msgspec.json.decode(line))
                 return pd.DataFrame(all_records)
 
             # Offloaded as one hop: this reads and parses every record in the
@@ -313,18 +299,11 @@ class JsonFileWriter(Writer):
         # DeprecationWarning here to push callers onto FileReference *now*
         # rather than waiting for v4.0 to break them — the new pattern is
         # already supported, fully optimised, and copy-paste documented.
-        warnings.warn(
-            "JsonFileWriter is deprecated and will be removed in v4.0. "
-            "Migrate now: use application_sdk.storage.rolling.RollingFileWriter "
-            "(time-based rollover, heartbeat-friendly) or write JSON locally "
-            "(orjson.dumps + open(path, 'wb')) and return a FileReference "
-            "for the output directory — the Temporal activity interceptor "
-            "persists it with SHA-256 sidecars and parallel transfers, no "
-            "caller-side upload code needed. See the 'Replacing "
-            "ParquetFileWriter / JsonFileWriter' section in "
-            "docs/agents/coding-standards.md.",
-            DeprecationWarning,
-            stacklevel=2,
+        warn_deprecated(
+            "JsonFileWriter",
+            "application_sdk.storage.rolling.RollingFileWriter",
+            "4.0.0",
+            note="use application_sdk.storage.rolling.RollingFileWriter (time-based rollover, heartbeat-friendly) or write JSON locally (msgspec.json.encode + open(path, 'wb')) and return a FileReference for the output directory — the Temporal activity interceptor persists it with SHA-256 sidecars and parallel transfers, no caller-side upload code needed. See the 'Replacing ParquetFileWriter / JsonFileWriter' section in docs/agents/coding-standards.md.",
         )
         self.path = path
         self.typename = typename
@@ -354,13 +333,11 @@ class JsonFileWriter(Writer):
             raise FormatPathRequiredError()
 
         if dataframe_type == DataframeType.daft:
-            import warnings as _warnings  # noqa: PLC0415
-
-            _warnings.warn(
-                "DataframeType.daft is deprecated and will be removed in v4.0; "
-                "use DataframeType.pandas. Routing to the pandas/orjson path.",
-                DeprecationWarning,
-                stacklevel=2,
+            warn_deprecated(
+                "DataframeType.daft",
+                "DataframeType.pandas",
+                "4.0.0",
+                note="Routing to the pandas/msgspec path",
             )
             self.dataframe_type = DataframeType.pandas
 
@@ -372,7 +349,7 @@ class JsonFileWriter(Writer):
             self.chunk_count = self.chunk_start + self.chunk_count
 
     async def _write_chunk(self, chunk: "pd.DataFrame", file_name: str):
-        """Write a chunk to a JSON file using orjson.
+        """Write a chunk to a JSON file using msgspec.
 
         Not an atomic write, unlike the SDK's other artifact writers (FND-318):
         successive calls *append* to the same chunk file, and an append cannot
@@ -388,7 +365,7 @@ class JsonFileWriter(Writer):
 
         def _default_serializer(obj: object) -> str:
             # pandas.Timestamp and similar datetime-like objects are not
-            # natively handled by orjson when they appear as dict values.
+            # natively handled by msgspec when they appear as dict values.
             return str(obj)
 
         mode = "ab+" if SafeFileOps.exists(file_name) else "wb"
@@ -398,11 +375,11 @@ class JsonFileWriter(Writer):
                 with SafeFileOps.open(file_name, mode=mode) as f:
                     for record in chunk.to_dict(orient="records"):
                         f.write(
-                            orjson.dumps(
+                            msgspec.json.encode(
                                 record,
-                                default=_default_serializer,
-                                option=orjson.OPT_APPEND_NEWLINE,
+                                enc_hook=_default_serializer,
                             )
+                            + b"\n"
                         )
                     # Flush and fsync inside the guard, as the atomic writers
                     # do (FND-318): on a delayed-allocation filesystem the

@@ -7,9 +7,9 @@ here, so this file is where the tolerance is pinned.
 
 from __future__ import annotations
 
-import json
 from typing import ClassVar
 
+import msgspec
 from pydantic import BaseModel, ConfigDict
 
 from application_sdk.credentials.ingress import (
@@ -49,7 +49,7 @@ class TestNormalizeAgentJson:
         assert spec.port == 1521
 
     def test_json_string_becomes_a_spec(self) -> None:
-        spec = normalize_agent_json(json.dumps(REAL))
+        spec = normalize_agent_json(msgspec.json.encode(REAL).decode())
         assert spec is not None
         assert spec.agent_name == "acme-agent"
 
@@ -171,7 +171,7 @@ class TestLiftAgentJson:
             {
                 "metadata": {
                     "agent_json": self._STALE,
-                    "agent-json": json.dumps(self._FRESH),
+                    "agent-json": msgspec.json.encode(self._FRESH).decode(),
                 }
             }
         )
@@ -305,7 +305,12 @@ class TestLiftAgentJson:
 
     def test_real_spec_wins_over_a_placeholder_copy(self) -> None:
         out = lift_agent_json(
-            {"metadata": {"agent-json": REAL, "agent_json": json.dumps(REAL)}}
+            {
+                "metadata": {
+                    "agent-json": REAL,
+                    "agent_json": msgspec.json.encode(REAL).decode(),
+                }
+            }
         )
         assert out["agent_json"].agent_name == "acme-agent"
 
@@ -317,7 +322,7 @@ class TestLiftAgentJson:
             {
                 "metadata": {
                     "agent-json": PLACEHOLDER,
-                    "agent_json": json.dumps(REAL),
+                    "agent_json": msgspec.json.encode(REAL).decode(),
                 }
             }
         )

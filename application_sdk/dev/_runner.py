@@ -16,7 +16,7 @@ import asyncio
 import os
 from typing import TYPE_CHECKING, Any
 
-import orjson
+import msgspec
 
 from application_sdk._env import DEV_LOCAL_VAULT_ENV as _DEV_LOCAL_VAULT_ENV
 from application_sdk.common._env import env_str as _env_str
@@ -437,8 +437,11 @@ async def _run_dev_combined_inner(
         if example_input is not None:
             # conformance: ignore[L005] direct dev-mode terminal banner; existing tests assert on this via capsys, not the logging pipeline
             print("\nExample:")
-            example_json = orjson.dumps(
-                example_input, option=orjson.OPT_INDENT_2
+            example_json = msgspec.json.format(
+                msgspec.json.encode(
+                    example_input,
+                ),
+                indent=2,
             ).decode()
             # conformance: ignore[L005] direct dev-mode terminal banner; existing tests assert on this via capsys, not the logging pipeline
             print(

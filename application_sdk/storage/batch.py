@@ -10,6 +10,7 @@ Batch upload/download
 * ``upload_file_from_bytes(key, content)``  — deprecated; use ``ops.upload_bytes``
 * ``delete_prefix(prefix)``                — delete all objects under prefix
 * ``list_keys(prefix)``                    — list object keys under prefix
+* ``list_folders(prefix)``                 — list folder names one level under prefix
 
 These two are deliberately not on the ``FileReference`` engines that
 ``persist`` / ``transfer.upload`` and ``materialize`` / ``transfer.download``
@@ -32,7 +33,6 @@ both follow this — the data source is always the first positional argument.
 
 from __future__ import annotations
 
-import json
 import os
 import stat
 from collections.abc import Awaitable, Callable, Iterable
@@ -40,6 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
+import msgspec
 import obstore
 
 from application_sdk._deprecation import deprecated
@@ -54,8 +55,9 @@ from application_sdk.common.atomic import atomic_write
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.storage import _settings
 from application_sdk.storage._concurrency import _run_bounded, _run_drained
+from application_sdk.storage._ops_seam import _past_gateway_no_route
 from application_sdk.storage._positional import keyword_only_after
-from application_sdk.storage.errors import StorageConfigError
+from application_sdk.storage.errors import StorageConfigError, StorageError
 
 # Sidecar naming is owned by ``storage.integrity`` — the module that also reads
 # and writes them. Re-exported here (``batch.SIDECAR_SUFFIX`` /
@@ -94,6 +96,7 @@ __all__ = [
     "list_data_keys",
     "list_data_keys_with_meta",
     "list_data_objects",
+    "list_folders",
     "list_keys",
     "list_keys_with_meta",
     "upload_file",
@@ -194,6 +197,94 @@ async def list_keys(
         raise _storage_error_for(
             exc, prefix, f"Failed to list keys with prefix '{prefix}'", resolved
         ) from exc
+
+
+async def list_folders(
+    prefix: str = "",
+    *,
+    store: BoundStore | ObjectStore | None = None,
+    normalize: bool = True,
+) -> list[str]:
+    """List the names of the folders directly under *prefix*, one level deep.
+
+    A folder is what the store reports as a common prefix: with
+    ``state/snowflake/1/a.parquet`` and ``state/snowflake/2/x/b.parquet`` in
+    the store, ``"state/snowflake/"`` gives ``["1", "2"]``, and the keys of
+    folder ``1`` are under ``"state/snowflake/1/"``. A key that sits directly
+    under *prefix* is not a folder.
+
+    This is a delimiter listing: the store sends the folder names and the keys
+    directly under *prefix*, never the keys inside the folders. Use it instead
+    of deriving folder names from :func:`list_keys`.
+
+    Args:
+        prefix: Key prefix to look under. Empty string lists the top-level
+            folders. Normalised by default (see :func:`normalize_key`). A
+            prefix matches whole path segments with or without a trailing
+            ``/``, so ``"state/snow"`` never matches ``"state/snowflake/"``.
+        store: An obstore-compatible store instance, or ``None`` to use the
+            store from the current infrastructure context.
+        normalize: When ``True`` (default), normalise *prefix* before use.
+            Pass ``False`` to use *prefix* exactly as supplied.
+
+    Returns:
+        Sorted folder names: the last path segment of each, with no slash.
+        Empty when *prefix* does not exist or holds only keys. An S3
+        ``folder/`` or GCS console marker counts as a folder, and so does an
+        empty directory on the local store. :func:`list_keys` skips those
+        markers, so it can return ``[]`` for a folder named here. The local
+        store keeps a directory after its keys are deleted, so there a folder
+        stays listed until the directory itself is removed.
+
+    Raises:
+        StorageError: If the listing fails, or if the store (or a proxy in
+            front of it) ignored the delimiter and returned keys nested below
+            *prefix*, instead of returning ``[]`` as if there were no folders.
+        ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
+    """
+    resolved = _resolve_store(store)
+    prefix = _normalize_listing_prefix(prefix, normalize)
+
+    try:
+        listing = await _past_gateway_no_route(
+            "list",
+            prefix,
+            lambda: obstore.list_with_delimiter_async(resolved, prefix=prefix or None),
+        )
+    except Exception as exc:
+        raise _storage_error_for(
+            exc, prefix, f"Failed to list folders with prefix '{prefix}'", resolved
+        ) from exc
+    nested = _first_nested_object(prefix, (obj["path"] for obj in listing["objects"]))
+    if nested is not None:
+        # A store, or a proxy in front of it, that drops the delimiter answers
+        # with every key below the prefix and no folders at all; returning
+        # that as "no folders" would be indistinguishable from an empty prefix.
+        raise StorageError(
+            f"Failed to list folders with prefix '{prefix}': the store ignored "
+            f"the '/' delimiter and returned the nested key '{nested}'",
+            key=prefix,
+            suggested_action=(
+                "Check that every proxy between the app and the object store "
+                "forwards the listing's delimiter parameter"
+            ),
+        )
+    return sorted(path.rpartition("/")[2] for path in listing["common_prefixes"])
+
+
+def _first_nested_object(prefix: str, paths: Iterable[str]) -> str | None:
+    """The first of *paths* that sits more than one level below *prefix*, if any.
+
+    A delimiter listing returns only the keys directly under *prefix* as
+    objects, so any object with a further ``/`` after it means the delimiter
+    was not applied. A path outside *prefix* (an S3 marker for the prefix
+    itself, listed without its slash) is not evidence either way.
+    """
+    base = prefix.rstrip("/") + "/" if prefix else ""
+    for path in paths:
+        if path.startswith(base) and "/" in path[len(base) :]:
+            return path
+    return None
 
 
 @keyword_only_after("prefix")
@@ -775,14 +866,14 @@ def _read_sync_index(root: Path) -> _SyncIndex:
     index: _SyncIndex = {}
     try:
         with path.open(encoding="utf-8") as fh:
-            header = json.loads(fh.readline() or "null")
+            header = msgspec.json.decode(fh.readline() or "null")
             if (
                 not isinstance(header, dict)
                 or header.get("version") != _SYNC_INDEX_VERSION
             ):
                 return {}
             for line in fh:
-                row = json.loads(line)
+                row = msgspec.json.decode(line)
                 if (
                     isinstance(row, dict)
                     and isinstance(row.get("path"), str)
@@ -811,7 +902,7 @@ def _write_sync_index(root: Path, index: _SyncIndex) -> None:
     with atomic_write(
         _sync_index_path(root), operation="write sync index", mode="w", encoding="utf-8"
     ) as fh:
-        fh.write(json.dumps({"version": _SYNC_INDEX_VERSION}) + "\n")
+        fh.write(msgspec.json.encode({"version": _SYNC_INDEX_VERSION}).decode() + "\n")
         for rel in sorted(index):
             entry = index[rel]
             row = {
@@ -820,7 +911,7 @@ def _write_sync_index(root: Path, index: _SyncIndex) -> None:
                 "etag": entry.etag,
                 "mtime_ns": entry.mtime_ns,
             }
-            fh.write(json.dumps(row) + "\n")
+            fh.write(msgspec.json.encode(row).decode() + "\n")
 
 
 def _write_downloaded_index(root: Path, pairs: list[tuple[DataObject, str]]) -> None:

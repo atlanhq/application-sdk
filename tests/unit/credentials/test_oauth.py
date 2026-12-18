@@ -268,14 +268,15 @@ def test_bad_iso_expiry_rejected_at_construction() -> None:
 def _make_jwt_access_token(exp: float, iat: float | None = None) -> str:
     """Build a minimal fake JWT with the given exp (and optional iat) claims."""
     import base64
-    import json
+
+    import msgspec
 
     header = base64.urlsafe_b64encode(b'{"alg":"none"}').rstrip(b"=").decode()
     claims: dict[str, object] = {"exp": exp}
     if iat is not None:
         claims["iat"] = iat
     payload = (
-        base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
+        base64.urlsafe_b64encode(msgspec.json.encode(claims)).rstrip(b"=").decode()
     )
     return f"{header}.{payload}.sig"
 
@@ -293,13 +294,14 @@ def test_clock_offset_seconds_defaults_to_zero() -> None:
 def test_calibrate_clock_offset_sets_offset_for_jwt() -> None:
     """Valid JWT iat → offset = iat - local_midpoint."""
     import base64
-    import json
+
+    import msgspec
 
     server_iat = 1_700_000_000.0
     exp = server_iat + 600.0
     header = base64.urlsafe_b64encode(b'{"alg":"none"}').rstrip(b"=").decode()
     payload = (
-        base64.urlsafe_b64encode(json.dumps({"iat": server_iat, "exp": exp}).encode())
+        base64.urlsafe_b64encode(msgspec.json.encode({"iat": server_iat, "exp": exp}))
         .rstrip(b"=")
         .decode()
     )
@@ -327,11 +329,12 @@ def test_calibrate_clock_offset_skips_opaque_token() -> None:
 def test_calibrate_clock_offset_skips_when_no_iat() -> None:
     """JWT without iat claim leaves existing offset unchanged."""
     import base64
-    import json
+
+    import msgspec
 
     header = base64.urlsafe_b64encode(b'{"alg":"none"}').rstrip(b"=").decode()
     payload = (
-        base64.urlsafe_b64encode(json.dumps({"exp": 1_700_000_600}).encode())
+        base64.urlsafe_b64encode(msgspec.json.encode({"exp": 1_700_000_600}))
         .rstrip(b"=")
         .decode()
     )

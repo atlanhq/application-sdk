@@ -18,7 +18,7 @@ import threading
 import warnings
 from pathlib import Path
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.observability import background_loop
@@ -83,7 +83,7 @@ def _uploaded_messages(root: Path) -> list[str]:
         if "/logs/" not in path.as_posix():
             continue
         with gzip.open(path, "rb") as fh:
-            messages.extend(orjson.loads(line).get("message", "") for line in fh)
+            messages.extend(msgspec.json.decode(line).get("message", "") for line in fh)
     return messages
 
 

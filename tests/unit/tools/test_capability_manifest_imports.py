@@ -16,11 +16,12 @@ names are served with a warning, which the probe ignores; only whether the
 name resolves is under test.
 """
 
-import json
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+import msgspec
 
 _MANIFEST = (
     Path(__file__).resolve().parents[3] / "docs" / "agents" / "sdk-capabilities.md"
@@ -30,16 +31,16 @@ _IMPORT_MARKER = "- **Import:** "
 _IMPORT_LINE = re.compile(r"^- \*\*Import:\*\* `from ([\w.]+) import (\w+)`$")
 
 _PROBE = """
-import importlib, json, sys, warnings
+import importlib, msgspec, sys, warnings
 warnings.simplefilter("ignore")
 failures = []
-for module, name in json.load(sys.stdin):
+for module, name in msgspec.json.decode(sys.stdin.read()):
     try:
         getattr(importlib.import_module(module), name)
     except Exception as exc:
         failures.append(f"from {module} import {name}: {type(exc).__name__}: {exc}")
 with open(sys.argv[1], "w", encoding="utf-8") as out:
-    json.dump(failures, out)
+    out.write(msgspec.json.encode(failures).decode())
 """
 
 
@@ -71,14 +72,14 @@ def test_every_manifest_import_line_resolves(tmp_path: Path) -> None:
     report = tmp_path / "failures.json"
     result = subprocess.run(
         [sys.executable, "-c", _PROBE, str(report)],
-        input=json.dumps(_manifest_imports()),
+        input=msgspec.json.encode(_manifest_imports()).decode(),
         capture_output=True,
         text=True,
         timeout=110,
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    failures = json.loads(report.read_text(encoding="utf-8"))
+    failures = msgspec.json.decode(report.read_text(encoding="utf-8"))
     assert not failures, (
         f"{len(failures)} import line(s) in docs/agents/sdk-capabilities.md do not "
         "resolve; fix the extractor and run `uv run poe regen-capabilities`:\n"

@@ -104,10 +104,11 @@ require the full path list plus the repo root.
 from __future__ import annotations
 
 import ast
-import json
 import re
 import sys
 from pathlib import Path
+
+import msgspec
 
 from conformance.suite.checks._ast_common import (
     UNTRUSTED,
@@ -178,8 +179,8 @@ def _app_has_publish_stage(manifests: list[Path]) -> bool:
         return True
     for manifest_path in manifests:
         try:
-            data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            data = msgspec.json.decode(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, msgspec.DecodeError):
             return True
         if (data.get("dag") or {}).get("publish") is not None:
             return True
@@ -233,8 +234,8 @@ def _check_p029(manifests: list[Path], root: Path) -> list[Finding]:
     parsed_any = False
     for manifest_path in manifests:
         try:
-            data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            data = msgspec.json.decode(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, msgspec.DecodeError):
             continue
         parsed_any = True
 
@@ -1146,8 +1147,8 @@ _GENERATED_BUNDLE_INPUT_CLASS = re.compile(r"[A-Z][A-Za-z0-9]*AppInputContract")
 def _manifest_carries_agent_routing(manifest_path: Path) -> bool:
     """Whether a manifest's extract args carry the ``{{agent-json}}`` placeholder."""
     try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        data = msgspec.json.decode(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, msgspec.DecodeError):
         return False
     dag = data.get("dag", {})
     args = dag.get("extract", {}).get("inputs", {}).get("args", {})
@@ -1560,8 +1561,8 @@ def _sdr_setup_forms(root: Path) -> list[tuple[Path, _SetupForm]]:
         if path.name == "manifest.json":
             continue
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            data = msgspec.json.decode(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, msgspec.DecodeError):
             continue
         config = data.get("config") if isinstance(data, dict) else None
         if not isinstance(config, dict):

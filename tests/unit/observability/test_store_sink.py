@@ -12,7 +12,6 @@ interval, not the record count, decides when an object is uploaded.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import subprocess
@@ -22,6 +21,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import msgspec
 import pytest
 
 from application_sdk import constants
@@ -194,12 +194,12 @@ def shipped_defaults() -> dict[str, tuple[int, int]]:
     """
     env = {k: v for k, v in os.environ.items() if k not in _BATCH_ENV_VARS}
     code = (
-        "import json\n"
+        "import msgspec\n"
         "from application_sdk import constants as c\n"
-        "print(json.dumps({\n"
+        "print(msgspec.json.encode({\n"
         "    'logs': [c.LOG_BATCH_SIZE, c.LOG_FLUSH_INTERVAL_SECONDS],\n"
         "    'metrics': [c.METRICS_BATCH_SIZE, c.METRICS_FLUSH_INTERVAL_SECONDS],\n"
-        "}))\n"
+        "}).decode())\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", code],
@@ -209,7 +209,7 @@ def shipped_defaults() -> dict[str, tuple[int, int]]:
         env=env,
         check=True,
     )
-    loaded = json.loads(result.stdout.strip().splitlines()[-1])
+    loaded = msgspec.json.decode(result.stdout.strip().splitlines()[-1])
     return {signal: (size, interval) for signal, (size, interval) in loaded.items()}
 
 

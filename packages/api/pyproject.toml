@@ -24,6 +24,7 @@ dependencies = [
     "pydantic>=2.10.6,<3.0.0",
     # application_sdk/contracts/{base,types}.py import it; same pin as the SDK.
     "typing-extensions>=4.12.2,<5",
+    "msgspec>=0.23.0,<1.0.0",
     "orjson>=3.11.6,<4.0.0",
     # Form parsing for the file-upload route. The SDK declares it directly with
     # the same pin; the floor is the SDK's CVE constraint.

@@ -19,7 +19,7 @@ import sys
 import tracemalloc
 from pathlib import Path
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.validation import artifacts as artifacts_module
@@ -58,7 +58,7 @@ def _write_all_failing(path: Path) -> Path:
         if i % _UNDECODABLE_EVERY == 0:
             lines.append(b"{not json")
         else:
-            lines.append(orjson.dumps({"query_id": f"q{i}", "ROWS": "many"}))
+            lines.append(msgspec.json.encode({"query_id": f"q{i}", "ROWS": "many"}))
     path.write_bytes(b"\n".join(lines))
     return path
 

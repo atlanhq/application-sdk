@@ -12,8 +12,9 @@ Two things must hold, and the second matters more than the first:
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
+
+import msgspec
 
 from conformance.suite.checks.entrypoint_e2e_coverage import (
     RULE_T025,
@@ -37,7 +38,7 @@ def _bundle(root: Path, *entrypoints: str) -> None:
     for ep in entrypoints:
         _write(
             root / "app" / "generated" / ep / "manifest.json",
-            json.dumps(_MANIFEST),
+            msgspec.json.encode(_MANIFEST).decode(),
         )
 
 
@@ -50,7 +51,9 @@ def _single(root: Path, *routes: str) -> None:
         dag[f"node{i}"] = {"inputs": {"workflow_type": f"myapp:{route}"}}
     _write(
         root / "app" / "generated" / "manifest.json",
-        json.dumps({"execution_mode": "automation-engine", "dag": dag}),
+        msgspec.json.encode(
+            {"execution_mode": "automation-engine", "dag": dag}
+        ).decode(),
     )
 
 

@@ -23,10 +23,10 @@ workflow change: ``results/`` is already where ``upload-artifact`` is pointed.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
+import msgspec
 import pytest
 
 from application_sdk.testing.e2e import BaseE2ETest
@@ -106,7 +106,7 @@ def test_a_failed_run_leaves_a_bundle_under_the_evidence_dir(tmp_path: Path) -> 
 
     suite._collect_failure_evidence(AssertionError("Full-DAG e2e failed"), _outcome())
 
-    report = json.loads(
+    report = msgspec.json.decode(
         (tmp_path / "_Suite" / "report.json").read_text(encoding="utf-8")
     )
     assert report["readings"]["ae_run_id"] == "ae-run-1"
@@ -121,7 +121,7 @@ def test_the_per_node_table_lands_machine_readable(tmp_path: Path) -> None:
 
     suite._collect_failure_evidence(AssertionError("nope"), _outcome())
 
-    report = json.loads(
+    report = msgspec.json.decode(
         (tmp_path / "_Suite" / "report.json").read_text(encoding="utf-8")
     )
     assert report["readings"]["dag_nodes"][0]["name"] == "extract"
@@ -139,7 +139,7 @@ def test_a_run_that_failed_before_the_outcome_still_leaves_the_identity(
 
     suite._collect_failure_evidence(RuntimeError("AE never answered"), None)
 
-    report = json.loads(
+    report = msgspec.json.decode(
         (tmp_path / "_Suite" / "report.json").read_text(encoding="utf-8")
     )
     assert report["readings"]["seed_version"] == 1_700_000_099

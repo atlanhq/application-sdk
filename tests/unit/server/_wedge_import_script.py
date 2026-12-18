@@ -26,12 +26,13 @@ import asyncio
 import ctypes
 import importlib
 import importlib._bootstrap as bootstrap
-import json
 import os
 import sys
 import threading
 import time
 import types
+
+import msgspec
 
 from application_sdk.server.health import WorkerHealthServer
 
@@ -140,7 +141,7 @@ def main() -> None:
         "first_live": first.to_dict(),
         "second_live": second.to_dict(),
     }
-    sys.stdout.write(json.dumps(result) + "\n")
+    sys.stdout.write(msgspec.json.encode(result).decode() + "\n")
     sys.stdout.flush()
     # Stranded threads never exit; skip interpreter shutdown.
     os._exit(0)

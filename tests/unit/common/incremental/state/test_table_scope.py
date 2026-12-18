@@ -12,11 +12,11 @@ RocksDB is replaced by passing dict via TableScope(table_states={}).
 
 from __future__ import annotations
 
-import json
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+import msgspec
 import pytest
 
 from application_sdk.common.incremental.models import TableScope
@@ -38,7 +38,10 @@ def _scope() -> TableScope:
 
 def _write_jsonl(path: Path, records: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+    path.write_text(
+        "\n".join(msgspec.json.encode(r).decode() for r in records) + "\n",
+        encoding="utf-8",
+    )
 
 
 def _table(qn: str, state: str | None = "CREATED") -> dict:
@@ -46,7 +49,9 @@ def _table(qn: str, state: str | None = "CREATED") -> dict:
         "typeName": "Table",
         "attributes": {"qualifiedName": qn, "name": qn},
         "customAttributes": (
-            json.dumps({"incremental_state": state}) if state else "{}"
+            msgspec.json.encode({"incremental_state": state}).decode()
+            if state
+            else "{}"
         ),
     }
 
@@ -261,7 +266,7 @@ class TestGetCurrentTableScope:
                 transformed = Path(tmp) / "transformed"
                 (transformed / "table").mkdir(parents=True)
                 (transformed / "table" / "chunk-0.json").write_text(
-                    json.dumps(_table("db/s/t1", "CREATED"))
+                    msgspec.json.encode(_table("db/s/t1", "CREATED")).decode()
                 )
                 from application_sdk.common.incremental.incremental_errors import (
                     TableScopeLoadError,

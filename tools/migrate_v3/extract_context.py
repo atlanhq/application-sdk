@@ -11,8 +11,8 @@ Usage
     from tools.migrate_v3.extract_context import extract_context, context_summary
     ctx = extract_context(Path("../atlan-anaplan-app"))
     print(context_summary(ctx))      # human-readable for LLM prompt
-    import json
-    print(json.dumps(ctx.to_dict())) # machine-readable JSON
+    import msgspec
+    print(msgspec.json.encode(ctx.to_dict()).decode()) # machine-readable JSON
 
 CLI::
 
@@ -28,7 +28,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import libcst as cst
-import orjson
+import msgspec
 
 from application_sdk.observability.logger_adaptor import get_logger
 from tools.migrate_v3 import (
@@ -470,7 +470,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.json:
         # conformance: ignore[L005] CLI result emitted to stdout from a __main__ entry point for piping; not framework logging
-        print(orjson.dumps(ctx.to_dict(), option=orjson.OPT_INDENT_2).decode())
+        print(
+            msgspec.json.format(msgspec.json.encode(ctx.to_dict()), indent=2).decode()
+        )
     else:
         # conformance: ignore[L005] CLI result emitted to stdout from a __main__ entry point for piping; not framework logging
         print(context_summary(ctx))

@@ -730,6 +730,9 @@ class ConnectionSelector extends UIElement {
   fixed type = "string"
   required: Boolean? = false
 
+  /// Renders `ui.mode: "multiple"` (with `emitMode`, the default). The app then
+  /// receives the picked qualified names as a list, so `_input.py` types the
+  /// field `str | Annotated[list[str], MaxItems(1000)]` instead of `str`.
   hidden multiSelect: Boolean = false
 
   hidden begin: Int = 1
@@ -1392,8 +1395,8 @@ class ApiTreeSelect extends UIElement {
 /// The submitted value is a JSON-encoded array of the checked connections'
 /// qualified names, for example `["default/bigquery/1700000000"]`. The field
 /// is `type: "string"`, so the generated `_input.py` field is `str = ""`, the
-/// same as `ConnectionSelector`; the app decodes the array itself. Like the
-/// other connection pickers, the field is not written to
+/// same as a single-select `ConnectionSelector`; the app decodes the array
+/// itself. Like the other connection pickers, the field is not written to
 /// `_e2e_substitutions.py`.
 ///
 /// Every setting below is optional and renders a `ui` key only when set.

@@ -5,7 +5,7 @@
 
 # Dependency Rules (D-series)
 
-**18 rules** · Checker: `suite.checks.dependency_conformance` (TOML-based, static)
+**19 rules** · Checker: `suite.checks.dependency_conformance` (TOML-based, static)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -33,6 +33,7 @@ Suppress a finding on the violating line or the line directly above it:
 | [D016](#d016) | `RequiresPythonExcludesRuntimePython` | `warn` | `app` | `python-version` | yes | 0.54.0 |
 | [D017](#d017) | `DeprecatedSdkExtra` | `warn` | `app` | `dependency-pinning` | yes | 0.55.0 |
 | [D018](#d018) | `SdkTestExtraInRuntimeDependencies` | `warn` | `app` | `dependency-pinning` | yes | 0.57.0 |
+| [D019](#d019) | `OrjsonDependency` | `warn` | `app` | `canonical-dependency` | yes | 0.68.0 |
 
 ---
 
@@ -81,7 +82,7 @@ duplicate when the SDK pin changes.
 ### What correct looks like
 
 - **Compliant example:** atlan-openapi-app pyproject.toml — [project.dependencies] holds exactly one entry, the
-  SDK. orjson and the pyatlan models are imported under app/ without being redeclared
+  SDK. msgspec and the pyatlan models are imported under app/ without being redeclared
   there or in any dependency group, so there is one place a version can move.
 - **Fix by:** [`programs/areas/dependency.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/dependency.prose.md)
 
@@ -976,5 +977,24 @@ lock` and review the diff: the moved packages change from runtime to dev in the 
 app source outside the tests imports one of them directly (`pandera`, say), declare that
 package in `[project.dependencies]` on its own rather than keeping the extra. Cite:
 FND-4657.
+
+---
+
+## D019 — `OrjsonDependency` {#d019}
+
+**Tier:** `warn` · **Scope:** `app` · **Fix belongs in:** `packaging` · **Category:** `canonical-dependency` · **Autofixable:** yes · **Since:** 0.68.0
+
+> Remove orjson from app dependencies and dependency groups
+
+**Rationale:** Downstream applications must run when the SDK removes orjson. The SDK provides
+msgspec.json for JSON input and output.
+
+### What correct looks like
+
+- **Compliant example:** atlan-openapi-app pyproject.toml — the application relies on the SDK for JSON support.
+- **Fix by:** [`programs/areas/dependency.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/dependency.prose.md)
+
+Migrate source and test imports first. Remove the requirement, regenerate the lockfile
+and check for other parents. FND-6481.
 
 ---

@@ -226,7 +226,7 @@ Value rules skip `null`; `nullable` alone decides whether a `null` is allowed. O
 
 The format comes from the files in the directory. Set `artifact_format` when a directory holds both formats.
 
-- **NDJSON** is streamed one record at a time with `iter_ndjson_lines` and `orjson`.
+- **NDJSON** is streamed one record at a time with `iter_ndjson_lines` and `msgspec`.
 - **Parquet** gets types and the record count from the footer. Value rules read only the columns they name, one batch at a time, through pyarrow `iter_batches`. pyarrow is imported only when a parquet artifact is checked.
 
 Neither path loads pandas or pandera. Memory is bounded by one record or batch, plus the distinct values of any `unique` field.

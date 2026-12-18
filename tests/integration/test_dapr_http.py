@@ -8,9 +8,9 @@ so no external ``daprd`` needs to be started.
 
 from __future__ import annotations
 
-import json
 import uuid
 
+import msgspec
 import pytest
 
 from application_sdk.infrastructure._dapr.http import AsyncDaprClient, BindingResult
@@ -46,14 +46,14 @@ class TestStateStoreIntegration:
 
     async def test_save_and_get_state(self, client, unique_key):
         """Save state then retrieve it."""
-        value = json.dumps({"counter": 42, "name": "test"})
+        value = msgspec.json.encode({"counter": 42, "name": "test"}).decode()
         await client.save_state("statestore", unique_key, value)
 
         data = await client.get_state("statestore", unique_key)
         assert data is not None
         # Dapr double-encodes: json string → stored as json-in-json
-        raw = json.loads(data)
-        parsed = json.loads(raw) if isinstance(raw, str) else raw
+        raw = msgspec.json.decode(data)
+        parsed = msgspec.json.decode(raw) if isinstance(raw, str) else raw
         assert parsed["counter"] == 42
         assert parsed["name"] == "test"
 
@@ -77,8 +77,8 @@ class TestStateStoreIntegration:
 
         data = await client.get_state("statestore", unique_key)
         assert data is not None
-        raw = json.loads(data)
-        parsed = json.loads(raw) if isinstance(raw, str) else raw
+        raw = msgspec.json.decode(data)
+        parsed = msgspec.json.decode(raw) if isinstance(raw, str) else raw
         assert parsed["v"] == 2
 
 
@@ -173,7 +173,7 @@ class TestPubSubIntegration:
         await client.publish_event(
             "pubsub",
             "integ-test-topic",
-            json.dumps({"test": True, "id": uuid.uuid4().hex}),
+            msgspec.json.encode({"test": True, "id": uuid.uuid4().hex}).decode(),
         )
 
     async def test_publish_event_with_metadata(self, client):
@@ -181,7 +181,7 @@ class TestPubSubIntegration:
         await client.publish_event(
             "pubsub",
             "integ-test-topic",
-            json.dumps({"test": True}),
+            msgspec.json.encode({"test": True}).decode(),
             metadata={"rawPayload": "true"},
         )
 

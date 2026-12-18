@@ -38,8 +38,9 @@ Typical usage in a rule-checker::
     builder.add_pass(rule_id="L001", file_uri="src/connector/extractor.py")
 
     report = builder.build()
-    import json
-    print(json.dumps(report.model_dump(by_alias=True, exclude_none=True), indent=2))
+    import msgspec
+    data = report.model_dump(by_alias=True, exclude_none=True)
+    print(msgspec.json.format(msgspec.json.encode(data), indent=2).decode())
 """
 
 from __future__ import annotations

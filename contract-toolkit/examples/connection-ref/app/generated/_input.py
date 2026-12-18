@@ -13,3 +13,5 @@ class AppInputContract(ExtractionInput):
     connections: Annotated[list[ConnectionRef], MaxItems(1000)] = Field(
         default_factory=list
     )
+    lineage_connection: str = ""
+    lineage_connections: str | Annotated[list[str], MaxItems(1000)] = ""

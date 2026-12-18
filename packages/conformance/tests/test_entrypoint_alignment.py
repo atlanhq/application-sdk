@@ -614,7 +614,7 @@ def _write_single_manifest_with_routes(
     """Write app/generated/manifest.json (single mode) whose DAG declares the
     given ``workflow_type`` values (``"<app>:<wire>"`` for routes), optionally
     with a ``legacy_workflow_types`` block."""
-    import json
+    import msgspec
 
     gen = tmp_path / "app" / "generated"
     gen.mkdir(parents=True)
@@ -623,7 +623,7 @@ def _write_single_manifest_with_routes(
         for i, workflow_type in enumerate(workflow_types)
     }
     manifest = {"dag": dag, **(_alias_block(aliases) if aliases else {})}
-    (gen / "manifest.json").write_text(json.dumps(manifest))
+    (gen / "manifest.json").write_text(msgspec.json.encode(manifest).decode())
 
 
 def test_p016_single_mode_route_declared_secondary_entrypoint_ok(
@@ -723,7 +723,7 @@ def test_p016_single_mode_workflow_type_outside_dag_ignored(tmp_path: Path) -> N
     """A '<app>:<wire>' workflow_type outside the manifest's ``dag`` section is
     not a route: route collection is scoped to the DAG, so a code @entrypoint
     matching only a non-DAG workflow_type is still flagged as drift."""
-    import json
+    import msgspec
 
     gen = tmp_path / "app" / "generated"
     gen.mkdir(parents=True)
@@ -732,7 +732,7 @@ def test_p016_single_mode_workflow_type_outside_dag_ignored(tmp_path: Path) -> N
         # A stray colon-bearing workflow_type OUTSIDE the dag must be ignored.
         "other": {"workflow_type": "app:rogue"},
     }
-    (gen / "manifest.json").write_text(json.dumps(manifest))
+    (gen / "manifest.json").write_text(msgspec.json.encode(manifest).decode())
     paths = write_py(
         tmp_path,
         {
@@ -896,7 +896,7 @@ def _write_two_node_manifest(
     aliased_node: dict,
     aliases: list[tuple[str, str]] | None = None,
 ) -> None:
-    import json
+    import msgspec
 
     gen = tmp_path / "app" / "generated"
     gen.mkdir(parents=True)
@@ -910,7 +910,7 @@ def _write_two_node_manifest(
         },
         **(_alias_block(aliases) if aliases else {}),
     }
-    (gen / "manifest.json").write_text(json.dumps(manifest))
+    (gen / "manifest.json").write_text(msgspec.json.encode(manifest).decode())
 
 
 _ALIASED_APP_SOURCE = dedent("""\
@@ -979,7 +979,7 @@ def _write_generated_shape_manifest(
     `inputs.app_name`. No committed example manifest contains a colon-qualified
     workflow_type, so this — not the route/card-split shape — is the common case.
     """
-    import json
+    import msgspec
 
     gen = tmp_path / "app" / "generated"
     gen.mkdir(parents=True)
@@ -997,7 +997,7 @@ def _write_generated_shape_manifest(
         },
         **(_alias_block(aliases) if aliases else {}),
     }
-    (gen / "manifest.json").write_text(json.dumps(manifest))
+    (gen / "manifest.json").write_text(msgspec.json.encode(manifest).decode())
 
 
 def test_p016_alias_routes_on_a_generated_shape_manifest(tmp_path: Path) -> None:
@@ -1073,7 +1073,7 @@ def test_p016_foreign_colon_prefix_does_not_widen_identity(tmp_path: Path) -> No
     one. Adding every prefix let `platform:other` admit a bare alias node whose
     `app_name` is `platform`, silencing P016 on a genuinely unrouted entry point.
     """
-    import json
+    import msgspec
 
     gen = tmp_path / "app" / "generated"
     gen.mkdir(parents=True)
@@ -1094,7 +1094,7 @@ def test_p016_foreign_colon_prefix_does_not_widen_identity(tmp_path: Path) -> No
         },
         **_alias_block([("OverrideWorkflow", "keifu")]),
     }
-    (gen / "manifest.json").write_text(json.dumps(manifest))
+    (gen / "manifest.json").write_text(msgspec.json.encode(manifest).decode())
     paths = write_py(tmp_path, {"app/connector.py": _ALIASED_APP_SOURCE})
     findings = scan_all(paths, tmp_path)
     msgs = [f.message for f in findings if f.rule_id == "P016"]
@@ -1110,7 +1110,7 @@ def test_p016_no_own_node_and_disagreeing_prefixes_stay_conservative(
     alias node carrying any `app_name` does not route — conservative for the
     same reason a foreign node does not.
     """
-    import json
+    import msgspec
 
     gen = tmp_path / "app" / "generated"
     gen.mkdir(parents=True)
@@ -1128,7 +1128,7 @@ def test_p016_no_own_node_and_disagreeing_prefixes_stay_conservative(
         },
         **_alias_block([("OverrideWorkflow", "keifu")]),
     }
-    (gen / "manifest.json").write_text(json.dumps(manifest))
+    (gen / "manifest.json").write_text(msgspec.json.encode(manifest).decode())
     paths = write_py(tmp_path, {"app/connector.py": _ALIASED_APP_SOURCE})
     findings = scan_all(paths, tmp_path)
     msgs = [f.message for f in findings if f.rule_id == "P016"]
@@ -1172,7 +1172,7 @@ def test_p016_undeclared_bare_node_on_shared_queue_does_not_route(
     tmp_path: Path,
 ) -> None:
     """F3: without a declaration, a shared queue proves nothing."""
-    import json
+    import msgspec
 
     gen = tmp_path / "app" / "generated"
     gen.mkdir(parents=True)
@@ -1188,7 +1188,7 @@ def test_p016_undeclared_bare_node_on_shared_queue_does_not_route(
             },
         }
     }
-    (gen / "manifest.json").write_text(json.dumps(manifest))
+    (gen / "manifest.json").write_text(msgspec.json.encode(manifest).decode())
     paths = write_py(
         tmp_path,
         {

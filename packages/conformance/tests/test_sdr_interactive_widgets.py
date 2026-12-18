@@ -10,8 +10,9 @@ frontend's form rules (``anyOf`` ``required`` gating, first-match
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
+
+import msgspec
 
 from conformance.suite.checks.sdr import scan_all
 from conformance.suite.rules import get_rule
@@ -93,7 +94,10 @@ def _form(
         )
     branches.extend(extra_branches or [])
     config = {"properties": properties or _props(), "anyOf": branches}
-    return json.dumps({"id": "x-crawler", "name": "X", "config": config}, indent=2)
+    return msgspec.json.format(
+        msgspec.json.encode({"id": "x-crawler", "name": "X", "config": config}),
+        indent=2,
+    ).decode()
 
 
 def _write(root: Path, files: dict[str, str]) -> None:
@@ -155,10 +159,12 @@ def test_p075_ignores_manifests_templates_and_bad_json(tmp_path: Path) -> None:
         tmp_path,
         {
             "app/generated/crawler/x-crawler.json": _form(),
-            "app/generated/crawler/manifest.json": json.dumps({"dag": {}}),
-            "app/generated/atlan-connectors-x.json": json.dumps(
+            "app/generated/crawler/manifest.json": msgspec.json.encode(
+                {"dag": {}}
+            ).decode(),
+            "app/generated/atlan-connectors-x.json": msgspec.json.encode(
                 {"config": {"properties": {"host": {"ui": {"widget": "input"}}}}}
-            ),
+            ).decode(),
             "app/generated/broken.json": "{not json",
         },
     )
@@ -536,11 +542,18 @@ _TOOLKIT_AGENT_FORM = (
 
 
 def _toolkit_form() -> dict:
-    return json.loads(_TOOLKIT_AGENT_FORM.read_text(encoding="utf-8"))
+    return msgspec.json.decode(_TOOLKIT_AGENT_FORM.read_bytes())
 
 
 def _toolkit_app(tmp_path: Path, form: dict) -> Path:
-    return _app(tmp_path, {"app/generated/agent-e2e.json": json.dumps(form, indent=2)})
+    return _app(
+        tmp_path,
+        {
+            "app/generated/agent-e2e.json": msgspec.json.format(
+                msgspec.json.encode(form), indent=2
+            ).decode()
+        },
+    )
 
 
 def test_p075_on_toolkit_generated_form(tmp_path: Path) -> None:

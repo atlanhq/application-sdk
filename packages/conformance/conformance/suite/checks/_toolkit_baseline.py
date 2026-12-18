@@ -18,10 +18,11 @@ source and no network required.
 from __future__ import annotations
 
 import importlib.resources as _ir
-import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+
+import msgspec
 
 from conformance.suite.checks._ast_common import safe_read_text
 
@@ -94,7 +95,12 @@ def serialize(baseline: ToolkitBaseline) -> str:
         "canonical_base": baseline.canonical_base,
         "latest_version": baseline.latest_version,
     }
-    return json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    return (
+        msgspec.json.format(
+            msgspec.json.encode(payload, order="sorted"), indent=2
+        ).decode()
+        + "\n"
+    )
 
 
 def load_baseline() -> ToolkitBaseline | None:
@@ -104,8 +110,8 @@ def load_baseline() -> ToolkitBaseline | None:
     the baked data ever goes missing — the suite must never crash a consumer's CI.
     """
     try:
-        data = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, ValueError):
+        data = msgspec.json.decode(BASELINE_PATH.read_text(encoding="utf-8"))
+    except (OSError, msgspec.DecodeError, ValueError):
         return None
     if not isinstance(data, dict):
         return None

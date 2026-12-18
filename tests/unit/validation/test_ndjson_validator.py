@@ -28,7 +28,7 @@ import sys
 import tracemalloc
 from pathlib import Path
 
-import orjson
+import msgspec
 import pytest
 
 import application_sdk.validation as validation_pkg
@@ -68,7 +68,7 @@ DECLARATION = FieldMapDeclaration(
 def _write(path: Path, records: list[object]) -> Path:
     """Write ``records`` as NDJSON, one per line."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"\n".join(orjson.dumps(r) for r in records))
+    path.write_bytes(b"\n".join(msgspec.json.encode(r) for r in records))
     return path
 
 
@@ -398,11 +398,12 @@ def test_a_dotted_path_names_the_segment_that_was_absent(tmp_path: Path) -> None
 # ---------------------------------------------------------------------------
 
 
-def test_a_broken_line_is_counted_not_raised(tmp_path: Path) -> None:
+@pytest.mark.parametrize("invalid", [b"{not json", b'{"field":"\xff"}'])
+def test_a_broken_line_is_counted_not_raised(tmp_path: Path, invalid: bytes) -> None:
     """Same posture as the asset path: one bad line must not take the batch."""
     path = tmp_path / "part-0.json"
     path.write_bytes(
-        b"\n".join([orjson.dumps(_row()), b"{not json", orjson.dumps(_row())])
+        b"\n".join([msgspec.json.encode(_row()), invalid, msgspec.json.encode(_row())])
     )
 
     report = _validate(tmp_path, DECLARATION)
@@ -424,7 +425,9 @@ def test_a_record_that_is_not_an_object_is_undecodable(tmp_path: Path) -> None:
 
 def test_blank_lines_are_not_records(tmp_path: Path) -> None:
     path = tmp_path / "part-0.json"
-    path.write_bytes(orjson.dumps(_row()) + b"\n\n   \n" + orjson.dumps(_row()) + b"\n")
+    path.write_bytes(
+        msgspec.json.encode(_row()) + b"\n\n   \n" + msgspec.json.encode(_row()) + b"\n"
+    )
 
     report = _validate(tmp_path, DECLARATION)
 
@@ -596,6 +599,9 @@ def _fat_directory(root: Path, *, files: int, per_file: int) -> int:
 
 #: Runs per side of the memory comparison; see the test's docstring.
 _PEAK_RUNS = 3
+#: Fixed headroom for the large run over the small one, in bytes. Far below one
+#: file of the large artifact (~200 KB), so materialising a file still fails.
+_PEAK_GROWTH_SLACK = 64 * 1024
 
 
 def test_memory_does_not_scale_with_the_artifact(tmp_path: Path) -> None:
@@ -636,9 +642,16 @@ def test_memory_does_not_scale_with_the_artifact(tmp_path: Path) -> None:
         f"peak {peaks['large']} is not a small fraction of {large_bytes} bytes on "
         f"disk — the scan is holding the artifact rather than streaming it"
     )
-    assert peaks["large"] < peaks["small"] * 3, (
+    # Growth is judged against the small run with a fixed allowance as well as
+    # a ratio: the small peak is a few kilobytes, so a ratio alone swings with
+    # allocator noise (Windows / Python 3.11 read 3.1x for a scan whose absolute
+    # peak fell). Holding even one ~200 KB file of the large artifact still
+    # exceeds both bounds.
+    allowed = max(peaks["small"] * 3, peaks["small"] + _PEAK_GROWTH_SLACK)
+    assert peaks["large"] < allowed, (
         f"100x the records took {peaks['large'] / max(peaks['small'], 1):.1f}x the "
-        f"peak memory — the scan is not constant-memory"
+        f"peak memory ({peaks['large']} vs {peaks['small']} bytes) — the scan is "
+        f"not constant-memory"
     )
 
 
@@ -657,7 +670,7 @@ def test_every_record_is_scanned_never_sampled(tmp_path: Path) -> None:
 
 
 _JSON_ONLY_CALLER = """
-import sys, pathlib, orjson
+import sys, pathlib, msgspec
 from application_sdk.validation import validate_artifact
 from application_sdk.validation.artifacts import (
     FORMAT_NDJSON, DeclaredField, FieldMapDeclaration,

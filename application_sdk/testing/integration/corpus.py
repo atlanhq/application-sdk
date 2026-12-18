@@ -114,7 +114,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-import orjson
+import msgspec
 
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.testing.integration._errors import (
@@ -610,8 +610,8 @@ def _read_json(path: Path) -> list[dict[str, Any]]:
     retried line by line before it is reported.
     """
     try:
-        payload = orjson.loads(path.read_bytes())
-    except orjson.JSONDecodeError as exc:
+        payload = msgspec.json.decode(path.read_bytes())
+    except (msgspec.DecodeError, UnicodeDecodeError) as exc:
         try:
             return _read_ndjson(path)
         except GoldenCorpusFormatError:
@@ -630,8 +630,8 @@ def _read_ndjson(path: Path) -> list[dict[str, Any]]:
             if not line.strip():
                 continue
             try:
-                payload = orjson.loads(line)
-            except orjson.JSONDecodeError as exc:
+                payload = msgspec.json.decode(line)
+            except (msgspec.DecodeError, UnicodeDecodeError) as exc:
                 raise _format_error(
                     path,
                     f"Line {lineno} is not valid JSON.",

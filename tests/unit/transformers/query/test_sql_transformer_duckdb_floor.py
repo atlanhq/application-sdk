@@ -11,10 +11,10 @@ declared range and drives the real transform, so the bounds are exercised on
 whatever duckdb is installed.
 """
 
-import json
 import os
 from typing import Any
 
+import msgspec
 import pyarrow as pa
 import pytest
 
@@ -69,7 +69,7 @@ def test_transform_metadata_uses_only_range_safe_duckdb_api(
         os.path.dirname(os.path.abspath(__file__)), "resources/raw/database.json"
     )
     with open(resource) as raw:
-        records = [json.loads(line) for line in raw if line.strip()]
+        records = [msgspec.json.decode(line) for line in raw if line.strip()]
 
     result = postgres_transformer.transform_metadata(
         "DATABASE", pa.Table.from_pylist(records), **transform_args

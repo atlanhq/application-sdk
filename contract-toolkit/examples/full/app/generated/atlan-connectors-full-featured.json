@@ -195,6 +195,7 @@
                 "ui": {
                   "label": "SQLAlchemy Connection URL",
                   "addonBefore": "jdbc:postgresql://",
+                  "shouldOmitAddOnBeforeFromValue": true,
                   "rules": [
                     {
                       "required": true,
@@ -232,6 +233,7 @@
                 "ui": {
                   "label": "SQLAlchemy Connection URL",
                   "addonBefore": "jdbc:postgresql://",
+                  "shouldOmitAddOnBeforeFromValue": true,
                   "disabled": true
                 }
               }

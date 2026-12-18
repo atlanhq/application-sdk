@@ -7,13 +7,13 @@ flow (`run_full_dag`, AE submit + poll, Atlas probe) is covered by
 
 from __future__ import annotations
 
-import json
 import types
 import warnings
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
+import msgspec
 import pytest
 
 from application_sdk.testing.full_dag import BaseFullDAGE2ETest, RunMode, base
@@ -224,7 +224,7 @@ class TestBaseAgentSpecDerivation:
 def manifest_file(tmp_path: Path) -> Path:
     """Write the canonical manifest fixture into a tmp file and return its path."""
     p = tmp_path / "manifest.json"
-    p.write_text(json.dumps(_MANIFEST))
+    p.write_text(msgspec.json.encode(_MANIFEST).decode())
     return p
 
 
@@ -242,7 +242,7 @@ def test_seed_dag_from_manifest_substitutes_app_name(
     assert dag["extract"]["app_name"] == "mysql"
     assert dag["extract"]["inputs"]["app_name"] == "mysql"
     # No leftover {app_name} anywhere
-    assert "{app_name}" not in json.dumps(dag)
+    assert "{app_name}" not in msgspec.json.encode(dag).decode()
 
 
 def test_seed_dag_substitutes_deployment_name_per_node(
@@ -263,7 +263,7 @@ def test_seed_dag_substitutes_deployment_name_per_node(
     assert dag["publish"]["inputs"]["task_queue"] == "atlan-publish-production"
     # Default tenant_deployment_name = production. No literal {deployment_name}
     # template strings should leak.
-    assert "{deployment_name}" not in json.dumps(dag)
+    assert "{deployment_name}" not in msgspec.json.encode(dag).decode()
 
 
 def test_seed_dag_tenant_deployment_name_override(
@@ -351,9 +351,9 @@ def test_seed_dag_substitutes_mustache_placeholders(
     # publish's connection_entity is the full Connection JSON too
     assert isinstance(dag["publish"]["inputs"]["args"]["connection_entity"], dict)
     # No literal {{...}} left anywhere
-    import json as _json
+    import msgspec
 
-    rendered = _json.dumps(dag)
+    rendered = msgspec.json.encode(dag).decode()
     # {{credentialGuid}} is the only acceptable remaining Mustache
     assert "{{credential-guid}}" not in rendered
     assert "{{connection}}" not in rendered
@@ -424,7 +424,7 @@ def test_seed_dag_result_is_json_serialisable(
 
     dag = instance._seed_dag_from_manifest(extract_task_queue="atlan-mysql-test")
     # If this raises TypeError the substitution leaked a non-JSON value
-    rendered = json.dumps(dag)
+    rendered = msgspec.json.encode(dag).decode()
     assert len(rendered) > 0
 
 
@@ -436,11 +436,11 @@ def test_seed_dag_substitution_only_replaces_exact_mustache_keys(
     # Add a dummy node arg with a string that *contains* but doesn't
     # equal a Mustache placeholder. Should be left alone.
     p = manifest_file
-    raw = json.loads(p.read_text())
+    raw = msgspec.json.decode(p.read_text())
     raw["dag"]["extract"]["inputs"]["args"]["some_label"] = (
         "label-{{connection}}-suffix"
     )
-    p.write_text(json.dumps(raw))
+    p.write_text(msgspec.json.encode(raw).decode())
 
     _bootstrap_env(monkeypatch)
     cls = _make_test(str(p))
@@ -476,13 +476,13 @@ def test_seed_dag_substitution_walks_nested_lists(
 ) -> None:
     """Mustache values inside list args are still substituted."""
     p = manifest_file
-    raw = json.loads(p.read_text())
+    raw = msgspec.json.decode(p.read_text())
     raw["dag"]["extract"]["inputs"]["args"]["nested_list"] = [
         "{{include-filter}}",
         "plain-string",
         ["{{exclude-filter}}", 42],
     ]
-    p.write_text(json.dumps(raw))
+    p.write_text(msgspec.json.encode(raw).decode())
 
     _bootstrap_env(monkeypatch)
     cls = _make_test(str(p))
@@ -552,7 +552,7 @@ def test_seed_dag_malformed_manifest_raises_clear_error(
     """Manifest without a top-level ``dag`` block fails loud, not silent."""
     _bootstrap_env(monkeypatch)
     p = tmp_path / "manifest.json"
-    p.write_text(json.dumps({"execution_mode": "automation-engine"}))
+    p.write_text(msgspec.json.encode({"execution_mode": "automation-engine"}).decode())
     cls = _make_test(str(p))
     instance = cls()
     instance.setup_method()
@@ -570,7 +570,9 @@ def test_seed_dag_relative_path_resolved_against_cwd(
     # Put the manifest under a synthetic "connector repo" subdir.
     repo = tmp_path / "connector-repo"
     (repo / "app/generated").mkdir(parents=True)
-    (repo / "app/generated/manifest.json").write_text(json.dumps(_MANIFEST))
+    (repo / "app/generated/manifest.json").write_text(
+        msgspec.json.encode(_MANIFEST).decode()
+    )
     monkeypatch.chdir(repo)
 
     cls = _make_test()  # default 'app/generated/manifest.json'

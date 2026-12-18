@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
-import orjson
+import msgspec
 from typing_extensions import deprecated
 
 from application_sdk.testing.e2e.credential import CredentialBody
@@ -559,7 +559,7 @@ def build_ae_payload(
             used even without ``agent_json``.
 
     Returns:
-        Dict ready to ``orjson.dumps`` and POST to
+        Dict ready to ``msgspec.json.encode`` and POST to
         ``/api/service/package-workflows?submit=true``.
     """
     label_key = f"orchestration.atlan.com/default-{connector_short_name}-{run_id}"
@@ -586,12 +586,12 @@ def build_ae_payload(
             parameters.append(
                 {
                     "name": "connection",
-                    "value": orjson.dumps(value).decode(),
+                    "value": msgspec.json.encode(value).decode(),
                 }
             )
         elif param_name == "agent-json" and value is not None:
             parameters.append(
-                {"name": "agent-json", "value": orjson.dumps(value).decode()}
+                {"name": "agent-json", "value": msgspec.json.encode(value).decode()}
             )
         elif value is not None:
             parameters.append({"name": param_name, "value": value})
@@ -606,7 +606,7 @@ def build_ae_payload(
     if agent_json is not None:
         parameters = [p for p in parameters if p.get("name") != "agent-json"]
         parameters.append(
-            {"name": "agent-json", "value": orjson.dumps(agent_json).decode()}
+            {"name": "agent-json", "value": msgspec.json.encode(agent_json).decode()}
         )
         resolved_credential_type = (
             credential_type or f"atlan-connectors-{connector_short_name}"
@@ -647,15 +647,15 @@ def build_ae_payload(
             {"name": "connection.category", "value": attrs["category"]},
             {
                 "name": "connection.adminUsers",
-                "value": orjson.dumps(attrs["adminUsers"]).decode(),
+                "value": msgspec.json.encode(attrs["adminUsers"]).decode(),
             },
             {
                 "name": "connection.adminGroups",
-                "value": orjson.dumps(attrs["adminGroups"]).decode(),
+                "value": msgspec.json.encode(attrs["adminGroups"]).decode(),
             },
             {
                 "name": "connection.adminRoles",
-                "value": orjson.dumps(attrs["adminRoles"]).decode(),
+                "value": msgspec.json.encode(attrs["adminRoles"]).decode(),
             },
         ]
     )

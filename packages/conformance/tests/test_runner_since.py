@@ -19,10 +19,10 @@ through ``git worktree``.
 
 from __future__ import annotations
 
-import json
 import subprocess
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite import runner
@@ -152,7 +152,7 @@ def test_the_sarif_keeps_the_whole_repo_result(repo: Path) -> None:
     """The dashboard and the scheduled run read the SARIF, not the exit code."""
     out = repo.parent / "since.sarif"
     assert _run(repo, "--since", "main", out=out) == 0
-    run = json.loads(out.read_text())["runs"][0]
+    run = msgspec.json.decode(out.read_text())["runs"][0]
     assert "E002" in {r["ruleId"] for r in run["results"]}
     assert run["invocations"][0]["exitCode"] == 1
 

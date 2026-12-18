@@ -217,10 +217,10 @@ class InvalidInputValueError(InvalidInputError, ValueError):
     code: ClassVar[str] = "INVALID_INPUT_VALUE"
 
 
-# orjson's integer range: it refuses anything outside signed/unsigned 64-bit.
+# Retain the signed/unsigned 64-bit wire contract across encoders.
 _JSON_INT_MIN = -(2**63)
 _JSON_INT_MAX = 2**64 - 1
-# orjson's nesting limit: 254 levels of containers encode, 255 do not.
+# Keep the existing 254-container limit for downstream readers.
 _JSON_MAX_DEPTH = 254
 
 _Found = tuple[str, str] | None

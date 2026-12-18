@@ -96,7 +96,7 @@ Bytes already in memory go through `upload_bytes(key, data)`, the one byte-put p
 | A state directory mirrored as-is (RocksDB, DuckDB, a parquet dataset) | `upload_prefix` / `download_prefix` (no local markers, no manifest) |
 | A customer's own bucket | `CloudStore` |
 
-Every row except `put_json`, `get_bytes` and `get_json` ends in the same primitives: `upload_file` / `upload_bytes` for writes and `download_file` / `download_file_chunked` for reads, so transfer integrity is the same whichever of those you call. `put_json` writes small configs with a plain PUT and skips both the readback and the sidecar; use `upload_bytes(key, orjson.dumps(obj))` when a JSON object needs them. `get_bytes` and `get_json` read a small object into memory with a plain GET and do not check its `.sha256` sidecar, even when `upload_bytes` wrote one; use `download_file` when a read must be verified. `put_json` takes only JSON values — dicts with `str` keys, lists, strings, 64-bit ints, finite floats, booleans and `None` — plus tuples, written as arrays, and `StrEnum` / `IntEnum` members, written as their value. It raises `NonJsonValueError` before writing anything else, rather than storing a `datetime` as a string or `NaN` as `null`. The state store's `save` and pub/sub `publish` apply the same rule. The same table is in the `application_sdk.storage` module docstring.
+Every row except `put_json`, `get_bytes` and `get_json` ends in the same primitives: `upload_file` / `upload_bytes` for writes and `download_file` / `download_file_chunked` for reads, so transfer integrity is the same whichever of those you call. `put_json` writes small configs with a plain PUT and skips both the readback and the sidecar; use `upload_bytes(key, msgspec.json.encode(obj))` when a JSON object needs them. `get_bytes` and `get_json` read a small object into memory with a plain GET and do not check its `.sha256` sidecar, even when `upload_bytes` wrote one; use `download_file` when a read must be verified. `put_json` takes only JSON values — dicts with `str` keys, lists, strings, 64-bit ints, finite floats, booleans and `None` — plus tuples, written as arrays, and `StrEnum` / `IntEnum` members, written as their value. It raises `NonJsonValueError` before writing anything else, rather than storing a `datetime` as a string or `NaN` as `null`. The state store's `save` and pub/sub `publish` apply the same rule. The same table is in the `application_sdk.storage` module docstring.
 
 ### Additional operations
 
@@ -107,6 +107,23 @@ await delete("artifacts/my-app/output.json")
 found = await exists("artifacts/my-app/output.json")
 keys = await list_keys("artifacts/my-app/")  # returns list[str]
 ```
+
+`list_folders(prefix)` returns the names of the folders directly under a
+prefix, one level deep and sorted: with `state/snowflake/1/a.parquet` and
+`state/snowflake/2/x/b.parquet` in the store, `list_folders("state/snowflake/")`
+returns `["1", "2"]`. It is a delimiter listing, so the store never sends the
+keys inside the folders; use it instead of deriving folder names from
+`list_keys`, which lists every key below the prefix. A key directly under the
+prefix is not a folder, and a prefix that does not exist returns `[]`. It takes
+the same `store` and `normalize` keywords as `list_keys`.
+
+An empty "folder" object (an S3 `folder/` key, a GCS console folder) or an empty
+local directory counts as a folder, but `list_keys` skips those markers, so
+`list_keys` on a folder that `list_folders` named can return `[]`. The local
+store keeps a directory after its keys are deleted, so there a folder stays
+listed until the directory itself is removed. If the store,
+or a proxy in front of it, ignores the delimiter and sends back nested keys,
+`list_folders` raises `StorageError` rather than returning `[]`.
 
 `delete_prefix(prefix)` removes every object under a prefix and returns the
 number of objects this call actually removed. A key that vanishes between the

@@ -16,11 +16,11 @@ With ``RECORD_REPLAY_FIXTURES=1`` the histories are also written to
 
 from __future__ import annotations
 
-import json
 import os
 from unittest import mock
 from uuid import uuid4
 
+import msgspec
 import pytest
 
 from application_sdk.app.context import AppContext
@@ -94,4 +94,9 @@ async def test_a_recorded_run_replays_on_every_worker_flag_combination(
         # sticky queue's name; a committed fixture carries a neutral one.
         # Replay never reads it.
         scrubbed = history.to_json().replace(temporal_client.identity, _IDENTITY)
-        fixture_path(name).write_text(json.dumps(json.loads(scrubbed), indent=2) + "\n")
+        fixture_path(name).write_text(
+            msgspec.json.format(
+                msgspec.json.encode(msgspec.json.decode(scrubbed)), indent=2
+            ).decode()
+            + "\n"
+        )

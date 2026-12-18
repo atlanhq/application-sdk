@@ -8,11 +8,11 @@ in isolation, the bounded concurrency of single-key probes (BLDX-1594), and the
 from __future__ import annotations
 
 import hashlib
-import json
 from typing import Any, ClassVar
 from urllib.parse import quote
 
 import httpx
+import msgspec
 import pytest
 
 from application_sdk.credentials.agent import (
@@ -53,7 +53,7 @@ class TestSingleKeyMode:
             ATLAN_USER="real_user",
             ATLAN_PASS="real_pw",
         )
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "key-type": "single-key",
@@ -63,7 +63,7 @@ class TestSingleKeyMode:
                 "basic.username": "ATLAN_USER",
                 "basic.password": "ATLAN_PASS",
             }
-        )
+        ).decode()
 
         resolved = await resolve_agent_json(agent_json, store)
 
@@ -86,7 +86,7 @@ class TestSingleKeyMode:
             # mode skips bundle fetch entirely.
             **{"some/bundle": _bundle(ATLAN_USER="bundle_overridden_user")},
         )
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "key-type": "single-key",
@@ -94,7 +94,7 @@ class TestSingleKeyMode:
                 "auth-type": "basic",
                 "basic.username": "ATLAN_USER",
             }
-        )
+        ).decode()
 
         resolved = await resolve_agent_json(agent_json, store)
 
@@ -106,7 +106,7 @@ class TestSingleKeyMode:
         Downstream client connect surfaces a meaningful error.
         """
         store = _store_with(ATLAN_USER="real_user")  # ATLAN_PASS missing
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "key-type": "single-key",
@@ -114,7 +114,7 @@ class TestSingleKeyMode:
                 "basic.username": "ATLAN_USER",
                 "basic.password": "ATLAN_PASS",
             }
-        )
+        ).decode()
 
         resolved = await resolve_agent_json(agent_json, store)
 
@@ -140,7 +140,7 @@ class TestSingleKeyMode:
                 return None
 
         store = ProbeStore()
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "key-type": "single-key",
@@ -148,7 +148,7 @@ class TestSingleKeyMode:
                 "basic.username": "ATLAN_USER",
                 "basic.password": "BOOM",
             }
-        )
+        ).decode()
 
         with pytest.raises(SecretStoreError) as exc_info:
             await resolve_agent_json(agent_json, store)  # type: ignore[arg-type]
@@ -210,7 +210,7 @@ class TestSingleKeyMode:
                 "Secrets Manager can't find the specified secret.",
             }
         )
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "key-type": "single-key",
@@ -219,7 +219,7 @@ class TestSingleKeyMode:
                 "basic.password": "ATLAN_PASS",
                 "extra.database": "analytics",
             }
-        )
+        ).decode()
 
         resolved = await resolve_agent_json(agent_json, store)
 
@@ -248,7 +248,7 @@ class TestSingleKeyMode:
                 "Secrets Manager can't find the specified secret.",
             }
         )
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "key-type": "single-key",
@@ -257,7 +257,7 @@ class TestSingleKeyMode:
                 "basic.password": "ATLAN_PASS",
                 "extra.database": "analytics",
             }
-        )
+        ).decode()
 
         resolved = await resolve_agent_json(agent_json, store)
 
@@ -274,7 +274,7 @@ class TestSingleKeyMode:
                 "analytics": "secret analytics not found",
             }
         )
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "key-type": "single-key",
@@ -282,7 +282,7 @@ class TestSingleKeyMode:
                 "basic.username": "ATLAN_USER",
                 "extra.database": "analytics",
             }
-        )
+        ).decode()
 
         resolved = await resolve_agent_json(agent_json, store)
 
@@ -305,14 +305,14 @@ class TestSingleKeyMode:
                     raise SecretStoreUnavailableError(name)
                 return "real_user" if name == "ATLAN_USER" else None
 
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "key-type": "single-key",
                 "auth-type": "basic",
                 "basic.username": "ATLAN_USER",
             }
-        )
+        ).decode()
 
         resolved = await resolve_agent_json(agent_json, ColdThenReady())  # type: ignore[arg-type]
 
@@ -340,14 +340,14 @@ class TestSingleKeyMode:
                 calls["n"] += 1
                 raise SecretStoreUnavailableError(name)
 
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "key-type": "single-key",
                 "auth-type": "basic",
                 "basic.username": "ATLAN_USER",
             }
-        )
+        ).decode()
 
         with pytest.raises(SecretStoreUnreachableError) as exc_info:
             await resolve_agent_json(agent_json, AlwaysDown())  # type: ignore[arg-type]
@@ -390,14 +390,14 @@ class TestSingleKeyMode:
                     cause=PermissionError(f"vault rejected {name}"),
                 )
 
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "key-type": "single-key",
                 "auth-type": "basic",
                 "basic.password": ref_key,
             }
-        )
+        ).decode()
 
         with patch(
             "application_sdk.infrastructure._single_key_probe.logger"
@@ -449,14 +449,14 @@ class TestSingleKeyMode:
                     ) from http_exc
                 raise AssertionError("unreachable")
 
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "key-type": "single-key",
                 "auth-type": "basic",
                 "basic.password": ref_key,
             }
-        )
+        ).decode()
 
         with patch(
             "application_sdk.infrastructure._single_key_probe.logger"
@@ -490,14 +490,14 @@ class TestSingleKeyMode:
                     ),
                 )
 
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "key-type": "single-key",
                 "auth-type": "basic",
                 "basic.username": ref_key,
             }
-        )
+        ).decode()
 
         with patch(
             "application_sdk.infrastructure._single_key_probe.logger"
@@ -558,14 +558,14 @@ class TestSingleKeyMode:
         existing bundle path runs as before.
         """
         store = _store_with(p=_bundle(username="real_user"))
-        agent_json = json.dumps(
+        agent_json = msgspec.json.encode(
             {
                 "agent-name": "test-agent",
                 "secret-path": "p",
                 "auth-type": "basic",
                 "basic.username": "username",
             }
-        )
+        ).decode()
 
         resolved = await resolve_agent_json(agent_json, store)
 
@@ -628,12 +628,12 @@ class TestCheckSecretStoreAccess:
     def _spec(**over: Any) -> AgentCredentialSpec:
         base = {"agent-name": "t", "secret-path": "p", "basic.username": "USER_REF"}
         base.update(over)
-        return AgentCredentialSpec.model_validate(json.dumps(base))
+        return AgentCredentialSpec.model_validate(msgspec.json.encode(base).decode())
 
     async def test_passes_when_a_secret_resolves(self) -> None:
         class Store:
             async def get(self, name: str) -> str:
-                return json.dumps({"USER_REF": "realuser"})
+                return msgspec.json.encode({"USER_REF": "realuser"}).decode()
 
         r = await check_secret_store_access(self._spec(), Store())  # type: ignore[arg-type]
         assert r.passed is True
@@ -664,7 +664,7 @@ class TestCheckSecretStoreAccess:
         [
             pytest.param("not-json{", id="not-json"),
             pytest.param("USER_REF=realuser", id="key-value-text"),
-            pytest.param(json.dumps(["realuser"]), id="json-array"),
+            pytest.param(msgspec.json.encode(["realuser"]).decode(), id="json-array"),
         ],
     )
     async def test_non_json_object_secret_is_a_config_gap_not_an_outage(
@@ -705,7 +705,9 @@ class TestCheckSecretStoreAccess:
     async def test_fails_when_nothing_resolves(self) -> None:
         class EmptyStore:
             async def get(self, name: str) -> str:
-                return json.dumps({})  # reachable, but no matching keys
+                return msgspec.json.encode(
+                    {}
+                ).decode()  # reachable, but no matching keys
 
         r = await check_secret_store_access(self._spec(), EmptyStore())  # type: ignore[arg-type]
         assert r.passed is False
@@ -734,7 +736,7 @@ class TestCheckSecretStoreAccess:
         # nowhere to resolve from, so the credentials can't be used.
         class Store:
             async def get(self, name: str) -> str:
-                return json.dumps({})
+                return msgspec.json.encode({}).decode()
 
         spec = self._spec(**{"secret-path": ""})
         assert spec.secret_path == "" and spec.key_type != "single-key"

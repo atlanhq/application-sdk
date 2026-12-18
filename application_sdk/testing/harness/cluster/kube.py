@@ -3,7 +3,7 @@
 Replaces the ``kubectl``-shelling reads in ``testing/e2e/{pods,logs}.py`` rather
 than wrapping them (FND-241): those three functions —  ``get_pods``,
 ``get_pod_logs``, ``wait_for_pods_ready`` — are deleted in the same change. Two
-backends for one job would have meant keeping the ``orjson``-parses-but-catches-
+backends for one job would have meant keeping the ``msgspec``-parses-but-catches-
 ``json.JSONDecodeError`` shape and the ``return []`` alive to be maintained, and
 neither had a caller outside this repo to protect.
 

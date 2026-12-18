@@ -314,14 +314,14 @@ def _failing_event_binding(workflow_start_error: str) -> tuple[mock.MagicMock, l
 
     Every other event is accepted, so the workflow runs to completion.
     """
-    import orjson
+    import msgspec
 
     from application_sdk.infrastructure.bindings import BindingUnavailableError
 
     sent: list[dict] = []
 
     async def _invoke(*, operation, data, metadata):
-        payload = orjson.loads(data)
+        payload = msgspec.json.decode(data)
         sent.append(payload)
         if payload["event_name"] == ApplicationEventNames.WORKFLOW_START.value:
             raise BindingUnavailableError(

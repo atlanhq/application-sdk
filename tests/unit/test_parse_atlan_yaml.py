@@ -10,10 +10,10 @@ that any future tweak must keep honouring.
 from __future__ import annotations
 
 import importlib.util
-import json
 import sys
 from pathlib import Path
 
+import msgspec
 import pytest
 import yaml
 
@@ -116,7 +116,7 @@ def test_entrypoints_round_trips_as_compact_json(tmp_path, monkeypatch):
     # via simple key=value (multiline values would need delimiter syntax).
     assert "\n" not in out["entrypoints"]
     # generated_dir is auto-filled to equal name; check it appears in output.
-    parsed = json.loads(out["entrypoints"])
+    parsed = msgspec.json.decode(out["entrypoints"])
     assert parsed[0]["generated_dir"] == "teradata-crawler"
     assert parsed[1]["generated_dir"] == "teradata-miner"
 
@@ -129,7 +129,7 @@ def test_generated_dir_defaults_to_name(tmp_path, monkeypatch):
         {"name": "x", "app_id": "1", "entrypoints": [_pkg("my-crawler")]},
     )
     out = parse_atlan_yaml.parse()
-    parsed = json.loads(out["entrypoints"])
+    parsed = msgspec.json.decode(out["entrypoints"])
     assert parsed[0]["generated_dir"] == "my-crawler"
 
 
@@ -140,7 +140,7 @@ def test_generated_dir_equal_to_name_accepted(tmp_path, monkeypatch):
     pkg["generated_dir"] = "my-crawler"
     _write(tmp_path, {"name": "x", "app_id": "1", "entrypoints": [pkg]})
     out = parse_atlan_yaml.parse()
-    parsed = json.loads(out["entrypoints"])
+    parsed = msgspec.json.decode(out["entrypoints"])
     assert parsed[0]["generated_dir"] == "my-crawler"
 
 
@@ -388,7 +388,7 @@ def test_tags_emit_app_sync_body(tmp_path, monkeypatch):
     out = parse_atlan_yaml.parse()
     assert "\n" not in out["app_sync_body"]  # single-line GITHUB_OUTPUT value
     # name is the GM identity, so it is sent as written, not lowercased like app_name.
-    assert json.loads(out["app_sync_body"]) == {
+    assert msgspec.json.decode(out["app_sync_body"]) == {
         "app_id": "019c",
         "name": "Propagator-Uber",
         "display_name": "Propagator Uber",
@@ -447,4 +447,4 @@ def test_explicit_empty_tags_sync_to_clear(tmp_path, monkeypatch):
         },
     )
     out = parse_atlan_yaml.parse()
-    assert json.loads(out["app_sync_body"])["tags"] == []
+    assert msgspec.json.decode(out["app_sync_body"])["tags"] == []

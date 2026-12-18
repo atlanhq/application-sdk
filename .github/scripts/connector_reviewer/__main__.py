@@ -439,6 +439,7 @@ def main(argv: list[str] | None = None) -> int:
             actor=dismissal.actor,
             pr_author=dismissal.pr_author,
             policy=cfg.dismiss_blocking,
+            is_admin=gh.is_admin,
             post=live,
             run_url=run_url,
         )

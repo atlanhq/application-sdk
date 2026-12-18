@@ -29,8 +29,9 @@ message names ``ExtractionInput`` and ``str`` as remediation advice.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
+
+import msgspec
 
 from conformance.suite.checks.manifest_contract import scan_all
 from conformance.suite.rules import get_rule
@@ -44,7 +45,7 @@ from tests._helpers import extract_node, write_py
 
 def _write_manifest(path: Path, dag: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"dag": dag}), encoding="utf-8")
+    path.write_text(msgspec.json.encode({"dag": dag}).decode(), encoding="utf-8")
 
 
 def _only(findings: list, rule_id: str) -> list:

@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from glob import glob
 from typing import Any
 
-import orjson
+import msgspec
 
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.testing.integration._errors import ComparisonInputError
@@ -302,7 +302,7 @@ def load_expected_data(file_path: str) -> dict[str, list[dict[str, Any]]]:
         raise FileNotFoundError(f"Expected data file not found: {file_path}")
 
     with open(file_path, "rb") as f:
-        data = orjson.loads(f.read())
+        data = msgspec.json.decode(f.read())
 
     if not isinstance(data, dict):
         raise ComparisonInputError(
@@ -383,7 +383,7 @@ def load_actual_output(
             for line in f:
                 line = line.strip()
                 if line:
-                    records.append(orjson.loads(line))
+                    records.append(msgspec.json.decode(line))
 
     if not records:
         raise FileNotFoundError(

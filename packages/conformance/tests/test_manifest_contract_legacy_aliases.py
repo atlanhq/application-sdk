@@ -14,10 +14,10 @@ Test helpers
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from textwrap import dedent
 
+import msgspec
 import pytest
 
 from conformance.suite.checks.manifest_contract import scan_all
@@ -46,7 +46,7 @@ def _write_manifest(
             block["removal_version"] = removal_version
         manifest["legacy_workflow_types"] = block
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(manifest), encoding="utf-8")
+    path.write_text(msgspec.json.encode(manifest).decode(), encoding="utf-8")
 
 
 def _k015(findings: list) -> list[str]:
@@ -377,7 +377,7 @@ def test_k015_foreign_colon_prefix_does_not_pull_a_sibling_into_scope(
     }
     path = tmp_path / "app" / "generated" / "manifest.json"
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps(manifest), encoding="utf-8")
+    path.write_text(msgspec.json.encode(manifest).decode(), encoding="utf-8")
     paths = write_py(
         tmp_path,
         {"app/connector.py": _app_source(), "app/sibling.py": _SIBLING_APP},
@@ -405,14 +405,14 @@ def test_k015_matches_an_app_class_with_no_explicit_name(tmp_path: Path) -> None
     generated = tmp_path / "app" / "generated" / "manifest.json"
     generated.parent.mkdir(parents=True, exist_ok=True)
     generated.write_text(
-        json.dumps(
+        msgspec.json.encode(
             {
                 "dag": {"extract": {"inputs": {"app_name": "myapp-app"}}},
                 "legacy_workflow_types": {
                     "aliases": [{"alias": "Other", "entrypoint": "crawler"}]
                 },
             }
-        ),
+        ).decode(),
         encoding="utf-8",
     )
     source = dedent("""\

@@ -15,10 +15,9 @@ longer fail a declared payload, because literals never reach the store.
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
-import orjson
+import msgspec
 import pytest
 from pydantic import ConfigDict, Field, ValidationError
 
@@ -138,7 +137,7 @@ class TestParse:
 
     def test_json_string_payload(self) -> None:
         spec = AgentCredentialSpec.model_validate(
-            json.dumps(_v2(**{"basic.username": {"value": "u"}}))
+            msgspec.json.encode(_v2(**{"basic.username": {"value": "u"}})).decode()
         )
         assert spec.to_raw_dict()["basic.username"] == "u"
 
@@ -351,7 +350,7 @@ class TestRoundTrip:
     def test_json_round_trip(self) -> None:
         spec = self._spec()
         again = AgentCredentialSpec.model_validate(
-            orjson.dumps(spec.model_dump(mode="json", by_alias=True)).decode()
+            msgspec.json.encode(spec.model_dump(mode="json", by_alias=True)).decode()
         )
         assert again.value_sources == spec.value_sources
 
@@ -453,7 +452,7 @@ class TestIngress:
     def test_normalize_agent_json_keeps_the_sources(self) -> None:
         from application_sdk.credentials import normalize_agent_json
 
-        spec = normalize_agent_json(json.dumps(self._payload()))
+        spec = normalize_agent_json(msgspec.json.encode(self._payload()).decode())
         assert spec is not None
         assert spec.is_populated()
         assert spec.value_sources == {
@@ -485,7 +484,7 @@ class TestIngress:
         with pytest.raises(CredentialParseError, match=r"basic\.password"):
             normalize_agent_json(broken)
         with pytest.raises(CredentialParseError):
-            normalize_agent_json(json.dumps(broken))
+            normalize_agent_json(msgspec.json.encode(broken).decode())
 
     def test_invalid_legacy_placeholder_is_still_absent(self) -> None:
         from application_sdk.credentials import normalize_agent_json
@@ -616,7 +615,11 @@ class TestResolve:
 
     async def test_one_lookup_per_secret_name_and_key_picks_the_field(self) -> None:
         store = RecordingStore(
-            {"prod/mysql": json.dumps({"username": "u", "password": "p"})}
+            {
+                "prod/mysql": msgspec.json.encode(
+                    {"username": "u", "password": "p"}
+                ).decode()
+            }
         )
         spec = AgentCredentialSpec.model_validate(
             _v2(
@@ -642,7 +645,9 @@ class TestResolve:
         assert resolved["password"] == "p"
 
     async def test_missing_key_in_a_bundle_secret_is_not_found(self) -> None:
-        store = RecordingStore({"prod/mysql": json.dumps({"username": "u"})})
+        store = RecordingStore(
+            {"prod/mysql": msgspec.json.encode({"username": "u"}).decode()}
+        )
         spec = AgentCredentialSpec.model_validate(
             _v2(**{"basic.password": _ref("prod/mysql", "password")})
         )

@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import orjson
+import msgspec
 import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
@@ -40,7 +40,7 @@ def _seeded_store(app_label: str) -> MemoryStore:
     store = MemoryStore()
     store.put(
         _config_objectstore_key("shared-id"),
-        orjson.dumps({"owner": app_label}),
+        msgspec.json.encode({"owner": app_label}),
     )
     return store
 

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import csv
-import json
 import os
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from application_sdk.testing.integration._errors import (
@@ -34,7 +34,7 @@ def _write_corpus(
     for stage in stages:
         stage_dir = base / stage
         stage_dir.mkdir(parents=True)
-        (stage_dir / "records.json").write_bytes(json.dumps(_RECORDS).encode())
+        (stage_dir / "records.json").write_bytes(msgspec.json.encode(_RECORDS))
     return root
 
 
@@ -178,7 +178,7 @@ class TestStages:
         _write_corpus(tmp_path, stages=("raw", "transformed"))
         nested = tmp_path / "raw" / "Table"
         nested.mkdir()
-        (nested / "chunk-0.json").write_bytes(json.dumps(_RECORDS).encode())
+        (nested / "chunk-0.json").write_bytes(msgspec.json.encode(_RECORDS))
         corpus = GoldenCorpus(root=tmp_path)
         found = corpus.files("raw")
         assert len(found) == 2
@@ -195,7 +195,7 @@ class TestStages:
         (tmp_path / "transformed").mkdir()
         (tmp_path / "raw" / "empty.json").write_bytes(b"[]")
         (tmp_path / "transformed" / "records.json").write_bytes(
-            json.dumps(_RECORDS).encode()
+            msgspec.json.encode(_RECORDS)
         )
         corpus = GoldenCorpus(root=tmp_path)
         with pytest.raises(GoldenCorpusLayoutError):
@@ -205,11 +205,11 @@ class TestStages:
         _write_corpus(tmp_path, stages=("extracted", "transformed"))
         tables = tmp_path / "extracted" / "tables"
         tables.mkdir()
-        (tables / "0.json").write_bytes(json.dumps(_RECORDS).encode())
+        (tables / "0.json").write_bytes(msgspec.json.encode(_RECORDS))
         reports = tmp_path / "extracted" / "reports"
         reports.mkdir()
         other_record = [{"qualifiedName": "b", "typeName": "Report"}]
-        (reports / "0.json").write_bytes(json.dumps(other_record).encode())
+        (reports / "0.json").write_bytes(msgspec.json.encode(other_record))
         corpus = GoldenCorpus(
             root=tmp_path,
             layout=GoldenLayout(
@@ -226,7 +226,7 @@ class TestStages:
         (tmp_path / "extracted" / "b_typename").mkdir()
         (tmp_path / "extracted" / "a_typename").mkdir()
         (tmp_path / "extracted" / "loose.json").write_bytes(
-            json.dumps(_RECORDS).encode()
+            msgspec.json.encode(_RECORDS)
         )
         corpus = GoldenCorpus(
             root=tmp_path,
@@ -239,28 +239,34 @@ class TestStages:
 class TestFormats:
     def test_json_array(self, tmp_path: Path) -> None:
         path = tmp_path / "a.json"
-        path.write_bytes(json.dumps(_RECORDS).encode())
+        path.write_bytes(msgspec.json.encode(_RECORDS))
         assert read_records(path) == _RECORDS
 
     def test_json_single_object(self, tmp_path: Path) -> None:
         path = tmp_path / "a.json"
-        path.write_bytes(json.dumps(_RECORDS[0]).encode())
+        path.write_bytes(msgspec.json.encode(_RECORDS[0]))
         assert read_records(path) == _RECORDS
 
     @pytest.mark.parametrize("suffix", [".ndjson", ".jsonl"])
     def test_ndjson(self, tmp_path: Path, suffix: str) -> None:
         path = tmp_path / f"a{suffix}"
-        path.write_text("\n".join(json.dumps(r) for r in _RECORDS) + "\n\n")
+        path.write_text(
+            "\n".join(msgspec.json.encode(r).decode() for r in _RECORDS) + "\n\n"
+        )
         assert read_records(path) == _RECORDS
 
     def test_json_suffix_holding_ndjson(self, tmp_path: Path) -> None:
         path = tmp_path / "records.json"
-        path.write_text("\n".join(json.dumps(r) for r in _RECORDS) + "\n")
+        path.write_text(
+            "\n".join(msgspec.json.encode(r).decode() for r in _RECORDS) + "\n"
+        )
         assert read_records(path) == _RECORDS
 
     def test_json_suffix_holding_ndjson_with_blank_lines(self, tmp_path: Path) -> None:
         path = tmp_path / "records.json"
-        path.write_text("\n\n".join(json.dumps(r) for r in _RECORDS) + "\n")
+        path.write_text(
+            "\n\n".join(msgspec.json.encode(r).decode() for r in _RECORDS) + "\n"
+        )
         assert read_records(path) == _RECORDS
 
     def test_csv(self, tmp_path: Path) -> None:
@@ -344,9 +350,11 @@ class TestFormats:
     def test_records_concatenated_across_formats(self, tmp_path: Path) -> None:
         (tmp_path / "raw").mkdir()
         (tmp_path / "transformed").mkdir()
-        (tmp_path / "raw" / "a.json").write_bytes(json.dumps(_RECORDS).encode())
-        (tmp_path / "raw" / "b.ndjson").write_text(json.dumps(_RECORDS[0]) + "\n")
-        (tmp_path / "transformed" / "c.json").write_bytes(json.dumps(_RECORDS).encode())
+        (tmp_path / "raw" / "a.json").write_bytes(msgspec.json.encode(_RECORDS))
+        (tmp_path / "raw" / "b.ndjson").write_text(
+            msgspec.json.encode(_RECORDS[0]).decode() + "\n"
+        )
+        (tmp_path / "transformed" / "c.json").write_bytes(msgspec.json.encode(_RECORDS))
         corpus = GoldenCorpus(root=tmp_path)
         assert len(corpus.records("raw")) == 2
 

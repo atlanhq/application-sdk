@@ -65,7 +65,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, get_args, get_origin
 
-import orjson
+import msgspec
 
 from application_sdk import _deprecation
 from application_sdk.common._generated_tree import (
@@ -209,8 +209,8 @@ def _declared_artifact_schema_keys(
         except OSError:
             continue
         try:
-            envelope: Any = orjson.loads(raw)
-        except orjson.JSONDecodeError:
+            envelope: Any = msgspec.json.decode(raw)
+        except (msgspec.DecodeError, UnicodeDecodeError):
             _logger.warning(
                 "Artifact-schema declarations at %s are not valid JSON; skipping "
                 "the boundary check for this entry point rather than reporting "

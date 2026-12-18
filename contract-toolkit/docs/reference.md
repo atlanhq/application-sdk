@@ -25,7 +25,7 @@ as ruff does with its default settings:
   `__future__`, standard library, then third-party sections; `import x` before
   `from x import ...`; modules in order; names ordered constants, then classes,
   then the rest; one module imported once. `application_sdk` is third-party, as
-  it is in an app repo, so it shares a block with `pydantic` and `orjson`.
+  it is in an app repo, so it shares a block with `pydantic` and `msgspec`.
 - **Lines over 88 columns** are wrapped in ruff's order of preference. First,
   split the value's own brackets, with the arguments on one indented line if
   they fit, else one per line with a trailing comma. Next, wrap the value in
@@ -353,6 +353,7 @@ under `streaming` and is meaningless outside AE's current implementation.
 | Field | Type | Default | Meaning |
 |---|---|---|---|
 | `maxRetries` | `Int` (≥ 0) | `3` | Redelivery bound for the batch path. **Inert under `streaming.enabled`, and suppressed from the rendered manifest** — the streaming path reads neither it nor `ack_paths`; a run's retries are Temporal's, set by AE. |
+| `minIntervalSeconds` | `Int?` (≥ 30) | `null` | Push-fire rate limit for the batch path: AE starts a fresh run for this trigger at most once every N seconds. Rendered as `trigger_config.min_interval_seconds` only when set; unset, AE applies its 600 s default. **Refused together with `streaming.enabled`** — see [Push-fire rate limit](#push-fire-rate-limit-minintervalseconds). |
 | `ackPaths` | `Listing<String>` | `new Listing {}` | JSONPaths to the ack parquet. Empty renders AE's fire-and-forget `[""]`, never `[]` — and `[""]` is still rendered under streaming, because AE rejects a workflow whose event trigger has no `ack_paths` at all. **Declaring a real path alongside `streaming.enabled` is refused at eval time** — see Caveats. |
 | `streaming.enabled` | `Boolean` | `false` | Route this trigger to the streaming shell instead of a per-batch top-level run. |
 
@@ -500,6 +501,10 @@ reading any other `$.event.*` path fails its node with `did not match any value`
 
 **Caveats.**
 
+- **`minIntervalSeconds` together with `streaming.enabled` is refused at eval time.**
+  AE splits streaming batches off before its push-fire debounce runs, so the rate limit
+  would be a declared value AE never reads. Unlike `maxRetries` (which has a default and
+  is therefore suppressed), it is only ever there because the author wrote it.
 - The streaming keys are emitted **only** when `streaming.enabled` is true, so a trigger
   that does not opt in renders byte-identically to before this feature existed.
 - **`ackPaths` together with `streaming.enabled` is refused at eval time.** Declaring an
@@ -520,6 +525,53 @@ reading any other `$.event.*` path fails its node with `did not match any value`
   set. It must not expect to read the Iceberg events table — the streaming path never
   writes it.
 
+
+### Push-fire rate limit (`minIntervalSeconds`)
+
+`EventTriggerConfig.minIntervalSeconds` sets AE's per-trigger push-fire rate limit,
+`trigger_config.min_interval_seconds`. After an ingest batch commits, AE push-fires the
+trigger's workflow, but at most once every N seconds; a fire the limit blocks is
+deferred to the end of the interval. AE reads it as
+`TriggerConfig.min_interval_seconds: int = 600, ge=30`.
+
+```pkl
+events {
+  new EventTriggerSpec {
+    name = "tag-changes"
+    source = new EventSource { name = "atlan-kafka"; topic = "ATLAS_ENTITIES" }
+    triggerConfig = new EventTriggerConfig {
+      minIntervalSeconds = 30   // near-real-time; AE's floor
+      ackPaths { "$.extract.outputs.ack_path" }
+    }
+  }
+}
+```
+
+renders
+
+```json
+"trigger_config": {
+  "max_retries": 3,
+  "ack_paths": ["$.extract.outputs.ack_path"],
+  "min_interval_seconds": 30
+}
+```
+
+- **Default `null`:** the key is not rendered and AE applies 600 s, so every existing
+  manifest is unchanged.
+- **When to use it:** a trigger that must react within a minute or so of the event, for
+  example a reverse-sync. AE suggests raising `maxRetries` alongside a short interval,
+  because the retry runway shrinks with it.
+- **Refused:** a value below 30 (AE rejects it at registration), and any value together
+  with `streaming.enabled = true` (AE routes streaming batches around the debounce).
+- **What it does not change:** only push-fire reads it. AE's watchdog backstop has no
+  rate limit, and nothing else in the manifest changes.
+- **Caveat, changing it on a deployed workflow:** the Local Marketplace reconciler sends
+  the whole `trigger_config` when it creates or republishes a workflow, but its
+  "triggers drifted" check compares only `name`, `source`, `max_retries`, `ack_paths`,
+  `filter_rules` and `status`. A release that changes nothing but
+  `minIntervalSeconds` on an already-published workflow is therefore not republished;
+  the new value reaches AE with the next republish that another trigger change causes.
 
 ### Legacy Workflow Type Aliases
 
@@ -1021,17 +1073,53 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialConnectorType` | String | `"rest"` | Default connector type (`"jdbc"`, `"rest"`). |
 | `credentialCommonFields` | Listing<CredentialFieldEntry> | `[]` | Fields shared across all auth types. |
 | `credentialSharedExtraFields` | Listing<CredentialFieldEntry> | `[]` | Fields under shared top-level `extra`. |
+| `credentialRules` | Listing<UIRule> | `[]` | Show-when rules: show the `required` names only while every `whenInputs` field has its value. Rendered as `anyOf` branches on the level that holds the shown fields. See [Credential show-when rules](#credential-show-when-rules-and-shared-extra-position). |
+| `credentialSharedExtraPosition` | `"afterAuthOptions"`\|`"beforeCommonFields"` | `"afterAuthOptions"` | Where the shared `extra` section sits in `config.properties`. See [Credential show-when rules](#credential-show-when-rules-and-shared-extra-position). |
 | `credentialAuthOptions` | Mapping<String, AuthOption>? | null | Auth type options. |
 | `credentialAuthTitle` | String | `"Authentication"` | Auth radio label. |
 | `credentialAuthDefault` | String? | null | Default auth type (defaults to first key). |
 | `credentialAuthRules` | Listing<ValidationRule>? | null | Validation rules for auth-type radio. |
 | `credentialAuthPlaceholder` | String? | null | Placeholder for auth-type radio. |
-| `credentialAuthHelp` | String? | null | Tooltip below auth-type radio. |
+| `credentialAuthHelp` | String? | null | Auth-type radio help text, rendered as `ui.help` (the frontend's info tooltip next to the radio's label), on the plain radio and on the `credentialUrlGroup` JDBC radio. Earlier releases dropped it from the plain radio (fixed; see below). |
 | `credentialAuthWidth` | Int? | null | Grid width for auth-type radio. |
 | `credentialAuthHiddenEnumListForCreating` | Listing<String>? | null | Auth-type enum values hidden during credential creation. |
 | `credentialNamePlaceholder` | String | `"Host Name"` | Placeholder for hidden credential `name` field. |
+| `credentialConnectorDefault` | String? | null | Default for the hidden credential `connector` property (`config.properties.connector.default`). |
+| `credentialConnectorTypeDefault` | String? (non-empty) | null | Default for the hidden credential `connectorType` property (`config.properties.connectorType.default`). See below. |
+| `credentialLogo` | String? | null (uses `logo`) | Top-level `logo` of the primary credential config, when it must differ from the app's `logo`. See below. |
 | `credentialUrlGroup` | AdvancedJDBCUrlGroup? | null | Opt-in JDBC Host↔URL credential form. Requires all `credentialAuthOptions` to be `JDBCUrlAuthOption`. |
 | `additionalCredentialConfigs` | Listing<CredentialConfig> | `[]` | Extra credential configmaps beyond `<connectorConfigName>.json`; `wrapper` / `identityProperties` reproduce legacy shapes. See [CredentialConfig](#credentialconfig--additional-credential-configmaps). |
+
+**`credentialConnectorTypeDefault`.** Adds `default` to the hidden `connectorType`
+form property, nothing else. The frontend copies a property's `default` into the form
+state, so every credential the form creates submits `connectorType: "<value>"`, and
+Heracles stores the submitted value (it maps `dual` to `jdbc` for its own test path).
+Without it the hidden property submits nothing, and a native app's credential is stored
+with whatever Heracles's credential context resolves, which can be empty. Set it to the
+same value as `credentialConnectorType`, e.g. `"dual"` for a JDBC+REST connector or
+`"event"` for an event-ingest credential. It is not `credentialConnectorType` (which
+sets only the envelope's `defaultConnectorType`) and not `credentialConnectorDefault`
+(the hidden `connector` property). Caveat: the frontend fills a default only when the
+form value is unset, so a credential already stored with an empty `connectorType` keeps
+it on edit. `CredentialConfig.connectorTypeDefault` is the same knob for an
+additional config.
+
+**`credentialLogo`.** By default the primary credential config's top-level `logo` is
+the app's `logo`. Set `credentialLogo` when a tile's setup form needs its own `logo`
+but its credential config must keep another one: on a bundle whose tiles share one
+credential config, every tile sets its own `logo` and the same `credentialLogo`, so
+the shared `atlan-connectors-<app>.json` stays identical across tiles, as the bundle's
+credential-conflict check requires. Only the primary credential config's `logo`
+changes: its `icon`, the workflow config, `atlan.yaml` and any
+`additionalCredentialConfigs` entry (which has its own `logo`, defaulting to the app's
+`logo`) are unchanged.
+
+**`credentialAuthHelp` on the plain radio (bug fix).** The property was documented as
+the auth-type radio's tooltip but rendered only on the `credentialUrlGroup` JDBC
+radio; the plain `auth-type` radio silently dropped it. It now renders as
+`auth-type.ui.help` there too. A contract that sets `credentialAuthHelp` without
+`credentialUrlGroup` gains that one key on regeneration; nothing else changes.
+`CredentialConfig.authHelp` is the same knob for an additional config.
 
 The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.length == 1` — when the connector declares a single auth option, the radio is hidden and the default value is still emitted. No manual flag is required. An additional `CredentialConfig` can override this per config with `authHidden` (see [CredentialConfig](#credentialconfig--additional-credential-configmaps)).
 
@@ -1286,6 +1374,7 @@ inputs {
 | `MapField` | `Annotated[dict[str, V], MaxItems(n)]` | `values` is a scalar field or a `ListField`. Its only default is `{}`. |
 | `ObjectField` | its own model class | `className` must be unique. `extra="forbid"` by default; `allowExtra = true` renders `extra="ignore"`. |
 | `ConnectionRefField` / `FileReferenceField` / `TreeSelectionField` | the SDK types of the same name | `FileReferenceField` is the way to hand over large or binary payloads. |
+| `StringOrListField` | `str \| Annotated[list[str], MaxItems(n)]` | One string or a bounded list of strings; `maxItems` defaults to 1000, `default` is a string. The type a multi-select `ConnectionSelector` generates. |
 | `JsonObjectField` | `Annotated[dict[str, Any], MaxItems(n)]` | Opaque. Exists for widgets that post free-form JSON; `inputs` refuses it. |
 
 Every field also takes `doc` (rendered as a docstring), `required`, `nullable` (renders `T | None`), `lifecycle` / `lifecycleMessage` (as on widgets) and `coerceJsonString` (also accept the value as a JSON-encoded string, via one generated `field_validator`).
@@ -1345,6 +1434,7 @@ How each input becomes a property:
 | `BoolField` | `Boolean` |
 | `EnumField` | A union of its string values |
 | `ListField` / `MapField` | `Listing<T>` / `Mapping<String, V>`, length-bounded by `maxItems` |
+| `StringOrListField` | `String\|Listing<String>`, the listing length-bounded by `maxItems` |
 | `ObjectField` | A generated class of the same `className`, rendered to its wire mapping |
 | `ConnectionRefField` / `FileReferenceField` / `TreeSelectionField` | `DagRef` only: these values come from upstream nodes at run time |
 | `lifecycle` not `active` | `@Deprecated`, with `lifecycleMessage` |
@@ -1864,6 +1954,115 @@ credentialAuthOptions {
 
 ---
 
+## Credential show-when rules and shared extra position
+
+Three opt-in credential-form properties. Each defaults to today's output.
+
+### `credentialRules` / `CredentialConfig.rules`
+
+Show a field only while other fields have given values: a private-link field
+only for a private network, `host` only for a private endpoint, or a pane for a
+legacy auth type that saved credentials still carry.
+
+```pkl
+credentialSharedExtraFields {
+  new FieldSpec { name = "network_config"; fieldType = "select"; options { "public_endpoint"; "private_link" }; defaultValue = "public_endpoint" }
+  new FieldSpec { name = "private_link"; required = false; validationRules { new { required = true; message = "Enter a private link" } } }
+}
+credentialRules {
+  // Section rule: every path is a shared extra field
+  new UIRule { whenInputs { ["extra.network_config"] = "private_link" }; required { "extra.private_link" } }
+  // Top-level rule: shows a common field, tested on a shared extra field
+  new UIRule { whenInputs { ["extra.connect_type"] = "private" }; required { "host" } }
+}
+
+additionalCredentialConfigs {
+  new CredentialConfig {
+    name = "atlan-connectors-example-api"
+    authOptions { ["api"] = new AuthOption { label = "API"; fields { … } } }
+    // Saved credentials of the retired `token` auth type still open the `api` pane
+    rules { new UIRule { whenInputs { ["auth-type"] = "token" }; required { "api" } } }
+  }
+}
+```
+
+Each rule is the same [`UIRule`](#uirule--conditional-visibility) the setup form uses, with paths in the
+credential body: `"auth-type"`, a common field name, an auth option key, or
+`"extra.<name>"` for a shared extra field. It renders as one `anyOf` branch,
+`{"properties": {<path>: {"const": <value>}}, "required": [<names>]}`.
+
+**What the frontend does with it.** `formBlock.vue` (`isImplied`) reads a
+credential form's `anyOf` as visibility, not validation: it hides every property
+any branch names, then shows the names of each branch whose `const`s all match
+the form state. It works on one level at a time: the shared `extra` section is
+rendered by its own form block, which reads only the section's own `anyOf` and
+can hide only the section's fields. A hidden field is not rendered, so its own
+`required` flag and `ui.rules` do not run.
+
+**Where a rule goes.**
+
+| Rule paths | Rendered on | Paths in the output |
+|---|---|---|
+| every `whenInputs` key and `required` name is `extra.<name>` of a shared extra field | the `extra` section's `anyOf` (added only when non-empty) | without `extra.` |
+| anything else | top-level `config.anyOf`, after the auth-type branches | as written |
+
+**Refused at evaluation** (each names the config): a `required` name that is not
+a property at that level (the frontend would ignore it); a `whenInputs` key that
+is not `"auth-type"`, a common field or a shared extra field; a rule that shows
+an `extra.<name>` field but tests a field outside the section (split it); a rule
+with no condition or no names; a `ConditionalFieldSpec` (or a `NamedProperty`
+without `ui`) in `required`, which renders no `ui` for the frontend to write
+`ui.hidden` to; any rule together with `credentialUrlGroup`; top-level
+`credentialRules` on a contract that emits no primary credential config (a
+bundle root, or no `uiConfig` / `credentialAuthOptions`). A `whenInputs`
+value is not checked against the field's options, on purpose: a legacy auth type
+the radio no longer offers is a valid condition.
+
+**What does not change.** Field definitions, the stored credential body (a
+hidden field keeps its value and `default`) and `_e2e_credential.py`.
+
+**Caveat: the SDK's `/validate` check.** `application_sdk.credentials.requirements`
+demands every `required = true` field with no non-empty default, shown or not,
+and applies only top-level rules. Declare such a field that a rule shows
+`required = false` and put the requirement in its `validationRules`, which the
+frontend runs only while the field is shown.
+
+**Starting hidden.** A field a rule shows may also set `isHidden = true`. The
+frontend still shows it whenever a branch matches (`isImplied` rewrites
+`ui.hidden` at run time), while readers of the static JSON keep treating it as
+hidden. One such reader is the private-link workflow
+(`workflowLink.ts` `hasVisibleHost`), which offers a private-link picker only
+for a form whose static JSON shows a `host`.
+
+### `credentialSharedExtraPosition` / `CredentialConfig.sharedExtraPosition`
+
+The frontend renders `config.properties` in declaration order.
+`"afterAuthOptions"` (default) keeps the shared `extra` section after the auth
+radio and its panes. `"beforeCommonFields"` places it right after the hidden
+`name` / `connector` / `connectorType` properties, before the common fields, so
+a shared extra toggle sits above the common field a rule reveals. Only the key
+order changes: the section, its stored `extra.*` paths and `_e2e_credential.py`
+are unchanged. Refused with no shared extra fields, with `credentialUrlGroup`
+(whose `extra` section lives inside `jdbcUrl`), and on a contract that emits no
+primary credential config.
+
+The shared section's `ui.label`, `ui.header` and `ui.nestedValue` have no knob:
+the frontend's `nested` widget renders a bare form block and reads none of them.
+
+### `AdvancedJDBCUrlGroup.urlAddonBeforeInValue`
+
+Renders `ui.shouldOmitAddOnBeforeFromValue: true` on both conditions of
+`jdbcUrl.properties["extra.compiled_url"]`. Despite the key's name, the
+frontend's `input.vue` uses it to *add* the prefix to the stored value: in URL
+mode it saves `urlAddonBefore` + what the user typed (a prefix the user also
+typed is not doubled) and shows the stored value without the prefix. Without it,
+`extra.compiled_url` holds exactly what was typed. Use it when the app parses
+`extra.compiled_url` as a URL that starts with the driver prefix. In Host mode
+the widget builds the URL from `protocol` either way; the flag only hides the
+prefix in the disabled URL box. Nothing else in the form changes.
+
+---
+
 ## CredentialConfig — Additional Credential Configmaps
 
 Each contract emits at most one primary credential configmap,
@@ -1884,13 +2083,17 @@ class CredentialConfig {
   authOptions: Mapping<String, AuthOption>      // Radio options + nested panes + anyOf rules
   commonFields: Listing<CredentialFieldEntry> = []
   sharedExtraFields: Listing<CredentialFieldEntry> = []
+  rules: Listing<UIRule> = []                   // Show-when rules; see credentialRules
+  sharedExtraPosition: "afterAuthOptions"|"beforeCommonFields" = "afterAuthOptions"
   authTitle: String = "Authentication"
   authDefault: String?                          // Defaults to the first authOptions key
   authRules: Listing<Dynamic>?; authPlaceholder: String?; authWidth: Int?
+  authHelp: String?                             // Radio ui.help (label tooltip)
   authHiddenEnumListForCreating: Listing<String>?
   authHidden: Boolean?                          // Radio ui.hidden; null = hidden iff one authOption
   namePlaceholder: String?                      // Hidden `name` placeholder (default "Host Name"). Refused when !identityProperties
   connectorDefault: String?                     // Hidden `connector` default; refused when !identityProperties
+  connectorTypeDefault: String?                 // Hidden `connectorType` default (non-empty); refused when !identityProperties
 }
 ```
 
@@ -1927,7 +2130,8 @@ it. Neither is neutral for such a type:
 
 A field that a flag turns off is refused rather than ignored: `connector` /
 `connectorType` / `icon` / `logo` / `helpdeskLink` with `wrapper = false`, and
-`connectorDefault` / `namePlaceholder` with `identityProperties = false`.
+`connectorDefault` / `connectorTypeDefault` / `namePlaceholder` with
+`identityProperties = false`.
 
 **Output.** A single-entrypoint contract writes `app/generated/<name>.json` per
 entry. A bundle hoists these files to `app/generated/` and dedupes them by name,
@@ -2006,6 +2210,7 @@ class AdvancedJDBCUrlGroup {
   connectByDefault: "host"|"url" = "host"    // Initial radio value
   urlLabel: String = "SQLAlchemy Connection URL"
   isDelimitedBySemicolons: Boolean = false   // For `;`-delimited JDBC URLs (e.g. Hive `jdbc:hive2://host:port/db;k=v`); emits `ui.isDelimitedBySemicolons` on the base block + every condition. Omitted (not `false`) when unset.
+  urlAddonBeforeInValue: Boolean = false     // Save the URL typed in URL mode as urlAddonBefore + input; emits `ui.shouldOmitAddOnBeforeFromValue: true` on both `extra.compiled_url` conditions. Omitted when unset. See below.
   urlHelp: String?
   urlPlaceholder: String?
   hostField: FieldSpec                       // Shared host row (FieldSpec re-used across auth-types)
@@ -2289,11 +2494,34 @@ them.
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `ConnectionCreator` | `connection` | `Connection \| None` | `placeholderText` |
-| `ConnectionSelector` | `connectionSelector` | `str` | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
+| `ConnectionSelector` | `connectionSelector` | `str`; `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` (and `emitMode`, the default) | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
 | `ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` or `list[ConnectionRef]` | Emits `ui.shouldIncludeConnectionInfo = true`. Use when the workflow needs both `attributes.qualifiedName` and `attributes.defaultCredentialGuid` from the selected connection. Supports `multiSelect`, `connectorFilter`, `connectorFilters`, `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `displayOnlyMultiConnections`, `emitMode`, `emitStart` |
 | `ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` | Pick connections from a tree grouped by connector. `connectorNames`, `restrictToSingleConnector`, `placeholderText`. Settings below. |
 | `CredentialInput` | `credential` | `str` | `credType` (required), `placeholderText`, `authTypeVsLabel`, `hiddenFields`, `additionalDisplayFields` — triggers credential form fetch |
 | `APITokenSelector` | `apiTokenSelect` | `str` | Select existing API token. `placeholderText` |
+
+A multi-select `ConnectionSelector` (`multiSelect = true`, which renders
+`ui.mode: "multiple"`) generates
+`str | Annotated[list[str], MaxItems(1000)] = ""`. Single select, and a
+`multiSelect` with `emitMode = false` (no `mode` key, so the frontend renders a
+single select), stay `str = ""`.
+
+Why the union: the form holds the picked qualified names as an array and posts
+it JSON-encoded. Heracles decodes any parameter that starts with `[` or `{` back
+into JSON before it substitutes the manifest, and Automation Engine passes the
+value through unchanged, so the app receives a real `list[str]` (`[]` when
+nothing is picked). A plain `str` field fails that value. The `str` arm stays
+because Heracles' `/v1/app` API validates the raw inputs against the served
+input-contract schema before it decodes them, so a caller that sends the
+JSON-encoded string must still pass validation. Pydantic keeps whichever arm
+matches: nothing parses a string into a list. What changes is the `_input.py`
+field (and the served input-contract schema, now `anyOf` string or array of
+strings); the workflow config and the manifest arg are unchanged. An app that
+subclasses the generated class and narrows the field (for example to
+`list[str]`, or to `str` with its own list-to-string validator) keeps working:
+its declaration wins. This changed in FND-6512 for every contract with a
+multi-select `ConnectionSelector`; before it, the field was `str` and each app
+widened or converted the value in its own code.
 
 `ConnectionRefInput` uses the same frontend widget as `ConnectionSelector`, but
 sets `ui.shouldIncludeConnectionInfo = true`. The submitted form value is the
@@ -2342,7 +2570,7 @@ existing connections, possibly across connectors, and a flat
 The submitted value is a JSON-encoded array of the checked connections'
 qualified names, for example `["default/bigquery/1700000000"]`. The property is
 `type: "string"`, so the generated `_input.py` field is `str = ""` (the same as
-`ConnectionSelector`) and the app decodes the array. The manifest passes it as
+a single-select `ConnectionSelector`) and the app decodes the array. The manifest passes it as
 `{{<key>}}` like any other field. Like the other connection pickers, it is not
 written to `_e2e_substitutions.py`.
 
@@ -3651,9 +3879,28 @@ class LineagePublishNode extends DAGNode {
   connectionCacheViaAppEnabled: Boolean = true
   currentStateViaAppEnabled: Boolean = true
   cacheNamespace: String = "lineage"
+  appendOnlyConfig: AppendOnlySpec? = null   // -> append_only_config; null omits it
   extraArgs: Mapping<String, Any> = new Mapping {}
 }
+
+class AppendOnlySpec {
+  types: Listing<AtlasIdentifier>(!isEmpty, isDistinct)   // -> {"types": [...]}
+}
 ```
+
+`appendOnlyConfig` renders the publish app's `append_only_config`
+(`AppendOnlySpec.types: List[str]`). Publish normally deletes an entity of a
+type the run did not see again; for each listed type, a missing entity is kept
+instead (its stale row is marked synced). Publish applies it before the
+zero-out spec and before `skip_deletes`, so it wins for those types. Use it for
+entity types one run sees only in part, such as usage entities read from a
+query-history window. Default `null` omits the arg and publish keeps its normal
+delete behaviour, so a node that does not set it renders as before. It changes
+only that arg. `types` must be non-empty (publish accepts an empty list, but it
+does nothing), distinct, and Atlas identifiers (publish itself refuses anything
+but `[A-Za-z0-9_]+`, because the names go into its diff query). Setting
+`append_only_config` in `extraArgs` as well is refused at eval time.
+`LineagePublishStep` inherits the property.
 
 Use `upstream`, `assetPublishNode`, and `extractNode` only when your DAG uses
 non-standard node ids. Use `waitForAssetPublish = false` when the Lineage app
@@ -4176,9 +4423,14 @@ behavior.
 ### Input Contract (`app/generated/_input.py`)
 
 Generated as a Pydantic model extending
-`application_sdk.templates.contracts.ExtractionInput`. The parent class supplies
-`allow_unbounded_fields=True` (so object-valued UI fields validate without
-writing the escape hatch into connector-owned code), AE-payload normalization
+`application_sdk.templates.contracts.ExtractionInput`. The parent class does
+**not** opt out of the SDK's payload-safety check (`allow_unbounded_fields`;
+`ExtractionInput` has not set it since SDK 3.8.0), so the check runs on the
+generated class at import. Every field type the toolkit generates is bounded
+(collections carry `MaxItems`), so the generated class passes it. A
+hand-written subclass that adds an unbounded field (for example a plain
+`dict[str, Any]`) fails at import unless it bounds the field or passes
+`allow_unbounded_fields=True` itself. The parent supplies AE-payload normalization
 (`metadata.{...}` to top level, hyphenated keys to underscores), and typed SDK
 fields. UI properties whose Python names collide with parent fields are skipped
 so the SDK declarations and validators remain in effect. The parent's field
@@ -4229,15 +4481,17 @@ class AppInputContract(ExtractionInput):
 ```
 
 **Key differences from earlier versions:**
-- Base class: `application_sdk.templates.contracts.ExtractionInput` (carries the
-  unbounded-fields opt out, AE payload normalization, and SDK-owned typed fields)
+- Base class: `application_sdk.templates.contracts.ExtractionInput` (AE payload
+  normalization and SDK-owned typed fields; it does not opt out of payload safety)
 - Connection type: `ConnectionRef` (not `pyatlan.models.connection.Connection`)
 - Credential type: `application_sdk.credentials.ref.CredentialRef`
 - Dict fields: `Annotated[dict[str, Any], MaxItems(1000)]` with `Field(default_factory=dict)`.
   Object-widget fields also parse JSON object strings such as `"{}"` before
   validation so workflow defaults passed through as strings remain compatible.
-- `allow_unbounded_fields=True` is inherited from `ExtractionInput`, never written
-  into generated connector contracts.
+- `allow_unbounded_fields=True` is neither inherited from `ExtractionInput` nor
+  written into generated connector contracts: generated fields are bounded, so
+  they pass the payload-safety check. An app subclass that declares an unbounded
+  field must bound it or opt out itself.
 - SDK-owned fields are skipped in the generated subclass so parent validators
   continue to apply. This includes `include_filter`, `exclude_filter`, and
   `temp_table_regex`. When `include-filter` or `exclude-filter` are object

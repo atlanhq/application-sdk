@@ -566,6 +566,7 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
         "D016",
         "D017",
         "D018",
+        "D019",
         "E020",
         "K001",
         "K002",
@@ -793,6 +794,7 @@ def test_catalog_d_series_present() -> None:
         "D010",
         "D017",
         "D018",
+        "D019",
     }
     missing = expected - d_ids
     assert not missing, f"Missing D-series rules: {missing}"
@@ -989,7 +991,7 @@ def test_catalog_o_series_present() -> None:
     """The O-series optimisation rules are all present."""
     rules = load_catalog()
     o_ids = {r.id for r in rules if r.id.startswith("O")}
-    expected = {"O001", "O002", "O003", "O004", "O005", "O006"}
+    expected = {"O001", "O002", "O003", "O004", "O005", "O006", "O007", "O008"}
     missing = expected - o_ids
     assert not missing, f"Missing O-series rules: {missing}"
 

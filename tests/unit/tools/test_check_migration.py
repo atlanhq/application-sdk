@@ -671,7 +671,7 @@ import sys
 
 class _Block:
     def find_spec(self, name, path=None, target=None):
-        if name.split(".")[0] in {"application_sdk", "libcst", "orjson", "conformance"}:
+        if name.split(".")[0] in {"application_sdk", "libcst", "msgspec", "conformance"}:
             raise ImportError(f"blocked: {name}")
         return None
 

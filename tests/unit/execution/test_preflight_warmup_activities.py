@@ -7,12 +7,12 @@ and the ``{app}:preflight_warmup`` poll activity's reading of a probe's raise.
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
+import msgspec
 import pytest
 
 from application_sdk.errors.leaves import (
@@ -187,7 +187,7 @@ class TestTheCheckActivity:
         )
         row = capture_preflight_outcomes.one
         assert row[WARMUP_DURATION_KEY] == 12_000.0
-        assert json.loads(row[WARMUP_TRANSITIONS_KEY]) == [
+        assert msgspec.json.decode(row[WARMUP_TRANSITIONS_KEY]) == [
             {"state": "cold", "at_ms": 0.0},
             {"state": "ready", "at_ms": 12_000.0},
         ]

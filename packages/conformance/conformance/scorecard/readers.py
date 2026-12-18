@@ -14,11 +14,12 @@ catch-all base tier).
 from __future__ import annotations
 
 import glob as _glob
-import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from pathlib import Path
+
+import msgspec
 
 from conformance.scorecard.schema import (
     CoverageMetrics,
@@ -218,7 +219,7 @@ def parse_coverage_json(path: str | Path) -> CoverageMetrics:
     ``covered_branches`` / ``num_branches`` when branch coverage was enabled,
     else left ``None``.
     """
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    data = msgspec.json.decode(Path(path).read_text(encoding="utf-8"))
     totals = data.get("totals", {})
 
     num_branches = int(totals.get("num_branches", 0) or 0)

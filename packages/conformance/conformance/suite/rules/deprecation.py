@@ -583,7 +583,7 @@ RULES: tuple[RuleDefinition, ...] = (
         canonical_reference=(
             "atlan-openapi-app app/connector.py — every third-party import names a "
             "public module: application_sdk.app, .contracts, .credentials, .errors, "
-            ".observability and .outputs, plus msgspec and orjson. No module under the "
+            ".observability and .outputs, plus msgspec. No module under the "
             "three reference apps' app/ directories imports an underscore-prefixed module "
             "or name it does not own."
         ),

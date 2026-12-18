@@ -29,7 +29,6 @@ recorders, the same way ``test_non_publishing_entrypoint.py`` does it.
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -37,6 +36,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+import msgspec
 import pytest
 from pydantic import Field
 
@@ -79,7 +79,7 @@ def _write_manifest(root: Path, entrypoint: str, *nodes: str) -> str:
         name: {"app_name": "{app_name}", "inputs": {"task_queue": "atlan-{app_name}"}}
         for name in nodes
     }
-    path.write_text(json.dumps({"dag": dag}), encoding="utf-8")
+    path.write_text(msgspec.json.encode({"dag": dag}).decode(), encoding="utf-8")
     return str(relative)
 
 

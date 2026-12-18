@@ -10,9 +10,9 @@ regression it exists to catch, introduced on purpose, has to fail the cell.
 from __future__ import annotations
 
 import asyncio
-import json
 from typing import Any
 
+import msgspec
 import pytest
 
 from application_sdk.errors.leaves import AuthError, SourceUnavailableError
@@ -444,7 +444,7 @@ class TestArguments:
             [PreflightFault.NONE, PreflightFault.AUTH_FAILURE],
             credentials={
                 "host": "db.example",
-                "extra": json.dumps({"password": _PASSWORD}),
+                "extra": msgspec.json.encode({"password": _PASSWORD}).decode(),
             },
         )
         assert report.passed, [r.describe() for r in report.failures]

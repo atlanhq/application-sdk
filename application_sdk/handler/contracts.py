@@ -17,7 +17,6 @@ on ingress (``model_validate``), direct JSON serialization on egress
 
 from __future__ import annotations
 
-import json
 from collections.abc import Awaitable, Callable, Collection
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -33,6 +32,7 @@ from pydantic.alias_generators import to_camel
 
 from application_sdk import _deprecation
 from application_sdk._logging import get_logger
+from application_sdk.common._json_text import ascii_json_text
 from application_sdk.contracts.base import SerializableEnum
 from application_sdk.credentials.extra import parse_credentials_extra
 from application_sdk.credentials.spec import AgentCredentialSpec as _AgentCredentialSpec
@@ -255,7 +255,7 @@ class HandlerCredential(BaseModel):
 def _serialize_credential_value(value: object) -> str:
     if isinstance(value, str):
         return value
-    return json.dumps(value)
+    return ascii_json_text(value)
 
 
 def flatten_credentials_to_pairs(creds_dict: dict[str, Any]) -> list[dict[str, str]]:

@@ -33,7 +33,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Final
 
-import orjson
+import msgspec
 
 from application_sdk.contracts.base import SerializableEnum
 from application_sdk.errors.base import AppError, redact_and_cap, redact_secrets
@@ -174,7 +174,7 @@ def _check_matrix_json(checks: list[PreflightCheck]) -> str:
             "name": check.name,
             "passed": check.passed,
             "error_code": check.error.code if check.error else "",
-            # Publish only a plausible elapsed time; nan/inf (orjson would
+            # Publish only a plausible elapsed time; nan/inf (msgspec would
             # emit null) and negatives collapse to the -1.0 "not measured"
             # sentinel so the ClickHouse row stays numeric for JSONExtract
             # and garbage never reads as a real duration. Never raise — a
@@ -186,7 +186,7 @@ def _check_matrix_json(checks: list[PreflightCheck]) -> str:
         if check.tier is not CheckTier.PREFLIGHT:
             row["tier"] = check.tier.value
         rows.append(row)
-    return orjson.dumps(rows).decode()
+    return msgspec.json.encode(rows).decode()
 
 
 def _primary_failure(result: PreflightOutput, app_name: str) -> FailureDetails:

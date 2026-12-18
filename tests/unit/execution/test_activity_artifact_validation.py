@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, ClassVar, cast
 from unittest.mock import MagicMock, patch
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.app.base import App
@@ -149,7 +149,7 @@ def _events(logger: Any) -> list[dict[str, Any]]:
 
 
 def _ndjson(path: Path, records: list[dict[str, Any]]) -> str:
-    path.write_bytes(b"\n".join(orjson.dumps(r) for r in records) + b"\n")
+    path.write_bytes(b"\n".join(msgspec.json.encode(r) for r in records) + b"\n")
     return str(path)
 
 
@@ -159,7 +159,7 @@ def generated_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     generated = tmp_path / "generated"
     generated.mkdir()
     (generated / "artifact_schemas.json").write_bytes(
-        orjson.dumps({"version": 1, "schemas": _DECLARATIONS})
+        msgspec.json.encode({"version": 1, "schemas": _DECLARATIONS})
     )
     monkeypatch.setattr(
         "application_sdk.validation.sources.CONTRACT_GENERATED_DIR", str(generated)
@@ -282,7 +282,7 @@ def bundle_generated_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
     generated = tmp_path / "generated"
     (generated / "extract").mkdir(parents=True)
     (generated / "extract" / "artifact_schemas.json").write_bytes(
-        orjson.dumps(
+        msgspec.json.encode(
             {
                 "version": 1,
                 "schemas": {
@@ -297,7 +297,7 @@ def bundle_generated_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
         )
     )
     (generated / "artifact_schemas.json").write_bytes(
-        orjson.dumps(
+        msgspec.json.encode(
             {
                 "version": 1,
                 "schemas": {

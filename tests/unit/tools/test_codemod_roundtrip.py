@@ -328,7 +328,7 @@ class TestJsonReport:
         run_codemods(root, dry_run=True, output_json=report_path)
         assert report_path.exists()
 
-        import json
+        import msgspec
 
-        data = json.loads(report_path.read_text())
+        data = msgspec.json.decode(report_path.read_text())
         assert data["connector_type"] is not None

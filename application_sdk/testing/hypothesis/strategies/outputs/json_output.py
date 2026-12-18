@@ -5,8 +5,7 @@ import pandas as pd
 from hypothesis import strategies as st
 from hypothesis.strategies import composite
 
-# Every value a JSON writer can serialise: orjson rejects integers outside the
-# signed 64-bit range.
+# Stay within the signed 64-bit range shared by downstream readers.
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
 
@@ -39,7 +38,7 @@ chunk_size_strategy = st.integers(min_value=1, max_value=10_000)
 
 # Text a source can actually hand the writer: any code point except unpaired
 # surrogates (category Cs), which no UTF-8 input decodes to and which neither
-# pandas nor orjson can encode.
+# pandas nor msgspec can encode.
 _text_characters = st.characters(exclude_categories=("Cs",))
 
 # Strategy for generating column names

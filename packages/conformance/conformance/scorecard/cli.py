@@ -43,9 +43,10 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
-import json
 from pathlib import Path
 from typing import Literal, get_args
+
+import msgspec
 
 from conformance import __version__
 from conformance.scorecard.compute import build_scorecard
@@ -250,7 +251,10 @@ def main(argv: list[str]) -> int:
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(
-        json.dumps(scorecard.model_dump(by_alias=True, exclude_none=True), indent=2)
+        msgspec.json.format(
+            msgspec.json.encode(scorecard.model_dump(by_alias=True, exclude_none=True)),
+            indent=2,
+        ).decode()
         + "\n",
         encoding="utf-8",
     )

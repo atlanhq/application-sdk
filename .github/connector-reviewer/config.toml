@@ -53,7 +53,8 @@ later_round_min_severity = "high" # after round 1, only critical/high may be new
 [dismiss]
 # Who may dismiss a blocking (critical or high) finding with `/review dismiss <id> <reason>`:
 # "anyone" (whoever may comment `/review`, the PR author included: the reason and who gave it
-# are on record in the summary) or "not-author" (someone other than the PR author). Any finding
+# are on record in the summary), "not-author" (someone other than the PR author) or
+# "not-author-unless-admin" (the same, except that an admin of the repository may). Any finding
 # below blocking severity may be dismissed by anyone. reviewer_core/dismiss_policy.py holds
 # the rule.
 blocking = "anyone"

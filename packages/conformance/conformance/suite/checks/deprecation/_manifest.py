@@ -18,11 +18,12 @@ from __future__ import annotations
 
 import ast
 import importlib.resources as _ir
-import json
 import sys
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+
+import msgspec
 
 from conformance.suite.checks._ast_common import discover
 
@@ -183,7 +184,12 @@ def serialize(manifest: Manifest) -> str:
             "functions": dict(manifest.functions),
         },
     }
-    return json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    return (
+        msgspec.json.format(
+            msgspec.json.encode(payload, order="sorted"), indent=2
+        ).decode()
+        + "\n"
+    )
 
 
 def _parse(payload: dict) -> Manifest:
@@ -241,8 +247,8 @@ def load_manifest(path: Path | None = None) -> Manifest:
         print(f"warning: could not read deprecation manifest: {exc}", file=sys.stderr)  # noqa: T201 — stderr diagnostic; stdout carries the SARIF report
         return Manifest(symbols=())
     try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as exc:
+        payload = msgspec.json.decode(text)
+    except msgspec.DecodeError as exc:
         print(  # noqa: T201 — stderr diagnostic; stdout carries the SARIF report
             f"warning: deprecation manifest is malformed JSON ({exc}); "
             "B001 deprecated-symbol detection is disabled until it is regenerated "

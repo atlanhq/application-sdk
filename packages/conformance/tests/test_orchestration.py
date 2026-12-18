@@ -12,9 +12,10 @@ from __future__ import annotations
 import ast
 import importlib
 import importlib.metadata
-import json
 import re
 from pathlib import Path
+
+import msgspec
 
 import conformance
 from conformance.suite.checks._ast_common._safe_swap import (
@@ -380,7 +381,11 @@ def _p004_preplanning_blocks() -> list[re.Pattern[str]]:
     )
     block = re.search(r"```decided-defaults\n(.*?)```", skill.read_text(), re.S)
     assert block is not None
-    rows = [json.loads(line) for line in block.group(1).splitlines() if line.strip()]
+    rows = [
+        msgspec.json.decode(line)
+        for line in block.group(1).splitlines()
+        if line.strip()
+    ]
     return [
         re.compile(r["match"])
         for r in rows

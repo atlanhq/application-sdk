@@ -313,9 +313,10 @@ class TestPrimeFailureClassification:
         source. The redactor must rebuild namedtuples with positional
         expansion so the shape survives; assert the wire shape directly, not
         just secret-absence."""
-        import json
         from dataclasses import dataclass
         from typing import NamedTuple
+
+        import msgspec
 
         from application_sdk.errors.leaves import AuthError
 
@@ -343,7 +344,7 @@ class TestPrimeFailureClassification:
         wire = result.failure.model_dump_json()
         assert "SyntheticValue123" not in wire
         assert "PWD=***" in wire
-        evidence = json.loads(wire)["evidence"]
+        evidence = msgspec.json.decode(wire)["evidence"]
         # 1-field namedtuple keeps its scalar shape — not the silent
         # ``_Solo(dsn=[...])`` retype the iterable-rebuild produced.
         assert evidence["solo"] == ["PWD=***"]
@@ -359,8 +360,9 @@ class TestPrimeFailureClassification:
         pruning must null the back-edge, not drop the field, so a lossy
         implementation cannot pass. Covers both the dict and the list
         self-cycle (each exercises its own guarded branch)."""
-        import json
         from dataclasses import dataclass
+
+        import msgspec
 
         from application_sdk.errors.leaves import AuthError
 
@@ -386,7 +388,7 @@ class TestPrimeFailureClassification:
         wire = result.failure.model_dump_json()
         assert "SyntheticValue123" not in wire
         assert "PWD=***" in wire
-        evidence = json.loads(wire)["evidence"]
+        evidence = msgspec.json.decode(wire)["evidence"]
         # The dict back-edge is pruned to null, the value redacted.
         assert evidence["details"]["self"] is None
         assert evidence["details"]["dsn"] == "PWD=***"

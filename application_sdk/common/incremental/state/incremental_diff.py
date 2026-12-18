@@ -35,7 +35,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import orjson
+import msgspec
 
 from application_sdk.common.atomic import atomic_write
 from application_sdk.common.incremental.helpers import (
@@ -581,7 +581,14 @@ def _write_metadata(
     # stream publish into a skipped one (FND-318).
     metadata_path = incremental_diff_dir.joinpath("metadata.json")
     with atomic_write(metadata_path, operation="diff metadata write") as metadata_file:
-        metadata_file.write(orjson.dumps(metadata, option=orjson.OPT_INDENT_2))
+        metadata_file.write(
+            msgspec.json.format(
+                msgspec.json.encode(
+                    metadata,
+                ),
+                indent=2,
+            )
+        )
     logger.info("Wrote metadata.json: %s", metadata_path)
 
 

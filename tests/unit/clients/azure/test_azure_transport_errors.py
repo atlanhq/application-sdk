@@ -10,12 +10,12 @@ No socket is opened. Every secret and id here is synthetic.
 from __future__ import annotations
 
 import io
-import json
 import socket
 from collections.abc import Callable
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import msgspec
 import pytest
 import requests
 import urllib3
@@ -76,7 +76,7 @@ class _RejectingEntra(HTTPAdapter):
                 },
             )
         raw = urllib3.HTTPResponse(
-            body=io.BytesIO(json.dumps(body).encode()),
+            body=io.BytesIO(msgspec.json.encode(body)),
             status=status,
             headers={"Content-Type": "application/json"},
             preload_content=False,

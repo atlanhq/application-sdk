@@ -36,7 +36,7 @@ from typing import Any, ClassVar
 from urllib.parse import quote
 
 import httpx
-import orjson
+import msgspec
 import pytest
 from typing_extensions import deprecated
 
@@ -472,7 +472,14 @@ class BaseIntegrationTest:
         if summary_dir:
             os.makedirs(summary_dir, exist_ok=True)
         with open(summary_path, "wb") as f:
-            f.write(orjson.dumps(summary, option=orjson.OPT_INDENT_2))
+            f.write(
+                msgspec.json.format(
+                    msgspec.json.encode(
+                        summary,
+                    ),
+                    indent=2,
+                )
+            )
 
         logger.info("Integration test summary written to %s", summary_path)
         return summary_path

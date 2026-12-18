@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 from unittest import mock
 
-import orjson
+import msgspec
 import pytest
 
 import application_sdk.outputs.fetch_failures as fetch_failures
@@ -97,7 +97,7 @@ _PART_KEY = f"{_RUN_PREFIX}/fetch-failures/parts/act-1.ndjson"
 
 
 def _lines(raw: bytes) -> list[dict]:
-    return [orjson.loads(line) for line in raw.splitlines()]
+    return [msgspec.json.decode(line) for line in raw.splitlines()]
 
 
 def _record(i: int = 0, reason=FetchFailureReason.NOT_FOUND) -> None:

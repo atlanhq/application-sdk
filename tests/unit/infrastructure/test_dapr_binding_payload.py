@@ -13,7 +13,7 @@ from __future__ import annotations
 from unittest import mock
 
 import httpx
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.infrastructure._dapr.http import AsyncDaprClient
@@ -23,7 +23,7 @@ PARQUET_BYTES = b"PAR1\x00\x01\xff\xfe\x89PNGPAR1"
 
 def _client_capturing(captured: dict) -> AsyncDaprClient:
     async def _handler(request: httpx.Request) -> httpx.Response:
-        captured["body"] = orjson.loads(request.content)
+        captured["body"] = msgspec.json.decode(request.content)
         return httpx.Response(200, content=b"")
 
     client = AsyncDaprClient()
@@ -77,7 +77,7 @@ class TestTextAndJsonPayloadsAreUnchanged:
         client = _client_capturing(captured)
         try:
             await client.invoke_binding(
-                "eventstore", "create", data=orjson.dumps({"a": 1})
+                "eventstore", "create", data=msgspec.json.encode({"a": 1})
             )
         finally:
             await client._client.aclose()
