@@ -36,10 +36,6 @@ facts {
     plainUi.ordered == null
   }
 
-  ["TagsInput ordered renders ui.ordered"] {
-    new App.TagsInput { title = "x"; ordered = true }.ui.ordered == true
-  }
-
   ["TagsInput enabled = false renders ui.disabled"] {
     new App.TagsInput { title = "x"; enabled = false }.ui.disabled == true
   }

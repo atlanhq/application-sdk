@@ -985,7 +985,8 @@ class TagsInput extends UIElement {
   /// tags is a priority, for example "use the first tag that matches". The
   /// submitted array keeps the order on screen. Renders as `ui.ordered`; unset
   /// (the default) emits no key. A frontend that does not know the key shows
-  /// the plain tags field, which also keeps the order of entry.
+  /// the plain tags field, which also keeps the order of entry. The ranked
+  /// list ignores `allowClear`, `maxTagCount` and `maxTagTextLength`.
   hidden ordered: Boolean?
 
   fixed ui {
