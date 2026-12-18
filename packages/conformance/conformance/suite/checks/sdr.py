@@ -1561,8 +1561,8 @@ def _sdr_setup_forms(root: Path) -> list[tuple[Path, _SetupForm]]:
         if path.name == "manifest.json":
             continue
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            data = msgspec.json.decode(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, msgspec.DecodeError):
             continue
         config = data.get("config") if isinstance(data, dict) else None
         if not isinstance(config, dict):
