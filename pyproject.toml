@@ -88,7 +88,7 @@ dependencies = [
     # Temporal runtime (httpx-retries at L29 is the Dapr HTTP client replacement)
     # >=1.35.0: older wheels bundle the zip crate <9.0.5 (CVE-2026-115905)
     "temporalio>=1.38.0,<2.0.0",
-    "msgspec>=0.23.0,<0.24",
+    "msgspec>=0.23.0,<1.0.0",
     "orjson>=3.11.6,<4.0.0",
     # Disk-backed SpillableDict. Core (not the [storage] extra) because the
     # upload hook's referential-integrity (orphan) pass needs it: as an extra,
