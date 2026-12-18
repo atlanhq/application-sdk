@@ -66,7 +66,7 @@ import types
 import typing
 import warnings
 from collections.abc import Iterable
-from dataclasses import dataclass, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
@@ -286,6 +286,17 @@ def _canonical_default(obj: object) -> object:
     members are sorted by their own canonical encoding: a total order for any
     member type, including members that do not compare (Enums, mixed types).
     """
+    if type(obj) is int and not -(2**63) <= obj < 2**64:
+        raise TypeError("Integer exceeds the config hash range")
+    if is_dataclass(obj) and not isinstance(obj, type):
+        # Sorting applies to mappings, but a dataclass historically retained
+        # declaration order. Encode each field canonically before wrapping it.
+        record = {
+            field.name: msgspec.Raw(_canonical_json(getattr(obj, field.name)))
+            for field in fields(obj)
+            if not field.name.startswith("_")
+        }
+        return msgspec.Raw(msgspec.json.encode(record))
     if isinstance(obj, dict):
         return {key: _canonical_default(val) for key, val in obj.items()}
     if isinstance(obj, (tuple, list)):

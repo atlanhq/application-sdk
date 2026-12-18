@@ -219,16 +219,22 @@ def raw_record_bytes(record: dict[str, Any]) -> bytes:
         UnserializableValue: a value is a type neither msgspec nor
             :func:`orjson_default` can render.
     """
-    if all(
-        type(v) in _PLAIN_TYPES or (type(v) is float and math.isfinite(v))
-        for v in record.values()
-    ):
+    if all(type(key) is str and _plain_value(value) for key, value in record.items()):
         return _asset_encoder.encode(record) + b"\n"
     return _asset_encoder.encode(_prepare_json(record, raw=True)) + b"\n"
 
 
-_PLAIN_TYPES = frozenset((str, int, bool, type(None)))
+_PLAIN_TYPES = frozenset((str, bool, type(None)))
 _asset_encoder = msgspec.json.Encoder(enc_hook=orjson_default)
+
+
+def _plain_value(value: object) -> bool:
+    """Values the encoder can write directly without changing SQL wire bytes."""
+    if type(value) is int:
+        return -(2**63) <= value < 2**64
+    if type(value) is float:
+        return abs(value) < 1e16
+    return type(value) in _PLAIN_TYPES
 
 
 def _dataclass_fields(value: object) -> tuple[dataclasses.Field[Any], ...]:
@@ -238,26 +244,45 @@ def _dataclass_fields(value: object) -> tuple[dataclasses.Field[Any], ...]:
     return ()
 
 
+def _prepare_float(value: float, *, raw: bool) -> object:
+    """Keep the exponent sign for large numbers and SQL text for non-finite values."""
+    if math.isfinite(value):
+        if abs(value) >= 1e16:
+            return msgspec.Raw(float.__repr__(value).encode("ascii"))
+        return value
+    if not raw:
+        return None
+    if math.isnan(value):
+        return "NaN"
+    return "Infinity" if value > 0 else "-Infinity"
+
+
 def _prepare_json(value: object, *, raw: bool) -> object:
     """Preserve SQL wire types that bypass msgspec's enc_hook."""
-    if type(value) in _PLAIN_TYPES:
+    if _plain_value(value):
         return value
+    # A plain integer would have returned above. Reject wider integers and
+    # other types msgspec would silently accept beyond the previous contract.
+    if type(value) is int or isinstance(value, (set, frozenset, msgspec.Raw)):
+        raise UnserializableValue(type(value).__name__)
+    if isinstance(value, float):
+        return _prepare_float(value, raw=raw)
     if isinstance(value, (Decimal, bytes, bytearray)):
         return orjson_default(value)
     if type(value) is datetime:
         return value.isoformat()
-    if isinstance(value, float) and raw and not math.isfinite(value):
-        if math.isnan(value):
-            return "NaN"
-        return "Infinity" if value > 0 else "-Infinity"
     if isinstance(value, dict):
+        if any(not isinstance(k, str) for k in value):
+            raise UnserializableValue("non-string dictionary key")
         return {k: _prepare_json(v, raw=raw) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_prepare_json(v, raw=raw) for v in value]
     if fields := _dataclass_fields(value):
-        return {f.name: _prepare_json(getattr(value, f.name), raw=raw) for f in fields}
-    if isinstance(value, (set, frozenset, msgspec.Raw)):
-        raise UnserializableValue(type(value).__name__)
+        return {
+            f.name: _prepare_json(getattr(value, f.name), raw=raw)
+            for f in fields
+            if not f.name.startswith("_")
+        }
     return value
 
 
