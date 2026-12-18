@@ -172,7 +172,7 @@ _SERIES_META: list[SeriesMeta] = [
             "`suite.checks.error_seam` (P043/P045, scans test files too), "
             "`suite.checks.determinism` (P020–P024, P031, P036, P054, P069), "
             "`suite.checks.app_identity` (P074, folding in P025, K009, K013 and O005), "
-            "`suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), "
+            "`suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051, P075), "
             "`suite.checks.transform_templates` (P040, scans template YAML), "
             "`suite.checks.text_io_encoding` (P046), "
             "`suite.checks.atomic_publish` (P050), "
@@ -585,6 +585,11 @@ _SUPPRESSION_ID_RE = re.compile(r"^(.*?ignore\s*\[)[^\]]*\]")
 # ``#``.  A rule that anchors on both pkl and Python keeps the series form.
 _PYTHON_ANCHORED_RULES: frozenset[str] = frozenset({"K032"})
 
+# Rules whose findings anchor on generated JSON, which holds no comment: their
+# directive lives in the contract (``contract/*.pkl``, ``//`` syntax) and covers
+# every finding of the rule in the app, not one line.
+_CONTRACT_SUPPRESSED_RULES: frozenset[str] = frozenset({"P075"})
+
 
 def _rule_suppression_example(meta: SeriesMeta, rule: RuleDefinition) -> str:
     """The series' suppression directive, re-pointed at exactly ``rule``.
@@ -606,6 +611,8 @@ def _rule_suppression_example(meta: SeriesMeta, rule: RuleDefinition) -> str:
     prefix = m.group(1)
     if rule.id in _PYTHON_ANCHORED_RULES:
         prefix = re.sub(r"^//", "#", prefix)
+    if rule.id in _CONTRACT_SUPPRESSED_RULES:
+        prefix = re.sub(r"^#", "//", prefix)
     return f"{prefix}{rule.id}] intentional: <why this is deliberate here>"
 
 
@@ -640,7 +647,15 @@ def _render_rule_file(meta: SeriesMeta, rule: RuleDefinition) -> str:
     )
     lines.append("")
     successor = _successor(rule)
-    if successor is None:
+    if successor is None and rule.id in _CONTRACT_SUPPRESSED_RULES:
+        lines.append(
+            "Findings anchor on generated JSON, which holds no comment. Suppress a "
+            "deliberate exception with a line of its own in any `contract/*.pkl`; it "
+            f"covers every {rule.id} finding of the app:"
+        )
+        lines.append("")
+        lines.append(f"```pkl\n{_rule_suppression_example(meta, rule)}\n```")
+    elif successor is None:
         lines.append(
             "Suppress a finding on the violating line or the line directly above it:"
         )

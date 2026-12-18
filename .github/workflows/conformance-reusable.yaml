@@ -495,7 +495,7 @@ jobs:
       - name: "Set up uv"
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.13"
+          version: "0.13.14"
 
       # Private atlanhq git deps: a read-only fleet App token scoped to the
       # private repos the app names (none named: no mint). It only reaches

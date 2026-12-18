@@ -42,8 +42,8 @@ logger = get_logger(__name__)
 
 #: Prefix on credential field values that indicates the referenced file lives
 #: in the customer's DEPLOYMENT Dapr object store binding (configured during
-#: SDR setup). Intended for **non-secret companion files** that just happen
-#: to be bundled into the same credential payload — see ``resolve_credential_file``.
+#: SDR setup). Non-secret companion files, and sensitive files that the
+#: customer's secret store cannot hold — see ``resolve_credential_file``.
 OBJECT_STORE_PREFIX = "objectstore://"
 
 
@@ -189,8 +189,8 @@ async def resolve_credential_file(
        ``DEPLOYMENT_OBJECT_STORE_NAME`` Dapr binding during SDR setup. The
        SDK streams it down via that existing binding at activity runtime.
 
-       This branch is intended for **non-secret companion files** that
-       ride alongside a true credential — e.g. a Kerberos krb5.conf or a
+       The usual case is a **non-secret companion file** that rides
+       alongside a true credential — e.g. a Kerberos krb5.conf or a
        publicly-signed CA certificate. These files don't need
        secret-manager-grade controls, but they also don't need to be
        transferred through Atlan's infrastructure when the customer
@@ -201,11 +201,15 @@ async def resolve_credential_file(
        configured), and the file content never traverses Atlan — only the
        path string does.
 
-       **Not** intended for true secrets. Anything sensitive (passwords,
-       keytabs, private keys) belongs in the secret-store branch (#3
-       below) so it benefits from secret-manager controls (audit, rotation,
-       break-glass). Use this branch only for the non-secret companion
-       files that ship alongside a credential.
+       Sensitive files (keytabs, private keys, wallets) go in the
+       secret-store branch (#3 below) by default, so they get
+       secret-manager controls (audit, rotation, break-glass). This
+       branch is also accepted for them when the secret store can't hold
+       the file: it exceeds the secret manager's value-size cap, or the
+       customer's security policy keeps such files out of it. The
+       customer then restricts access to that path in their bucket. This
+       matches the SDR guide's "Configure file inputs for workflow
+       execution". Passwords stay in the secret store.
 
     3. **Base64-encoded file content** (raw string, no prefix):
        ``"BQIAAAABAAoASElWRS5MT0NBTA..."``. Used for **true secrets** — the
@@ -691,8 +695,9 @@ async def _resolve_credential_file_content(
     _require_bare_filename(filename)
 
     # 2. Customer's DEPLOYMENT object store — explicit objectstore:// prefix.
-    #    Intended for non-secret companion files (krb5.conf, public CA certs)
-    #    bundled with the credential. See resolve_credential_file's docstring.
+    #    Non-secret companion files (krb5.conf, public CA certs), and
+    #    sensitive files the secret store can't hold. See
+    #    resolve_credential_file's docstring.
     if stripped.startswith(OBJECT_STORE_PREFIX):
         key = stripped[len(OBJECT_STORE_PREFIX) :]
         # Reject absolute keys, rooted or drive-qualified (normalize_key would

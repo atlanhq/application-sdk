@@ -69,7 +69,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.13"
+          version: "0.13.14"
 
       - name: Verify every cited application_sdk path, module and symbol exists
         working-directory: packages/conformance
@@ -110,7 +110,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.13"
+          version: "0.13.14"
 
       - name: Verify every cited path, line span and symbol exists
         working-directory: packages/conformance

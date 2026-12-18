@@ -493,6 +493,9 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
     # P051: SDR interactive-setup SDK floor — only apps declare
     # self_deployed_runtime and lock a consumed application-sdk version; the SDK
     # itself is neither an SDR app nor a consumer of its own wheel (DISTR-752).
+    # P075: SDR setup form must render test auth / preflight / metadata filter
+    # trees in agent mode — only apps declare self_deployed_runtime and ship a
+    # generated setup form; the SDK ships neither.
     # P043/P045: error-seam — apps must build control flow on the SDK's public
     # error surface (application_sdk.errors.__all__), not on an internal error
     # class that can move, or stop being the one a boundary raises, in a minor
@@ -549,6 +552,7 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
         "P072",
         "P073",
         "P074",
+        "P075",
         "C002",
         "D001",
         "D002",
@@ -845,6 +849,10 @@ def test_catalog_p_series_present() -> None:
     application-sdk below 3.30.0, the floor at which the interactive setup
     surfaces (test auth / preflight / metadata browsing) become available; a WARN
     readiness nudge, not a data-loss bug (DISTR-752).
+    P075 is SdrInteractiveSetupWidgetsHidden — an SDR app's generated setup form
+    that, in agent mode, renders no Test Authentication, no preflight check, or
+    swaps/hides a metadata filter tree the non-agent modes render; the form-side
+    counterpart of P051's worker floor.
     P052 is EntitySerializationBypass — app code serializing a pyatlan asset
     itself (to_nested_bytes / to_nested_dict / pyatlan_v9 to_atlas_format)
     instead of through the SDK's entity_bytes seam (FND-2725).
@@ -947,6 +955,7 @@ def test_catalog_p_series_present() -> None:
         "P072",
         "P073",
         "P074",
+        "P075",
     }
     missing = expected - p_ids
     assert not missing, f"Missing P-series rules: {missing}"
