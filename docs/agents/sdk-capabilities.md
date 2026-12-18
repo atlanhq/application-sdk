@@ -2223,7 +2223,7 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 
 - **Import:** `from application_sdk.common.asset_serialization import orjson_default`
 - **Signature:** `orjson_default(obj: Any) -> Any`
-- **Summary:** Prepare SQL values for JSON, retaining the public helper name.
+- **Summary:** ``orjson.dumps(..., default=orjson_default)`` hook, kept for callers still on orjson.
 - **Defined in:** `application_sdk/common/asset_serialization.py`
 
 #### `other_published_workflows`
