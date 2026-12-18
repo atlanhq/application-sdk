@@ -26,6 +26,7 @@ from application_sdk.common.asset_serialization import (
     NestedBytesAsset,
     NestedDictAsset,
     entity_bytes,
+    json_enc_hook,
     orjson_default,
     raw_record_bytes,
 )
@@ -75,7 +76,7 @@ class NotAnAsset:
 
 
 class Unrenderable:
-    """A nested value neither msgspec nor ``orjson_default`` can render.
+    """A nested value neither msgspec nor ``json_enc_hook`` can render.
 
     Deliberately not a ``dataclass``: msgspec serialises those natively, so
     ``NotAnAsset`` would sail through as a nested value even though it is
@@ -708,7 +709,7 @@ class TestRawRecordBytes:
     def test_null_stays_null(self):
         assert msgspec.json.decode(raw_record_bytes({"n": None})) == {"n": None}
 
-    def test_decimal_and_bytes_go_through_orjson_default(self):
+    def test_decimal_and_bytes_go_through_json_enc_hook(self):
         out = msgspec.json.decode(
             raw_record_bytes(
                 {"d": Decimal("NaN"), "b": b"hi", "big": Decimal("1E+400")}
@@ -721,17 +722,17 @@ class TestRawRecordBytes:
         assert raw_record_bytes({"a": 1}).endswith(b"\n")
 
 
-class TestOrjsonDefault:
+class TestJsonEncHook:
     def test_decimal_becomes_float(self):
-        assert orjson_default(Decimal("1.5")) == 1.5
+        assert json_enc_hook(Decimal("1.5")) == 1.5
 
     @pytest.mark.parametrize("text", ["1.5", "1.50", "0.1", "42", "-0", "1E+2"])
     def test_decimal_a_float_states_exactly_keeps_its_old_bytes(self, text):
         # Values whose float text already says the exact number must not
         # change bytes: raw JSONL feeds change detection between runs.
-        assert msgspec.json.encode(
-            orjson_default(Decimal(text))
-        ) == msgspec.json.encode(float(text))
+        assert msgspec.json.encode(json_enc_hook(Decimal(text))) == msgspec.json.encode(
+            float(text)
+        )
 
     def test_decimal_past_2_53_round_trips_to_the_same_integer(self):
         # float() would give 9007199254740992.0 — one digit off.
@@ -759,14 +760,17 @@ class TestOrjsonDefault:
             (b"hello", b'{"n":"hello"}'),
         ],
     )
-    def test_orjson_default_still_works_as_an_orjson_default_hook(
-        self, value, expected
-    ):
+    def test_legacy_encoders_still_accept_the_deprecated_hooks(self, value, expected):
         # Callers still on orjson pass it as ``default=``; msgspec.Raw is not
         # something orjson can encode, so the hook must hand back a Fragment.
         orjson = pytest.importorskip("orjson")
 
-        assert orjson.dumps({"n": value}, default=orjson_default) == expected
+        from application_sdk.templates.sql_app import _orjson_default
+
+        for hook in (orjson_default, _orjson_default):
+            with pytest.warns(DeprecationWarning, match="json_enc_hook"):
+                assert orjson.dumps({"n": value}, default=hook) == expected
+        assert msgspec.json.encode({"n": json_enc_hook(value)}) == expected
 
     def test_large_decimal_keeps_the_exponent_sign_a_float_gets(self):
         # Decimal("1E+22") reads back exactly as a float; it must be written
@@ -795,18 +799,18 @@ class TestOrjsonDefault:
         assert out["n"] == "1E+400"
 
     def test_bytes_become_text(self):
-        assert orjson_default(b"hello") == "hello"
+        assert json_enc_hook(b"hello") == "hello"
 
     def test_bytearray_becomes_text(self):
-        assert orjson_default(bytearray(b"hello")) == "hello"
+        assert json_enc_hook(bytearray(b"hello")) == "hello"
 
     def test_undecodable_bytes_are_replaced_not_raised(self):
-        assert orjson_default(b"\xff") == "�"
+        assert json_enc_hook(b"\xff") == "�"
 
     def test_undecodable_bytes_log_the_replacement_warning(self, monkeypatch):
         monkeypatch.setattr(sql_typecasters, "_replacement_total", 0)
         with patch.object(sql_typecasters, "logger") as mock_logger:
-            out = orjson_default(b"caf\xe9")
+            out = json_enc_hook(b"caf\xe9")
 
         assert out == "caf�"
         mock_logger.warning.assert_called_once()
@@ -818,14 +822,14 @@ class TestOrjsonDefault:
     def test_valid_utf8_bytes_log_nothing(self, monkeypatch):
         monkeypatch.setattr(sql_typecasters, "_replacement_total", 0)
         with patch.object(sql_typecasters, "logger") as mock_logger:
-            out = orjson_default("café".encode())
+            out = json_enc_hook("café".encode())
 
         assert out == "café"
         mock_logger.warning.assert_not_called()
 
     def test_unknown_type_raises_typeerror_for_the_orjson_protocol(self):
         with pytest.raises(TypeError):
-            orjson_default(NotAnAsset(name="x"))
+            json_enc_hook(NotAnAsset(name="x"))
 
     def test_dict_branch_uses_the_default(self):
         payload = {"attributes": {"rows": Decimal("42"), "blob": b"bin"}}

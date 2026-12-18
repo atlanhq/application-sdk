@@ -103,8 +103,10 @@ from application_sdk.clients._sql_failure_classifier import (
     exception_class_names,  # noqa: F401
     root_cause,
 )
-from application_sdk.common.asset_serialization import entity_bytes  # noqa: F401
-from application_sdk.common.asset_serialization import orjson_default as _orjson_default  # noqa: F401
+from application_sdk.common.asset_serialization import (
+    _legacy_json_default,
+    entity_bytes,  # noqa: F401
+)
 from application_sdk.common.entity_envelope import (
     DEFAULT_ENVELOPE,
     EntityDecorations,
@@ -188,6 +190,16 @@ __all__ = [
     "ExtractionOutput",
     "SqlApp",
 ]
+
+
+@deprecated(
+    "_orjson_default is deprecated. Use application_sdk.common.asset_serialization."
+    "json_enc_hook with msgspec.json or raw_record_bytes for SQL rows. "
+    "Will be removed in v4.0.0."
+)
+def _orjson_default(obj: object) -> object:
+    """Preserve the historical SQL template import and its Fragment return type."""
+    return _legacy_json_default(obj)
 
 
 logger = get_logger(__name__)

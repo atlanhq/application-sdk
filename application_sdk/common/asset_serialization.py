@@ -67,6 +67,7 @@ from decimal import Decimal
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
 import msgspec
+from typing_extensions import deprecated
 
 from application_sdk.clients.sql_typecasters import _tolerant_utf8_decode
 from application_sdk.common.entity_envelope import (
@@ -91,6 +92,7 @@ __all__ = [
     "ModelDumpAsset",
     "UnserializableValue",
     "entity_bytes",
+    "json_enc_hook",
     "orjson_default",
     "raw_record_bytes",
 ]
@@ -131,7 +133,7 @@ class ModelDumpAsset(Protocol):
 
 @dataclass(kw_only=True)
 class UnserializableValue(InternalError, TypeError):
-    """A nested value ``orjson_default`` cannot render, naming its type.
+    """A nested value ``json_enc_hook`` cannot render, naming its type.
 
     Keep TypeError compatibility and report only the offending type.
     """
@@ -147,17 +149,18 @@ class UnserializableValue(InternalError, TypeError):
         self.type_name = type_name
 
 
+@deprecated(
+    "orjson_default is deprecated. Use json_enc_hook with msgspec.json or "
+    "raw_record_bytes for SQL rows. Will be removed in v4.0.0."
+)
 def orjson_default(obj: Any) -> Any:
-    """``orjson.dumps(..., default=orjson_default)`` hook, kept for callers still on orjson.
+    """Keep the legacy encoder's Fragment contract until consumers migrate."""
+    return _legacy_json_default(obj)
 
-    The SDK itself encodes with msgspec through a private hook that renders
-    the same values (see :func:`_msgspec_default`). This public helper keeps
-    its orjson contract until downstream callers migrate (FND-6483): where the
-    msgspec hook returns ``msgspec.Raw`` (a ``Decimal`` written with its own
-    digits), this returns the ``orjson.Fragment`` orjson needs, with the same
-    bytes. Every other return value, and every raise, is identical.
-    """
-    value = _msgspec_default(obj)
+
+def _legacy_json_default(obj: object) -> object:
+    """Adapt raw numeric fragments for callers still using the legacy encoder."""
+    value = json_enc_hook(obj)
     if isinstance(value, msgspec.Raw):
         # Imported here, not at module level: only a caller still on orjson
         # reaches this branch, and orjson leaves the SDK in FND-6484.
@@ -169,7 +172,7 @@ def orjson_default(obj: Any) -> Any:
     return value
 
 
-def _msgspec_default(obj: object) -> object:
+def json_enc_hook(obj: object) -> object:
     """Prepare SQL values for JSON: the SDK's msgspec ``enc_hook``.
 
     msgspec handles decimals and bytes natively as strings and base64.
@@ -221,7 +224,7 @@ def raw_record_bytes(record: dict[str, Any]) -> bytes:
     """Encode one source record as a raw-JSONL line, newline included.
 
     The shared encoder for every raw-JSONL writer (``SqlApp``'s extract is the
-    first). Non-JSON types go through :func:`_msgspec_default`. Non-finite
+    first). Non-JSON types go through :func:`json_enc_hook`. Non-finite
     floats are rewritten first, because msgspec encodes a native ``float``
     itself and writes ``NaN``, ``Infinity`` and ``-Infinity`` as ``null`` —
     the same bytes as SQL NULL. Drivers return them as ``float`` for DOUBLE,
@@ -239,7 +242,7 @@ def raw_record_bytes(record: dict[str, Any]) -> bytes:
 
     Raises:
         UnserializableValue: a value is a type neither msgspec nor
-            :func:`_msgspec_default` can render.
+            :func:`json_enc_hook` can render.
     """
     if all(type(key) is str and _plain_value(value) for key, value in record.items()):
         return _asset_encoder.encode(record) + b"\n"
@@ -247,7 +250,7 @@ def raw_record_bytes(record: dict[str, Any]) -> bytes:
 
 
 _PLAIN_TYPES = frozenset((str, bool, type(None)))
-_asset_encoder = msgspec.json.Encoder(enc_hook=_msgspec_default)
+_asset_encoder = msgspec.json.Encoder(enc_hook=json_enc_hook)
 
 
 def _plain_value(value: object) -> bool:
@@ -290,7 +293,7 @@ def _prepare_json(value: object, *, raw: bool) -> object:
     if isinstance(value, float):
         return _prepare_float(value, raw=raw)
     if isinstance(value, (Decimal, bytes, bytearray)):
-        return _msgspec_default(value)
+        return json_enc_hook(value)
     if type(value) is datetime:
         return value.isoformat()
     if isinstance(value, dict):
@@ -309,9 +312,9 @@ def _prepare_json(value: object, *, raw: bool) -> object:
 
 
 def _decimal_to_json(value: Decimal) -> float | str | msgspec.Raw:
-    """Render *value* for :func:`_msgspec_default` without changing what it says.
+    """Render *value* for :func:`json_enc_hook` without changing what it says.
 
-    See :func:`_msgspec_default` for the three cases. The ``float`` case is
+    See :func:`json_enc_hook` for the three cases. The ``float`` case is
     checked by reading msgspec's own output for the ``float`` (its shortest
     round-trip text, which ``repr`` matches) back as a ``Decimal``: equal means
     the bytes written already state the exact value.

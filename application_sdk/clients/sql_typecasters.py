@@ -60,7 +60,7 @@ distinguishes them, and what makes "did this run take the tolerant path?"
 answerable after the fact instead of inferred.
 
 The same decoder renders ``bytes`` values in
-:func:`application_sdk.common.asset_serialization.orjson_default`, so a
+:func:`application_sdk.common.asset_serialization.json_enc_hook`, so a
 non-UTF-8 blob column written to raw JSONL emits this WARNING too.
 
 Tracking: CONAT-767 (injection point), WARE-970 (original intent).
