@@ -1,18 +1,12 @@
-// FND-6512: two typed publish-app args.
-//
-// - `ZeroOutSpec.deleteMissingConnection` renders `zero_out_config.delete_missing_connection`
-//   (publish `ZeroOutSpec.delete_missing_connection: bool = False`).
-// - `LineagePublishNode.appendOnlyConfig` renders `append_only_config: {"types": [...]}`
-//   (publish `AppendOnlySpec.types: List[str]`, each `[A-Za-z0-9_]+`).
-//
-// Both default to null and then omit their key, so contracts that do not set
-// them render exactly as before.
+// FND-6512: `LineagePublishNode.appendOnlyConfig` renders
+// `append_only_config: {"types": [...]}` (publish `AppendOnlySpec.types:
+// List[str]`, each `[A-Za-z0-9_]+`). It defaults to null and then omits the
+// arg, so contracts that do not set it render exactly as before.
 
 amends "pkl:test"
 
 import "pkl:json"
 import "../examples/publish-controls/app.pkl" as publishControlsApp
-import "fixtures/publish_zero_out.pkl" as zeroOutApp
 import "fixtures/lineage_publish_pipeline.pkl" as lineagePipelineApp
 import "../src/App.pkl" as App
 
@@ -25,17 +19,6 @@ local function err(m: Module): String = module.catch(() -> render(m))
 
 local exampleDag = dagOf(publishControlsApp)
 
-// The publish-controls example with its zero-out flag set to `value`.
-local function withMissingConnection(value: Boolean?) = (publishControlsApp) {
-  pipeline {
-    publish {
-      zeroOutConfig {
-        deleteMissingConnection = value
-      }
-    }
-  }
-}
-
 // The publish-controls example with the lineage publish's append-only spec replaced.
 local function withAppendOnly(spec: App.AppendOnlySpec?) = (publishControlsApp) {
   extraNodes {
@@ -46,22 +29,6 @@ local function withAppendOnly(spec: App.AppendOnlySpec?) = (publishControlsApp) 
 }
 
 facts {
-  ["deleteMissingConnection = true renders inside zero_out_config"] {
-    exampleDag["publish"]["inputs"]["args"]["zero_out_config"]["delete_missing_connection"] == true
-  }
-
-  ["deleteMissingConnection = false renders false, not an absent key"] {
-    dagOf(withMissingConnection(false))["publish"]["inputs"]["args"]["zero_out_config"]["delete_missing_connection"] == false
-  }
-
-  ["An unset deleteMissingConnection omits the key and leaves the spec's other keys as they were"] {
-    let (spec = dagOf(withMissingConnection(null))["publish"]["inputs"]["args"]["zero_out_config"])
-      !spec.containsKey("delete_missing_connection")
-        && spec.keys == Set("exclude", "attrs", "root_attrs")
-    zeroOutApp.output.files["app/generated/manifest.json"].text.contains("\"root_attrs\":{\"classifications\":[]}}")
-    !zeroOutApp.output.files["app/generated/manifest.json"].text.contains("delete_missing_connection")
-  }
-
   ["appendOnlyConfig renders append_only_config on the lineage publish node"] {
     exampleDag["lineage-publish"]["inputs"]["args"]["append_only_config"]["types"].toList() == List("Process")
     let (dag = dagOf(withAppendOnly(new App.AppendOnlySpec { types { "DatabricksGenieAgent"; "DatabricksDashboard" } })))

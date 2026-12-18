@@ -1,7 +1,6 @@
 /// Minimal example demonstrating publish input opt-out, publish executor
-/// templating, the optional non-data prefix hand-off, the typed zero-out spec
-/// (with its missing-connection guard), a lineage publish with a typed
-/// append-only spec, compact activity labels, and workflow-safe error handling for
+/// templating, the optional non-data prefix hand-off, the typed zero-out spec,
+/// a lineage publish with a typed append-only spec, compact activity labels, and workflow-safe error handling for
 /// toolkit-managed extract/publish nodes.
 ///
 /// The app keeps the standard extract -> publish DAG, suppresses toolkit
@@ -49,9 +48,6 @@ pipeline {
       rootAttrs {
         ["classifications"] = new Listing {}
       }
-      // Mark a stale row deleted, instead of UPSERTing it, when its connection
-      // no longer exists in Atlas. Unset omits the key (publish's default: off).
-      deleteMissingConnection = true
     }
     errorHandling = new ErrorHandlingConfig {
       startToCloseTimeoutSeconds = 14400

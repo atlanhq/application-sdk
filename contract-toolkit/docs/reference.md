@@ -2993,7 +2993,6 @@ class ZeroOutSpec {
   exclude: Listing<AtlasIdentifier>?             // required; `exclude {}` = zero out every type
   attrs: Mapping<AtlasIdentifier, Any> = new Mapping {}      // -> entity.attributes
   rootAttrs: Mapping<AtlasIdentifier, Any> = new Mapping {}  // -> entity root, emitted as root_attrs
-  deleteMissingConnection: Boolean? = null   // -> delete_missing_connection; null omits it (publish default false)
 }
 
 typealias AtlasIdentifier = String(matches(Regex("[A-Za-z_][A-Za-z0-9_]*")))
@@ -3049,17 +3048,6 @@ Write `exclude {}` to opt into it; leaving `exclude` unset fails generation.
 Keys publish reserves are rejected rather than silently discarded: `attrs`
 cannot set `qualifiedName` or `isPartial` (publish assigns both after applying
 `attrs`), and `rootAttrs` cannot set `typeName` or `attributes`.
-
-`deleteMissingConnection: Boolean? = null` renders `delete_missing_connection`
-inside the same object (publish's `ZeroOutSpec.delete_missing_connection`,
-default `false`). When `true`, publish snapshots the tenant's ACTIVE connections
-before the diff, and a zero-out row whose connection no longer exists in Atlas
-is marked deleted instead of UPSERTed (an UPSERT onto an asset of a deleted
-connection fails with ATLAS-403 and would repeat every run). Publish applies it
-only when the node's `executor_enabled` is also true, and a failed connection
-snapshot fails the run. Use it on an enricher whose stale diff can reference a
-connection that has since been deleted (dbt). Unset omits the key, so existing
-specs render exactly as before; it changes nothing outside `zero_out_config`.
 
 **Why a typed class and not a plain `Mapping`.** Inside one publish args block,
 `null` is used with two opposite meanings, and no single renderer setting serves
