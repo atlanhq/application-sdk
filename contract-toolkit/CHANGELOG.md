@@ -6,6 +6,20 @@ Release notes are generated from [conventional commit](https://www.conventionalc
 messages. Every merge to `main` that touches `contract-toolkit/` files auto-creates or
 updates a release PR — see `.github/workflows/contract-toolkit-release.yml`.
 
+## [1.3.0] - 2026-12-18
+
+### Features
+
+- setup-form widgets apps hand-splice today [FND-6511] (#5729) ([a78ddc8](https://github.com/atlanhq/application-sdk/commit/a78ddc8))
+- conditional credential fields and shared extra-section layout [FND-6510] (#5728) ([d8e1d63](https://github.com/atlanhq/application-sdk/commit/d8e1d63))
+- multi-select connection type and append-only lineage publish arg [FND-6512] (#5726) ([28a7779](https://github.com/atlanhq/application-sdk/commit/28a7779))
+- trigger min interval, connectorType default, credential logo and auth-help fix [FND-6509] (#5725) ([f349be9](https://github.com/atlanhq/application-sdk/commit/f349be9))
+- emit a bundle entrypoint's _input.py to an importable directory [FND-6454] (#5703) ([b720ee7](https://github.com/atlanhq/application-sdk/commit/b720ee7))
+
+### Other changes
+
+- refactor(json): migrate SDK and conformance to msgspec.json [FND-6467] (#5717) ([7fe6c24](https://github.com/atlanhq/application-sdk/commit/7fe6c24))
+
 ## [1.2.0] - 2026-12-15
 
 ### Features
