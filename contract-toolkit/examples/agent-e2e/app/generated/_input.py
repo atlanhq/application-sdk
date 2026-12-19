@@ -7,4 +7,5 @@ from application_sdk.templates.contracts import ExtractionInput
 
 
 class AppInputContract(ExtractionInput):
+    preflight_check: str = ""
     agent_e2e_credential: CredentialRef | None = None
