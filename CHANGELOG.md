@@ -2,6 +2,19 @@
 
 Releases from earlier major versions are archived in [docs/changelog/](https://github.com/atlanhq/application-sdk/tree/main/docs/changelog), one file per major.
 
+## v3.67.1 (December 19, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.67.0...v3.67.1
+
+### Chores
+
+- update github-actions (#5741) (by @renovate[bot] in [643d705](https://github.com/atlanhq/application-sdk/commit/643d705))
+- update google-github-actions/auth digest to 9f73408 (#5743) (by @renovate[bot] in [fe443e5](https://github.com/atlanhq/application-sdk/commit/fe443e5))
+- update postgres:19.0 docker digest to d11f64f (#5744) (by @renovate[bot] in [4ec62b1](https://github.com/atlanhq/application-sdk/commit/4ec62b1))
+- update postgres:19.0 docker digest to 063f4a7 (#5745) (by @renovate[bot] in [3cd9fa3](https://github.com/atlanhq/application-sdk/commit/3cd9fa3))
+- update postgres:19.0 docker digest to f8f9045 (#5746) (by @renovate[bot] in [f0ddac1](https://github.com/atlanhq/application-sdk/commit/f0ddac1))
+
+
 ## v3.67.0 (December 18, 2026)
 
 Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.66.0...v3.67.0
