@@ -25,7 +25,7 @@ services:
 
   # Temporal persistence. No host port: only the temporal container talks to it.
   postgresql:
-    image: postgres:19.0@sha256:063f4a764cad949f953a00cc1495682c3f4cffdf8412b2c9270984041e274027
+    image: postgres:19.0@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
     environment:
       POSTGRES_PASSWORD: temporal
       POSTGRES_USER: temporal
