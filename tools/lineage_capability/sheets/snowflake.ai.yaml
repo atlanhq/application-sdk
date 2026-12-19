@@ -1,0 +1,94 @@
+# AI half of the Snowflake sheet. Every leaf fact: by: ai + cite. Written by reading code at atlan-snowflake-app@07bf923.
+raw_material:
+  - kind: definitions
+    what: >-
+      Crawler-extracted object definitions. Every transformed entity whose template carries a `definition` attribute
+      (Table template = tables, views, materialised views, dynamic tables via view_definition; SnowflakeStream with a
+      synthesised CREATE STREAM text; SnowflakePipe as 'create or replace pipe ... as <COPY>'; Procedure body, account-usage strategy only: `definition` is empty under information-schema, the default) is sent to
+      QueryIntelligenceWorkflow (parsing_mode competitive, vendor snowflake) -> LineageWorkflow (run_role crawler,
+      unified_view_lineage) -> lineage-publish. Functions carry functionDefinition, a different attribute, and are not
+      in the QI input key (sql_key is attributes.definition).
+    by: ai
+    cite: "atlan-snowflake-app@07bf923 app/generated/crawler/manifest.json:91-167; app/transform/templates/table.yaml:57-63; app/transform/templates/stream.yaml:79-99; app/transform/templates/pipe.yaml:32-44; app/transform/templates/procedure.yaml:32-44"
+    needs:
+      - {text: "View Definition Lineage toggle (enable-lineage), default true; false skips qi, lineage-app and lineage-publish via a flag parquet + SQL-condition gate", by: ai, cite: "atlan-snowflake-app@07bf923 app/pipeline/crawler/au/orchestration.py:299-306; app/generated/crawler/snowflake-crawler.json:759-770"}
+      - {text: "Lineage build needs the same run's publish to succeed (lineage-app waits on qi AND publish); lineage-publish only runs on tag view-lineage-produced", by: ai, cite: "atlan-snowflake-app@07bf923 app/generated/crawler/manifest.json:129-201"}
+      - {text: "Metadata read privileges per extract strategy: information-schema (default) per database, or account-usage which needs IMPORTED PRIVILEGES on database SNOWFLAKE", by: ai, cite: "atlan-snowflake-app@07bf923 app/handler/CLAUDE.md:67-71"}
+  - kind: query_log
+    what: >-
+      Miner: ACCOUNT_USAGE.QUERY_HISTORY LEFT JOIN ACCESS_HISTORY (used only for ROOT_QUERY_ID), successful queries
+      except a fixed list of non-lineage query types (GRANT, SHOW, DROP, UNLOAD, EXECUTE_TASK, ...) -> QueryIntelligence
+      (parsing_mode fallback, QUERY_TEXT/DATABASE_NAME/SCHEMA_NAME keys) -> LineageWorkflow (run_role miner, parent-job
+      scoping, routine mappings) -> publish. Lineage is reconstructed by parsing SQL text, not read from
+      ACCESS_HISTORY.OBJECTS_MODIFIED.
+    by: ai
+    cite: "atlan-snowflake-app@07bf923 app/sql/miner/extract_miner_query_history.sql:47-70; app/generated/miner/manifest.json:95-238"
+    needs:
+      - {text: "Read access to SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY and ACCESS_HISTORY (both REQUIRED preflight probes) plus USAGE on a warehouse (warehouseAccessCheck)", by: ai, cite: "atlan-snowflake-app@07bf923 app/handler/CLAUDE.md:40"}
+      - {text: "Crawler must have run first: miner reads the connection cache that publish-app wrote during the prior crawler run", by: ai, cite: "atlan-snowflake-app@07bf923 app/pipeline/contracts.py:1363-1366"}
+    time_window:
+      - {text: "UI start date (miner-start-time-epoch): 2 to 14 days back, default 3; marker-based incremental afterwards", by: ai, cite: "atlan-snowflake-app@07bf923 app/generated/miner/snowflake-miner.json:397-410"}
+      - {text: "Hidden floor miner-lookback-days default 30 applied to missing AND stale markers; range end = now - miner-au-latency-hours (default 3h) because ACCOUNT_USAGE lags", by: ai, cite: "atlan-snowflake-app@07bf923 app/pipeline/miner/tasks.py:455-472; app/extract/models.py:390-391"}
+  - kind: native
+    what: >-
+      Snowflake native lineage (ACCESS_HISTORY.OBJECTS_MODIFIED) is declared in the form (native-lineage-active, hidden,
+      default false) and passed to the extract node, but no app code reads ACCESS_HISTORY.OBJECTS_MODIFIED or the flag;
+      treated as inert.
+    by: ai
+    cite: "atlan-snowflake-app@07bf923 contract/miner.pkl:156-158; contract/manifest-extract-args-miner.json:25"
+    needs: []
+  - kind: definitions
+    what: >-
+      Declarative (Keifu) records written by the CRAWLER and published by the MINER's keifu node: (a) inbound shares,
+      one record per shared object, matched to the provider side by connectionSourceAccountIdentifier; (b) semantic views,
+      one record per hop base object -> logical table -> semantic view, with field-level SELECT for column lineage.
+    by: ai
+    cite: "atlan-snowflake-app@07bf923 app/extract/shares_contract.py:1-17; app/extract/semantic_views.py:619-640; app/generated/miner/manifest.json:307-338"
+    needs:
+      - {text: "Shares: information-schema strategy only (listings/shares are IS-only) and enable-listings-and-shares (code default true, no UI toggle); soft-fails with a WARNING if IS.SHARES is unreadable", by: ai, cite: "atlan-snowflake-app@07bf923 app/extract/models.py:285-287; app/handler/CLAUDE.md:44"}
+      - {text: "Semantic views: enable-semantic-views (default false) AND the miner must be scheduled (miner's keifu node reads the shares-contract prefix, which also holds semantic-lineage.json)", by: ai, cite: "atlan-snowflake-app@07bf923 app/extract/semantic_views.py:453-465; app/pipeline/crawler/shared_tasks.py:698-760"}
+      - {text: "Semantic views only: a base object that was not crawled gets no base hop (Keifu would drop a record whose source is not in the catalog)", by: ai, cite: "atlan-snowflake-app@07bf923 app/extract/semantic_views.py:619-640"}
+  - kind: none
+    what: >-
+      Stages (enable-stages, default false), listings and shares assets are crawled as catalog metadata. Stage keeps its
+      external URL as an attribute only; no edge to object-store assets.
+    by: ai
+    cite: "atlan-snowflake-app@07bf923 app/transform/templates/stage.yaml:25-36"
+    needs:
+      - {text: "enable-stages default false; AU strategy needs a readable ACCOUNT_USAGE.STAGES (REQUIRED check when enabled)", by: ai, cite: "atlan-snowflake-app@07bf923 app/handler/preflight/registry.py:101,266-270"}
+
+within_system:
+  - {from: [Table, View, MaterialisedView, SnowflakeDynamicTable], to: [View, MaterialisedView], level: column, via: crawler, note: "SnowflakeDynamicTable as target is miner-only here: crawler definition availability is unknown", by: ai, cite: "atlan-snowflake-app@07bf923 app/transform/templates/table.yaml:57-63; app/generated/crawler/manifest.json:91-167"}
+  - {from: [Table, View], to: [SnowflakeStream], level: table, via: crawler, by: ai, cite: "atlan-snowflake-app@07bf923 app/transform/templates/stream.yaml:75-100"}
+  - {from: [Table, View, MaterialisedView, SnowflakeDynamicTable], to: [Table, View, MaterialisedView, SnowflakeDynamicTable], level: column, via: miner, note: "SQL from QUERY_TEXT of non-excluded query types", by: ai, cite: "atlan-snowflake-app@07bf923 app/sql/miner/extract_miner_query_history.sql:56-70"}
+  - {from: [Table, View], to: [Table, View], level: column, via: miner, through: keifu, scope: cross-connection, note: "inbound share: provider object -> consumer object", by: ai, cite: "atlan-snowflake-app@07bf923 app/extract/shares_contract.py:1-17; app/generated/miner/manifest.json:307-338"}
+  - {from: [Table, View, MaterialisedView, SnowflakeDynamicTable], to: [SnowflakeSemanticLogicalTable], level: column, via: miner, through: keifu, needs: "enable-semantic-views + miner scheduled", by: ai, cite: "atlan-snowflake-app@07bf923 app/extract/semantic_views.py:619-640"}
+  - {from: [SnowflakeSemanticLogicalTable], to: [SnowflakeSemanticView], level: table, via: miner, through: keifu, needs: "enable-semantic-views + miner scheduled", by: ai, cite: "atlan-snowflake-app@07bf923 app/extract/semantic_views.py:466-518"}
+
+points_to:
+  snowflake-other-connection: {supported: true, level: column, via: miner, through: keifu, match: connectionSourceAccountIdentifier, by: ai, cite: "atlan-snowflake-app@07bf923 app/extract/shares_contract.py:46-50; app/extract/connection_metadata.py:12"}
+  object-store: {supported: false, why: "stage external URL stored as attribute only; zero S3Object/ADLSObject/GCSObject references in app code (script scan)", by: ai, cite: "atlan-snowflake-app@07bf923 app/transform/templates/stage.yaml:28-31"}
+  dbt: {supported: false, lineage_edge_in_this_app: false, note: "artifact hand-off, not an edge: every crawl copies dbt-projects-on-Snowflake run files (manifest/run_results/catalog) to a path the dbt app reads; always runs, failure only warns", by: ai, cite: "atlan-snowflake-app@07bf923 app/extract/dbt_artifacts.py:1-17; app/pipeline/crawler/is_/orchestration.py:254,668"}
+
+switch_notes:
+  - {name: enable-parent-job-scoping, note: "UI default 'false' but the miner lineage node hard-codes 'true'; the form value is ignored there", by: ai, cite: "atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:202"}
+  - {name: native-lineage-active, note: "no code consumer; only passed to the extract node", by: ai, cite: "atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:38"}
+  - {name: enable-listings-and-shares, note: "default true, hidden (no UI property); gates share fetch and the shares contract; IS strategy only", by: ai, cite: "atlan-snowflake-app@07bf923 app/pipeline/crawler/is_/orchestration.py:350-352"}
+  - {name: calculate-popularity, note: "gates popularity publish only; QI itself runs for lineage regardless", by: ai, cite: "atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:239-306,373-395"}
+
+catalogued_not_in_lineage:
+  - {type: SnowflakeTask, why: "no task template; task child statements appear in QUERY_HISTORY and are mined as ordinary queries, EXECUTE_TASK is excluded", by: ai, cite: "atlan-snowflake-app@07bf923 app/sql/miner/extract_miner_query_history.sql:67"}
+  - {type: SnowflakeStage, why: "crawled with enable-stages; no lineage code in this repo links it (COPY INTO handling would live in QI)", by: ai, cite: "atlan-snowflake-app@07bf923 app/transform/templates/stage.yaml:1-5"}
+  - {type: SnowflakeListing, why: "metadata only", by: ai, cite: "atlan-snowflake-app@07bf923 app/transform/templates/listing.yaml:1-121"}
+  - {type: SnowflakeShare, why: "crawled as an account-level asset; the share edge connects tables across connections, not the share asset", by: ai, cite: "atlan-snowflake-app@07bf923 app/transform/templates/share.yaml:1-8"}
+  - {type: Function, why: "functionDefinition attribute is not in the QI input; scalar functions only attribution via process-routines (unknown)", by: ai, cite: "atlan-snowflake-app@07bf923 app/transform/templates/function.yaml:32-38"}
+  - {type: Tag/TagAttachment, why: "metadata only", by: ai, cite: "atlan-snowflake-app@07bf923 app/transform/templates/tag.yaml:1-76"}
+
+unknowns:
+  - "Whether an incremental crawl (incremental-extraction default true) sends only changed objects to view-lineage QI; not settled from code."
+  - "Snowflake edition/privilege requirement for ACCESS_HISTORY (Enterprise+?) is not in code."
+  - "Role privileges needed to see view_definition for views the role does not own: not in code."
+  - "Whether dynamic tables carry a usable view_definition in IS/AU extracts, so crawler lineage into SnowflakeDynamicTable may be miner-only."
+  - "How QI/Lineage handle COPY INTO @stage, pipes, streams, procedure bodies and UNLOAD (logic lives in the QI and lineage repos); pipe/procedure edge shapes unverified here."
+  - "Meaning of miner params indirect-lineage, include-indirect-column-relations, enable-sharded, enable-fallback-match, process-routines (defaults known, semantics live in QI/Lineage apps)."
+  - "Whether the shares edge requires the provider account to be crawled in the same tenant (inferred from Keifu match semantics, not proven here)."

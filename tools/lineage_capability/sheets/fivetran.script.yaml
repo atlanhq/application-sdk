@@ -1,0 +1,1077 @@
+app: atlan-fivetran-app
+commit: 5347b70
+constants:
+  api_auth_types:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/handler.py:83
+    value:
+    - api
+    - platform_connector
+  col_partial_valid_parent_types:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/duckdb_pipeline.py:807-818
+    value:
+    - CalculationView
+    - Catalog
+    - MaterialisedView
+    - SalesforceObject
+    - SnowflakeDynamicTable
+    - Table
+    - TablePartition
+    - View
+  keifu_asset_types:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/etl_records.py:20-33
+    value:
+    - Table
+    - View
+    - MaterialisedView
+    - SnowflakeDynamicTable
+    - TablePartition
+    - CalculationView
+    - SalesforceObject
+    - DynamoDBTable
+    - MongoDBCollection
+    - SapErpTable
+    - SapErpView
+    - SapErpCdsView
+  keifu_connection_scope_limit:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/etl_records.py:16
+    value: 1000
+  keifu_vendor_aliases:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/etl_records.py:36
+    value:
+      sap-hana:
+      - sap-s4
+      - sap-ecc
+  log_reader_dialects:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/clients/__init__.py:359-396
+    value:
+    - bigquery
+    - databricks
+    - postgres
+    - redshift
+    - snowflake
+  sap_erp_packages:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/duckdb_pipeline.py:800
+    value:
+    - sap-ecc
+    - sap-s4
+  typing_overrides:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/utils.py:215-221
+    value:
+      confluent_kafka:
+      - Catalog
+      - Column
+      github:
+      - Catalog
+      - Column
+      mixpanel:
+      - Catalog
+      - Column
+      notion:
+      - Catalog
+      - Column
+      salesforce:
+      - SalesforceObject
+      - SalesforceField
+dag:
+- app: query-intelligence
+  by: script
+  cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:1
+  depends_on: extract
+  node: keifu
+  workflow_type: KeifuWorkflow
+- app: fivetran
+  by: script
+  cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:1
+  depends_on: keifu
+  node: finalize
+  workflow_type: FivetranWorkflow:finalize
+- app: publish
+  by: script
+  cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:1
+  depends_on: finalize
+  node: publish
+  workflow_type: PublishWorkflow
+generated_by: script
+points_to:
+  adls:
+    as_destination:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:2
+      column_lineage_flag: false
+      fivetran_type: adls
+      name_only_match: false
+      package_type: null
+    as_source: []
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: table
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  aiven-kafka:
+    as_destination:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:5
+      column_lineage_flag: false
+      fivetran_type: aiven_kafka_wh
+      name_only_match: false
+      package_type: null
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:8
+      column_lineage_flag: false
+      fivetran_type: aiven_wh
+      name_only_match: false
+      package_type: null
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:2
+      column_lineage_flag: false
+      fivetran_type: aiven_kafka
+      name_only_match: false
+      package_type: null
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: table
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  apache-kafka:
+    as_destination: []
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:5
+      column_lineage_flag: false
+      fivetran_type: apache_kafka
+      name_only_match: false
+      package_type: null
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: table
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  bigquery:
+    as_destination:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:41
+      column_lineage_flag: true
+      fivetran_type: big_query
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:46
+      column_lineage_flag: true
+      fivetran_type: big_query_dts
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:69
+      column_lineage_flag: true
+      fivetran_type: managed_big_query
+      name_only_match: false
+      package_type: SQLDatabase
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:26
+      column_lineage_flag: true
+      fivetran_type: bigquery_db
+      name_only_match: false
+      package_type: SQLDatabase
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  blob:
+    as_destination: []
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:18
+      column_lineage_flag: false
+      fivetran_type: azure_blob_storage
+      name_only_match: false
+      package_type: null
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: table
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  confluent-kafka:
+    as_destination:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:51
+      column_lineage_flag: false
+      fivetran_type: confluent_cloud_wh
+      name_only_match: false
+      package_type: null
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:34
+      column_lineage_flag: false
+      fivetran_type: confluent_kafka
+      name_only_match: false
+      package_type: null
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: table
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  confluent_kafka:
+    as_destination: []
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:31
+      column_lineage_flag: false
+      fivetran_type: confluent_cloud
+      name_only_match: false
+      package_type: null
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: table
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  databricks:
+    as_destination:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:54
+      column_lineage_flag: true
+      fivetran_type: databricks
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:59
+      column_lineage_flag: true
+      fivetran_type: databricks_azure
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:64
+      column_lineage_flag: true
+      fivetran_type: databricks_gcp
+      name_only_match: false
+      package_type: SQLDatabase
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:37
+      column_lineage_flag: true
+      fivetran_type: databricks
+      name_only_match: false
+      package_type: SQLDatabase
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  dbt:
+    as_destination: []
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:42
+      column_lineage_flag: false
+      fivetran_type: dbt_cloud
+      name_only_match: false
+      package_type: null
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: table
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  dynamodb:
+    as_destination: []
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:45
+      column_lineage_flag: true
+      fivetran_type: dynamodb
+      name_only_match: true
+      package_type: SQLDatabase
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  gcs:
+    as_destination: []
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:72
+      column_lineage_flag: false
+      fivetran_type: gcs
+      name_only_match: false
+      package_type: null
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: table
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  looker:
+    as_destination: []
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:203
+      column_lineage_flag: false
+      fivetran_type: looker_source
+      name_only_match: false
+      package_type: null
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: table
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  mode:
+    as_destination: []
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:226
+      column_lineage_flag: false
+      fivetran_type: mode
+      name_only_match: false
+      package_type: null
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: table
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  mongodb:
+    as_destination: []
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:229
+      column_lineage_flag: true
+      fivetran_type: mongo
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:234
+      column_lineage_flag: true
+      fivetran_type: mongo_sharded
+      name_only_match: false
+      package_type: SQLDatabase
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  mssql:
+    as_destination:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:31
+      column_lineage_flag: true
+      fivetran_type: azure_sql_database
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:36
+      column_lineage_flag: true
+      fivetran_type: azure_sql_managed_db_warehouse
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:134
+      column_lineage_flag: true
+      fivetran_type: sql_server_rds_warehouse
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:139
+      column_lineage_flag: true
+      fivetran_type: sql_server_warehouse
+      name_only_match: false
+      package_type: SQLDatabase
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:239
+      column_lineage_flag: true
+      fivetran_type: mssql
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:407
+      column_lineage_flag: true
+      fivetran_type: sql_server
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:412
+      column_lineage_flag: true
+      fivetran_type: sql_server_rds
+      name_only_match: false
+      package_type: SQLDatabase
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  mysql:
+    as_destination:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:16
+      column_lineage_flag: true
+      fivetran_type: aurora_warehouse
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:74
+      column_lineage_flag: true
+      fivetran_type: maria_warehouse
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:79
+      column_lineage_flag: true
+      fivetran_type: mysql_rds_warehouse
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:84
+      column_lineage_flag: true
+      fivetran_type: mysql_warehouse
+      name_only_match: false
+      package_type: SQLDatabase
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:8
+      column_lineage_flag: true
+      fivetran_type: aurora
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:75
+      column_lineage_flag: true
+      fivetran_type: google_cloud_mysql
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:206
+      column_lineage_flag: true
+      fivetran_type: magento_mysql
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:211
+      column_lineage_flag: true
+      fivetran_type: magento_mysql_rds
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:216
+      column_lineage_flag: true
+      fivetran_type: maria
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:221
+      column_lineage_flag: true
+      fivetran_type: maria_rds
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:244
+      column_lineage_flag: true
+      fivetran_type: mysql
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:249
+      column_lineage_flag: true
+      fivetran_type: mysql_azure
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:254
+      column_lineage_flag: true
+      fivetran_type: mysql_rds
+      name_only_match: false
+      package_type: SQLDatabase
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  netsuite:
+    as_destination: []
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:322
+      column_lineage_flag: true
+      fivetran_type: netsuite_suiteanalytics
+      name_only_match: true
+      package_type: SQLDatabase
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  oracle:
+    as_destination: []
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:259
+      column_lineage_flag: true
+      fivetran_type: oracle
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:264
+      column_lineage_flag: true
+      fivetran_type: oracle_hva
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:269
+      column_lineage_flag: true
+      fivetran_type: oracle_rds
+      name_only_match: false
+      package_type: SQLDatabase
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  postgres:
+    as_destination:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:11
+      column_lineage_flag: true
+      fivetran_type: aurora_postgres_warehouse
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:21
+      column_lineage_flag: true
+      fivetran_type: azure_postgres_warehouse
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:95
+      column_lineage_flag: true
+      fivetran_type: postgres_gcp_warehouse
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:100
+      column_lineage_flag: true
+      fivetran_type: postgres_rds_warehouse
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:105
+      column_lineage_flag: true
+      fivetran_type: postgres_warehouse
+      name_only_match: false
+      package_type: SQLDatabase
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:13
+      column_lineage_flag: true
+      fivetran_type: aurora_postgres
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:21
+      column_lineage_flag: true
+      fivetran_type: azure_postgres
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:80
+      column_lineage_flag: true
+      fivetran_type: google_cloud_postgresql
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:198
+      column_lineage_flag: true
+      fivetran_type: heroku_postgres
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:274
+      column_lineage_flag: true
+      fivetran_type: postgres
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:279
+      column_lineage_flag: true
+      fivetran_type: postgres_rds
+      name_only_match: false
+      package_type: SQLDatabase
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  redshift:
+    as_destination:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:110
+      column_lineage_flag: true
+      fivetran_type: redshift
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:115
+      column_lineage_flag: true
+      fivetran_type: redshift_serverless
+      name_only_match: false
+      package_type: SQLDatabase
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:284
+      column_lineage_flag: true
+      fivetran_type: redshift
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:289
+      column_lineage_flag: false
+      fivetran_type: redshift_db
+      name_only_match: false
+      package_type: null
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  s3:
+    as_destination:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:89
+      column_lineage_flag: false
+      fivetran_type: new_s3_data_lake
+      name_only_match: false
+      package_type: null
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:92
+      column_lineage_flag: false
+      fivetran_type: new_s3_datalake
+      name_only_match: false
+      package_type: null
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:292
+      column_lineage_flag: false
+      fivetran_type: s3
+      name_only_match: false
+      package_type: null
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: table
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  salesforce:
+    as_destination:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:120
+      column_lineage_flag: false
+      fivetran_type: salesforce_destination
+      name_only_match: true
+      package_type: null
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:295
+      column_lineage_flag: true
+      fivetran_type: salesforce
+      name_only_match: true
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:351
+      column_lineage_flag: false
+      fivetran_type: salesforce_commerce_cloud
+      name_only_match: false
+      package_type: null
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:354
+      column_lineage_flag: false
+      fivetran_type: salesforce_marketing_cloud
+      name_only_match: false
+      package_type: null
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:357
+      column_lineage_flag: false
+      fivetran_type: salesforce_sandbox
+      name_only_match: false
+      package_type: null
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  sap-ecc:
+    as_destination: []
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:90
+      column_lineage_flag: true
+      fivetran_type: hana_sap_hva_ecc
+      name_only_match: true
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:117
+      column_lineage_flag: true
+      fivetran_type: hana_sap_hva_ecc_netweaver
+      name_only_match: true
+      package_type: SQLDatabase
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  sap-hana:
+    as_destination: []
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:85
+      column_lineage_flag: true
+      fivetran_type: hana_sap_hva_b1
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:360
+      column_lineage_flag: true
+      fivetran_type: sap_hana
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:365
+      column_lineage_flag: true
+      fivetran_type: sap_hana_db
+      name_only_match: false
+      package_type: SQLDatabase
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  sap-s4:
+    as_destination: []
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:144
+      column_lineage_flag: true
+      fivetran_type: hana_sap_hva_s4
+      name_only_match: true
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:171
+      column_lineage_flag: true
+      fivetran_type: hana_sap_hva_s4_netweaver
+      name_only_match: true
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:370
+      column_lineage_flag: true
+      fivetran_type: sap_s4hana
+      name_only_match: true
+      package_type: SQLDatabase
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  snowflake:
+    as_destination:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:129
+      column_lineage_flag: true
+      fivetran_type: snowflake
+      name_only_match: false
+      package_type: SQLDatabase
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:397
+      column_lineage_flag: true
+      fivetran_type: snowflake
+      name_only_match: false
+      package_type: SQLDatabase
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:402
+      column_lineage_flag: true
+      fivetran_type: snowflake_db
+      name_only_match: false
+      package_type: SQLDatabase
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  synapse:
+    as_destination:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:26
+      column_lineage_flag: true
+      fivetran_type: azure_sql_data_warehouse
+      name_only_match: false
+      package_type: SQLDatabase
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:417
+      column_lineage_flag: true
+      fivetran_type: synapse
+      name_only_match: false
+      package_type: SQLDatabase
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: column
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+  tableau:
+    as_destination: []
+    as_source:
+    - by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:422
+      column_lineage_flag: false
+      fivetran_type: tableau_source
+      name_only_match: false
+      package_type: null
+    level:
+      by: script
+      cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+      value: table
+    via:
+      by: script
+      cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:2
+      value: keifu
+raw_material:
+- by: script
+  cite: atlan-fivetran-app@5347b70 app/utils.py:26-41
+  kind: native
+  tables_loaded:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/utils.py:26-41
+    value:
+    - USER
+    - LOG
+    - CONNECTOR_TYPE
+    - CONNECTION
+    - SOURCE_SCHEMA
+    - SOURCE_TABLE
+    - SOURCE_COLUMN
+    - TABLE_LINEAGE
+    - COLUMN_LINEAGE
+    - DESTINATION
+    - DESTINATION_SCHEMA
+    - DESTINATION_TABLE
+    - DESTINATION_COLUMN
+    - INCREMENTAL_MAR
+  tables_optional:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/handler.py:109-114
+    value:
+    - CONNECTION
+    - COLUMN_LINEAGE
+    - SOURCE_TABLE
+    - DESTINATION_TABLE
+  tables_required:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/handler.py:107
+    value:
+    - TABLE_LINEAGE
+  what: Fivetran Platform Connector log tables in the customer's warehouse destination (ACTIVE_TABLES)
+schema: lineage-capabilities/v0
+source_hash: 79caac78555a472cc5e116fafc661dcd1bcf6a9e1790113c0ca65daaa2b700ef
+summary:
+  atlan_packages_reachable:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+    value: 28
+  catalog_connectors_without_mapping:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/resources/fivetran_connectors.json:1
+    note: no mapping => typed Catalog placeholder (see unmapped rule in AI sheet)
+    value: 601
+  destination_types_column_flag:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:1
+    value: 23
+  destination_types_mapped:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/resources/destinations_config.json:1
+    value: 30
+  fivetran_catalog_connectors:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/resources/fivetran_connectors.json:1
+    value: 643
+  mapped_types_missing_from_catalog:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+    value:
+    - aiven_kafka
+    - confluent_kafka
+    - databricks
+    - hana_sap_hva_b1
+    - hana_sap_hva_ecc
+    - hana_sap_hva_ecc_netweaver
+    - hana_sap_hva_s4
+    - hana_sap_hva_s4_netweaver
+    - mssql
+    - redshift
+    - redshift_db
+    - snowflake
+    - synapse
+  source_types_column_flag:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+    value: 40
+  source_types_mapped:
+    by: script
+    cite: atlan-fivetran-app@5347b70 app/resources/connectors_config.json:1
+    value: 55
+switches:
+- by: script
+  cite: atlan-fivetran-app@5347b70 app/fivetran_app.py:1718
+  default: ''
+  kind: env
+  name: ATLAN_API_KEY
+- by: script
+  cite: atlan-fivetran-app@5347b70 app/fivetran_app.py:1719
+  default: INTERNAL
+  kind: env
+  name: ATLAN_BASE_URL
+- by: script
+  cite: atlan-fivetran-app@5347b70 app/fivetran_app.py:1091
+  default: ''
+  kind: env
+  name: CONNECTION_HOSTS_DIR
+- by: script
+  cite: atlan-fivetran-app@5347b70 app/fivetran_app.py:211
+  default: ''
+  kind: env
+  name: DRY_RUN
+- by: script
+  cite: atlan-fivetran-app@5347b70 app/fivetran_app.py:1885
+  default: ''
+  kind: env
+  name: HERACLES_CREDENTIALS_URL
+- by: script
+  cite: atlan-fivetran-app@5347b70 app/fivetran_app.py:1553
+  default: ''
+  kind: env
+  name: PARITY_REFERENCE_DIR
+- by: script
+  cite: atlan-fivetran-app@5347b70 app/fivetran_app.py:1548
+  default: ''
+  kind: env
+  name: RUN_PARITY_CHECK
+- by: script
+  cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:16
+  default: true
+  kind: dag-arg
+  name: keifu.use_cache
+- by: script
+  cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:17
+  default: true
+  kind: dag-arg
+  name: keifu.create_partial_assets
+- by: script
+  cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:18
+  default: true
+  kind: dag-arg
+  name: keifu.enable_cll
+- by: script
+  cite: atlan-fivetran-app@5347b70 contract/manifest-lineage-nodes.json:19
+  default: perTarget
+  kind: dag-arg
+  name: keifu.qn_strategy
+- by: script
+  cite: atlan-fivetran-app@5347b70 app/duckdb_pipeline.py:1444
+  default: src.enable_column_level_lineage AND dst.enable_column_level_lineage
+  kind: rule
+  name: column-lineage-per-record
+watched_paths:
+- app/etl_records.py
+- app/duckdb_pipeline.py
+- app/lineage_finalize.py
+- app/handler.py
+- app/utils.py
+- app/fivetran_app.py
+- app/clients/__init__.py
+- app/resources
+- contract

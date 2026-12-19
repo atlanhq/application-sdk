@@ -1,0 +1,97 @@
+# AI half of the Databricks sheet. Every leaf fact: by: ai + cite. Written by reading code at atlan-databricks-app@cd312ee.
+raw_material:
+  - kind: native
+    what: >-
+      Unity Catalog lineage tables system.access.table_lineage / column_lineage, read by the miner (databricks:miner)
+      with SQL built in Python f-strings (not the app/lineage/sql/*.sql files, which only tests load). Each row becomes
+      a Process / ColumnProcess built by the app itself; no SQL parsing. When query-history access exists the extract
+      joins system.query.history by statement_id to put SQL text on the Process. No lineage edge here comes from QI.
+    by: ai
+    cite: "atlan-databricks-app@cd312ee app/lineage/ARCHITECTURE.md:49-61"
+    needs:
+      - {text: "SELECT on system.access.table_lineage and system.access.column_lineage; preflight probes each with SELECT 1 ... LIMIT 1 and fails the run if all enabled lineage checks fail", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/activities/preflight.py:286-300,358-366"}
+      - {text: "Crawler must have run on the same connection first: miner hard-fails without publish-app's connection-cache sqlite", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/activities/preflight.py:175-196"}
+      - {text: "SQL warehouse ID (UI marks it required); without one lineage extraction falls back to SQLAlchemy streaming", by: ai, cite: "atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:293-310"}
+      - {text: "Only catalogs present in the crawler cache are queried (source AND target); unscoped lineage is refused unless allow-unscoped-lineage (default false)", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/ARCHITECTURE.md:99-100"}
+      - {text: "Optional: read the lineage tables from a cloned catalog/schema instead of system.access (extraction-catalog-type-lineage / cloned-*-lineage)", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/config.py:897"}
+    time_window:
+      - {text: "Incremental by lineage marker (UTC). First run (no marker) bounded by lineage-first-run-lookback-days, default 365, 0 = all retained history", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/config.py:365-374"}
+      - {text: "Only rows older than 1 day are extracted (event_time < current_timestamp() - INTERVAL 1 DAY) when no explicit end is given", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/extractors/sql_builder.py:59-69"}
+      - {text: "UI 'Start Date' (miner-start-time-epoch, default -1, range -30..-1 days) applies to query-history/popularity only, never to lineage", by: ai, cite: "atlan-databricks-app@cd312ee app/generated/miner/databricks-miner.json:523-540; app/lineage/ARCHITECTURE.md:60-61"}
+  - kind: native
+    what: >-
+      Same system.access tables, extra row families: DASHBOARD_V3 rows (AI/BI dashboards), Genie-space rows, and PATH rows
+      (volumes, external locations). Each is a separately gated branch of extraction + transform.
+    by: ai
+    cite: "atlan-databricks-app@cd312ee app/lineage/extractors/sql_builder.py:526-552,892-905"
+    needs:
+      - {text: "enable-dashboard-lineage (default false); skipped when extract strategy is rest-api; dashboard lookback 90 days", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/activities/lineage_activities.py:258-261"}
+      - {text: "enable-genie-lineage (default false)", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/config.py:474"}
+      - {text: "path-level-lineage (default false) gates path partial-asset emission; a process keeps at most 20 path inputs", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/transform/process_builder.py:76-77,312-322"}
+      - {text: "The DatabricksDashboard / DatabricksGenieAgent assets themselves are catalogued only when crawler enable-dashboards / enable-genie-agents are on (both default false); whether the Process publishes without them is unknown", by: ai, cite: "atlan-databricks-app@cd312ee app/crawler/contracts.py:103-109"}
+  - kind: definitions
+    what: >-
+      View / materialised-view definitions from the crawler (view_definition) -> QueryIntelligenceWorkflow (vendor
+      databricks, parsing_mode fallback) -> LineageWorkflow (session_key view-lineage) -> lineage-publish. This is the
+      only SQL-parsing path in the app (the README claim that no edge comes from SQL parsing holds for the miner only).
+    by: ai
+    cite: "atlan-databricks-app@cd312ee app/generated/crawler/manifest.json:63-173; app/transform/duckdb/table_transformer.py:284-291"
+    needs:
+      - {text: "enable-view-lineage (default true) is a real toggle only under the JDBC extract strategy; for system-tables and rest-api the UI hides it and the app forces true", by: ai, cite: "atlan-databricks-app@cd312ee app/crawler/app.py:1853-1871"}
+      - {text: "Crawler publish must succeed first (lineage-app waits on qi AND publish)", by: ai, cite: "atlan-databricks-app@cd312ee app/generated/crawler/manifest.json:135-150"}
+  - kind: definitions
+    what: >-
+      MLflow model inputs: dataset_inputs on model-version runs, and feature_spec.yaml artifacts, become Process entities
+      from tables/functions to DatabricksAIModelVersion. Also Genie Code skill SKILL.md references (skill->skill invoke,
+      volume->skill) built by crawler transformers.
+    by: ai
+    cite: "atlan-databricks-app@cd312ee app/extract/models/lineage.py:1-13; app/transform/duckdb/skill_invoke_lineage_transformer.py:1-8"
+    needs:
+      - {text: "enable-models and enable-model-lineage (both default false; hidden under JDBC)", by: ai, cite: "atlan-databricks-app@cd312ee app/crawler/helpers.py:1425; app/generated/crawler/databricks-crawler.json:444-505"}
+      - {text: "enable-skills (default false) for skill edges", by: ai, cite: "atlan-databricks-app@cd312ee app/generated/crawler/databricks-crawler.json:530-562"}
+  - kind: query_log
+    what: >-
+      system.query.history mined by the sibling workflow databricks:miner-qh -> QueryIntelligenceWorkflow -> popularity
+      publish. It is NOT a lineage source: the QI output prefix has no consumer in the miner DAG and the DAG has no
+      LineageWorkflow node.
+    by: ai
+    cite: "atlan-databricks-app@cd312ee app/generated/miner/manifest.json:52-162; app/lineage/ARCHITECTURE.md:46-47,57-58"
+    needs:
+      - {text: "calculate-popularity (UI default false) AND query-history access AND enable-query-history, else the branch exits fast", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/ARCHITECTURE.md:33-35"}
+      - {text: "statement_text is redacted unless the connection's service principal is in the account group databricks_pii_access; lineage unaffected, SQL detail and popularity empty", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/activities/preflight.py:130-137"}
+
+within_system:
+  - {from: [Table, View, MaterialisedView, DatabricksMetricView], to: [Table, View, MaterialisedView, DatabricksMetricView], level: table, via: miner, note: "UC types STREAMING_TABLE->Table, METRIC_VIEW->DatabricksMetricView; fallback cache lookup across Table/View/MV/MetricView", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/transform/raw_lineage_processor.py:43-66,270-381"}
+  - {from: [Column], to: [Column], level: column, via: miner, by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/transform/raw_lineage_processor.py:383-460"}
+  - {from: [DatabricksVolumePath, DatabricksExternalLocationPath], to: [Table], level: table, via: miner, needs: "path-level-lineage=true", note: "paths become partial assets under crawled volumes / external locations", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/transform/raw_lineage_processor.py:760-792,909-960"}
+  - {from: [Table], to: [DatabricksVolumePath, DatabricksExternalLocationPath], level: table, via: miner, needs: "path-level-lineage=true", note: "writes into a volume / external location; source and target are resolved symmetrically and process_builder caps path-output fanout", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/transform/raw_lineage_processor.py:760-792; app/lineage/transform/process_builder.py:151-152"}
+  - {from: [Table, View, DatabricksMetricView, Column], to: [DatabricksDashboard], level: table, via: miner, needs: "enable-dashboard-lineage=true", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/transform/raw_lineage_processor.py:496-590"}
+  - {from: [Table, View, Column], to: [DatabricksGenieAgent], level: table, via: miner, needs: "enable-genie-lineage=true", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/transform/raw_lineage_processor.py:606-704"}
+  - {from: [Table, View, MaterialisedView, Function], to: [DatabricksAIModelVersion], level: table, via: crawler, needs: "enable-models + enable-model-lineage", by: ai, cite: "atlan-databricks-app@cd312ee app/extract/models/lineage.py:1-13"}
+  - {from: [Skill, DatabricksVolume], to: [Skill], level: table, via: crawler, needs: "enable-skills", by: ai, cite: "atlan-databricks-app@cd312ee app/transform/duckdb/skill_invoke_lineage_transformer.py:1-8; app/transform/duckdb/skill_volume_lineage_transformer.py:1-8"}
+  - {from: [Table, View], to: [View, MaterialisedView], level: column, via: crawler, note: "QI+LineageWorkflow over view definitions; the only parsed path", by: ai, cite: "atlan-databricks-app@cd312ee app/generated/crawler/manifest.json:63-173"}
+
+points_to:
+  object-store: {supported: false, why: "no S3Object/ADLSObject/GCSObject reference in app code (script scan); external-location paths become DatabricksExternalLocationPath partial assets inside Databricks", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/transform/process_builder.py:86-104"}
+  other-systems: {supported: false, why: "script scan of 20 foreign Atlas type names in app/ found zero hits; app is a link target, not a linker", by: ai, cite: "atlan-databricks-app@cd312ee app/"}
+
+switch_notes:
+  - {name: enable-view-lineage, note: "Only user-visible under JDBC strategy; forced true otherwise", by: ai, cite: "atlan-databricks-app@cd312ee app/crawler/app.py:1853-1871"}
+  - {name: calculate-popularity, note: "Gates ONLY the QI/popularity branch; no lineage effect. UI default false here vs true on Snowflake", by: ai, cite: "atlan-databricks-app@cd312ee app/generated/miner/manifest.json:337-359"}
+  - {name: enable-etl-context-enrichment, note: "Adds notebook/job/pipeline/query context onto the same Process (additionalEtlContext); not a separate edge", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/transform/etl_context_lookup.py:1-20"}
+
+catalogued_not_in_lineage:
+  - {type: DatabricksNotebook, why: "appears only as additionalEtlContext text on Processes, never as an endpoint", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/transform/etl_context_lookup.py:1-20"}
+  - {type: DatabricksExternalLocation, why: "only the parent of path partial assets, not an endpoint", by: ai, cite: "atlan-databricks-app@cd312ee app/lineage/transform/process_builder.py:97-104"}
+  - {type: DatabricksVolume, why: "endpoint only via skill->volume edge; table<->volume lineage uses DatabricksVolumePath", by: ai, cite: "atlan-databricks-app@cd312ee app/transform/duckdb/skill_volume_lineage_transformer.py:1-8"}
+  - {type: Procedure, why: "crawled (procedure_transformer) but no lineage code references it", by: ai, cite: "atlan-databricks-app@cd312ee app/transform/duckdb/procedure_transformer.py:1-71"}
+  - {type: Tag/TagAttachment, why: "metadata only", by: ai, cite: "atlan-databricks-app@cd312ee app/transform/duckdb/tag_transformer.py:1-89"}
+
+unknowns:
+  - "Whether the account admin must enable the system.access schema: no code or doc in the repo says so; only SELECT probes exist."
+  - "Whether an incremental crawl (crawler incremental marker) sends only changed views to view-lineage QI, so unchanged views may keep old edges."
+  - "UI offers extract-strategy 'offline' for the miner but miner.py:1408 says the app has no offline mode; actual behaviour unknown. REST lineage (rest_lineage.py, deprecated) is reachable only via strategy rest-api, which the miner UI does not offer."
+  - "Whether a dashboard/genie Process publishes when the dashboard/agent was not crawled (output QN is synthesised, not cache-validated)."
+  - "Whether DatabricksMetricView definitions (YAML, not SQL) are fed to view-lineage QI and fail parsing."
+  - "SQL warehouse is UI-required but code has a SQLAlchemy fallback; whether the fallback is supported in practice."
+  - "Unity Catalog retention/latency limits come from Databricks, not code (config comment says ~1 year)."
