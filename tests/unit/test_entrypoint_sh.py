@@ -283,6 +283,45 @@ def test_sigterm_path_graceful_stop_exits_zero(tmp_path: Path, shell: str) -> No
     assert _run_entrypoint_and_sigterm(tmp_path, shell, app_exit_on_term=0) == 0
 
 
+def test_exits_when_daprd_dies_after_startup(tmp_path: Path, shell: str) -> None:
+    """daprd dying after the startup check must not leave the app running without it."""
+    daprd = tmp_path / "daprd"
+    # Outlives the entrypoint's 0.5s startup check, then dies.
+    daprd.write_text("#!/bin/sh\nsleep 1\nexit 1\n")
+    daprd.chmod(0o755)
+    stopped = tmp_path / "app-stopped"
+    uv = tmp_path / "uv"
+    uv.write_text(
+        f"#!/bin/sh\ntrap \"touch '{stopped}'; exit 143\" TERM\n"
+        'while :; do sleep 1 & wait "$!"; done\n'
+    )
+    uv.chmod(0o755)
+
+    proc = subprocess.Popen(
+        [shell, str(ENTRYPOINT)],
+        env={
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            "DAPR_STOP_TIMEOUT_SECONDS": "1",
+        },
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        try:
+            _, stderr = proc.communicate(timeout=15)
+        except subprocess.TimeoutExpired:
+            pytest.fail("entrypoint kept running without its sidecar")
+        assert proc.returncode == 1
+        assert "daprd exited while the app was running" in stderr
+        assert stopped.exists(), "the app was not told to stop"
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+
+
 def _dockerfile_dapr_env() -> dict[str, str]:
     """``DAPR_*`` values the image's ``ENV`` instructions set."""
     text = DOCKERFILE.read_text().replace("\\\n", " ")

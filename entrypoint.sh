@@ -221,8 +221,23 @@ uv run --no-sync python -m application_sdk.main "$@" &
 APP_PID=$!
 echo "[entrypoint] App started with PID ${APP_PID}"
 
-# Wait for the app to exit. `|| EXIT_CODE=$?` keeps errexit from ending the
-# script on a non-zero exit, so the lines below run for a failing app too.
+# Poll both PIDs: daprd dying after the startup check leaves the app running
+# with no sidecar, and `wait -n` is not POSIX. Exiting non-zero lets Kubernetes
+# restart the container with a fresh sidecar. `sleep & wait` rather than a
+# foreground `sleep`, so the SIGTERM trap fires on delivery, not after the sleep.
+# The final `wait` collects the app's status; `|| EXIT_CODE=$?` keeps errexit
+# from ending the script on a non-zero exit, so the lines below run for a
+# failing app too.
+while kill -0 "${APP_PID}" 2>/dev/null; do
+    if ! kill -0 "${DAPRD_PID}" 2>/dev/null; then
+        echo "[entrypoint] ERROR: daprd exited while the app was running; stopping the app so the container restarts" >&2
+        kill -TERM "${APP_PID}" 2>/dev/null || true
+        wait "${APP_PID}" 2>/dev/null || true
+        exit 1
+    fi
+    sleep 1 &
+    wait "$!"
+done
 EXIT_CODE=0
 wait "${APP_PID}" || EXIT_CODE=$?
 
