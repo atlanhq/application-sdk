@@ -506,6 +506,26 @@ async def _finalize_upload_integrity(
         await integrity.write_digest_sidecar(store, key, digest=digest)
 
 
+async def _discard_sidecar_before_overwrite(
+    key: str,
+    store: BoundStore | ObjectStore | None,
+    *,
+    compute_hash: bool,
+    write_sidecar: bool | None,
+) -> None:
+    """Remove *key*'s old digest sidecar before the object PUT, when one is recorded.
+
+    :func:`_finalize_upload_integrity` writes the new sidecar only after the
+    object, so the old one has to go first: otherwise a process killed between
+    the two writes leaves the new bytes described by the old digest, and the
+    next verified download fails them as corrupt. Uploads that record no
+    digest (``compute_hash=False`` for external stores, or sidecar writes off)
+    leave the store's sidecars alone, as they did before.
+    """
+    if compute_hash and integrity.sidecar_writes_enabled(write_sidecar):
+        await integrity._discard_digest_sidecar(store, key)
+
+
 @keyword_only_after("key")
 async def upload_file(
     key: str,
@@ -605,6 +625,9 @@ async def upload_file(
 
     path = Path(local_path)
     file_size = path.stat().st_size  # noqa: ASYNC240 — one stat for the upload size; the bytes stream through _stream_upload
+    await _discard_sidecar_before_overwrite(
+        key, store, compute_hash=compute_hash, write_sidecar=write_sidecar
+    )
     digest, bytes_sent = await _stream_upload(
         key,
         path,
@@ -1168,6 +1191,9 @@ async def upload_bytes(
     put_attributes = _resolve_put_attributes(store)
     if normalize:
         key = normalize_key(key)
+    await _discard_sidecar_before_overwrite(
+        key, store, compute_hash=compute_hash, write_sidecar=write_sidecar
+    )
     digest, _ = await _stream_upload(
         key,
         data,
@@ -1257,6 +1283,22 @@ async def delete(
     resolved = _resolve_store(store)
     if normalize:
         key = normalize_key(key)
+    return await _delete_key(key, resolved)
+
+
+async def _delete_key(key: str, resolved: ObjectStore) -> bool:
+    """Delete *key* (already normalised) from *resolved*; :func:`delete`'s body.
+
+    **Internal use only**: also the SDK's own sidecar cleanup before an
+    overwrite (``integrity._discard_digest_sidecar``), which is bookkeeping
+    of the upload rather than a caller-requested delete.
+
+    Returns:
+        ``True`` if deleted, ``False`` if the key did not exist.
+
+    Raises:
+        StorageError: For non-404 errors.
+    """
     try:
         await _past_gateway_no_route(
             "delete", key, lambda: obstore.delete_async(resolved, key)
