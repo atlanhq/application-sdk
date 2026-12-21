@@ -218,6 +218,14 @@ beside one). Each row stamps `failure.audience` (who must act) except `proceeded
   the `PreflightSurface` enum, not a
   string, and its level policy is the `_LOG_ROW_IS_ONLY_CHANNEL` table — a new surface
   fails `test_every_surface_has_a_level_policy` until someone routes it.
+- **The setup form's other two routes** (`/workflows/v1/auth` and `/workflows/v1/metadata`)
+  emit one `Auth test outcome` or `Metadata fetch outcome` row per call, on the worker and the
+  API host (`_log_route_outcome` in `application_sdk/handler/routes.py`). Same keys as the
+  preflight row: `outcome` (the `AuthStatus` value or `success` for a returned result,
+  `client_fault` or `crashed` for a raise, and for a 5xx `HTTPException`; a 4xx writes no row),
+  `reason` (the failure's code, else `outcome`), `entrypoint` (`<implicit>` when empty), and
+  `failure.audience`, `failure.message`, `failure.suggested_action` for a typed failure. Rows are
+  `info`, except a `crashed` raise at `error`, as on `/check`.
 
 ## Contract Evolution
 

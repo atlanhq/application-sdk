@@ -25,7 +25,7 @@ def test_existing_names_moved_unchanged() -> None:
 def test_the_new_names_are_the_fourth_and_fifth() -> None:
     assert events.ARTIFACT_VALIDATION_EVENT == "Artifact validation outcome"
     assert events.ARTIFACT_VALIDATION_POSTURE_EVENT == "Artifact validation posture"
-    assert len(events.OUTCOME_EVENT_NAMES) == 6
+    assert len(events.OUTCOME_EVENT_NAMES) == 8
 
 
 def test_the_interactive_preflight_name() -> None:
@@ -34,12 +34,20 @@ def test_the_interactive_preflight_name() -> None:
     assert events.PREFLIGHT_CHECK_EVENT == "Preflight check outcome"
 
 
+def test_the_setup_form_route_names() -> None:
+    """The /auth and /metadata rows, the preflight row's siblings."""
+    assert events.AUTH_TEST_EVENT == "Auth test outcome"
+    assert events.METADATA_FETCH_EVENT == "Metadata fetch outcome"
+
+
 def test_names_are_distinct() -> None:
     """Two events sharing a body are indistinguishable downstream."""
     names = [
         events.PREFLIGHT_OUTCOME_EVENT,
         events.PREFLIGHT_POSTURE_EVENT,
         events.PREFLIGHT_CHECK_EVENT,
+        events.AUTH_TEST_EVENT,
+        events.METADATA_FETCH_EVENT,
         events.ASSET_VALIDATION_EVENT,
         events.ARTIFACT_VALIDATION_EVENT,
         events.ARTIFACT_VALIDATION_POSTURE_EVENT,
@@ -53,6 +61,8 @@ def test_registry_is_the_full_set() -> None:
         events.PREFLIGHT_OUTCOME_EVENT,
         events.PREFLIGHT_POSTURE_EVENT,
         events.PREFLIGHT_CHECK_EVENT,
+        events.AUTH_TEST_EVENT,
+        events.METADATA_FETCH_EVENT,
         events.ASSET_VALIDATION_EVENT,
         events.ARTIFACT_VALIDATION_EVENT,
         events.ARTIFACT_VALIDATION_POSTURE_EVENT,
@@ -67,11 +77,14 @@ def test_emitting_modules_still_export_their_names() -> None:
         PREFLIGHT_OUTCOME_EVENT,
         PREFLIGHT_POSTURE_EVENT,
     )
+    from application_sdk.handler.routes import AUTH_TEST_EVENT, METADATA_FETCH_EVENT
 
     assert PREFLIGHT_OUTCOME_EVENT == events.PREFLIGHT_OUTCOME_EVENT
     assert PREFLIGHT_POSTURE_EVENT == events.PREFLIGHT_POSTURE_EVENT
     assert PREFLIGHT_CHECK_EVENT == events.PREFLIGHT_CHECK_EVENT
     assert ASSET_VALIDATION_EVENT == events.ASSET_VALIDATION_EVENT
+    assert AUTH_TEST_EVENT == events.AUTH_TEST_EVENT
+    assert METADATA_FETCH_EVENT == events.METADATA_FETCH_EVENT
 
 
 def test_the_registry_imports_nothing_from_the_sdk() -> None:
