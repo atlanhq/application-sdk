@@ -20,7 +20,7 @@ from application_sdk.app.base import (
 from application_sdk.app.entrypoint import (
     EntryPointMetadata,
 )
-from application_sdk.contracts.base import Input
+from application_sdk.contracts.base import Input, Output, PublishInputMixin
 from application_sdk.execution._temporal.app_workflow import (
     _validate_workflow_input,
     generate_workflow_class,
@@ -39,6 +39,10 @@ class _GateEligibleInput(Input, allow_unbounded_fields=True):
     extraction_method: str = ""
     credential_guid: str = ""
     agent_json: _Any = None
+
+
+class _PubOut(PublishInputMixin, Output):
+    pass
 
 
 # =============================================================================
@@ -165,6 +169,46 @@ class TestGenerateWorkflowClass:
         assert results == ["ran:hi"]
         on_complete.assert_awaited_once()
 
+    async def test_run_restores_a_continue_with_carry(self) -> None:
+        """Fetch failures carried across a hop reach the merge and the stamped count."""
+
+        class CarryApp(App):
+            async def run(self, input: _BLDXInput) -> _PubOut:
+                return _PubOut()
+
+        ep = self._make_ep(_BLDXInput, _PubOut)
+        with (
+            mock.patch(
+                "application_sdk.app.base.workflow.run", side_effect=lambda f: f
+            ),
+            mock.patch(
+                "application_sdk.app.base.workflow.defn",
+                side_effect=lambda **_: lambda c: c,
+            ),
+        ):
+            wf_cls = generate_workflow_class(CarryApp, ep)
+
+        info_mock = mock.MagicMock(run_id="run-2", workflow_id="wf-1")
+        carry = {"runs": ["run-1"], "metrics": {"fetch-failures": 3}}
+        with (
+            self._patched_workflow_layer(info_mock),
+            mock.patch(
+                "application_sdk.app.base.workflow.memo_value", return_value=carry
+            ),
+            mock.patch.object(CarryApp, "on_complete", new_callable=mock.AsyncMock),
+            mock.patch(
+                "application_sdk.execution._temporal.app_workflow._merge_fetch_failures"
+            ) as merge,
+            mock.patch(
+                "application_sdk.observability.correlation.get_correlation_context",
+                return_value=None,
+            ),
+        ):
+            out = await wf_cls.run(mock.MagicMock(), _BLDXInput(value="hi"))
+
+        assert merge.await_args.args[1] == ("run-1",)
+        assert out.fetch_failure_count == 3
+
     async def test_run_raw_dict_payload_is_validated_into_typed_model(self) -> None:
         """A raw wire payload (dict) is validated into the typed contract before the
         entry method runs — the entry point still receives a typed model, so the
@@ -274,6 +318,12 @@ class TestGenerateWorkflowClass:
         ipt.return_value.__exit__ = mock.MagicMock(return_value=False)
         stack.enter_context(
             mock.patch("application_sdk.app.base.workflow.info", return_value=info_mock)
+        )
+        # No fetch failures carried in from a continue_with hop.
+        stack.enter_context(
+            mock.patch(
+                "application_sdk.app.base.workflow.memo_value", return_value=None
+            )
         )
         # Preflight gate (HYP-1883) runs at the head of _run; these tests target
         # the entry-method path, so disable the gate via the unpatched branch.

@@ -56,7 +56,7 @@ import hashlib
 import re
 import tempfile
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -698,10 +698,14 @@ def _append_capped(part: Path, merged: Path, room: int) -> int:
 
 @dataclass(frozen=True)
 class MergeResult:
-    """What :func:`merge_run_skips` (or the fetch-failure merge) produced."""
+    """What :func:`merge_run_skips` (or the fetch-failure merge) produced.
+
+    ``missing`` counts the ``earlier_run_prefixes`` that held no part.
+    """
 
     key: str | None
     kept: int
+    missing: int = 0
 
 
 @dataclass(frozen=True)
@@ -758,6 +762,7 @@ async def merge_run_log(
     scratch_dir: str,
     layout: RunLogLayout,
     append: _PartAppender | None = None,
+    earlier_run_prefixes: Sequence[str] = (),
 ) -> MergeResult:
     """Concatenate one run log's parts into one capped file and register the artifact.
 
@@ -768,6 +773,11 @@ async def merge_run_log(
     ``append`` replaces the default per-part copy when a log keeps some lines
     outside the cap (the fetch-failures log keeps every scoped line). It is
     then called for every part, even once the cap is full.
+
+    ``earlier_run_prefixes`` are the prefixes of earlier runs of the same
+    workflow (a ``continue_with`` chain). Their parts are merged first, in
+    the given order, then this run's; the merged file is written under
+    ``run_prefix`` only.
     """
     from application_sdk._runtime.offload import (  # noqa: PLC0415 — keep the workflow sandbox import set small
         run_in_thread,
@@ -778,9 +788,14 @@ async def merge_run_log(
         upload_file,
     )
 
-    parts = sorted(await list_data_keys(f"{run_prefix}/{layout.parts_dir}/"))
+    parts: list[str] = []
+    missing = 0
+    for prefix in (*earlier_run_prefixes, run_prefix):
+        found = sorted(await list_data_keys(f"{prefix}/{layout.parts_dir}/"))
+        missing += prefix in earlier_run_prefixes and not found
+        parts += found
     if not parts:
-        return MergeResult(key=None, kept=0)
+        return MergeResult(key=None, kept=0, missing=missing)
 
     work = Path(scratch_dir) / f"{layout.artifact}-merge"
     merged = work / layout.file_name
@@ -804,4 +819,4 @@ async def merge_run_log(
     get_outputs().add_artifact(
         Artifact(name=layout.artifact, path=key, display_name=layout.display_name)
     )
-    return MergeResult(key=key, kept=kept)
+    return MergeResult(key=key, kept=kept, missing=missing)

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import inspect
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import (
@@ -88,12 +88,14 @@ from application_sdk.execution.retry import (
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.outputs import Metric, get_outputs
 from application_sdk.outputs.fetch_failures import (
+    _FETCH_FAILURES_CARRY_MEMO,
     FETCH_FAILURES_FILE,
     FETCH_FAILURES_METRIC,
     FETCH_FAILURES_SCOPED_DUPLICATES_METRIC,
     FETCH_FAILURES_SCOPED_TRUNCATED_METRIC,
     FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC,
     FETCH_FAILURES_UNPERSISTED_METRIC,
+    _FetchFailureCarry,
 )
 from application_sdk.outputs.skipped import (
     SKIPPED_RECORDS_METRIC,
@@ -463,7 +465,36 @@ def _stamp_fetch_failures(
     )
 
 
-async def _merge_fetch_failures(app_instance: App) -> None:
+def _restore_fetch_failures() -> _FetchFailureCarry:
+    """Add the fetch-failure counts earlier runs of a ``continue_with`` chain carried in.
+
+    Workflow code, called once at run start. Reads the memo the hop wrote, so
+    it is deterministic and issues no command. A carry that cannot be read is
+    replaced by :meth:`_FetchFailureCarry.unreadable`, so the run reports a lost
+    scoped failure (count above zero, marker kept) rather than zero.
+    """
+    try:
+        raw = workflow.memo_value(_FETCH_FAILURES_CARRY_MEMO, None)
+        carry = (
+            _FetchFailureCarry() if raw is None else _FetchFailureCarry.from_memo(raw)
+        )
+    except Exception:  # noqa: BLE001 — fail-safe by design: logged via _safe_log with exc_info=True; the run reports a lost scoped failure instead of zero
+        _safe_log(
+            "error",
+            "Failed to read the fetch failures carried from the previous run; "
+            "this run's fetch failures are marked incomplete",
+            exc_info=True,
+        )
+        carry = _FetchFailureCarry.unreadable()
+    outputs = get_outputs()
+    for name, value in carry.metrics.items():
+        outputs.add_metric(Metric(name=name, value=value))
+    return carry
+
+
+async def _merge_fetch_failures(
+    app_instance: App, earlier_run_ids: Sequence[str] = ()
+) -> None:
     """Schedule ``merge_fetch_failures`` when the run recorded any (FND-5294).
 
     Workflow code, the sibling of :func:`_merge_skipped_records`. A run with
@@ -497,6 +528,7 @@ async def _merge_fetch_failures(app_instance: App) -> None:
                 scoped_duplicate_count=int(
                     outputs.numeric_metric(FETCH_FAILURES_SCOPED_DUPLICATES_METRIC)
                 ),
+                earlier_run_ids=list(earlier_run_ids),
             )
         )
     except Exception:  # noqa: BLE001 — fail-open by design (FND-5294): logged via _safe_log with exc_info=True and counted in fetch-failures-unpersisted
@@ -974,6 +1006,7 @@ def _make_run(
             started_at=start_time,
         )
         app_instance._context = context
+        app_instance._fetch_failures_carried = _restore_fetch_failures()
 
         _safe_log(
             "info",
@@ -999,7 +1032,9 @@ def _make_run(
             entry_method = getattr(app_instance, entry_method_name)
             result = await entry_method(validated)
             await _merge_skipped_records(app_instance)
-            await _merge_fetch_failures(app_instance)
+            await _merge_fetch_failures(
+                app_instance, app_instance._fetch_failures_carried.runs
+            )
             _stamp_fetch_failures(result, app_name, workflow_id, run_id)
             return cast("Output", result)
 

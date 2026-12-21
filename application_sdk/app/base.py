@@ -34,6 +34,7 @@ from application_sdk._context_errors import (  # re-exported; defined in the api
 )
 from application_sdk._runtime import run_holds
 from application_sdk._runtime.offload import run_in_thread
+from application_sdk._storage_keys import has_unsafe_segment
 from application_sdk.app._app_config_validation import (
     resolve_preflight_posture,
     validate_app_config,
@@ -115,10 +116,13 @@ from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.observability.observability import AtlanObservability
 from application_sdk.outputs import Metric, get_outputs
 from application_sdk.outputs.fetch_failures import (
+    _FETCH_FAILURES_CARRY_MEMO,
     FETCH_FAILURES_LAYOUT,
     FETCH_FAILURES_SCOPED_TRUNCATED_METRIC,
     FETCH_FAILURES_TRUNCATED_METRIC,
+    FETCH_FAILURES_UNPERSISTED_METRIC,
     _clear_incomplete_marker,
+    _FetchFailureCarry,
     _ScopedFirst,
     _write_incomplete_marker,
 )
@@ -259,6 +263,16 @@ def _format_build_identity() -> str:
 #: can change for the life of the container, so the workflow-side call sites
 #: below do no work and stay sandbox-safe.
 _BUILD_IDENTITY = _format_build_identity()
+
+
+def _is_run_id_segment(value: str) -> bool:
+    """Whether *value* can name one run directory under a workflow's prefix."""
+    return (
+        bool(value)
+        and "/" not in value
+        and "\\" not in value
+        and not has_unsafe_segment(value)
+    )
 
 
 def _safe_log(level: str, message: str, **attrs: object) -> None:
@@ -1440,6 +1454,9 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     # Set by the generated workflow for each run: the stored refs read off
     # every task's input and result, for cleanup_storage. None outside one.
     _run_stored_refs: "_RunStoredRefs | None" = None
+    # Set by the generated workflow for each run: the fetch-failure state
+    # earlier runs of a continue_with chain carried in. Empty outside one.
+    _fetch_failures_carried: _FetchFailureCarry = _FetchFailureCarry()
     # BLDX-878: inter-app calls deactivated pending review.
     # _client: "WorkflowAppClient | None" = None
     _task_context: "TaskExecutionContext | None" = None
@@ -1875,6 +1892,11 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         beginning with the provided input. Useful for long-running Apps that
         process data incrementally to avoid Temporal history size limits.
 
+        Fetch failures recorded so far cross the hop in the memo (see
+        :class:`~application_sdk.outputs.fetch_failures._FetchFailureCarry`), so
+        the final run's ``fetch_failure_count`` and merged file cover every
+        run of the chain. Call this, not ``workflow.continue_as_new``.
+
         This method does not return — it signals the framework to restart
         execution as a new workflow run with a clean history.
 
@@ -1897,10 +1919,12 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
             correlation_id=self.correlation_id,
         )
 
-        workflow.continue_as_new(
-            args=[input],
-            memo={"correlation_id": self.correlation_id},
-        )
+        memo: dict[str, object] = {"correlation_id": self.correlation_id}
+        # Memo only, no new command: replay-safe without a patch marker.
+        carry = self._fetch_failures_carried.next_memo(self.run_id, get_outputs())
+        if carry is not None:
+            memo[_FETCH_FAILURES_CARRY_MEMO] = carry
+        workflow.continue_as_new(args=[input], memo=memo)
 
     # =========================================================================
     # Framework-provided storage tasks
@@ -2360,6 +2384,18 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         from application_sdk.outputs.skipped import merge_run_log  # noqa: PLC0415
 
         run_prefix, scratch_dir = build_output_path(), run_temp_dir()
+        # Earlier runs of a continue_with chain sit beside this one under the
+        # workflow's prefix (the run ID is the last segment of
+        # WORKFLOW_OUTPUT_PATH_TEMPLATE). A run ID that is not one safe key segment (the
+        # memo it came from is client-settable) is treated as a run whose
+        # parts are gone.
+        workflow_prefix, _, run_id = run_prefix.rpartition("/")
+        earlier = [
+            f"{workflow_prefix}/{earlier_id}"
+            for earlier_id in dict.fromkeys(input.earlier_run_ids)
+            if _is_run_id_segment(earlier_id) and earlier_id != run_id
+        ]
+        unsafe = len(input.earlier_run_ids) - len(earlier)
         # Pessimistic first: if the merge or anything after it fails, the
         # marker stays and readers treat the file as incomplete.
         pending: dict[str, object] = {"pending": True}
@@ -2368,11 +2404,16 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         await _write_incomplete_marker(run_prefix, scratch_dir, pending)
         scoped = _ScopedFirst()
         merged = await merge_run_log(
-            run_prefix, scratch_dir, FETCH_FAILURES_LAYOUT, append=scoped
+            run_prefix,
+            scratch_dir,
+            FETCH_FAILURES_LAYOUT,
+            append=scoped,
+            earlier_run_prefixes=earlier,
         )
+        missing_runs = unsafe + merged.missing
         # Lost to the line cap only: duplicate and over-bound scoped calls are
         # not in the file either, but are counted on their own.
-        truncated = max(
+        residual = max(
             0,
             input.failure_count
             - input.unpersisted_count
@@ -2382,10 +2423,18 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
             - scoped.duplicates
             - scoped.dropped,
         )
+        # With an earlier run's parts gone, the residual is not only cap
+        # losses: it is reported as unpersisted, and the marker stays.
+        truncated = 0 if missing_runs else residual
+        lost = residual if missing_runs else 0
         scoped_dropped = scoped.dropped
         if truncated:
             get_outputs().add_metric(
                 Metric(name=FETCH_FAILURES_TRUNCATED_METRIC, value=truncated)
+            )
+        if lost:
+            get_outputs().add_metric(
+                Metric(name=FETCH_FAILURES_UNPERSISTED_METRIC, value=lost)
             )
         if scoped_dropped:
             get_outputs().add_metric(
@@ -2394,15 +2443,15 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
                 )
             )
         scoped_truncated = input.scoped_truncated_count + scoped_dropped
-        if scoped_truncated or input.scoped_unpersisted_count:
-            await _write_incomplete_marker(
-                run_prefix,
-                scratch_dir,
-                {
-                    "truncated": scoped_truncated,
-                    "unpersisted": input.scoped_unpersisted_count,
-                },
-            )
+        scoped_unpersisted = input.scoped_unpersisted_count + lost
+        if scoped_truncated or scoped_unpersisted or missing_runs:
+            body: dict[str, object] = {
+                "truncated": scoped_truncated,
+                "unpersisted": scoped_unpersisted,
+            }
+            if missing_runs:
+                body["missing_runs"] = missing_runs
+            await _write_incomplete_marker(run_prefix, scratch_dir, body)
         else:
             await _clear_incomplete_marker(run_prefix)
         return MergeFetchFailuresOutput(

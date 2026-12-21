@@ -10,7 +10,9 @@ import pytest
 import application_sdk.outputs.fetch_failures as fetch_failures
 import application_sdk.storage as storage
 from application_sdk.app import base
-from application_sdk.contracts.base import PublishInputMixin
+from application_sdk.app.context import AppContext
+from application_sdk.constants import _run_prefix
+from application_sdk.contracts.base import Input, Output, PublishInputMixin
 from application_sdk.contracts.fetch_failures import (
     MergeFetchFailuresInput,
     MergeFetchFailuresOutput,
@@ -18,6 +20,7 @@ from application_sdk.contracts.fetch_failures import (
 from application_sdk.execution._temporal import app_workflow
 from application_sdk.outputs import Metric, OutputCollector, current_outputs
 from application_sdk.outputs.fetch_failures import (
+    _FETCH_FAILURES_CARRY_MEMO,
     FETCH_FAILURES_FILE,
     FETCH_FAILURES_INCOMPLETE_FILE,
     FETCH_FAILURES_METRIC,
@@ -30,6 +33,7 @@ from application_sdk.outputs.fetch_failures import (
     FetchFailureReason,
     FetchFailureScope,
     FetchFailureSink,
+    _FetchFailureCarry,
     current_fetch_failures,
     persist_activity_fetch_failures,
     record_fetch_failure,
@@ -423,3 +427,240 @@ async def test_failed_marker_delete_is_logged_not_raised(collector, store):
     assert out.kept == 1
     assert "incomplete marker" in logger.warning.call_args.args[0]
     assert msgspec.json.decode(store[_MARKER_KEY]) == {"pending": True}
+
+
+# ---------------------------------------------------------------------------
+# continue_with: failures recorded before a hop reach the final run
+# ---------------------------------------------------------------------------
+
+_APP, _WF_ID = "hop-app", "wf-hop"
+
+
+class _HopInput(Input):
+    pass
+
+
+class _HopOutput(Output):
+    pass
+
+
+class _HopApp(base.App):
+    async def run(self, input: _HopInput) -> _HopOutput:
+        return _HopOutput()
+
+
+def _prefix(run_id: str) -> str:
+    return _run_prefix(_APP, _WF_ID, run_id)
+
+
+async def _chain_run(
+    tmp_path, store, run_id, scopes, memo, *, last=False, upload_fails=False
+):
+    """One run of a ``continue_with`` chain, through the real seams.
+
+    Restores the carry from *memo* (JSON round-tripped, as Temporal does),
+    records and persists *scopes* (``None`` = an unscoped failure) under the
+    run's prefix, then either hops through ``App.continue_with`` (returns the
+    memo value it wrote) or, when *last*, merges and stamps (returns the
+    stamped result).
+    """
+    collector = OutputCollector()
+    token = current_outputs.set(collector)
+    try:
+        with mock.patch(
+            "application_sdk.app.base.workflow.memo_value", return_value=memo
+        ):
+            carry = app_workflow._restore_fetch_failures()
+        if scopes:
+            sink = FetchFailureSink()
+            sink_token = current_fetch_failures.set(sink)
+            try:
+                for i, scope in enumerate(scopes):
+                    record_fetch_failure(
+                        FetchFailureReason.SOURCE_UNAVAILABLE,
+                        entity_type="Database",
+                        record_id=f"{run_id}-db{i}",
+                        scope=scope,
+                    )
+            finally:
+                current_fetch_failures.reset(sink_token)
+            with (
+                mock.patch(
+                    "application_sdk.execution._temporal.activity_utils.build_output_path",
+                    return_value=_prefix(run_id),
+                ),
+                mock.patch.object(
+                    fetch_failures,
+                    "_part_location",
+                    return_value=(tmp_path / f"{run_id}.ndjson", "1.ndjson"),
+                ),
+                mock.patch.object(
+                    storage,
+                    "upload_file",
+                    side_effect=RuntimeError("store down") if upload_fails else None,
+                    wraps=storage.upload_file,
+                ),
+            ):
+                await persist_activity_fetch_failures(sink)
+
+        if last:
+            app = mock.MagicMock()
+            app.merge_fetch_failures = lambda inp: base.App.merge_fetch_failures(
+                mock.MagicMock(), inp
+            )
+            with mock.patch(
+                "application_sdk.execution.build_output_path",
+                return_value=_prefix(run_id),
+            ):
+                await app_workflow._merge_fetch_failures(app, carry.runs)
+            out = _Out()
+            app_workflow._stamp_fetch_failures(out, _APP, _WF_ID, run_id)
+            return out, collector
+
+        hop = _HopApp()
+        hop._context = AppContext(
+            app_name=_APP, app_version="0.0.1", run_id=run_id, correlation_id="c-1"
+        )
+        hop._fetch_failures_carried = carry
+        with (
+            mock.patch("application_sdk.app.base.workflow.continue_as_new") as cont,
+            mock.patch("application_sdk.app.base._safe_log"),
+        ):
+            hop.continue_with(_HopInput())
+        memo = cont.call_args.kwargs["memo"]
+        assert memo["correlation_id"] == "c-1"
+        carried = memo.get(_FETCH_FAILURES_CARRY_MEMO)
+        return (
+            None
+            if carried is None
+            else msgspec.json.decode(msgspec.json.encode(carried))
+        )
+    finally:
+        current_outputs.reset(token)
+
+
+_DB1 = FetchFailureScope(prefix="default/snowflake/1/DB1")
+_DB2 = FetchFailureScope(prefix="default/snowflake/1/DB2", types=("View", "Table"))
+
+
+def _merged(store, run_id: str) -> list[dict]:
+    return [
+        msgspec.json.decode(line)
+        for line in store[f"{_prefix(run_id)}/{FETCH_FAILURES_FILE}"].splitlines()
+    ]
+
+
+async def test_failures_before_hops_reach_the_final_run(store, tmp_path):
+    memo = await _chain_run(tmp_path, store, "run-1", [_DB1, None], None)
+    memo = await _chain_run(tmp_path, store, "run-2", [], memo)  # nothing recorded
+    assert memo["runs"] == ["run-1"]  # a run with no failures is not listed
+    out, collector = await _chain_run(tmp_path, store, "run-3", [_DB2], memo, last=True)
+
+    scopes = [line["scope"] for line in _merged(store, "run-3")]
+    assert {"prefix": _DB1.prefix, "types": None} in scopes
+    assert {"prefix": _DB2.prefix, "types": ["Table", "View"]} in scopes
+    assert len(scopes) == 3  # two scoped, one unscoped
+    assert out.fetch_failures_path == f"{_prefix('run-3')}/{FETCH_FAILURES_FILE}"
+    assert out.fetch_failure_count == 3  # chain total, each failure once
+    metrics = collector.to_dict()["metrics"]
+    assert metrics["fetch-failures-source-unavailable"] == 3
+    assert FETCH_FAILURES_TRUNCATED_METRIC not in metrics
+    assert f"{_prefix('run-3')}/{FETCH_FAILURES_INCOMPLETE_FILE}" not in store
+
+
+async def test_a_scope_repeated_across_hops_is_kept_once(store, tmp_path):
+    memo = await _chain_run(tmp_path, store, "run-1", [_DB1], None)
+    _, collector = await _chain_run(tmp_path, store, "run-2", [_DB1], memo, last=True)
+
+    assert len(_merged(store, "run-2")) == 1
+    metrics = collector.to_dict()["metrics"]
+    assert metrics[FETCH_FAILURES_METRIC] == 2
+    assert FETCH_FAILURES_TRUNCATED_METRIC not in metrics
+    assert f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}" not in store
+
+
+async def test_the_scoped_bound_spans_the_chain(store, tmp_path):
+    with mock.patch.object(fetch_failures, "MAX_SCOPED_FETCH_FAILURES", 1):
+        memo = await _chain_run(tmp_path, store, "run-1", [_DB1], None)
+        _, collector = await _chain_run(
+            tmp_path, store, "run-2", [_DB2], memo, last=True
+        )
+
+    marker = store[f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}"]
+    assert msgspec.json.decode(marker) == {"truncated": 1, "unpersisted": 0}
+    metrics = collector.to_dict()["metrics"]
+    assert metrics[FETCH_FAILURES_SCOPED_TRUNCATED_METRIC] == 1
+    assert FETCH_FAILURES_TRUNCATED_METRIC not in metrics
+
+
+async def test_an_activity_truncation_marker_survives_a_hop(store, tmp_path):
+    with mock.patch.object(fetch_failures, "MAX_SCOPED_FETCH_FAILURES", 1):
+        memo = await _chain_run(tmp_path, store, "run-1", [_DB1, _DB2], None)
+    _, collector = await _chain_run(tmp_path, store, "run-2", [], memo, last=True)
+
+    marker = store[f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}"]
+    assert msgspec.json.decode(marker) == {"truncated": 1, "unpersisted": 0}
+    assert collector.numeric_metric(FETCH_FAILURES_SCOPED_TRUNCATED_METRIC) == 1
+
+
+async def test_a_chain_without_failures_carries_nothing(store, tmp_path):
+    memo = await _chain_run(tmp_path, store, "run-1", [], None)
+    assert memo is None  # memo is exactly {"correlation_id": ...}
+    out, collector = await _chain_run(tmp_path, store, "run-2", [], memo, last=True)
+
+    assert out.fetch_failure_count == 0
+    assert not collector.to_dict().get("metrics")
+    assert not store
+
+
+@pytest.mark.parametrize(
+    "bad_memo", [{"runs": "run-1", "metrics": {}}, ["run-1"], {"runs": []}]
+)
+async def test_an_unreadable_carry_keeps_everything(store, tmp_path, bad_memo):
+    with mock.patch.object(app_workflow, "_safe_log") as safe_log:
+        out, _ = await _chain_run(tmp_path, store, "run-2", [], bad_memo, last=True)
+
+    assert safe_log.call_args.args[0] == "error"
+    assert out.fetch_failure_count > 0
+    marker = store[f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}"]
+    assert msgspec.json.decode(marker)["unpersisted"] >= 1
+
+
+@pytest.mark.parametrize(
+    "earlier", [["run-1"], ["../other-wf/run-1"], ["a/b"], [".."], [""]]
+)
+async def test_an_earlier_run_without_parts_keeps_everything(store, tmp_path, earlier):
+    """Parts deleted (prefix cleanup) or a run ID that is not one safe segment."""
+    memo = {"runs": earlier, "metrics": {FETCH_FAILURES_METRIC: 2}}
+    _, collector = await _chain_run(tmp_path, store, "run-2", [_DB1], memo, last=True)
+
+    marker = msgspec.json.decode(
+        store[f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}"]
+    )
+    assert marker == {"truncated": 0, "unpersisted": 2, "missing_runs": 1}
+    metrics = collector.to_dict()["metrics"]
+    assert FETCH_FAILURES_TRUNCATED_METRIC not in metrics  # not a cap loss
+    assert metrics[FETCH_FAILURES_UNPERSISTED_METRIC] == 2
+
+
+async def test_a_hop_whose_upload_failed_counts_each_failure_once(store, tmp_path):
+    memo = await _chain_run(
+        tmp_path, store, "run-1", [_DB1, None], None, upload_fails=True
+    )
+    out, collector = await _chain_run(tmp_path, store, "run-2", [], memo, last=True)
+
+    assert out.fetch_failure_count == 2
+    metrics = collector.to_dict()["metrics"]
+    assert metrics[FETCH_FAILURES_UNPERSISTED_METRIC] == 2  # not 3
+    assert FETCH_FAILURES_TRUNCATED_METRIC not in metrics
+    marker = msgspec.json.decode(
+        store[f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}"]
+    )
+    assert marker == {"truncated": 0, "unpersisted": 1, "missing_runs": 1}
+
+
+def test_carry_drops_metric_names_it_does_not_own():
+    carry = _FetchFailureCarry.from_memo(
+        {"runs": ["run-1"], "metrics": {FETCH_FAILURES_METRIC: 2, "rows": 9}}
+    )
+    assert carry == _FetchFailureCarry(("run-1",), {FETCH_FAILURES_METRIC: 2})

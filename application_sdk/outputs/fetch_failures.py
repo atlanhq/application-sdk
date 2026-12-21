@@ -42,7 +42,7 @@ Publish treats an asset as in scope when its qualified name equals the prefix
 or starts with ``prefix + "/"``; a ``not_found`` line protects nothing. Scoped
 lines are kept outside :data:`MAX_SKIPPED_RECORDS`, once per (prefix, types,
 reason), up to :data:`MAX_SCOPED_FETCH_FAILURES` distinct per activity and per
-run.
+run (per ``continue_with`` chain, see below).
 
 This is the sibling of :func:`~application_sdk.outputs.skip_record`, for a
 different question. ``skip_record`` keeps a record the app *received* and chose
@@ -82,6 +82,17 @@ failed merge or delete only makes it keep more. The workflow sets
 file's key under ``build_output_path()`` and the run's ``fetch-failures``
 count.
 
+``App.continue_with`` starts a new run with a new run ID. So that the final
+run still sees earlier runs' failures, the hop carries a
+:class:`_FetchFailureCarry` in the continue-as-new memo: the chain's cumulative
+fetch-failure metrics and the IDs of earlier runs that recorded any. The next
+run adds those metrics to its collector at start, and the final run's merge
+reads the earlier runs' parts (first, oldest run first) with its own, so the
+count, the merged file, the bounds and the marker cover the whole chain. A
+carry that cannot be read, or an earlier run whose parts are gone, leaves the
+marker so Publish keeps everything. An app that calls
+``workflow.continue_as_new`` itself carries nothing.
+
 A run that records nothing produces none of this. An activity that raises
 records nothing either: its failures are dropped with it, and the retry that
 re-runs the body records its own. A call that lands after its activity returned
@@ -116,7 +127,7 @@ import msgspec
 
 from application_sdk._logging import get_logger
 from application_sdk._storage_keys import has_unsafe_segment
-from application_sdk.outputs.collector import get_outputs
+from application_sdk.outputs.collector import OutputCollector, get_outputs
 from application_sdk.outputs.models import Metric
 from application_sdk.outputs.skipped import (
     MAX_SKIPPED_RECORDS,
@@ -275,6 +286,104 @@ class FetchFailureScope:
 def reason_metric_name(reason: FetchFailureReason) -> str:
     """The per-reason metric name, e.g. ``fetch-failures-not-found``."""
     return f"{FETCH_FAILURES_METRIC}-{reason.value.replace('_', '-')}"
+
+
+#: Memo key a run's fetch-failure state crosses ``App.continue_with`` under.
+_FETCH_FAILURES_CARRY_MEMO: Final = "fetch_failures_carry"
+
+#: Every metric the activities emit; carried across ``continue_with`` as
+#: cumulative totals. The merge's own metrics are not here: only the final run
+#: merges.
+_CARRIED_METRICS: Final = (
+    FETCH_FAILURES_METRIC,
+    FETCH_FAILURES_UNPERSISTED_METRIC,
+    FETCH_FAILURES_SCOPED_TRUNCATED_METRIC,
+    FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC,
+    FETCH_FAILURES_SCOPED_DUPLICATES_METRIC,
+    *(reason_metric_name(reason) for reason in FetchFailureReason),
+)
+
+
+@dataclass(frozen=True)
+class _FetchFailureCarry:
+    """The fetch-failure state one run hands the next across ``App.continue_with``.
+
+    A new run has a new run ID and a new output collector, so without this an
+    earlier run's failures would be missing from the final run's count and
+    merged file, and Publish would delete what they should keep.
+
+    Attributes:
+        runs: Run IDs of earlier runs in the chain that recorded failures,
+            oldest first. The final run's merge reads their parts too.
+        metrics: The chain's cumulative fetch-failure metrics so far. The next
+            run adds them to its collector once, at start, so every later
+            count is a chain total and nothing is counted twice.
+    """
+
+    runs: tuple[str, ...] = ()
+    metrics: dict[str, int] = field(default_factory=dict)
+
+    @classmethod
+    def from_memo(cls, value: object) -> _FetchFailureCarry:
+        """Parse the memo value :meth:`next_memo` wrote.
+
+        Unknown metric names are dropped. Run IDs are checked by the merge,
+        which builds keys from them.
+
+        Raises:
+            ValueError: If *value* has any other shape.
+        """
+        runs = value.get("runs") if isinstance(value, dict) else None
+        metrics = value.get("metrics") if isinstance(value, dict) else None
+        if not (
+            isinstance(runs, list)
+            and all(isinstance(run, str) for run in runs)
+            and isinstance(metrics, dict)
+            and all(type(v) is int and v >= 0 for v in metrics.values())
+        ):
+            raise ValueError(
+                "fetch-failure carry is not {runs: [str], metrics: {str: int}}"
+            )
+        return cls(
+            runs=tuple(runs),
+            metrics={k: v for k, v in metrics.items() if k in _CARRIED_METRICS},
+        )
+
+    @classmethod
+    def unreadable(cls) -> _FetchFailureCarry:
+        """What a run uses when its carry cannot be read: one lost scoped failure.
+
+        A count above zero and a scoped unpersisted line make the merge run
+        and leave the incomplete marker, so Publish keeps everything rather
+        than reading zero failures.
+        """
+        return cls(
+            metrics={
+                FETCH_FAILURES_METRIC: 1,
+                FETCH_FAILURES_UNPERSISTED_METRIC: 1,
+                FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC: 1,
+            }
+        )
+
+    def next_memo(
+        self, run_id: str, outputs: OutputCollector
+    ) -> dict[str, object] | None:
+        """The memo value for the hop out of *run_id*; ``None`` when the chain recorded nothing.
+
+        *outputs* is the run's collector, which already holds this carry's
+        metrics, so its totals are the chain's. *run_id* is listed only when
+        this run recorded failures of its own.
+        """
+        metrics = {name: int(outputs.numeric_metric(name)) for name in _CARRIED_METRICS}
+        metrics = {name: value for name, value in metrics.items() if value > 0}
+        if not metrics:
+            return None
+        runs = list(self.runs)
+        if metrics.get(FETCH_FAILURES_METRIC, 0) > self.metrics.get(
+            FETCH_FAILURES_METRIC, 0
+        ):
+            runs.append(run_id)
+        return {"runs": runs, "metrics": metrics}
 
 
 @dataclass(frozen=True)

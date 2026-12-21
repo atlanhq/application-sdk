@@ -9337,7 +9337,7 @@ Output collectors and record models for Automation Engine
 #### `MergeResult`
 
 - **Import:** `from application_sdk.outputs.skipped import MergeResult`
-- **Signature:** `class MergeResult(key: str | None, kept: int) -> None`
+- **Signature:** `class MergeResult(key: str | None, kept: int, missing: int = 0) -> None`
 - **Summary:** What :func:`merge_run_skips` (or the fetch-failure merge) produced.
 - **Defined in:** `application_sdk/outputs/skipped.py`
 
