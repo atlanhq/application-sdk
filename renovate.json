@@ -52,6 +52,23 @@
       "depNameTemplate": "astral-sh/uv",
       "datasourceTemplate": "github-releases",
       "versioningTemplate": "semver"
+    },
+    {
+      "description": "The ruff the contract freshness gate formats generated Python with: GENERATED_RUFF_VERSION in .github/scripts/pkl_contract_layout.py (a constant, because the fleet gate sparse-checks out only .github/scripts), and the `uvx ruff==` pins in the `poe generate` task the three docs show apps to copy. Neither is a file the pep621 or pre-commit manager reads, so without this the ruff group moved pyproject.toml and the hook rev and left them behind, and test_pkl_contract_layout.py / test_generate_task_docs.py failed every ruff bump PR, which no human can fix in place because the bot-branches ruleset refuses pushes to renovate/**. depName `ruff` on the pypi datasource puts it in the `ruff` group below and under the preset's pypi release-age rule, so all pins move in one PR on the same day.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/scripts/pkl_contract_layout\\.py$/",
+        "/^docs/guides/pkl-contracts\\.md$/",
+        "/^contract-toolkit/README\\.md$/",
+        "/^\\.claude/skills/make-contract/SKILL\\.md$/"
+      ],
+      "matchStrings": [
+        "GENERATED_RUFF_VERSION = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\"",
+        "uvx ruff==(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "depNameTemplate": "ruff",
+      "datasourceTemplate": "pypi",
+      "versioningTemplate": "pep440"
     }
   ],
   "packageRules": [
