@@ -140,14 +140,7 @@ runs:
         # Wait for the client to report online before probing: a throttled
         # client comes up seconds later, and a probe sent before that leaves
         # through the runner's public address and gets a fast 403 (FND-6539).
-        # The script sets the `connected` output and exits 1 on no 200.
-        if python3 "${GITHUB_ACTION_PATH}/../../scripts/twingate_await_online.py" await --url "${MOTHERSHIP_URL}"; then
-          exit 0
-        fi
-
-        echo "::group::Diagnostics"
-        timeout -k 5 10 twingate status || true
-        sudo timeout -k 5 10 journalctl -u twingate --no-pager -n 50 2>/dev/null || true
-        echo "::endgroup::"
-        teardown
-        exit 1
+        # The script sets the `connected` output, and on no 200 prints the
+        # diagnostics and exits 1; the teardown is the same as for setup/start.
+        python3 "${GITHUB_ACTION_PATH}/../../scripts/twingate_await_online.py" await --url "${MOTHERSHIP_URL}" || {
+            teardown; exit 1; }

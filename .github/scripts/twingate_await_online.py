@@ -24,12 +24,14 @@ Two subcommands:
     Then probe ``<url>/health`` until it answers 200 (``PROBE_BUDGET_S``). If
     the client never reports ``online``, the probe still runs: the status text
     is the client's to change, and probing anyway is never worse than the old
-    behaviour. Sets the ``connected`` step output and exits 0 on a 200, 1
-    otherwise. The action prints diagnostics and tears the tunnel down on 1.
+    behaviour. Sets the ``connected`` step output and exits 0 on a 200. On
+    no 200 it prints the client's status and its last journal lines, then
+    exits 1; the action tears the tunnel down on 1, as it does when setup or
+    start fail.
 
 Each wait stops on a deadline: no new call starts once it has passed, so a
 wait ends at most one call limit after its budget. ``WORST_CASE_S`` is the sum
-of both waits and the jitter; the step-limit test in
+of both waits, the jitter and the diagnostics; the step-limit test in
 ``tests/test_dataforge_lifecycle_wiring.py`` counts it against every caller's
 ``timeout-minutes``.
 
@@ -63,10 +65,18 @@ CURL_MAX_TIME_S = 10
 _GRACE_S = 5
 PROBE_CALL_LIMIT_S = CURL_MAX_TIME_S + _GRACE_S
 
+# Printed when no probe answered 200.
+DIAGNOSTICS = (
+    ("twingate", "status"),
+    ("sudo", "journalctl", "-u", "twingate", "--no-pager", "-n", "50"),
+)
+DIAGNOSTIC_CALL_LIMIT_S = 10
+
 WORST_CASE_S = (
     JITTER_MAX_S
     + ONLINE_BUDGET_S
     + STATUS_CALL_LIMIT_S
+    + len(DIAGNOSTICS) * DIAGNOSTIC_CALL_LIMIT_S
     + PROBE_BUDGET_S
     + PROBE_CALL_LIMIT_S
 )
@@ -161,6 +171,10 @@ def await_connected(url: str) -> int:
         f"::error::Twingate started but {url}/health never returned 200 "
         f"within {PROBE_BUDGET_S}s."
     )
+    print("::group::Diagnostics")
+    for command in DIAGNOSTICS:
+        print(run(command, DIAGNOSTIC_CALL_LIMIT_S), end="")
+    print("::endgroup::")
     return 1
 
 

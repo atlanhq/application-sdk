@@ -137,15 +137,26 @@ def test_fails_after_the_budget_with_connected_false(
     capsys: pytest.CaptureFixture[str],
     clock: Clock,
 ) -> None:
-    install(monkeypatch, Fake(["online"], ["403"], clock))
+    fake = install(monkeypatch, Fake(["online"], ["403"], clock))
 
     assert tao.main(["await", "--url", "https://tenant.example"]) == 1
 
     # The injected clock starts at 0, so its reading is the time the waits took.
     assert tao.PROBE_BUDGET_S - tao.PROBE_POLL_S <= clock.now
-    assert clock.now <= tao.PROBE_BUDGET_S + tao.PROBE_CALL_LIMIT_S
+    assert clock.now <= (
+        tao.PROBE_BUDGET_S
+        + tao.PROBE_CALL_LIMIT_S
+        + len(tao.DIAGNOSTICS) * tao.DIAGNOSTIC_CALL_LIMIT_S
+    )
     assert "connected=false" in outputs()
-    assert "::error::" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "::error::" in out
+    # The diagnostics the action used to print inline: status, then journal.
+    assert out.index("::group::Diagnostics") < out.index("::endgroup::")
+    assert [c[:2] for c in fake.calls[-2:]] == [
+        ["twingate", "status"],
+        ["sudo", "journalctl"],
+    ]
 
 
 def test_worst_case_holds_when_every_call_hangs(
@@ -202,5 +213,6 @@ def test_the_action_calls_both_subcommands_in_order() -> None:
     start = action.index("twingate start")
     wait = action.index('twingate_await_online.py" await')
     assert jitter < start < wait
-    # The old fixed six-attempt loop is gone.
+    # The old fixed six-attempt loop and its inline diagnostics are gone.
     assert "PROBE_ATTEMPTS" not in action
+    assert "journalctl" not in action
