@@ -206,6 +206,12 @@ class TestDurationEnvValues:
             "\uff11s",
             "1h\u20032m",
             "\u00a030s",
+            " 30s ",
+            " 0",
+            "0 ",
+            "1\x1cs",
+            "30s\x1f",
+            "\x1d30s",
         ],
     )
     def test_validator_agrees_with_obstore(self, value: str) -> None:
