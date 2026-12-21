@@ -11305,7 +11305,7 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 
 - **Import:** `from application_sdk.storage.formats.utils import process_null_fields`
 - **Signature:** `process_null_fields(obj: Any, ...)`
-- **Summary:** By default the method removes null values from dictionaries and lists.
+- **Summary:** Remove null values from a dictionary and the dictionaries nested in it.
 - **Defined in:** `application_sdk/storage/formats/utils.py`
 
 #### `put_json`
