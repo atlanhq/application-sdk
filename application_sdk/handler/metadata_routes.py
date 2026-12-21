@@ -433,6 +433,13 @@ def missing_fields_error(paths: list[tuple[str, ...]]) -> ValidationError:
     )
 
 
+def _names_a_credential(value: object) -> bool:
+    """Whether *value* is a ``CredentialRef`` that says which credential to resolve."""
+    return isinstance(value, CredentialRef) and bool(
+        value.name or value.credential_guid or value.agent_spec
+    )
+
+
 def credential_gaps(
     generated_dir: Path,
     entrypoint: str | None,
@@ -454,8 +461,8 @@ def credential_gaps(
       secret key → ``agent_json.<auth-type>.<path>``. Declared-source
       (format 2) specs are left to their own validation;
     * a **GUID-routed** workflow: a required credential slot must carry a
-      reference (``credential_guid``, or any populated ``CredentialRef``
-      field) → ``credential_guid``. The vaulted credential itself is not
+      reference (``credential_guid``, or a ``CredentialRef`` with a name,
+      GUID or agent spec) → ``credential_guid``. The vaulted credential itself is not
       readable here; its fields are checked when it is created, by sending
       it inline.
 
@@ -517,7 +524,7 @@ def credential_gaps(
             gaps.append(("agent_json", f"{auth_type}.{gap}" if auth_type else gap))
     elif method in GUID_ROUTED_EXTRACTION_METHODS:
         referenced = bool(getattr(input_data, "credential_guid", "")) or any(
-            isinstance(getattr(input_data, name, None), CredentialRef)
+            _names_a_credential(getattr(input_data, name, None))
             for name in type(input_data).model_fields
         )
         if not referenced:
