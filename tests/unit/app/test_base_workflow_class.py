@@ -189,7 +189,7 @@ class TestGenerateWorkflowClass:
             wf_cls = generate_workflow_class(CarryApp, ep)
 
         info_mock = mock.MagicMock(run_id="run-2", workflow_id="wf-1")
-        carry = {"runs": ["run-1"], "metrics": {"fetch-failures": 3}}
+        carry = {"runs": ["run-1"], "metrics": {"fetch-failures": 3}, "lines": [3]}
         with (
             self._patched_workflow_layer(info_mock),
             mock.patch(
@@ -206,7 +206,8 @@ class TestGenerateWorkflowClass:
         ):
             out = await wf_cls.run(mock.MagicMock(), _BLDXInput(value="hi"))
 
-        assert merge.await_args.args[1] == ("run-1",)
+        assert merge.await_args.args[1].runs == ("run-1",)
+        assert merge.await_args.args[1].lines == (3,)
         assert out.fetch_failure_count == 3
 
     async def test_run_raw_dict_payload_is_validated_into_typed_model(self) -> None:

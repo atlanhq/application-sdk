@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import inspect
 import sys
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import (
@@ -493,7 +493,7 @@ def _restore_fetch_failures() -> _FetchFailureCarry:
 
 
 async def _merge_fetch_failures(
-    app_instance: App, earlier_run_ids: Sequence[str] = ()
+    app_instance: App, carried: _FetchFailureCarry | None = None
 ) -> None:
     """Schedule ``merge_fetch_failures`` when the run recorded any (FND-5294).
 
@@ -514,6 +514,7 @@ async def _merge_fetch_failures(
     if not workflow.patched("fetch-failures-merge"):
         return
     unpersisted = int(outputs.numeric_metric(FETCH_FAILURES_UNPERSISTED_METRIC))
+    carried = carried or _FetchFailureCarry()
     try:
         await app_instance.merge_fetch_failures(
             MergeFetchFailuresInput(
@@ -528,7 +529,9 @@ async def _merge_fetch_failures(
                 scoped_duplicate_count=int(
                     outputs.numeric_metric(FETCH_FAILURES_SCOPED_DUPLICATES_METRIC)
                 ),
-                earlier_run_ids=list(earlier_run_ids),
+                earlier_run_ids=list(carried.runs),
+                # Left empty when unknown: the merge then keeps the marker.
+                earlier_run_lines=list(carried.lines or ()),
             )
         )
     except Exception:  # noqa: BLE001 — fail-open by design (FND-5294): logged via _safe_log with exc_info=True and counted in fetch-failures-unpersisted
@@ -1033,7 +1036,7 @@ def _make_run(
             result = await entry_method(validated)
             await _merge_skipped_records(app_instance)
             await _merge_fetch_failures(
-                app_instance, app_instance._fetch_failures_carried.runs
+                app_instance, app_instance._fetch_failures_carried
             )
             _stamp_fetch_failures(result, app_name, workflow_id, run_id)
             return cast("Output", result)

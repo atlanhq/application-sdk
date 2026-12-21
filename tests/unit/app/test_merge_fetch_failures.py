@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest import mock
 
 import msgspec
 import pytest
 
 import application_sdk.outputs.fetch_failures as fetch_failures
+import application_sdk.outputs.skipped as skipped
 import application_sdk.storage as storage
 from application_sdk.app import base
 from application_sdk.app.context import AppContext
@@ -454,7 +456,15 @@ def _prefix(run_id: str) -> str:
 
 
 async def _chain_run(
-    tmp_path, store, run_id, scopes, memo, *, last=False, upload_fails=False
+    tmp_path,
+    store,
+    run_id,
+    scopes,
+    memo,
+    *,
+    last=False,
+    upload_fails=False,
+    split=False,
 ):
     """One run of a ``continue_with`` chain, through the real seams.
 
@@ -462,7 +472,7 @@ async def _chain_run(
     records and persists *scopes* (``None`` = an unscoped failure) under the
     run's prefix, then either hops through ``App.continue_with`` (returns the
     memo value it wrote) or, when *last*, merges and stamps (returns the
-    stamped result).
+    stamped result). *split* records each scope in its own activity (part).
     """
     collector = OutputCollector()
     token = current_outputs.set(collector)
@@ -471,15 +481,17 @@ async def _chain_run(
             "application_sdk.app.base.workflow.memo_value", return_value=memo
         ):
             carry = app_workflow._restore_fetch_failures()
-        if scopes:
+        for part, activity in enumerate(
+            [[s] for s in scopes] if split else [scopes] if scopes else []
+        ):
             sink = FetchFailureSink()
             sink_token = current_fetch_failures.set(sink)
             try:
-                for i, scope in enumerate(scopes):
+                for i, scope in enumerate(activity):
                     record_fetch_failure(
                         FetchFailureReason.SOURCE_UNAVAILABLE,
                         entity_type="Database",
-                        record_id=f"{run_id}-db{i}",
+                        record_id=f"{run_id}-{part}-db{i}",
                         scope=scope,
                     )
             finally:
@@ -492,7 +504,10 @@ async def _chain_run(
                 mock.patch.object(
                     fetch_failures,
                     "_part_location",
-                    return_value=(tmp_path / f"{run_id}.ndjson", "1.ndjson"),
+                    return_value=(
+                        tmp_path / f"{run_id}-{part}.ndjson",
+                        f"{part}.ndjson",
+                    ),
                 ),
                 mock.patch.object(
                     storage,
@@ -512,7 +527,7 @@ async def _chain_run(
                 "application_sdk.execution.build_output_path",
                 return_value=_prefix(run_id),
             ):
-                await app_workflow._merge_fetch_failures(app, carry.runs)
+                await app_workflow._merge_fetch_failures(app, carry)
             out = _Out()
             app_workflow._stamp_fetch_failures(out, _APP, _WF_ID, run_id)
             return out, collector
@@ -656,11 +671,107 @@ async def test_a_hop_whose_upload_failed_counts_each_failure_once(store, tmp_pat
     marker = msgspec.json.decode(
         store[f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}"]
     )
-    assert marker == {"truncated": 0, "unpersisted": 1, "missing_runs": 1}
+    # run-1 uploaded no lines, so none are missing from the merge.
+    assert marker == {"truncated": 0, "unpersisted": 1}
 
 
 def test_carry_drops_metric_names_it_does_not_own():
     carry = _FetchFailureCarry.from_memo(
         {"runs": ["run-1"], "metrics": {FETCH_FAILURES_METRIC: 2, "rows": 9}}
     )
-    assert carry == _FetchFailureCarry(("run-1",), {FETCH_FAILURES_METRIC: 2})
+    # No "lines" (a carry written before them): unknown, not an error.
+    assert carry == _FetchFailureCarry(("run-1",), {FETCH_FAILURES_METRIC: 2}, None)
+
+
+def _run1_part(name: str) -> str:
+    return f"{_prefix('run-1')}/fetch-failures/parts/{name}"
+
+
+async def test_an_earlier_run_that_lost_one_of_its_parts_keeps_everything(
+    store, tmp_path
+):
+    """F-628742: one scoped part gone, another left; not a cap loss."""
+    memo = await _chain_run(tmp_path, store, "run-1", [_DB1, _DB2], None, split=True)
+    assert memo["lines"] == [2]
+    del store[_run1_part("1.ndjson")]
+    _, collector = await _chain_run(tmp_path, store, "run-2", [], memo, last=True)
+
+    marker = msgspec.json.decode(
+        store[f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}"]
+    )
+    assert marker == {"truncated": 0, "unpersisted": 1, "missing_runs": 1}
+    metrics = collector.to_dict()["metrics"]
+    assert metrics[FETCH_FAILURES_UNPERSISTED_METRIC] == 1
+    assert FETCH_FAILURES_TRUNCATED_METRIC not in metrics
+
+
+async def test_lost_earlier_parts_and_a_cap_loss_are_counted_apart(store, tmp_path):
+    """F-c32ced: 2 lines lost with run-1's part, 1 lost to the final run's cap."""
+    memo = await _chain_run(tmp_path, store, "run-1", [_DB1, None], None)
+    del store[_run1_part("0.ndjson")]
+    with (
+        mock.patch.object(fetch_failures, "MAX_SKIPPED_RECORDS", 1),
+        mock.patch.object(skipped, "MAX_SKIPPED_RECORDS", 1),
+    ):
+        _, collector = await _chain_run(
+            tmp_path, store, "run-2", [None, None], memo, last=True
+        )
+
+    metrics = collector.to_dict()["metrics"]
+    assert metrics[FETCH_FAILURES_UNPERSISTED_METRIC] == 2
+    assert metrics[FETCH_FAILURES_TRUNCATED_METRIC] == 1
+    assert f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}" in store
+
+
+async def test_an_old_carry_keeps_the_marker_even_with_parts_present(store, tmp_path):
+    """A carry without "lines" cannot be checked, so the marker stays."""
+    memo = await _chain_run(tmp_path, store, "run-1", [_DB1], None)
+    del memo["lines"]
+    _, collector = await _chain_run(tmp_path, store, "run-2", [], memo, last=True)
+
+    assert len(_merged(store, "run-2")) == 1
+    marker = msgspec.json.decode(
+        store[f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}"]
+    )
+    assert marker == {"truncated": 0, "unpersisted": 0}
+    assert FETCH_FAILURES_UNPERSISTED_METRIC not in collector.to_dict()["metrics"]
+
+
+async def test_earlier_prefixes_are_listed_concurrently_and_merged_in_order(
+    store, tmp_path
+):
+    """F-4a26d5 / F-b933b0: bounded concurrent listings, chain order kept."""
+    runs = [f"run-{i}" for i in range(40)]
+    for i, run in enumerate(runs):
+        store[f"{_prefix(run)}/fetch-failures/parts/0.ndjson"] = _line(i)
+    in_flight = peak = calls = 0
+    list_data_keys = storage.list_data_keys
+
+    async def slow_list(prefix):
+        nonlocal in_flight, peak, calls
+        calls += 1
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0.001 * (calls % 3))  # finish out of order
+        in_flight -= 1
+        return await list_data_keys(prefix)
+
+    with (
+        mock.patch(
+            "application_sdk.execution.build_output_path",
+            return_value=_prefix("run-40"),
+        ),
+        mock.patch.object(storage, "list_data_keys", slow_list),
+    ):
+        await base.App.merge_fetch_failures(
+            mock.MagicMock(),
+            MergeFetchFailuresInput(
+                failure_count=40, earlier_run_ids=runs, earlier_run_lines=[1] * 40
+            ),
+        )
+
+    assert 1 < peak <= skipped._LIST_CONCURRENCY
+    assert [line["record_id"] for line in _merged(store, "run-40")] == [
+        f"r{i}" for i in range(40)
+    ]
+    assert f"{_prefix('run-40')}/{FETCH_FAILURES_INCOMPLETE_FILE}" not in store

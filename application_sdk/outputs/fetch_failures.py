@@ -89,9 +89,9 @@ fetch-failure metrics and the IDs of earlier runs that recorded any. The next
 run adds those metrics to its collector at start, and the final run's merge
 reads the earlier runs' parts (first, oldest run first) with its own, so the
 count, the merged file, the bounds and the marker cover the whole chain. A
-carry that cannot be read, or an earlier run whose parts are gone, leaves the
-marker so Publish keeps everything. An app that calls
-``workflow.continue_as_new`` itself carries nothing.
+carry that cannot be read, or an earlier run whose parts hold fewer lines than
+it uploaded (``lines``), leaves the marker so Publish keeps everything. An app
+that calls ``workflow.continue_as_new`` itself carries nothing.
 
 A run that records nothing produces none of this. An activity that raises
 records nothing either: its failures are dropped with it, and the retry that
@@ -318,10 +318,16 @@ class _FetchFailureCarry:
         metrics: The chain's cumulative fetch-failure metrics so far. The next
             run adds them to its collector once, at start, so every later
             count is a chain total and nothing is counted twice.
+        lines: Lines each of ``runs`` uploaded in its parts, in the same order.
+            The final merge compares them with the lines it reads, so a lost
+            part keeps the marker and counts as unpersisted, not truncated.
+            ``None`` when unknown (a carry written before this field), which
+            the merge treats as unverifiable and keeps the marker.
     """
 
     runs: tuple[str, ...] = ()
     metrics: dict[str, int] = field(default_factory=dict)
+    lines: tuple[int, ...] | None = ()
 
     @classmethod
     def from_memo(cls, value: object) -> _FetchFailureCarry:
@@ -335,18 +341,30 @@ class _FetchFailureCarry:
         """
         runs = value.get("runs") if isinstance(value, dict) else None
         metrics = value.get("metrics") if isinstance(value, dict) else None
+        # Absent in a carry written before per-run line counts: unknown.
+        lines = value.get("lines") if isinstance(value, dict) else None
         if not (
             isinstance(runs, list)
             and all(isinstance(run, str) for run in runs)
             and isinstance(metrics, dict)
             and all(type(v) is int and v >= 0 for v in metrics.values())
+            and (
+                lines is None
+                or (
+                    isinstance(lines, list)
+                    and len(lines) == len(runs)
+                    and all(type(n) is int and n >= 0 for n in lines)
+                )
+            )
         ):
             raise ValueError(
-                "fetch-failure carry is not {runs: [str], metrics: {str: int}}"
+                "fetch-failure carry is not "
+                "{runs: [str], metrics: {str: int}, lines?: [int]}"
             )
         return cls(
             runs=tuple(runs),
             metrics={k: v for k, v in metrics.items() if k in _CARRIED_METRICS},
+            lines=None if lines is None and runs else tuple(lines or ()),
         )
 
     @classmethod
@@ -372,18 +390,37 @@ class _FetchFailureCarry:
 
         *outputs* is the run's collector, which already holds this carry's
         metrics, so its totals are the chain's. *run_id* is listed only when
-        this run recorded failures of its own.
+        this run recorded failures of its own, with the lines its parts hold:
+        its failures less those unpersisted, scoped-duplicate or
+        scoped-truncated.
         """
         metrics = {name: int(outputs.numeric_metric(name)) for name in _CARRIED_METRICS}
         metrics = {name: value for name, value in metrics.items() if value > 0}
         if not metrics:
             return None
+
+        def own(name: str) -> int:
+            return metrics.get(name, 0) - self.metrics.get(name, 0)
+
         runs = list(self.runs)
-        if metrics.get(FETCH_FAILURES_METRIC, 0) > self.metrics.get(
-            FETCH_FAILURES_METRIC, 0
-        ):
+        lines = None if self.lines is None else list(self.lines)
+        if own(FETCH_FAILURES_METRIC) > 0:
             runs.append(run_id)
-        return {"runs": runs, "metrics": metrics}
+            # ponytail: an activity past MAX_SKIPPED_RECORDS unscoped lines
+            # makes this an upper bound; the merge then keeps the marker and
+            # reports that cap loss as unpersisted. Exact needs a per-activity
+            # persisted-lines metric.
+            if lines is not None:
+                lines.append(
+                    own(FETCH_FAILURES_METRIC)
+                    - own(FETCH_FAILURES_UNPERSISTED_METRIC)
+                    - own(FETCH_FAILURES_SCOPED_DUPLICATES_METRIC)
+                    - own(FETCH_FAILURES_SCOPED_TRUNCATED_METRIC)
+                )
+        memo: dict[str, object] = {"runs": runs, "metrics": metrics}
+        if lines is not None:
+            memo["lines"] = lines
+        return memo
 
 
 @dataclass(frozen=True)

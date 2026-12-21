@@ -700,12 +700,22 @@ def _append_capped(part: Path, merged: Path, room: int) -> int:
 class MergeResult:
     """What :func:`merge_run_skips` (or the fetch-failure merge) produced.
 
-    ``missing`` counts the ``earlier_run_prefixes`` that held no part.
+    ``earlier_lines`` is the lines read from each of the
+    ``earlier_run_prefixes``' parts, in order.
     """
 
     key: str | None
     kept: int
-    missing: int = 0
+    earlier_lines: tuple[int, ...] = ()
+
+
+#: Object-store listings ``merge_run_log`` runs at once for a long chain.
+_LIST_CONCURRENCY: Final = 16
+
+
+def _count_lines(path: Path) -> int:
+    with path.open("rb") as src:
+        return sum(1 for _ in src)
 
 
 @dataclass(frozen=True)
@@ -777,7 +787,8 @@ async def merge_run_log(
     ``earlier_run_prefixes`` are the prefixes of earlier runs of the same
     workflow (a ``continue_with`` chain). Their parts are merged first, in
     the given order, then this run's; the merged file is written under
-    ``run_prefix`` only.
+    ``run_prefix`` only. The prefixes are listed at most
+    :data:`_LIST_CONCURRENCY` at a time.
     """
     from application_sdk._runtime.offload import (  # noqa: PLC0415 — keep the workflow sandbox import set small
         run_in_thread,
@@ -788,14 +799,21 @@ async def merge_run_log(
         upload_file,
     )
 
-    parts: list[str] = []
-    missing = 0
-    for prefix in (*earlier_run_prefixes, run_prefix):
-        found = sorted(await list_data_keys(f"{prefix}/{layout.parts_dir}/"))
-        missing += prefix in earlier_run_prefixes and not found
-        parts += found
+    gate = asyncio.Semaphore(_LIST_CONCURRENCY)
+
+    async def _list(prefix: str) -> list[str]:
+        async with gate:
+            return sorted(await list_data_keys(f"{prefix}/{layout.parts_dir}/"))
+
+    # gather returns in argument order: earlier runs first, in chain order.
+    listed = await asyncio.gather(
+        *(_list(prefix) for prefix in (*earlier_run_prefixes, run_prefix))
+    )
+    earlier = len(earlier_run_prefixes)
+    earlier_lines = [0] * earlier
+    parts = [(owner, key) for owner, found in enumerate(listed) for key in found]
     if not parts:
-        return MergeResult(key=None, kept=0, missing=missing)
+        return MergeResult(key=None, kept=0, earlier_lines=tuple(earlier_lines))
 
     work = Path(scratch_dir) / f"{layout.artifact}-merge"
     merged = work / layout.file_name
@@ -803,12 +821,14 @@ async def merge_run_log(
     await run_in_thread(merged.write_bytes, b"")  # truncate a retried attempt's file
 
     kept = capped = 0
-    for index, part_key in enumerate(parts):
+    for index, (owner, part_key) in enumerate(parts):
         room = MAX_SKIPPED_RECORDS - capped
         if room <= 0 and append is None:
             break
         local_part = work / f"part-{index}.ndjson"
         await download_file(part_key, local_path=local_part)
+        if owner < earlier:
+            earlier_lines[owner] += await run_in_thread(_count_lines, local_part)
         in_cap, outside = await run_in_thread(
             append or _capped_only, local_part, merged, room
         )
@@ -819,4 +839,4 @@ async def merge_run_log(
     get_outputs().add_artifact(
         Artifact(name=layout.artifact, path=key, display_name=layout.display_name)
     )
-    return MergeResult(key=key, kept=kept, missing=missing)
+    return MergeResult(key=key, kept=kept, earlier_lines=tuple(earlier_lines))
