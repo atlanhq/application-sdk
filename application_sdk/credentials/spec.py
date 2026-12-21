@@ -398,17 +398,26 @@ class AgentCredentialSpec(BaseModel):
 
     def is_populated(self) -> bool:
         """True if this spec can resolve: a name plus a fetch anchor
-        (secret_path, key_type "single-key", or declared value sources).
-        Rejects the name-only AE placeholder that would otherwise resolve to
-        empty credentials.
+        (secret_path, key_type "single-key", or declared value sources), or a
+        name plus a sealed configuration. Rejects the name-only AE placeholder
+        that would otherwise resolve to empty credentials.
 
-        A sealed spec is not populated: its anchor, if any, is inside the
-        envelope, and a sealed name-only placeholder must still fall through
-        to ``credential_guid``. Routing that cannot open it (workflow code)
-        uses :meth:`may_be_populated`; resolution opens it first
-        (:func:`application_sdk.credentials.envelope.open_agent_spec`) and
-        asks the opened spec.
+        A sealed spec counts as populated: its anchor is inside the envelope,
+        which only activity code opens, and AE seals only stored, populated
+        specs. Workflow code that routes on this (``if agent.is_populated():
+        ref = CredentialRef.resolve(input)``) therefore keeps routing a sealed
+        spec to the agent; the resolver opens it in the activity and falls
+        back to ``credential_guid``, or refuses it, if it turns out to be a
+        name-only placeholder. Code that must read the spec's fields uses
+        :meth:`is_populated_in_clear`.
         """
+        return self.is_populated_in_clear() or (
+            bool(self.agent_name) and self.sealed is not None
+        )
+
+    def is_populated_in_clear(self) -> bool:
+        """True if this spec's own fields can resolve without opening an
+        envelope: a name plus a fetch anchor. False for a sealed spec."""
         return bool(self.agent_name) and (
             bool(self.secret_path)
             or self.key_type == "single-key"
@@ -416,11 +425,9 @@ class AgentCredentialSpec(BaseModel):
         )
 
     def may_be_populated(self) -> bool:
-        """:meth:`is_populated`, or a sealed spec with a name, which can only
-        be decided once an activity opens it."""
-        return self.is_populated() or (
-            bool(self.agent_name) and self.sealed is not None
-        )
+        """Same as :meth:`is_populated`, kept for callers written against
+        3.67.0, where :meth:`is_populated` was False for a sealed spec."""
+        return self.is_populated()
 
     def declares_sources(self) -> bool:
         """True for a format-2 payload, whose fields each declare their source."""

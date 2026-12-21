@@ -676,7 +676,7 @@ def _note_plaintext(spec: AgentCredentialSpec) -> None:
     """Warn and count when a key-holding worker gets a populated plaintext spec."""
     if _OPENED.get(id(spec)) is spec or _NOTED.get(id(spec)) is spec:
         return
-    if not spec.is_populated() or _reported_key_pair() is None:
+    if not spec.is_populated_in_clear() or _reported_key_pair() is None:
         return
     _NOTED[id(spec)] = spec
     logger.warning(
