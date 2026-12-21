@@ -286,20 +286,26 @@ def test_sigterm_path_graceful_stop_exits_zero(tmp_path: Path, shell: str) -> No
 def _supervision_stubs(tmp_path: Path, *, deaths: int) -> tuple[Path, Path]:
     """Stub daprd and app for the supervision loop.
 
-    daprd counts its starts in a file. Each of the first *deaths* starts
-    outlives the entrypoint's 0.5s startup check, then exits 1; later starts
-    stay up until SIGTERM. The app runs until daprd has been started
-    ``deaths + 1`` times, then exits 0, and records a SIGTERM if it gets one.
+    daprd counts its starts in a file. Each of the first *deaths* starts waits
+    until the app is running, so it always dies after the entrypoint's startup
+    check however slow the machine is, then exits 1; later starts stay up until
+    SIGTERM. The app runs until daprd has been started ``deaths + 1`` times,
+    then exits 0, and records a SIGTERM if it gets one.
     """
     starts = tmp_path / "daprd-starts"
     stopped = tmp_path / "app-stopped"
+    app_started = tmp_path / "app-started"
     daprd = tmp_path / "daprd"
     daprd.write_text(
         "#!/bin/sh\n"
         f"n=$(cat '{starts}' 2>/dev/null || echo 0)\n"
         "n=$((n + 1))\n"
-        f"echo \"$n\" > '{starts}'\n"
-        f'if [ "$n" -le {deaths} ]; then sleep 1; exit 1; fi\n'
+        # Write then rename, so a reader never sees the file empty mid-write.
+        f"echo \"$n\" > '{starts}.tmp' && mv '{starts}.tmp' '{starts}'\n"
+        f'if [ "$n" -le {deaths} ]; then\n'
+        f"    while [ ! -e '{app_started}' ]; do sleep 0.1; done\n"
+        "    exit 1\n"
+        "fi\n"
         "trap 'exit 0' TERM\n"
         'while :; do sleep 1 & wait "$!"; done\n'
     )
@@ -308,7 +314,10 @@ def _supervision_stubs(tmp_path: Path, *, deaths: int) -> tuple[Path, Path]:
     uv.write_text(
         "#!/bin/sh\n"
         f"trap \"touch '{stopped}'; exit 143\" TERM\n"
-        f"while [ \"$(cat '{starts}' 2>/dev/null || echo 0)\" -lt {deaths + 1} ]; do\n"
+        f"touch '{app_started}'\n"
+        "while :; do\n"
+        f"    n=$(cat '{starts}' 2>/dev/null || true)\n"
+        f'    [ "${{n:-0}}" -ge {deaths + 1} ] && break\n'
         '    sleep 1 & wait "$!"\n'
         "done\n"
         'sleep 1 & wait "$!"\n'
@@ -409,7 +418,7 @@ def test_sigterm_during_restart_backoff_stops_at_once(
             if time.monotonic() > deadline:
                 pytest.fail("daprd never started")
             time.sleep(0.1)
-        # daprd's first start dies after 1s; the backoff begins about a second later.
+        # daprd's first start dies once the app is up; the backoff starts within ~1s.
         time.sleep(3)
         proc.send_signal(signal.SIGTERM)
         try:
