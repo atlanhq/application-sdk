@@ -254,11 +254,15 @@ jobs:
       # workflow carries a literal of its own to drift silently (FND-1864).
       - uses: ./.github/actions/install-pkl
 
-      # Renovate 43 requires Node >=24.11 — newer than the ubuntu-latest default,
-      # so pin the runtime explicitly rather than relying on the preinstalled one.
+      # Must satisfy the pinned CLI's `engines.node` (renovate@44.3.2: ^24.11.0).
+      # Outside it Renovate logs "Unsupported node environment detected" as an
+      # ERROR on every repo, still runs, then exits 1, so every fleet job goes
+      # red and hides the real per-repo errors. Node 26 needs renovate
+      # >=44.219.0. Renovate does not bump this on its own (renovate.json); move
+      # it together with the CLI pin below (FND-6531).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "26"
+          node-version: "24"
 
       - name: Install Renovate CLI
         # Exact pin for reproducibility; bump deliberately (Renovate releases
