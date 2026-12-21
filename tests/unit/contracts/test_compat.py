@@ -197,6 +197,17 @@ class TestCheckBackwardsCompatible:
         with pytest.raises(ContractDeclarationError):
             check_backwards_compatible(NotAContract, V1)
 
+    @pytest.mark.parametrize(
+        ("value", "got"),
+        [(None, "a NoneType value"), ("V1", "a str value"), (Input(), "a Input value")],
+    )
+    def test_value_that_is_not_a_class_raises(self, value: Any, got: str) -> None:
+        class V1(Input):
+            name: str = ""
+
+        with pytest.raises(ContractDeclarationError, match=f"got {got}"):
+            check_backwards_compatible(value, V1)
+
 
 def test_assert_backwards_compatible_raises_with_issues() -> None:
     class V1(Input):
