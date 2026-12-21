@@ -656,8 +656,7 @@ class SegmentClient:
             bool: True if metric should be sent (has send_to_segment=true label), False otherwise
         """
         # Check for explicit send_to_segment label
-        send_to_segment = metric_record.labels.get("send_to_segment", "").lower()
-        return send_to_segment == "true"
+        return str(metric_record.labels.get("send_to_segment", "")).lower() == "true"
 
 
 # Enabled clients, so a forked child can drop each one's parent-loop worker.
