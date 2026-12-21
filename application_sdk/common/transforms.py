@@ -79,7 +79,8 @@ def expand_dotted_keys(flat: dict[str, Any]) -> dict[str, Any]:
 
     Keys without dots are copied as-is. If a dotted key's parent
     conflicts with a non-dict value at that root, the existing value
-    wins and the dotted key is dropped with a debug log.
+    wins and the dotted key is dropped with a debug log. ``None`` counts
+    as absent, not as a conflict: the nested dict replaces it.
 
     Returns a new structure that shares no mutable objects with *flat*;
     *flat* is not modified.
