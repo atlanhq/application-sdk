@@ -4,19 +4,31 @@ A full e2e run connects up to 19 legs at once on one shared Twingate service
 account. The controller throttles the burst, and a throttled client reports
 ``online`` some seconds later. The action used to probe right after ``twingate
 start`` and give up after six 3s attempts, so legs failed while their tunnel
-was seconds from coming up. These tests drive the waits on the suite's fake
-clock (conftest advances ``time.monotonic`` on every ``time.sleep``), with each
-command costing the time a real one would.
+was seconds from coming up. These tests drive the waits on an injected clock
+that only moves when the script sleeps or a command runs, with each command
+costing the time a real one would; no assertion reads the wall clock.
 """
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
 import twingate_await_online as tao
+
+
+class Clock:
+    """A clock that moves only when something sleeps on it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
 
 
 class Fake:
@@ -29,8 +41,10 @@ class Fake:
         self,
         states: Sequence[str],
         codes: Sequence[str],
+        clock: Clock,
         cost_s: float = 0.1,
     ) -> None:
+        self.clock = clock
         self.states = list(states)
         self.codes = list(codes)
         self.cost_s = cost_s
@@ -38,7 +52,7 @@ class Fake:
 
     def __call__(self, args: Sequence[str], limit_s: int) -> str:
         self.calls.append(list(args))
-        time.sleep(min(self.cost_s, limit_s))
+        self.clock.sleep(min(self.cost_s, limit_s))
         if args[0] == "twingate":
             state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
             return f"{state}\n"
@@ -57,17 +71,26 @@ def outputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[], str
     return out.read_text
 
 
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    c = Clock()
+    monkeypatch.setattr(tao, "time", c)
+    return c
+
+
 def install(monkeypatch: pytest.MonkeyPatch, fake: Fake) -> Fake:
     monkeypatch.setattr(tao, "run", fake)
     return fake
 
 
 def test_waits_for_online_before_the_first_probe(
-    monkeypatch: pytest.MonkeyPatch, outputs: Callable[[], str]
+    monkeypatch: pytest.MonkeyPatch, outputs: Callable[[], str], clock: Clock
 ) -> None:
     """The run that prompted this: authenticating for ~14s, then online, and
     the target answers 200 once the tunnel is up."""
-    fake = install(monkeypatch, Fake(["authenticating"] * 7 + ["online"], ["200"]))
+    fake = install(
+        monkeypatch, Fake(["authenticating"] * 7 + ["online"], ["200"], clock)
+    )
 
     assert tao.main(["await", "--url", "https://tenant.example"]) == 0
 
@@ -79,11 +102,11 @@ def test_waits_for_online_before_the_first_probe(
 
 
 def test_rides_out_403s_after_online_within_the_budget(
-    monkeypatch: pytest.MonkeyPatch, outputs: Callable[[], str]
+    monkeypatch: pytest.MonkeyPatch, outputs: Callable[[], str], clock: Clock
 ) -> None:
     """Online, but resources still authorising: a few 403s, then 200. Six
     attempts used to be the limit; the budget is time, not attempts."""
-    fake = install(monkeypatch, Fake(["online"], ["403"] * 8 + ["200"]))
+    fake = install(monkeypatch, Fake(["online"], ["403"] * 8 + ["200"], clock))
 
     assert tao.main(["await", "--url", "https://tenant.example/"]) == 0
 
@@ -97,8 +120,9 @@ def test_probes_anyway_when_the_client_never_reports_online(
     monkeypatch: pytest.MonkeyPatch,
     outputs: Callable[[], str],
     capsys: pytest.CaptureFixture[str],
+    clock: Clock,
 ) -> None:
-    fake = install(monkeypatch, Fake(["something-new"], ["200"]))
+    fake = install(monkeypatch, Fake(["something-new"], ["200"], clock))
 
     assert tao.main(["await", "--url", "https://tenant.example"]) == 0
 
@@ -111,32 +135,31 @@ def test_fails_after_the_budget_with_connected_false(
     monkeypatch: pytest.MonkeyPatch,
     outputs: Callable[[], str],
     capsys: pytest.CaptureFixture[str],
+    clock: Clock,
 ) -> None:
-    install(monkeypatch, Fake(["online"], ["403"]))
-    start = time.monotonic()
+    install(monkeypatch, Fake(["online"], ["403"], clock))
 
     assert tao.main(["await", "--url", "https://tenant.example"]) == 1
 
-    elapsed = time.monotonic() - start
-    assert tao.PROBE_BUDGET_S - tao.PROBE_POLL_S <= elapsed
-    assert elapsed <= tao.PROBE_BUDGET_S + tao.PROBE_CALL_LIMIT_S
+    # The injected clock starts at 0, so its reading is the time the waits took.
+    assert tao.PROBE_BUDGET_S - tao.PROBE_POLL_S <= clock.now
+    assert clock.now <= tao.PROBE_BUDGET_S + tao.PROBE_CALL_LIMIT_S
     assert "connected=false" in outputs()
     assert "::error::" in capsys.readouterr().out
 
 
 def test_worst_case_holds_when_every_call_hangs(
-    monkeypatch: pytest.MonkeyPatch, outputs: Callable[[], str]
+    monkeypatch: pytest.MonkeyPatch, outputs: Callable[[], str], clock: Clock
 ) -> None:
     """Every call runs to its own limit: the waits still end inside
     WORST_CASE_S, which the step-limit test counts against timeout-minutes."""
-    install(monkeypatch, Fake([""], ["000"], cost_s=10_000))
+    install(monkeypatch, Fake([""], ["000"], clock, cost_s=10_000))
     monkeypatch.setattr(tao.random, "uniform", lambda lo, hi: hi)
-    start = time.monotonic()
 
     tao.main(["jitter"])
     assert tao.main(["await", "--url", "https://tenant.example"]) == 1
 
-    assert time.monotonic() - start <= tao.WORST_CASE_S
+    assert clock.now <= tao.WORST_CASE_S
 
 
 def test_a_hung_or_missing_command_reads_as_no_answer(
@@ -152,7 +175,7 @@ def test_a_hung_or_missing_command_reads_as_no_answer(
 
 @pytest.mark.parametrize("requested", [0, 5, 1_000])
 def test_jitter_stays_within_its_cap(
-    monkeypatch: pytest.MonkeyPatch, requested: float
+    monkeypatch: pytest.MonkeyPatch, requested: float, clock: Clock
 ) -> None:
     seen: list[tuple[float, float]] = []
 
@@ -161,13 +184,11 @@ def test_jitter_stays_within_its_cap(
         return hi
 
     monkeypatch.setattr(tao.random, "uniform", uniform)
-    start = time.monotonic()
 
     assert tao.main(["jitter", "--max-seconds", str(requested)]) == 0
 
     assert seen == [(0, min(requested, tao.JITTER_MAX_S))]
-    # The fake clock also carries the real time the test takes; allow for it.
-    assert time.monotonic() - start <= tao.JITTER_MAX_S + 1
+    assert clock.now == min(requested, tao.JITTER_MAX_S)
 
 
 def test_the_action_calls_both_subcommands_in_order() -> None:
