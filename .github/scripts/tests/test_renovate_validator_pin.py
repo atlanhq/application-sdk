@@ -15,6 +15,7 @@ separate datasources). This test is what makes "together" non-optional.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -97,3 +98,17 @@ class TestHookCoverage:
         pattern = validator_files_pattern()
         assert not re.match(pattern, "contract_schema.lock.json")
         assert not re.match(pattern, "packages/conformance/pyproject.toml")
+
+
+def test_renovate_never_bumps_the_runner_node_on_its_own():
+    """The runner's Node must satisfy the pinned CLI's ``engines.node``, and
+    nothing tracks that npm pin. A Renovate bump of Node alone (24 to 26) left
+    the CLI refusing to start on every fleet repo for six weeks (FND-6531), so
+    the rule that hands Node in renovate.yaml to a human must stay."""
+    rules = json.loads((_REPO_ROOT / "renovate.json").read_text())["packageRules"]
+    assert any(
+        rule.get("enabled") is False
+        and "node" in rule.get("matchDepNames", [])
+        and ".github/workflows/renovate.yaml" in rule.get("matchFileNames", [])
+        for rule in rules
+    ), "renovate.json no longer stops Renovate bumping the runner's Node alone"
