@@ -911,7 +911,8 @@ def _url_port(value: object) -> str:
     if isinstance(value, int) and not isinstance(value, bool):
         port = value
     elif isinstance(value, str) and value.isascii() and value.isdigit():
-        port = int(value)
+        with contextlib.suppress(ValueError):
+            port = int(value)
     if port is None or not 1 <= port <= 65535:
         raise SqlCredentialsParseError(
             field="port",
