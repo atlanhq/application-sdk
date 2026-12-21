@@ -101,6 +101,7 @@ dependencies = [
     # whether an app got that check depended on an install choice nobody made
     # for that reason (FND-3414).
     "rocksdict>=0.3.0,<0.4.0",
+    "starlette>=1.11.2",  # CVE-2026-152758, CVE-2026-155725, CVE-2026-155940, CVE-2026-156195
 ]
 
 [project.scripts]
@@ -1076,6 +1077,7 @@ constraint-dependencies = [
     "httpx2>=2.18.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
     "pyyaml>=6.0.5",  # CVE-2026-142207
     "urllib3>=2.8.1",  # CVE-2026-141412, CVE-2026-141414, CVE-2026-141415
+    "starlette>=1.11.2",  # CVE-2026-152758, CVE-2026-155725, CVE-2026-155940, CVE-2026-156195
 ]
 
 # packages/conformance is a workspace member, so this uv.lock is the only lock

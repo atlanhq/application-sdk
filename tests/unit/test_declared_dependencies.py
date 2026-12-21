@@ -60,7 +60,6 @@ NAMESPACE_ROOTS = frozenset({"opentelemetry", "google", "azure"})
 #: typing_extensions arrived via pydantic and was declared anyway, because it is
 #: not part of pydantic's API.
 PROVIDED_BY: dict[str, str] = {
-    "starlette": "fastapi",  # fastapi re-exports and subclasses starlette
     "pydantic-core": "pydantic",  # pydantic's own core (PydanticCustomError, ...)
     "botocore": "boto3",  # boto3's exceptions and config types are botocore's
     "azure-core": "azure-identity",  # azure-identity credentials are azure-core types
