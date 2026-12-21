@@ -4,7 +4,7 @@ import os
 import types
 from collections.abc import Mapping
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, ClassVar
 
 from typing_extensions import deprecated
@@ -438,23 +438,9 @@ class AppRegistry:
             version: Version to deprecate.
             message: Optional deprecation message.
         """
-        metadata = self.get(name, version)
-        # Create new metadata with deprecated flag
-        # (AppMetadata is frozen, so we create a new instance)
-        new_metadata = AppMetadata(
-            name=metadata.name,
-            version=metadata.version,
-            app_cls=metadata.app_cls,
-            input_type=metadata.input_type,
-            output_type=metadata.output_type,
-            description=metadata.description,
-            tags=metadata.tags,
-            entry_points=metadata.entry_points,
-            legacy_workflow_types=metadata.legacy_workflow_types,
-            deprecated=True,
-            deprecation_message=message,
+        self._apps[name][version] = replace(
+            self.get(name, version), deprecated=True, deprecation_message=message
         )
-        self._apps[name][version] = new_metadata
 
 
 @dataclass(kw_only=True)
