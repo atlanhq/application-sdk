@@ -27,11 +27,11 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.discovery` | Dynamic App and Handler loading from "module.path:ClassName" strings at container startup | 5 |
 | `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 86 |
 | `application_sdk.execution` | Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal client | 69 |
-| `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 128 |
+| `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 130 |
 | `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 56 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
-| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 155 |
+| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 157 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 51 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.preflight` | _(no description)_ | 78 |
@@ -7517,6 +7517,13 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/handler/contracts.py`
 
+#### `AUTH_TEST_EVENT`
+
+- **Import:** `from application_sdk.handler.routes import AUTH_TEST_EVENT`
+- **Signature:** `AUTH_TEST_EVENT: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/handler/routes.py`
+
 #### `ComputeManifest`
 
 - **Import:** `from application_sdk.handler.metadata_routes import ComputeManifest`
@@ -7586,6 +7593,13 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 - **Signature:** `MAX_UPLOAD_BYTES_ENV`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/handler/object_routes.py`
+
+#### `METADATA_FETCH_EVENT`
+
+- **Import:** `from application_sdk.handler.routes import METADATA_FETCH_EVENT`
+- **Signature:** `METADATA_FETCH_EVENT: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/handler/routes.py`
 
 #### `SAFE_EXT_RE`
 
@@ -8964,6 +8978,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 
+#### `AUTH_TEST_EVENT`
+
+- **Import:** `from application_sdk.observability.events import AUTH_TEST_EVENT`
+- **Signature:** `AUTH_TEST_EVENT: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/events.py`
+
 #### `CENSUS`
 
 - **Import:** `from application_sdk.observability.sizing_census import CENSUS`
@@ -9097,6 +9118,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `LOCAL_OBS_SUBDIR_MAP`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/observability.py`
+
+#### `METADATA_FETCH_EVENT`
+
+- **Import:** `from application_sdk.observability.events import METADATA_FETCH_EVENT`
+- **Signature:** `METADATA_FETCH_EVENT: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/events.py`
 
 #### `METRIC_ENRICHMENT_KEYS`
 

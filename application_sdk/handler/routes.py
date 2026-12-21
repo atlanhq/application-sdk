@@ -42,7 +42,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
-from typing import Any, Protocol, cast
+from typing import Any, Final, Protocol, cast
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
@@ -53,12 +53,14 @@ from application_sdk.credentials.ingress import lift_agent_json
 from application_sdk.errors import FailureCategory
 from application_sdk.errors.base import (
     AppError,
+    redact_and_cap,
     redact_secrets,
     redact_wire_value,
     safe_traceback,
     sanitize_cause_repr,
 )
 from application_sdk.errors.leaves import InternalError
+from application_sdk.errors.wire import FailureDetails
 from application_sdk.handler._dispatch import (  # noqa: F401 — re-exported for existing importers
     _ENTRYPOINT_NAME_RE,
     HandlerFn,
@@ -102,9 +104,19 @@ from application_sdk.handler.request_contract import (
     validate_request,
 )
 from application_sdk.preflight.outcome import (
+    APP_NAME_KEY,
+    ENTRYPOINT_KEY,
+    FAILURE_AUDIENCE_KEY,
+    FAILURE_MESSAGE_KEY,
+    FAILURE_SUGGESTED_ACTION_KEY,
+    OUTCOME_KEY,
     PREFLIGHT_CHECK_EVENT,
+    REASON_KEY,
+    REQUEST_ID_KEY,
     OutcomeRow,
+    PreflightRowOutcome,
     PreflightSurface,
+    _is_client_fault,
 )
 from application_sdk.preflight.runner import (
     RequestCredentials,
@@ -116,6 +128,8 @@ from application_sdk.preflight.runner import (
 from application_sdk.preflight.transport import InProcessPreflightTransport
 
 __all__ = [
+    "AUTH_TEST_EVENT",
+    "METADATA_FETCH_EVENT",
     "has_warmup",
     "include_app_routers_on",
     "LoggingPreflightObserver",
@@ -128,6 +142,43 @@ __all__ = [
 # from there and keeps its logger name, so every log line (and any query or
 # alert on it) is unchanged.
 logger = get_logger("application_sdk.handler.service")
+
+#: The outcome rows of the setup form's ``/auth`` and ``/metadata`` calls, the
+#: siblings of ``PREFLIGHT_CHECK_EVENT``. Same strings as in
+#: ``application_sdk.observability.events``; dashboards match on them.
+AUTH_TEST_EVENT: Final = "Auth test outcome"
+METADATA_FETCH_EVENT: Final = "Metadata fetch outcome"
+
+
+def _log_route_outcome(
+    event: str,
+    *,
+    app_name: str,
+    entrypoint: str,
+    request_id: str,
+    outcome: str,
+    failure: FailureDetails | None,
+    level: str = "info",
+) -> None:
+    """Log one ``/auth`` or ``/metadata`` outcome row, its attributes as ``extra``.
+
+    ``reason`` is the failure's code, else ``outcome``. The ``failure.*`` fields
+    are present only for a typed failure, redacted and capped as on the
+    preflight row.
+    """
+    row: dict[str, Any] = {
+        APP_NAME_KEY: app_name,
+        ENTRYPOINT_KEY: entrypoint,
+        REQUEST_ID_KEY: request_id,
+        OUTCOME_KEY: outcome,
+        REASON_KEY: failure.code if failure is not None else outcome,
+    }
+    if failure is not None:
+        row[FAILURE_AUDIENCE_KEY] = failure.audience.value
+        row[FAILURE_MESSAGE_KEY] = redact_and_cap(failure.message)
+        if failure.suggested_action:
+            row[FAILURE_SUGGESTED_ACTION_KEY] = redact_and_cap(failure.suggested_action)
+    getattr(logger, level)(event, extra=row)
 
 
 _CATEGORY_TO_HTTP: dict[FailureCategory, int] = {
@@ -425,6 +476,8 @@ def _route_failure_response(
     request_id: str,
     *,
     component: str,
+    event: str,
+    entrypoint: str,
 ) -> JSONResponse:
     """The ``/auth`` and ``/metadata`` answer to a handler raise.
 
@@ -435,6 +488,9 @@ def _route_failure_response(
     :func:`_failure_envelope`, so the raise is typed for the caller as it is on
     ``/check``: an untyped raise is an ``InternalError`` with
     ``classification_pending``, never its own text.
+
+    Also logs the route's ``event`` row for the raise: ``client_fault`` at INFO
+    for a client-input error, ``crashed`` at ERROR otherwise, as on ``/check``.
     """
     status = _route_failure(e, what, app_name, request_id)
     if isinstance(e, AppError):
@@ -451,6 +507,20 @@ def _route_failure_response(
             classification_pending=True,
         )
         detail = "Internal server error"
+    client_fault = _is_client_fault(e)
+    _log_route_outcome(
+        event,
+        app_name=app_name,
+        entrypoint=entrypoint,
+        request_id=request_id,
+        outcome=(
+            PreflightRowOutcome.CLIENT_FAULT
+            if client_fault
+            else PreflightRowOutcome.CRASHED
+        ).value,
+        failure=typed.to_failure_details(),
+        level="info" if client_fault else "error",
+    )
     unverified = unverifiable_preflight_result(typed, app_name, include_cause=False)
     return JSONResponse(
         status_code=status, content=_failure_envelope(unverified, detail)
@@ -842,6 +912,8 @@ def register_handler_routes(
                     app_name,
                     context.request_id_str,
                     component="auth_handler",
+                    event=AUTH_TEST_EVENT,
+                    entrypoint=auth_input.entrypoint,
                 )
 
     async def _test_auth(
@@ -869,6 +941,14 @@ def register_handler_routes(
             app_name,
             context.request_id_str,
             result.status.value,
+        )
+        _log_route_outcome(
+            AUTH_TEST_EVENT,
+            app_name=app_name,
+            entrypoint=entrypoint,
+            request_id=context.request_id_str,
+            outcome=result.status.value,
+            failure=None if result.status.is_success else result.error,
         )
         data = result.model_dump(mode="json", exclude={"error": {"cause_repr"}})
         data["message"] = redact_secrets(data["message"])
@@ -1065,6 +1145,8 @@ def register_handler_routes(
                     app_name,
                     context.request_id_str,
                     component="metadata_handler",
+                    event=METADATA_FETCH_EVENT,
+                    entrypoint=metadata_input.entrypoint,
                 )
 
     async def _fetch_metadata(
@@ -1096,6 +1178,14 @@ def register_handler_routes(
             context.request_id_str,
             type(result).__name__,
             count,
+        )
+        _log_route_outcome(
+            METADATA_FETCH_EVENT,
+            app_name=app_name,
+            entrypoint=entrypoint,
+            request_id=context.request_id_str,
+            outcome="success",
+            failure=None,
         )
         # message omitted: a non-empty message field caused the
         # frontend filter widgets to render empty dropdowns
