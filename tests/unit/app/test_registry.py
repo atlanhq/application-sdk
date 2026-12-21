@@ -1,5 +1,7 @@
 """Tests for AppRegistry and TaskRegistry."""
 
+from dataclasses import replace
+
 import pytest
 
 from application_sdk.app.registry import (
@@ -174,6 +176,27 @@ class TestAppRegistry:
             output_type=TestOutput,
             allow_override=True,
         )
+
+    def test_deprecate_changes_only_the_deprecation_fields(self) -> None:
+        """deprecate() keeps everything else the App was registered with."""
+        registry = AppRegistry.get_instance()
+        before = registry.register(
+            name="my-app",
+            version="1.0.0",
+            app_cls=_FakeAppCls,
+            input_type=TestInput,
+            output_type=TestOutput,
+            description="an app",
+            tags={"team": "a"},
+            passthrough_modules={"my_connector"},
+        )
+
+        registry.deprecate("my-app", "1.0.0", "use 2.0.0")
+
+        after = registry.get("my-app", "1.0.0")
+        assert after.deprecated is True
+        assert after.deprecation_message == "use 2.0.0"
+        assert replace(after, deprecated=False, deprecation_message=None) == before
 
     def test_get_latest_version(self) -> None:
         """get() without version returns latest."""
