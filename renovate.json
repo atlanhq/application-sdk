@@ -226,7 +226,7 @@
       "platformAutomerge": false
     },
     {
-      "description": "Leave the Node runtime the fleet Renovate runner installs to a human (FND-6531). It must satisfy the pinned CLI's engines.node (`npm install -g renovate@<ver>` in the same workflow), which nothing tracks. A lone Node bump (24 to 26, #4620) left renovate@44.3.2 refusing to start on every fleet repo for six weeks, and the bump PR was green because it never runs Renovate. Bump it by hand, together with the CLI pin.",
+      "description": "Leave the Node runtime the fleet Renovate runner installs to a human (FND-6531). It must satisfy the pinned CLI's engines.node (`npm install -g renovate@<ver>` in the same workflow), which nothing tracks. A lone Node bump (24 to 26, #4620) made renovate@44.3.2 log an unsupported-Node ERROR on every fleet repo and exit 1, which has failed every fleet job since FND-6157 stopped swallowing that exit; the bump PR was green because it never runs Renovate. Bump it by hand, together with the CLI pin.",
       "matchFileNames": [
         ".github/workflows/renovate.yaml"
       ],
