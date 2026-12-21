@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 
 _PRESET = Path(__file__).resolve().parents[3] / "renovate-config/default.json"
 
@@ -24,6 +25,6 @@ def test_preset_enables_semantic_commits() -> None:
 
 
 def test_dependency_updates_stay_chore_typed() -> None:
-    rules = _preset().get("packageRules")
+    rules = cast("list[dict[str, object]]", _preset().get("packageRules"))
     assert isinstance(rules, list)
-    assert any(isinstance(r, dict) and r.get("semanticCommitType") == "chore" for r in rules)
+    assert "chore" in [rule.get("semanticCommitType") for rule in rules]
