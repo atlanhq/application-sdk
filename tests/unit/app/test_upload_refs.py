@@ -371,6 +371,48 @@ class TestUploadRefs:
         verify.assert_not_awaited()
 
 
+async def test_staging_path_prefixes_deliver_to_the_canonical_key(tmp_path) -> None:
+    """A ``./local/tmp/...`` prefix names the same place as its store key, for
+    ``upload_refs`` with its built-in check and for a direct ``verify_refs``."""
+    from application_sdk.app.context import AppContext
+    from application_sdk.constants import TEMPORARY_PATH
+    from application_sdk.contracts.storage import VerifyRefsInput
+    from application_sdk.storage.factory import create_memory_store
+    from application_sdk.storage.ops import _get_bytes, upload_file
+
+    deployment, upstream = create_memory_store(), create_memory_store()
+    app = _UploadRefsApp()
+    app._context = AppContext(
+        app_name=app._app_name,
+        app_version="1",
+        run_id="run-1",
+        _storage=deployment,
+        _upstream_storage=upstream,
+    )
+    local = tmp_path / "entities.json"
+    local.write_bytes(b"{}")
+    key = f"{SOURCE}/table/entities.json"
+    await upload_file(key, local_path=local, store=deployment, normalize=False)
+    ref = FileReference(storage_path=key, is_durable=True)
+    staging = TEMPORARY_PATH.rstrip("/")
+
+    checked = await app.verify_refs(
+        VerifyRefsInput(refs=[ref], prefix=f"{staging}/{SOURCE}")
+    )
+    out = await app.upload_refs(
+        UploadRefsInput(
+            files=[DeclaredFile(ref=ref)],
+            source_prefix=f"{staging}/{SOURCE}",
+            prefix=f"{staging}/{DEST}",
+        )
+    )
+
+    assert checked.prefix == SOURCE
+    assert out.prefix == DEST
+    delivered = f"{DEST}/table/entities.json"
+    assert await _get_bytes(delivered, upstream, normalize=False) == b"{}"
+
+
 class TestUploadRefsFeedsTheStallWatchdog:
     """``upload_refs`` takes the ADR-0018 backstop (pinned in
     ``test_framework_task_timeouts.py``) and adds no progress hook of its own,
