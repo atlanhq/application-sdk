@@ -101,7 +101,7 @@ def normalize_agent_json(
     """
     if value is None:
         return None
-    if isinstance(value, str) and value.strip() in _EMPTY_STRINGS:
+    if isinstance(value, str) and "".join(value.split()) in _EMPTY_STRINGS:
         return None
     if isinstance(value, dict) and not value:
         return None
