@@ -117,6 +117,14 @@ def test_schema_missing_required_raises():
 # ---------------------------------------------------------------------------
 
 
+def _schema_base() -> dict[str, Any]:
+    return {
+        "schema_name": "S",
+        "catalog_name": "DB",
+        "connection_qualified_name": CONN,
+    }
+
+
 def _table_base() -> dict[str, Any]:
     return {
         "table_name": "T",
@@ -585,3 +593,30 @@ def test_bug_function_argument_signature_without_parens_corrupts_arguments():
     # producing a one-char field "B".
     with pytest.raises(TransformFunctionError):
         Function.get_attributes(obj)
+
+
+@pytest.mark.parametrize(
+    ("creator", "row", "missing", "error"),
+    [
+        (Schema, _schema_base, "catalog_name", TransformSchemaError),
+        (Table, _table_base, "connection_qualified_name", TransformTableError),
+        (Column, _column_base, "connection_qualified_name", TransformColumnError),
+        (Function, _function_base, "connection_qualified_name", TransformFunctionError),
+        (
+            TagAttachment,
+            _tag_base,
+            "connection_qualified_name",
+            TransformTagAttachmentError,
+        ),
+    ],
+)
+def test_missing_required_field_raises_the_documented_error(
+    creator, row, missing, error
+):
+    """``get_attributes`` names the entity that failed instead of a bare KeyError."""
+    obj = row()
+    creator.get_attributes(dict(obj))
+    del obj[missing]
+    with pytest.raises(error) as exc_info:
+        creator.get_attributes(obj)
+    assert missing in repr(exc_info.value.cause)
