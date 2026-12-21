@@ -195,7 +195,7 @@ mcp = [
     "httpx2>=2.18.0,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
 ]
 tests = [
-    "pandera[io]>=0.36.0,<0.37.0",
+    "pandera[io]>=0.37.1,<0.38.0",
     "httpx>=0.29.0,<1",
     # starlette's TestClient (fastapi.testclient) transport. Apps' tests got it
     # through fastapi[standard]; without it TestClient falls back to httpx with
