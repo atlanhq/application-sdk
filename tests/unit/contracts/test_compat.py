@@ -140,6 +140,21 @@ class TestCheckBackwardsCompatible:
         assert ok is False
         assert [i.field for i in issues] == ["added"]
 
+    def test_field_that_lost_its_default_is_incompatible(self) -> None:
+        class V1(Input):
+            name: str = ""
+            always_required: int
+
+        class V2(Input):
+            name: str
+            always_required: int
+
+        ok, issues = check_backwards_compatible(V1, V2)
+        assert ok is False
+        assert [i.field for i in issues] == ["name"]
+        assert "now required" in issues[0].reason
+        assert check_backwards_compatible(V2, V1) == (True, [])
+
     def test_new_field_with_default_is_compatible(self) -> None:
         class V1(Input):
             name: str = ""
