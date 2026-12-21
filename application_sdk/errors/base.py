@@ -80,11 +80,11 @@ def _sub_userinfo(m: re.Match[str]) -> str:
 # The value alternation tries a braced value first: ODBC quotes values that
 # contain the ``;`` separator as ``PWD={secret;with;semicolons}``, and the
 # bare-value class ``[^\s&,;#]+`` would stop at the first ``;`` inside the
-# braces and leak the password tail. ``\{[^}]*\}`` consumes the braces as a
-# unit so only the closing brace survives; an *escaped* closing brace
-# (``}}`` per the ODBC spec) still ends the match at the first ``}`` — the
-# residue is then a brace fragment, not usable secret material. The bare
-# class still stops at ``;``, so the following key=value pair survives.
+# braces and leak the password tail. An escaped closing brace (``}}`` per the
+# ODBC spec) is part of the value, as is anything touching the final brace; a
+# ``}}`` can only extend the value within its line, so an unrelated ``}``
+# further down a traceback is not swallowed. The bare class still stops at
+# ``;``, so the following key=value pair survives.
 # ``uid`` is deliberately absent. It is a user name, not a credential, and
 # dropping it would remove "which account failed to log in" from every auth
 # failure. It also has no word boundary in this alternation, so it would match
@@ -189,7 +189,7 @@ _SECRET_PARAM_RE = re.compile(
     + r")="
     + _AUTH_SCHEME
     + r")(?!(['\"])\*\*\*\2)"
-    r"(?:\*\*\*(?=['\"<>]?(?:[\s&,;#]|$))|\{[^}]*\}|[^\s&,;#]+)",
+    r"(?:\*\*\*(?=['\"<>]?(?:[\s&,;#]|$))|\{[^}]*+(?:\}\}[^}\n]*+)*\}[^\s&,;#]*|[^\s&,;#]+)",
 )
 # Where a header name or ``Bearer`` may start: a token boundary, or just after
 # an escaped ``\n`` / ``\r`` / ``\t``. A message rendered through ``repr()``
