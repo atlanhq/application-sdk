@@ -1173,7 +1173,7 @@ class TagAttachment(assets.TagAttachment):
             )
 
             if object_domain := obj.get("domain", None):
-                object_cat = obj.get("object_cat", "")
+                object_cat = obj.get("object_cat") or object_cat
                 object_schema = obj.get("object_schema", "")
                 object_name = obj.get("object_name", "")
                 column_name = obj.get("column_name", "")
