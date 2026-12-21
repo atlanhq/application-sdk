@@ -149,6 +149,22 @@ class TestReadBindingSecretRefs:
             "ATLAN_AUTH_CLIENT_SECRET",
         ]
 
+    def test_a_bare_secret_key_ref_counts_as_absent(self, tmp_path: Path) -> None:
+        """``secretKeyRef:`` with nothing after it is null in YAML; Dapr skips it."""
+        from application_sdk.storage.binding import read_binding_secret_refs
+
+        component = ENV_COMPONENT.replace(
+            "      secretKeyRef:\n"
+            "        name: ATLAN_AUTH_CLIENT_ID\n"
+            "        key: ATLAN_AUTH_CLIENT_ID\n",
+            "      secretKeyRef:\n",
+        )
+        result = read_binding_secret_refs(
+            "atlan-objectstore", components_dir=_write(tmp_path, component)
+        )
+
+        assert result.secret_names == ["ATLAN_AUTH_CLIENT_SECRET"]
+
     def test_returns_empty_for_an_absent_component(self, tmp_path: Path) -> None:
         from application_sdk.storage.binding import read_binding_secret_refs
 
