@@ -49,8 +49,9 @@ PREFLIGHT_CHECK_EVENT: Final = "Preflight check outcome"
 
 #: The setup form's other two calls, one row each: ``/workflows/v1/auth`` and
 #: ``/workflows/v1/metadata``. Same attribute keys as the preflight row
-#: (``outcome``, ``reason``, ``failure.*``). Re-exported unchanged from
-#: ``application_sdk.handler.routes``.
+#: (``outcome``, ``reason``, ``failure.*``). Declared again in
+#: ``application_sdk.handler.routes``, which the api package ships without this
+#: module; a registry test pins the two equal.
 AUTH_TEST_EVENT: Final = "Auth test outcome"
 METADATA_FETCH_EVENT: Final = "Metadata fetch outcome"
 

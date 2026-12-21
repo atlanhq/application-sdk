@@ -5,7 +5,13 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import MagicMock, patch
 
-from application_sdk.errors.leaves import AuthError, InternalError
+from fastapi import HTTPException
+
+from application_sdk.errors.leaves import (
+    AuthError,
+    InternalError,
+    SourceUnavailableError,
+)
 from application_sdk.handler.base import Handler
 from application_sdk.handler.contracts import (
     AuthInput,
@@ -31,6 +37,25 @@ class _WrongPasswordHandler(_TestHandler):
             message="The source rejected the credentials.",
             suggested_action="Check the username and password.",
         )
+
+
+class _SourceDownHandler(_TestHandler):
+    async def test_auth(self, input: AuthInput) -> AuthOutput:
+        raise SourceUnavailableError(message="The source did not answer.")
+
+
+class _AuthHTTPExceptionHandler(_TestHandler):
+    def __init__(self, status: int) -> None:
+        super().__init__()
+        self.status = status
+
+    async def test_auth(self, input: AuthInput) -> AuthOutput:
+        raise HTTPException(status_code=self.status, detail="refused")
+
+
+class _MetadataHTTPExceptionHandler(_TestHandler):
+    async def fetch_metadata(self, input: MetadataInput) -> MetadataOutput:
+        raise HTTPException(status_code=503, detail="catalog offline")
 
 
 class _MetadataCrashHandler(_TestHandler):
@@ -60,6 +85,7 @@ class TestAuthOutcomeRow:
         assert status == 200
         [row] = _rows(ml, "info", AUTH_TEST_EVENT)
         assert row["app_name"] == "test-app"
+        assert row["entrypoint"] == "<implicit>"
         assert row["outcome"] == "success"
         assert row["reason"] == "success"
         assert row["request_id"]
@@ -106,6 +132,43 @@ class TestAuthOutcomeRow:
         assert row["reason"] == InternalError.code
         assert "unexpected db connection error" not in row["failure.message"]
 
+    def test_a_leaf_whose_details_cannot_build_still_answers_typed(self) -> None:
+        client = _make_client(_SourceDownHandler())
+        with (
+            patch.object(
+                SourceUnavailableError,
+                "to_failure_details",
+                side_effect=ValueError("rejected evidence"),
+            ),
+            patch("application_sdk.handler.routes.logger") as ml,
+        ):
+            response = client.post("/workflows/v1/auth", json=_AUTH_BODY)
+
+        assert response.status_code == 503
+        assert response.json()["error"]["code"] == InternalError.code
+        [row] = _rows(ml, "error", AUTH_TEST_EVENT)
+        assert row["outcome"] == "crashed"
+        assert row["reason"] == InternalError.code
+
+    def test_a_5xx_http_exception_is_a_crash_at_error(self) -> None:
+        status, ml = _post(
+            _AuthHTTPExceptionHandler(503), "/workflows/v1/auth", _AUTH_BODY
+        )
+
+        assert status == 503
+        [row] = _rows(ml, "error", AUTH_TEST_EVENT)
+        assert row["outcome"] == "crashed"
+        assert row["reason"] == "HTTPException"
+
+    def test_a_4xx_http_exception_writes_no_row(self) -> None:
+        status, ml = _post(
+            _AuthHTTPExceptionHandler(400), "/workflows/v1/auth", _AUTH_BODY
+        )
+
+        assert status == 400
+        assert _rows(ml, "info", AUTH_TEST_EVENT) == []
+        assert _rows(ml, "error", AUTH_TEST_EVENT) == []
+
 
 class TestMetadataOutcomeRow:
     def test_success(self) -> None:
@@ -129,6 +192,18 @@ class TestMetadataOutcomeRow:
         assert row["outcome"] == "crashed"
         assert row["reason"] == InternalError.code
         assert "catalog listing broke" not in row["failure.message"]
+
+    def test_a_5xx_http_exception_is_a_crash_at_error(self) -> None:
+        status, ml = _post(
+            _MetadataHTTPExceptionHandler(),
+            "/workflows/v1/metadata",
+            {"credentials": []},
+        )
+
+        assert status == 503
+        [row] = _rows(ml, "error", METADATA_FETCH_EVENT)
+        assert row["outcome"] == "crashed"
+        assert row["reason"] == "HTTPException"
 
 
 def test_every_row_key_reaches_the_exported_record() -> None:

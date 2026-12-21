@@ -158,20 +158,22 @@ def _log_route_outcome(
     request_id: str,
     outcome: str,
     failure: FailureDetails | None,
+    reason: str | None = None,
     level: str = "info",
 ) -> None:
     """Log one ``/auth`` or ``/metadata`` outcome row, its attributes as ``extra``.
 
-    ``reason`` is the failure's code, else ``outcome``. The ``failure.*`` fields
-    are present only for a typed failure, redacted and capped as on the
-    preflight row.
+    ``reason`` is the failure's code, else the ``reason`` given, else
+    ``outcome``. ``entrypoint`` is ``"<implicit>"`` when empty, as on the
+    preflight row. The ``failure.*`` fields are present only for a typed
+    failure, redacted and capped as on the preflight row.
     """
     row: dict[str, Any] = {
         APP_NAME_KEY: app_name,
-        ENTRYPOINT_KEY: entrypoint,
+        ENTRYPOINT_KEY: entrypoint or "<implicit>",
         REQUEST_ID_KEY: request_id,
         OUTCOME_KEY: outcome,
-        REASON_KEY: failure.code if failure is not None else outcome,
+        REASON_KEY: failure.code if failure is not None else reason or outcome,
     }
     if failure is not None:
         row[FAILURE_AUDIENCE_KEY] = failure.audience.value
@@ -507,6 +509,8 @@ def _route_failure_response(
             classification_pending=True,
         )
         detail = "Internal server error"
+    # Built before the row: it never raises, where a bare to_failure_details() can.
+    unverified = unverifiable_preflight_result(typed, app_name, include_cause=False)
     client_fault = _is_client_fault(e)
     _log_route_outcome(
         event,
@@ -518,10 +522,9 @@ def _route_failure_response(
             if client_fault
             else PreflightRowOutcome.CRASHED
         ).value,
-        failure=typed.to_failure_details(),
+        failure=unverified.checks[0].error,
         level="info" if client_fault else "error",
     )
-    unverified = unverifiable_preflight_result(typed, app_name, include_cause=False)
     return JSONResponse(
         status_code=status, content=_failure_envelope(unverified, detail)
     )
@@ -892,6 +895,25 @@ def register_handler_routes(
         )
         return seen or WarmupObservation(state=WarmupState.WARMING)
 
+    def _log_http_crash(
+        e: HTTPException, event: str, entrypoint: str, request_id: str
+    ) -> None:
+        """A ``crashed`` row for a 5xx ``HTTPException``, as ``/check`` writes.
+
+        A 4xx is the response working as designed and writes no row.
+        """
+        if e.status_code >= 500:
+            _log_route_outcome(
+                event,
+                app_name=app_name,
+                entrypoint=entrypoint,
+                request_id=request_id,
+                outcome=PreflightRowOutcome.CRASHED.value,
+                failure=None,
+                reason=type(e).__name__,
+                level="error",
+            )
+
     @app.post("/workflows/v1/auth")
     async def test_auth(request: Request) -> JSONResponse:
         body = _normalize(lift_agent_json(await read_json_object(request)))
@@ -903,7 +925,10 @@ def register_handler_routes(
         with bind_handler_context(context):
             try:
                 return await _test_auth(auth_input, context)
-            except HTTPException:
+            except HTTPException as e:
+                _log_http_crash(
+                    e, AUTH_TEST_EVENT, auth_input.entrypoint, context.request_id_str
+                )
                 raise
             except Exception as e:  # noqa: BLE001 — _route_failure_response logs it and answers the failure envelope
                 return _route_failure_response(
@@ -1136,7 +1161,13 @@ def register_handler_routes(
         with bind_handler_context(context):
             try:
                 return await _fetch_metadata(metadata_input, context)
-            except HTTPException:
+            except HTTPException as e:
+                _log_http_crash(
+                    e,
+                    METADATA_FETCH_EVENT,
+                    metadata_input.entrypoint,
+                    context.request_id_str,
+                )
                 raise
             except Exception as e:  # noqa: BLE001 — _route_failure_response logs it and answers the failure envelope
                 return _route_failure_response(

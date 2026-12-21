@@ -222,7 +222,8 @@ beside one). Each row stamps `failure.audience` (who must act) except `proceeded
   emit one `Auth test outcome` or `Metadata fetch outcome` row per call, on the worker and the
   API host (`_log_route_outcome` in `application_sdk/handler/routes.py`). Same keys as the
   preflight row: `outcome` (the `AuthStatus` value or `success` for a returned result,
-  `client_fault` or `crashed` for a raise), `reason` (the failure's code, else `outcome`), and
+  `client_fault` or `crashed` for a raise, and for a 5xx `HTTPException`; a 4xx writes no row),
+  `reason` (the failure's code, else `outcome`), `entrypoint` (`<implicit>` when empty), and
   `failure.audience`, `failure.message`, `failure.suggested_action` for a typed failure. Rows are
   `info`, except a `crashed` raise at `error`, as on `/check`.
 
