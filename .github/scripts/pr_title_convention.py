@@ -71,6 +71,22 @@ LOCK_DERIVED_PATHS = frozenset(
     }
 )
 
+# Files a renovate.json regex manager rewrites when it moves a dependency pin
+# that lives outside any manifest: the ruff the contract freshness gate formats
+# generated Python with, and the docs that show that pin (FND-6530). Like the
+# lock-derived files they are dependency files only beside a manifest/lock
+# (and zone-neutral there otherwise), so the `ruff` group's PR stays a chore rather than reading as
+# a contract-toolkit core change because it edits the toolkit README.
+# test_renovate_generated_ruff_manager.py keeps this in step with renovate.json.
+RENOVATE_PIN_PATHS = frozenset(
+    {
+        ".github/scripts/pkl_contract_layout.py",
+        "docs/guides/pkl-contracts.md",
+        "contract-toolkit/README.md",
+        ".claude/skills/make-contract/SKILL.md",
+    }
+)
+
 CT_EXEMPT_GLOBS = (
     "contract-toolkit/docs/*",
     "contract-toolkit/examples/*",
@@ -239,14 +255,15 @@ def is_dependency_manifest(path: str) -> bool:
     return path.rsplit("/", 1)[-1] in DEP_MANIFEST_NAMES
 
 
-def classify_files(files: list) -> str:
+def classify_files(files: list[str]) -> str:
     """Return the highest-precedence zone touched by ``files``.
 
     One of "deps", "sdk", "docker-img", "ct-core", "cf-core", or "other".
     """
     manifests = [f for f in files if is_dependency_manifest(f)]
     if manifests and all(
-        is_dependency_manifest(f) or f in LOCK_DERIVED_PATHS for f in files
+        is_dependency_manifest(f) or f in LOCK_DERIVED_PATHS or f in RENOVATE_PIN_PATHS
+        for f in files
     ):
         return "deps"
 
@@ -260,6 +277,8 @@ def classify_files(files: list) -> str:
             sdk = True
         elif f in DOCKER_IMAGE_FILES:
             docker_img = True
+        elif manifests and f in RENOVATE_PIN_PATHS:
+            continue
         elif any(fnmatch.fnmatch(f, glob) for glob in CT_EXEMPT_GLOBS):
             continue
         elif f.startswith("contract-toolkit/"):

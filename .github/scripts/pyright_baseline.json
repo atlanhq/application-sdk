@@ -3,7 +3,7 @@
   "pyright_version": "1.1.414",
   "totals": {
     "error": 255,
-    "warning": 4700
+    "warning": 4674
   },
   "files": {
     ".github/scripts/_gh_refs.py": {
@@ -182,9 +182,6 @@
     ".github/scripts/pr_test_command.py": {
       "error:reportOptionalMemberAccess": 1,
       "warning:reportUnknownMemberType": 88
-    },
-    ".github/scripts/pr_title_convention.py": {
-      "warning:reportUnknownMemberType": 4
     },
     ".github/scripts/probe_api_wheels.py": {
       "error:reportOptionalMemberAccess": 1,
@@ -528,7 +525,7 @@
       "warning:reportUnknownMemberType": 124
     },
     ".github/scripts/tests/test_pr_title_convention.py": {
-      "warning:reportUnknownMemberType": 26
+      "warning:reportUnknownMemberType": 4
     },
     ".github/scripts/tests/test_prepare_tenant_wiring.py": {
       "warning:reportUnknownMemberType": 26

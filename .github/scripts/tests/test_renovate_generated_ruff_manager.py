@@ -15,6 +15,7 @@ import re
 from typing import Any, cast
 
 import pkl_contract_layout as mod
+import pr_title_convention
 import pytest
 from _workflows import REPO_ROOT
 
@@ -78,3 +79,24 @@ def test_no_pin_escapes_the_manager(rel: str):
     text = (REPO_ROOT / rel).read_text(encoding="utf-8")
     pins = re.findall(r"ruff==(\d+\.\d+\.\d+)", text)
     assert len(_found(_manager(), rel)) >= len(pins), (rel, pins)
+
+
+def test_the_title_check_treats_every_pinned_file_as_a_dependency_file():
+    """The ruff group's PR edits these files; the PR title check must not read
+    one (the toolkit README) as a contract-toolkit core change (FND-6530)."""
+    assert set(PINNED_FILES) <= pr_title_convention.RENOVATE_PIN_PATHS
+
+
+def test_the_ruff_group_pr_is_not_a_toolkit_core_change():
+    """#5752's files: manifests, the hook rev and every pinned file. A chore
+    title must pass; the toolkit README must not demand feat(contract-toolkit)."""
+    files = [".pre-commit-config.yaml", "pyproject.toml", "uv.lock", *PINNED_FILES]
+    assert pr_title_convention.classify_files(files) == "other"
+    assert pr_title_convention.classify_files(["uv.lock", *PINNED_FILES]) == "deps"
+
+
+def test_a_pinned_file_alone_keeps_its_zone():
+    """Without a manifest beside it, a README edit is still a toolkit change."""
+    assert pr_title_convention.classify_files(["contract-toolkit/README.md"]) == (
+        "ct-core"
+    )
