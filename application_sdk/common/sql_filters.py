@@ -529,6 +529,9 @@ def transform_posix_regex(regex_pattern: str) -> str:
     1. Add ^ before each database name before \.
     2. Add an additional . between \. and * if * follows \.
 
+    Both apply only to an alternative that does not start with ^. One that does is
+    returned as is, so in '^dev\.*' the * still repeats the dot.
+
     Example: 'dev\.public$|dev\.atlan_test_schema$|wide_world_importers\.*'
     Becomes: '^dev\.public$|^dev\.atlan_test_schema$|^wide_world_importers\..*'
     """
