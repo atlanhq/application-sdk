@@ -196,6 +196,30 @@ class TestAppRegistry:
         metadata = registry.get("my-app")
         assert metadata.version == "2.0.0"
 
+    @pytest.mark.parametrize(
+        ("versions", "latest"),
+        [
+            (["10.0.0", "9.0.0"], "10.0.0"),
+            (["1.0.0", "1.0.0-rc.1"], "1.0.0"),
+            (["1.0.0", "main"], "1.0.0"),
+            (["main", "dev"], "main"),
+        ],
+    )
+    def test_latest_follows_version_order(
+        self, versions: list[str], latest: str
+    ) -> None:
+        """get() without version compares versions as numbers, not as text."""
+        registry = AppRegistry.get_instance()
+        for version in versions:
+            registry.register(
+                name="my-app",
+                version=version,
+                app_cls=_FakeAppCls,
+                input_type=TestInput,
+                output_type=TestOutput,
+            )
+        assert registry.get("my-app").version == latest
+
     def test_get_specific_version(self) -> None:
         """get() with version returns specific version."""
         registry = AppRegistry.get_instance()

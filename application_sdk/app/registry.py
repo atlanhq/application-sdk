@@ -7,6 +7,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar
 
+from packaging.version import InvalidVersion, Version
 from typing_extensions import deprecated
 
 from application_sdk import _deprecation
@@ -198,6 +199,14 @@ class AppVersionAlreadyRegisteredError(AppAlreadyRegisteredError):
     version: str | None = None
 
 
+def _version_order(version: str) -> tuple[bool, Version | str]:
+    """Sort key for app versions; one that is not a valid version sorts first."""
+    try:
+        return True, Version(version)
+    except InvalidVersion:
+        return False, version
+
+
 class AppRegistry:
     """Registry for App discovery and registration.
 
@@ -321,9 +330,7 @@ class AppRegistry:
                 raise _app_not_registered(name, version)
             return versions[version]
 
-        # Return latest version (simple string sort - semver would be better)
-        latest_version = sorted(versions.keys())[-1]
-        return versions[latest_version]
+        return versions[max(versions, key=_version_order)]
 
     @deprecated(
         "AppRegistry.get_all_versions is deprecated; use AppRegistry.get(name, "
