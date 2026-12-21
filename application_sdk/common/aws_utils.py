@@ -138,11 +138,11 @@ def get_region_name_from_hostname(hostname: str) -> str:
     Returns:
         str: AWS region name
     """
-    match = re.search(r"\.([a-z]{2}-[a-z]+-\d)\.", hostname)
+    match = re.search(r"\.([a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-\d)\.", hostname)
     if match:
         return match.group(1)
     # Some services may use - instead of . (rare)
-    match = re.search(r"-([a-z]{2}-[a-z]+-\d)\.", hostname)
+    match = re.search(r"-([a-z]{2}(?:-gov|-iso[a-z]?)?-[a-z]+-\d)\.", hostname)
     if match:
         return match.group(1)
     raise AwsRegionNotFoundError()
