@@ -593,16 +593,6 @@
     {
       "kind": "function",
       "marker_via": "decorator",
-      "message": "orjson_default is deprecated. Use raw_record_bytes for SQL rows: passing a hook to msgspec does not convert Decimal or bytes, which msgspec encodes natively. Will be removed in v3.68.0.",
-      "migration_target": true,
-      "module": "application_sdk.common.asset_serialization",
-      "owner": null,
-      "removal_version": "3.68.0",
-      "symbol": "orjson_default"
-    },
-    {
-      "kind": "function",
-      "marker_via": "decorator",
       "message": "create_aws_session is deprecated; use boto3.Session(aws_access_key_id=..., aws_secret_access_key=...) instead — will be removed in v4.0.",
       "migration_target": true,
       "module": "application_sdk.common.aws_utils",
@@ -3609,16 +3599,6 @@
       "owner": null,
       "removal_version": "4.0.0",
       "symbol": "_error_from_failure_details"
-    },
-    {
-      "kind": "function",
-      "marker_via": "decorator",
-      "message": "_orjson_default is deprecated. Use application_sdk.common.asset_serialization.raw_record_bytes for SQL rows: passing a hook to msgspec does not convert Decimal or bytes, which msgspec encodes natively. Will be removed in v3.68.0.",
-      "migration_target": true,
-      "module": "application_sdk.templates.sql_app",
-      "owner": null,
-      "removal_version": "3.68.0",
-      "symbol": "_orjson_default"
     },
     {
       "kind": "constant",

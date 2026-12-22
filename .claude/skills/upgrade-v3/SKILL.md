@@ -1549,10 +1549,12 @@ All blocking DB calls inside the loop must be wrapped in `self.run_in_thread()` 
 
 ### Use `[sql]` or no extra, not the deprecated extras
 
-`orjson`, `temporalio`, `boto3`, `azure-identity` and `rocksdict` are core dependencies. Do not add `[workflows]`, `[storage]`, `[iam_auth]` or `[azure]` for them. Those extras, and `[sqlalchemy]`, `[pandas]` and `[daft]`, are deprecated and removed in v4.0.0 (conformance rule D017). A SQL connector uses `[sql]`. Other supported extras still install real packages and stay as they are, e.g. `[distributed_lock]` (redis, for `RedisClient`), `[mcp]` and `[tests]`:
+`temporalio`, `boto3`, `azure-identity` and `rocksdict` are core dependencies. Do not add `[workflows]`, `[storage]`, `[iam_auth]` or `[azure]` for them. Those extras, and `[sqlalchemy]`, `[pandas]` and `[daft]`, are deprecated and removed in v4.0.0 (conformance rule D017). A SQL connector uses `[sql]`. Other supported extras still install real packages and stay as they are, e.g. `[distributed_lock]` (redis, for `RedisClient`), `[mcp]` and `[tests]`:
 ```toml
 "atlan-application-sdk[sql]"
 ```
+
+The SDK no longer depends on `orjson` (removed in v3.68.0, FND-6484). Use `msgspec.json`, which the SDK ships; an app that still imports `orjson` must declare it itself (conformance rules O007, O008, D019).
 
 ### Seeding credentials for local dev
 
@@ -1614,7 +1616,7 @@ iterating directly:
 ```python
 rows = transformer.transform_metadata(...)
 for entity in rows or []:
-    f.write(orjson.dumps(entity) + b"\n")
+    f.write(msgspec.json.encode(entity) + b"\n")
 ```
 If upgrading an app whose lock resolved SDK <3.20.0, run `/migrate-off-daft`
 first — it owns the daft-removal breakage taxonomy.
