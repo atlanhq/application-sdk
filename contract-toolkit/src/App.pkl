@@ -2961,25 +2961,10 @@ open class QueryIntelligenceNode extends DAGNode {
   /// Column / field containing schema name.
   schemaKey: String = "SCHEMA_NAME"
 
-  /// Deprecated: QI no longer filters records by timestamp. The arg is still
-  /// emitted for back-compat but is ignored by the QI app.
-  @Deprecated { message = "QI no longer filters records by timestamp; this field is ignored." }
-  timestampKey: String = "START_TIME"
-
   /// Input format. `"json"` is the default for new integrations. `"parquet"`
   /// remains valid for legacy miner-style inputs but should not be used by new
   /// contracts.
   mineOutputType: "parquet"|"json" = "json"
-
-  /// Deprecated: parsing strategy is tuned internally by QI based on workload.
-  /// The arg is still emitted for back-compat but is ignored.
-  @Deprecated { message = "Parsing mode is now tuned internally by QI; this field is ignored." }
-  parsingMode: "fast"|"fallback"|"schema-aware"|"competitive"|"lorien-only" = "fallback"
-
-  /// Deprecated: QI no longer accepts a vendor-specific input filter. The arg
-  /// is still emitted when set but is dropped by the QI app's input model.
-  @Deprecated { message = "QI no longer filters input records; this field is ignored." }
-  extraFilter: String?
 
   /// Optional indirect lineage flag.
   ///
@@ -3005,32 +2990,11 @@ open class QueryIntelligenceNode extends DAGNode {
   /// `null` (default) omits the arg so the QI Pydantic default applies.
   ignoreOrphans: Boolean|String? = null
 
-  /// Deprecated: all columns/fields are preserved in JSON mode (the default).
-  /// The arg is still emitted when set but is ignored by the QI app.
-  @Deprecated { message = "All columns/fields are preserved in JSON mode; this field is ignored." }
-  columnsToPreserve: String?
-
   /// Optional related-assets output prefix.
   relatedAssetsOutputPrefix: String?
 
-  /// Deprecated: parser artifacts are no longer consumed via this key. The arg
-  /// is still emitted when set but is ignored.
-  @Deprecated { message = "No longer used by QI." }
-  parserArtifactsKey: String?
-
-  /// Deprecated: QI resolves the connection cache internally; it is no longer
-  /// addressed by a per-workflow object-store key. The arg is still emitted
-  /// when set but is ignored.
-  @Deprecated { message = "QI resolves the connection cache internally; this field is ignored." }
-  connectionCacheKey: String?
-
   /// Optional current-state prefix for schema-aware parsing.
   currentStatePrefix: String?
-
-  /// Deprecated: instance name is read from QI app environment variables, not
-  /// per-workflow inputs. The arg is still emitted when set but is ignored.
-  @Deprecated { message = "Instance name is read from QI app environment, not workflow args; this field is ignored." }
-  instanceName: String?
 
   hidden _qiArgsCheck: Any =
     if (vendorName == null && vendorKey == null)
@@ -3048,20 +3012,13 @@ open class QueryIntelligenceNode extends DAGNode {
     ["sql_key"] = sqlKey
     ["catalog_key"] = catalogKey
     ["schema_key"] = schemaKey
-    ["timestamp_key"] = timestampKey
     ["mine_output_type"] = mineOutputType
-    ["parsing_mode"] = parsingMode
     when (vendorName != null) { ["vendor_name"] = vendorName }
     when (vendorKey != null) { ["vendor_key"] = vendorKey }
-    when (extraFilter != null) { ["extra_filter"] = extraFilter }
     when (indirectLineage != null) { ["indirect_lineage"] = indirectLineage }
     when (ignoreOrphans != null) { ["ignore_orphans"] = ignoreOrphans }
-    when (columnsToPreserve != null) { ["columns_to_preserve"] = columnsToPreserve }
     when (relatedAssetsOutputPrefix != null) { ["related_assets_output_prefix"] = relatedAssetsOutputPrefix }
-    when (parserArtifactsKey != null) { ["parser_artifacts_key"] = parserArtifactsKey }
-    when (connectionCacheKey != null) { ["connection_cache_key"] = connectionCacheKey }
     when (currentStatePrefix != null) { ["current_state_prefix"] = currentStatePrefix }
-    when (instanceName != null) { ["instance_name"] = instanceName }
   }
   dependsOn { upstream }
 }
@@ -3246,8 +3203,6 @@ open class LineageNode extends DAGNode {
 
   lineageOutputPath: String = "$.\(upstream).outputs.lineage_stage_prefix"
 
-  cachePath: String = "connection-cache"
-
   stagePath: String?
 
   lakeProvider: ("local"|"aws"|"gcp"|"azure")? = null
@@ -3335,7 +3290,6 @@ open class LineageNode extends DAGNode {
     ["input_path"] = inputPath
     when (parsedViewsPath != null) { ["parsed_views_path"] = parsedViewsPath }
     ["lineage_output_path"] = lineageOutputPath
-    ["cache_path"] = cachePath
     ["file_type"] = fileType
     when (lakeProvider != null) { ["lake_provider"] = lakeProvider }
     when (cloudStorageBucket != null) { ["cloud_storage_bucket"] = cloudStorageBucket }

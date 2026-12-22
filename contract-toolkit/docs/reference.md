@@ -3447,18 +3447,11 @@ class QueryIntelligenceNode extends DAGNode {
   sqlKey: String
   catalogKey: String = "DATABASE_NAME"
   schemaKey: String = "SCHEMA_NAME"
-  @Deprecated timestampKey: String = "START_TIME"
   mineOutputType: "parquet"|"json" = "json"
-  @Deprecated parsingMode: "fast"|"fallback"|"schema-aware"|"competitive"|"lorien-only" = "fallback"
-  @Deprecated extraFilter: String?
   indirectLineage: Boolean|String? = null
   ignoreOrphans: Boolean|String? = null
-  @Deprecated columnsToPreserve: String?
   relatedAssetsOutputPrefix: String?
-  @Deprecated parserArtifactsKey: String?
-  @Deprecated connectionCacheKey: String?
   currentStatePrefix: String?
-  @Deprecated instanceName: String?
 }
 ```
 
@@ -3468,20 +3461,9 @@ Validation enforced at `pkl eval` time:
 Cloud bucket and backend are resolved from the QI app's pod environment, not
 per-workflow args. Configure storage at the QI app deployment, not on this node.
 
-**Deprecated fields (kept for back-compat, ignored by the QI app):**
-
-| Field | Reason |
-|---|---|
-| `timestampKey` | QI no longer filters records by timestamp. |
-| `parsingMode` | Parsing strategy is now tuned internally by QI per workload. |
-| `columnsToPreserve` | All columns/fields are preserved in JSON mode (now the default). |
-| `parserArtifactsKey` | No longer consumed by QI. |
-| `instanceName` | Instance name is read from QI app environment variables, not workflow args. |
-| `extraFilter` | QI no longer filters input records; the arg is dropped by its input model. |
-| `connectionCacheKey` | QI resolves the connection cache internally, not from a per-workflow key. |
-
-These fields still emit their corresponding args into `manifest.json` when set,
-but the QI app discards them. New contracts should not set them.
+**Removed in 2.0.0** (the QI app ignored them): `timestampKey`, `parsingMode`,
+`extraFilter`, `columnsToPreserve`, `parserArtifactsKey`, `connectionCacheKey`,
+`instanceName`. A contract that still sets one fails `pkl eval`; delete the line.
 
 **`mineOutputType` default flipped to `"json"`.** New integrations get JSON
 automatically. `"parquet"` remains valid for legacy miner-style inputs but
@@ -3751,7 +3733,8 @@ Pre-built Lineage app workflow node. Defaults:
 - `appName = "automation-engine"`
 - `taskQueue = "atlan-lineage-{deployment_name}"`
 - JSON/view-lineage input: `fileType = "json"`, `inputPath = ""`, `parsedViewsPath = "$.extract.outputs.view_lineage_output_prefix"`
-- Native crawler output paths: `lineageOutputPath = "$.extract.outputs.lineage_stage_prefix"`, `cachePath = "connection-cache"`
+- Native crawler output paths: `lineageOutputPath = "$.extract.outputs.lineage_stage_prefix"`
+- No `cache_path` arg: the Lineage app picks the connection caches from the run's catalog scope through JoeStar. `cachePath` was removed in 2.0.0; a contract that still sets it fails `pkl eval`.
 - Storage settings: `lake_provider` and `cloud_storage_bucket` are omitted by default so the Lineage app can resolve tenant object-store settings from deployment environment. Set `lakeProvider` and `cloudStorageBucket` only as explicit transitional or non-default storage overrides.
 
 Required:
@@ -3770,7 +3753,6 @@ class LineageNode extends DAGNode {
   inputPath: String = ""
   parsedViewsPath: String? = "$.<upstream>.outputs.view_lineage_output_prefix"
   lineageOutputPath: String = "$.<upstream>.outputs.lineage_stage_prefix"
-  cachePath: String = "connection-cache"
   stagePath: String?
   lakeProvider: ("local"|"aws"|"gcp"|"azure")?
   cloudStorageBucket: String?
