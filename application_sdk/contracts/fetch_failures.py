@@ -33,9 +33,9 @@ class MergeFetchFailuresInput(Input):
         earlier_run_ids: Earlier runs of this workflow (a ``continue_with``
             chain) that recorded failures, oldest first. Their parts are
             merged with this run's. The counts above are already chain totals.
-        earlier_run_lines: Lines each of ``earlier_run_ids`` uploaded in its
-            parts, in the same order. Any other length means unknown: the
-            merge keeps the incomplete marker.
+        earlier_run_lines: Scoped lines each of ``earlier_run_ids`` uploaded
+            in its parts, in the same order. Any other length fails the merge,
+            which leaves the incomplete marker.
     """
 
     failure_count: int = Field(default=0, ge=0)

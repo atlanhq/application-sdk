@@ -700,22 +700,18 @@ def _append_capped(part: Path, merged: Path, room: int) -> int:
 class MergeResult:
     """What :func:`merge_run_skips` (or the fetch-failure merge) produced.
 
-    ``earlier_lines`` is the lines read from each of the
+    ``earlier_outside`` is the lines outside the cap (scoped fetch-failure
+    lines, kept or not) the appender read from each of the
     ``earlier_run_prefixes``' parts, in order.
     """
 
     key: str | None
     kept: int
-    earlier_lines: tuple[int, ...] = ()
+    earlier_outside: tuple[int, ...] = ()
 
 
 #: Object-store listings ``merge_run_log`` runs at once for a long chain.
 _LIST_CONCURRENCY: Final = 16
-
-
-def _count_lines(path: Path) -> int:
-    with path.open("rb") as src:
-        return sum(1 for _ in src)
 
 
 @dataclass(frozen=True)
@@ -760,11 +756,13 @@ async def merge_run_skips(run_prefix: str, scratch_dir: str) -> MergeResult:
 
 #: Appends one downloaded part to the merged file: ``(part, merged, room)`` ->
 #: (lines appended that count against the cap, lines appended outside it).
-_PartAppender = Callable[[Path, Path, int], tuple[int, int]]
+#: (part, merged file, room) -> (lines in the cap, lines kept outside it,
+#: lines outside it read).
+_PartAppender = Callable[[Path, Path, int], tuple[int, int, int]]
 
 
-def _capped_only(part: Path, merged: Path, room: int) -> tuple[int, int]:
-    return _append_capped(part, merged, room), 0
+def _capped_only(part: Path, merged: Path, room: int) -> tuple[int, int, int]:
+    return _append_capped(part, merged, room), 0, 0
 
 
 async def merge_run_log(
@@ -810,10 +808,10 @@ async def merge_run_log(
         *(_list(prefix) for prefix in (*earlier_run_prefixes, run_prefix))
     )
     earlier = len(earlier_run_prefixes)
-    earlier_lines = [0] * earlier
+    earlier_outside = [0] * earlier
     parts = [(owner, key) for owner, found in enumerate(listed) for key in found]
     if not parts:
-        return MergeResult(key=None, kept=0, earlier_lines=tuple(earlier_lines))
+        return MergeResult(key=None, kept=0, earlier_outside=tuple(earlier_outside))
 
     work = Path(scratch_dir) / f"{layout.artifact}-merge"
     merged = work / layout.file_name
@@ -827,11 +825,11 @@ async def merge_run_log(
             break
         local_part = work / f"part-{index}.ndjson"
         await download_file(part_key, local_path=local_part)
-        if owner < earlier:
-            earlier_lines[owner] += await run_in_thread(_count_lines, local_part)
-        in_cap, outside = await run_in_thread(
+        in_cap, outside, read = await run_in_thread(
             append or _capped_only, local_part, merged, room
         )
+        if owner < earlier:
+            earlier_outside[owner] += read
         capped, kept = capped + in_cap, kept + in_cap + outside
 
     key = f"{run_prefix}/{layout.file_name}"
@@ -839,4 +837,4 @@ async def merge_run_log(
     get_outputs().add_artifact(
         Artifact(name=layout.artifact, path=key, display_name=layout.display_name)
     )
-    return MergeResult(key=key, kept=kept, earlier_lines=tuple(earlier_lines))
+    return MergeResult(key=key, kept=kept, earlier_outside=tuple(earlier_outside))

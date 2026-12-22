@@ -530,8 +530,7 @@ async def _merge_fetch_failures(
                     outputs.numeric_metric(FETCH_FAILURES_SCOPED_DUPLICATES_METRIC)
                 ),
                 earlier_run_ids=list(carried.runs),
-                # Left empty when unknown: the merge then keeps the marker.
-                earlier_run_lines=list(carried.lines or ()),
+                earlier_run_lines=list(carried.lines),
             )
         )
     except Exception:  # noqa: BLE001 — fail-open by design (FND-5294): logged via _safe_log with exc_info=True and counted in fetch-failures-unpersisted

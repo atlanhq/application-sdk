@@ -276,26 +276,22 @@ def _is_run_id_segment(value: str) -> bool:
 
 
 def _earlier_run_losses(
-    prefixes: list[str], expected: list[int | None], read: dict[str, int]
-) -> tuple[int, int, bool]:
-    """Compare the lines each earlier run uploaded with the lines the merge read.
+    prefixes: list[str], expected: list[int], read: dict[str, int]
+) -> tuple[int, int]:
+    """Compare the scoped lines each earlier run uploaded with those the merge read.
 
-    Returns (lines missing, runs that differ, whether any count is unknown).
-    A run whose prefix was not read (an unsafe or repeated ID) read nothing.
-    A run with an unknown count (an old carry) differs only when it read
-    nothing, but makes the result unverifiable.
+    Returns (scoped lines missing, runs that differ). A run whose prefix was
+    not read (an unsafe or repeated ID) read nothing. Unscoped lines are not
+    compared: a lost one protects nothing. Raises ``ValueError`` when the
+    lists differ in length, which leaves the pending marker.
     """
     short = missing_runs = 0
-    unverified = False
     for prefix, lines in zip(prefixes, expected, strict=True):
         got = read.pop(prefix, 0)
-        if lines is None:
-            unverified = True
-            missing_runs += not got
-        elif got != lines:
+        if got != lines:
             short += max(0, lines - got)
             missing_runs += 1
-    return short, missing_runs, unverified
+    return short, missing_runs
 
 
 def _safe_log(level: str, message: str, **attrs: object) -> None:
@@ -2410,17 +2406,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         # Earlier runs of a continue_with chain sit beside this one under the
         # workflow's prefix (the run ID is the last segment of
         # WORKFLOW_OUTPUT_PATH_TEMPLATE). A run ID that is not one safe key segment (the
-        # memo it came from is client-settable) is not read: its lines count
-        # as lost.
+        # memo it came from is client-settable) is not read: its scoped lines
+        # count as lost.
         workflow_prefix, _, run_id = run_prefix.rpartition("/")
         ids = input.earlier_run_ids
-        # Lines each earlier run's parts should hold; None when the carry
-        # predates the count (unverifiable: the marker stays).
-        expected: list[int | None] = (
-            list(input.earlier_run_lines)
-            if len(input.earlier_run_lines) == len(ids)
-            else [None] * len(ids)
-        )
         earlier = [
             f"{workflow_prefix}/{earlier_id}"
             for earlier_id in dict.fromkeys(ids)
@@ -2440,10 +2429,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
             append=scoped,
             earlier_run_prefixes=earlier,
         )
-        short, missing_runs, unverified = _earlier_run_losses(
+        short, missing_runs = _earlier_run_losses(
             [f"{workflow_prefix}/{earlier_id}" for earlier_id in ids],
-            expected,
-            dict(zip(earlier, merged.earlier_lines, strict=True)),
+            input.earlier_run_lines,
+            dict(zip(earlier, merged.earlier_outside, strict=True)),
         )
         # Lost to the line cap only: duplicate and over-bound scoped calls are
         # not in the file either, but are counted on their own.
@@ -2457,14 +2446,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
             - scoped.duplicates
             - scoped.dropped,
         )
-        # Lines an earlier run uploaded but the merge did not read are
-        # unpersisted; only the rest of the residual was lost to a cap. With
-        # no counts to compare (an old carry), a run with no parts makes the
-        # whole residual unpersisted, as no cap loss can be told apart.
-        if unverified:
-            lost = residual if missing_runs else 0
-        else:
-            lost = min(short, residual)
+        # Scoped lines an earlier run uploaded but the merge did not read are
+        # unpersisted; the rest of the residual is classified as in a single
+        # run (truncated), including unscoped lines an earlier run lost.
+        lost = min(short, residual)
         truncated = residual - lost
         scoped_dropped = scoped.dropped
         if truncated:
@@ -2483,7 +2468,7 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
             )
         scoped_truncated = input.scoped_truncated_count + scoped_dropped
         scoped_unpersisted = input.scoped_unpersisted_count + lost
-        if scoped_truncated or scoped_unpersisted or missing_runs or unverified:
+        if scoped_truncated or scoped_unpersisted or missing_runs:
             body: dict[str, object] = {
                 "truncated": scoped_truncated,
                 "unpersisted": scoped_unpersisted,

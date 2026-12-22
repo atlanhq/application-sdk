@@ -465,6 +465,7 @@ async def _chain_run(
     last=False,
     upload_fails=False,
     split=False,
+    activities=None,
 ):
     """One run of a ``continue_with`` chain, through the real seams.
 
@@ -472,7 +473,8 @@ async def _chain_run(
     records and persists *scopes* (``None`` = an unscoped failure) under the
     run's prefix, then either hops through ``App.continue_with`` (returns the
     memo value it wrote) or, when *last*, merges and stamps (returns the
-    stamped result). *split* records each scope in its own activity (part).
+    stamped result). *split* records each scope in its own activity (part);
+    *activities* lists each activity's scopes instead.
     """
     collector = OutputCollector()
     token = current_outputs.set(collector)
@@ -482,7 +484,8 @@ async def _chain_run(
         ):
             carry = app_workflow._restore_fetch_failures()
         for part, activity in enumerate(
-            [[s] for s in scopes] if split else [scopes] if scopes else []
+            activities
+            or ([[s] for s in scopes] if split else [scopes] if scopes else [])
         ):
             sink = FetchFailureSink()
             sink_token = current_fetch_failures.set(sink)
@@ -646,16 +649,16 @@ async def test_an_unreadable_carry_keeps_everything(store, tmp_path, bad_memo):
 )
 async def test_an_earlier_run_without_parts_keeps_everything(store, tmp_path, earlier):
     """Parts deleted (prefix cleanup) or a run ID that is not one safe segment."""
-    memo = {"runs": earlier, "metrics": {FETCH_FAILURES_METRIC: 2}}
+    memo = {"runs": earlier, "metrics": {FETCH_FAILURES_METRIC: 1}, "lines": [1]}
     _, collector = await _chain_run(tmp_path, store, "run-2", [_DB1], memo, last=True)
 
     marker = msgspec.json.decode(
         store[f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}"]
     )
-    assert marker == {"truncated": 0, "unpersisted": 2, "missing_runs": 1}
+    assert marker == {"truncated": 0, "unpersisted": 1, "missing_runs": 1}
     metrics = collector.to_dict()["metrics"]
     assert FETCH_FAILURES_TRUNCATED_METRIC not in metrics  # not a cap loss
-    assert metrics[FETCH_FAILURES_UNPERSISTED_METRIC] == 2
+    assert metrics[FETCH_FAILURES_UNPERSISTED_METRIC] == 1
 
 
 async def test_a_hop_whose_upload_failed_counts_each_failure_once(store, tmp_path):
@@ -677,10 +680,13 @@ async def test_a_hop_whose_upload_failed_counts_each_failure_once(store, tmp_pat
 
 def test_carry_drops_metric_names_it_does_not_own():
     carry = _FetchFailureCarry.from_memo(
-        {"runs": ["run-1"], "metrics": {FETCH_FAILURES_METRIC: 2, "rows": 9}}
+        {
+            "runs": ["run-1"],
+            "metrics": {FETCH_FAILURES_METRIC: 2, "rows": 9},
+            "lines": [1],
+        }
     )
-    # No "lines" (a carry written before them): unknown, not an error.
-    assert carry == _FetchFailureCarry(("run-1",), {FETCH_FAILURES_METRIC: 2}, None)
+    assert carry == _FetchFailureCarry(("run-1",), {FETCH_FAILURES_METRIC: 2}, (1,))
 
 
 def _run1_part(name: str) -> str:
@@ -706,7 +712,11 @@ async def test_an_earlier_run_that_lost_one_of_its_parts_keeps_everything(
 
 
 async def test_lost_earlier_parts_and_a_cap_loss_are_counted_apart(store, tmp_path):
-    """F-c32ced: 2 lines lost with run-1's part, 1 lost to the final run's cap."""
+    """F-c32ced: run-1's scoped line lost with its part is unpersisted.
+
+    The unscoped line lost with it is not checked (it protects nothing), so it
+    is truncated with the final run's cap loss, as in a single run.
+    """
     memo = await _chain_run(tmp_path, store, "run-1", [_DB1, None], None)
     del store[_run1_part("0.ndjson")]
     with (
@@ -718,22 +728,78 @@ async def test_lost_earlier_parts_and_a_cap_loss_are_counted_apart(store, tmp_pa
         )
 
     metrics = collector.to_dict()["metrics"]
-    assert metrics[FETCH_FAILURES_UNPERSISTED_METRIC] == 2
-    assert metrics[FETCH_FAILURES_TRUNCATED_METRIC] == 1
+    assert metrics[FETCH_FAILURES_UNPERSISTED_METRIC] == 1
+    assert metrics[FETCH_FAILURES_TRUNCATED_METRIC] == 2
     assert f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}" in store
 
 
-async def test_an_old_carry_keeps_the_marker_even_with_parts_present(store, tmp_path):
-    """A carry without "lines" cannot be checked, so the marker stays."""
+async def test_a_carry_without_lines_is_unreadable(store, tmp_path):
+    """No released SDK writes a carry without "lines": it is unreadable."""
     memo = await _chain_run(tmp_path, store, "run-1", [_DB1], None)
     del memo["lines"]
-    _, collector = await _chain_run(tmp_path, store, "run-2", [], memo, last=True)
+    with mock.patch.object(app_workflow, "_safe_log") as safe_log:
+        _, collector = await _chain_run(tmp_path, store, "run-2", [], memo, last=True)
 
-    assert len(_merged(store, "run-2")) == 1
+    assert safe_log.call_args.args[0] == "error"
     marker = msgspec.json.decode(
         store[f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}"]
     )
-    assert marker == {"truncated": 0, "unpersisted": 0}
+    assert marker == {"truncated": 0, "unpersisted": 1}
+    assert collector.numeric_metric(FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC) == 1
+
+
+async def test_unscoped_cap_loss_before_a_hop_is_truncated_not_a_marker(
+    store, tmp_path
+):
+    """Past MAX_SKIPPED_RECORDS unscoped in an earlier run: as in a single run."""
+    with mock.patch.object(fetch_failures, "_logger"):
+        memo = await _chain_run(
+            tmp_path, store, "run-1", [_DB1] + [None] * (MAX_SKIPPED_RECORDS + 1), None
+        )
+    assert memo["lines"] == [1]  # scoped lines only
+    _, collector = await _chain_run(tmp_path, store, "run-2", [], memo, last=True)
+
+    assert len(_merged(store, "run-2")) == MAX_SKIPPED_RECORDS + 1
+    assert f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}" not in store
+    metrics = collector.to_dict()["metrics"]
+    assert metrics[FETCH_FAILURES_TRUNCATED_METRIC] == 1
+    assert FETCH_FAILURES_UNPERSISTED_METRIC not in metrics
+
+
+async def test_a_lost_scoped_part_beside_a_cap_loss_keeps_the_marker(store, tmp_path):
+    """Each loss is classified once: the scoped part unpersisted, the cap truncated."""
+    with mock.patch.object(fetch_failures, "_logger"):
+        memo = await _chain_run(
+            tmp_path,
+            store,
+            "run-1",
+            [],
+            None,
+            activities=[[_DB1], [_DB2] + [None] * (MAX_SKIPPED_RECORDS + 1)],
+        )
+    assert memo["lines"] == [2]
+    del store[_run1_part("0.ndjson")]
+    _, collector = await _chain_run(tmp_path, store, "run-2", [], memo, last=True)
+
+    marker = msgspec.json.decode(
+        store[f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}"]
+    )
+    assert marker == {"truncated": 0, "unpersisted": 1, "missing_runs": 1}
+    metrics = collector.to_dict()["metrics"]
+    assert metrics[FETCH_FAILURES_UNPERSISTED_METRIC] == 1
+    assert metrics[FETCH_FAILURES_TRUNCATED_METRIC] == 1
+
+
+async def test_a_scope_repeated_across_activities_before_a_hop_is_no_loss(
+    store, tmp_path
+):
+    """Each activity uploads its own copy; the merge reads both, writes one."""
+    memo = await _chain_run(tmp_path, store, "run-1", [_DB1, _DB1], None, split=True)
+    assert memo["lines"] == [2]
+    _, collector = await _chain_run(tmp_path, store, "run-2", [], memo, last=True)
+
+    assert len(_merged(store, "run-2")) == 1
+    assert f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}" not in store
     assert FETCH_FAILURES_UNPERSISTED_METRIC not in collector.to_dict()["metrics"]
 
 
@@ -743,7 +809,9 @@ async def test_earlier_prefixes_are_listed_concurrently_and_merged_in_order(
     """F-4a26d5 / F-b933b0: bounded concurrent listings, chain order kept."""
     runs = [f"run-{i}" for i in range(40)]
     for i, run in enumerate(runs):
-        store[f"{_prefix(run)}/fetch-failures/parts/0.ndjson"] = _line(i)
+        store[f"{_prefix(run)}/fetch-failures/parts/0.ndjson"] = _line(
+            i, f"default/snowflake/1/DB{i}"
+        )
     in_flight = peak = calls = 0
     list_data_keys = storage.list_data_keys
 
