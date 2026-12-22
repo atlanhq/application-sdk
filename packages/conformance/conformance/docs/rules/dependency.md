@@ -33,7 +33,7 @@ Suppress a finding on the violating line or the line directly above it:
 | [D016](#d016) | `RequiresPythonExcludesRuntimePython` | `warn` | `app` | `python-version` | yes | 0.54.0 |
 | [D017](#d017) | `DeprecatedSdkExtra` | `warn` | `app` | `dependency-pinning` | yes | 0.55.0 |
 | [D018](#d018) | `SdkTestExtraInRuntimeDependencies` | `warn` | `app` | `dependency-pinning` | yes | 0.57.0 |
-| [D019](#d019) | `OrjsonDependency` | `warn` | `app` | `canonical-dependency` | yes | 0.68.0 |
+| [D019](#d019) | `OrjsonDependency` | `block` | `app` | `canonical-dependency` | yes | 0.68.0 |
 
 ---
 
@@ -982,12 +982,15 @@ FND-4657.
 
 ## D019 — `OrjsonDependency` {#d019}
 
-**Tier:** `warn` · **Scope:** `app` · **Fix belongs in:** `packaging` · **Category:** `canonical-dependency` · **Autofixable:** yes · **Since:** 0.68.0
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `packaging` · **Category:** `canonical-dependency` · **Autofixable:** yes · **Since:** 0.68.0
 
 > Remove orjson from app dependencies and dependency groups
 
 **Rationale:** Downstream applications must run when the SDK removes orjson. The SDK provides
-msgspec.json for JSON input and output.
+msgspec.json for JSON input and output. Customer impact: an app that declares orjson
+keeps it in the image it ships to the customer's tenant after the SDK has dropped it, so
+a native extension the SDK no longer tests or patches stays in production, its CVEs land
+on the customer's image, and the image scan cannot come back clean.
 
 ### What correct looks like
 

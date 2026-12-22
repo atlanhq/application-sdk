@@ -842,6 +842,7 @@ Read the findings, but check these first — each is something this skill's earl
 | `P074 AppNameNotDerived` (formerly `P025`) | **block** | The App class was renamed during consolidation, so the SDK-derived name (`cls.name`, else the kebab-cased class name) no longer matches the marketplace name in `atlan.yaml`. P074 checks every other name against ADR-0026's derivation table too. |
 | `P022 UnawaitedCoroutine` | **block** | An `execute_activity` call rewritten to a direct method call in Phase 1b, with the `await` dropped. Silent in tests, wrong at runtime. |
 | `D001` / `D005` / `D011` | **block** | The dependency work from Phase 0. |
+| `O007` / `O008` / `D019` | **block** | v2 code carried over still calling or importing `orjson`, or `orjson` declared in `pyproject.toml`. The SDK no longer ships it; use `msgspec.json`, which it does. |
 | `I001`–`I005` | **block** | The Dockerfile — see the Dockerfile gotcha below. |
 | `P030 SdrUploadNotCalled` | **block** | SDR app (`self_deployed_runtime: true` in `atlan.yaml`) whose `run()` never calls `self.upload()` / `self.upload_refs()`. This is the silent-failure rule: the DAG goes green and nothing lands in Atlan's bucket. |
 | `P008 FrameworkTransferInsideTask` | warn | `self.upload()` called from inside a `@task` rather than from `run()`. |

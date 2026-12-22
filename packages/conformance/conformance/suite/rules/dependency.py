@@ -1319,14 +1319,21 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="D019",
         name="OrjsonDependency",
-        tier=EnforcementTier.WARN,
+        tier=EnforcementTier.BLOCK,
         scope=RuleScope.APP,
         fix_locus=FixLocus.PACKAGING,
         canonical_reference="atlan-openapi-app pyproject.toml — the application relies on the SDK for JSON support.",
         category="canonical-dependency",
         autofixable=True,
         since="0.68.0",
-        rationale="Downstream applications must run when the SDK removes orjson. The SDK provides msgspec.json for JSON input and output.",
+        rationale=(
+            "Downstream applications must run when the SDK removes orjson. The SDK "
+            "provides msgspec.json for JSON input and output. "
+            "Customer impact: an app that declares orjson keeps it in the image it ships "
+            "to the customer's tenant after the SDK has dropped it, so a native extension "
+            "the SDK no longer tests or patches stays in production, its CVEs land on the "
+            "customer's image, and the image scan cannot come back clean."
+        ),
         short_description="Remove orjson from app dependencies and dependency groups",
         full_description="Migrate source and test imports first. Remove the requirement, regenerate the lockfile and check for other parents. FND-6481.",
         remediation_reference=RemediationReference(
