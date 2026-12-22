@@ -415,9 +415,11 @@ RULES: tuple[RuleDefinition, ...] = (
         rationale=(
             "Downstream applications must run when the SDK removes orjson. The SDK "
             "provides msgspec.json for JSON input and output. "
-            "Customer impact: a leftover orjson import fails at module load once the SDK "
-            "release that drops orjson is installed, even when nothing calls it, so the "
-            "worker fails to start and every workflow run in the customer's tenant fails."
+            "Customer impact: once the SDK release that drops orjson is installed, a "
+            "leftover orjson import in an app that does not declare orjson itself fails "
+            "at module load even when nothing calls it, so the worker fails to start and "
+            "every workflow run in the customer's tenant fails. An app that does declare "
+            "it is caught by D019."
         ),
         short_description="Remove orjson imports",
         full_description="Replace uses first (O007), then remove stale imports including aliases and from-imports. The SDK is retiring this dependency. FND-6481.",
