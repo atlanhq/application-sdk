@@ -9,7 +9,7 @@
   "application_sdk/clients/base.py": 8,
   "application_sdk/clients/sql.py": 1,
   "application_sdk/clients/sql_typecasters.py": 8,
-  "application_sdk/common/asset_serialization.py": 3,
+  "application_sdk/common/asset_serialization.py": 1,
   "application_sdk/common/atomic.py": 1,
   "application_sdk/common/aws_utils.py": 1,
   "application_sdk/common/dispatch.py": 1,

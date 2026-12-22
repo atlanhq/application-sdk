@@ -465,9 +465,7 @@ class SdrCredentialSource:
         # A sealed spec is kept unopened: whether it is populated is decided
         # in resolve(), on the opened spec.
         self._agent_json = (
-            agent_json
-            if agent_json is not None and agent_json.may_be_populated()
-            else None
+            agent_json if agent_json is not None and agent_json.is_populated() else None
         )
         self._credentials = credentials
         self._probe = probe_secret_store

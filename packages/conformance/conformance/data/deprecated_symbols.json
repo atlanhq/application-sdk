@@ -593,16 +593,6 @@
     {
       "kind": "function",
       "marker_via": "decorator",
-      "message": "orjson_default is deprecated. Use raw_record_bytes for SQL rows: passing a hook to msgspec does not convert Decimal or bytes, which msgspec encodes natively. Will be removed in v3.68.0.",
-      "migration_target": true,
-      "module": "application_sdk.common.asset_serialization",
-      "owner": null,
-      "removal_version": "3.68.0",
-      "symbol": "orjson_default"
-    },
-    {
-      "kind": "function",
-      "marker_via": "decorator",
       "message": "create_aws_session is deprecated; use boto3.Session(aws_access_key_id=..., aws_secret_access_key=...) instead — will be removed in v4.0.",
       "migration_target": true,
       "module": "application_sdk.common.aws_utils",
@@ -1309,6 +1299,16 @@
       "owner": "CredentialRef",
       "removal_version": "4.0.0",
       "symbol": "from_workflow_args"
+    },
+    {
+      "kind": "method",
+      "marker_via": "decorator",
+      "message": "AgentCredentialSpec.may_be_populated is deprecated; use is_populated, which counts a named sealed spec as populated — will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.credentials.spec",
+      "owner": "AgentCredentialSpec",
+      "removal_version": "4.0.0",
+      "symbol": "may_be_populated"
     },
     {
       "kind": "constant",
@@ -3601,16 +3601,6 @@
       "symbol": "_error_from_failure_details"
     },
     {
-      "kind": "function",
-      "marker_via": "decorator",
-      "message": "_orjson_default is deprecated. Use application_sdk.common.asset_serialization.raw_record_bytes for SQL rows: passing a hook to msgspec does not convert Decimal or bytes, which msgspec encodes natively. Will be removed in v3.68.0.",
-      "migration_target": true,
-      "module": "application_sdk.templates.sql_app",
-      "owner": null,
-      "removal_version": "3.68.0",
-      "symbol": "_orjson_default"
-    },
-    {
       "kind": "constant",
       "marker_via": "module-getattr",
       "message": "_redacted_validation_reason is deprecated; use application_sdk.errors.wire.redacted_validation_reason — the FailureDetails rebuild moved to errors.wire so non-SQL apps can use it. Will be removed in v4.0.0.",
@@ -5818,7 +5808,15 @@
         "bases": []
       },
       "application_sdk.credentials.ref.CredentialRef": {
-        "attributes": {},
+        "attributes": {
+          "agent_spec": "application_sdk.credentials.spec.AgentCredentialSpec"
+        },
+        "bases": []
+      },
+      "application_sdk.credentials.ref.CredentialResolvable": {
+        "attributes": {
+          "agent_json": "application_sdk.credentials.spec.AgentCredentialSpec"
+        },
         "bases": []
       },
       "application_sdk.credentials.routing.ResolvedCredentials": {
@@ -5827,11 +5825,52 @@
         },
         "bases": []
       },
+      "application_sdk.credentials.spec.AgentCredentialSpec": {
+        "attributes": {},
+        "bases": []
+      },
       "application_sdk.execution._temporal.preflight_gate.PreflightGateInput": {
         "attributes": {
+          "agent_json": "application_sdk.credentials.spec.AgentCredentialSpec",
           "credential_ref": "application_sdk.credentials.ref.CredentialRef"
         },
         "bases": []
+      },
+      "application_sdk.handler.contracts.AuthInput": {
+        "attributes": {},
+        "bases": [
+          "application_sdk.handler.contracts._HandlerRequestInput"
+        ]
+      },
+      "application_sdk.handler.contracts.MetadataInput": {
+        "attributes": {},
+        "bases": [
+          "application_sdk.handler.contracts._HandlerRequestInput"
+        ]
+      },
+      "application_sdk.handler.contracts.PreflightInput": {
+        "attributes": {},
+        "bases": [
+          "application_sdk.handler.contracts._SourceRequestInput"
+        ]
+      },
+      "application_sdk.handler.contracts.WarmupInput": {
+        "attributes": {},
+        "bases": [
+          "application_sdk.handler.contracts._SourceRequestInput"
+        ]
+      },
+      "application_sdk.handler.contracts._HandlerRequestInput": {
+        "attributes": {
+          "agent_json": "application_sdk.credentials.spec.AgentCredentialSpec"
+        },
+        "bases": []
+      },
+      "application_sdk.handler.contracts._SourceRequestInput": {
+        "attributes": {},
+        "bases": [
+          "application_sdk.handler.contracts._HandlerRequestInput"
+        ]
       },
       "application_sdk.infrastructure._dapr.client.DaprPubSub": {
         "attributes": {},
@@ -5907,6 +5946,7 @@
       },
       "application_sdk.templates.contracts.sql_metadata.ExtractionInput": {
         "attributes": {
+          "agent_json": "application_sdk.credentials.spec.AgentCredentialSpec",
           "credential_ref": "application_sdk.credentials.ref.CredentialRef"
         },
         "bases": []
@@ -6025,6 +6065,7 @@
       "application_sdk.credentials.ref.oauth_client_ref": "application_sdk.credentials.ref.CredentialRef",
       "application_sdk.credentials.routing.find_prebuilt_credential_ref": "application_sdk.credentials.ref.CredentialRef",
       "application_sdk.credentials.routing.route_credentials": "application_sdk.credentials.routing.ResolvedCredentials",
+      "application_sdk.handler._dispatch.mirror_template_key": "application_sdk.handler.contracts.MetadataInput",
       "application_sdk.infrastructure.context.get_infrastructure": "application_sdk.infrastructure.context.InfrastructureContext",
       "application_sdk.observability.logger_adaptor.get_logger": "application_sdk.observability.logger_adaptor.AtlanLoggerAdapter",
       "application_sdk.testing.fixtures.mock_pubsub": "application_sdk.testing.mocks.MockPubSub",

@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 74 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 61 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 251 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 250 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 108 |
@@ -27,17 +27,17 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.discovery` | Dynamic App and Handler loading from "module.path:ClassName" strings at container startup | 5 |
 | `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 86 |
 | `application_sdk.execution` | Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal client | 69 |
-| `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 128 |
+| `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 130 |
 | `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 56 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
-| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 155 |
+| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 157 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 51 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.preflight` | _(no description)_ | 78 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 31 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 150 |
-| `application_sdk.templates` | SQL metadata extractor templates and their contracts | 33 |
+| `application_sdk.templates` | SQL metadata extractor templates and their contracts | 32 |
 | `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 528 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
@@ -2586,14 +2586,6 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `get_safe_num_threads()`
 - **Summary:** Get recommended number of threads for parallel processing.
 - **Defined in:** `application_sdk/common/concurrency.py`
-
-#### `orjson_default` (deprecated)
-
-- **Deprecated:** orjson_default is deprecated. Use raw_record_bytes for SQL rows: passing a hook to msgspec does not convert Decimal or bytes, which msgspec encodes natively. Will be removed in v3.68.0. Do not use in new code.
-- **Import:** `from application_sdk.common.asset_serialization import orjson_default`
-- **Signature:** `orjson_default(obj: Any) -> Any`
-- **Summary:** Keep the legacy encoder's Fragment contract until consumers migrate.
-- **Defined in:** `application_sdk/common/asset_serialization.py`
 
 #### `persist_marker_to_storage` (deprecated)
 
@@ -7517,6 +7509,13 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/handler/contracts.py`
 
+#### `AUTH_TEST_EVENT`
+
+- **Import:** `from application_sdk.handler.routes import AUTH_TEST_EVENT`
+- **Signature:** `AUTH_TEST_EVENT: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/handler/routes.py`
+
 #### `ComputeManifest`
 
 - **Import:** `from application_sdk.handler.metadata_routes import ComputeManifest`
@@ -7586,6 +7585,13 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 - **Signature:** `MAX_UPLOAD_BYTES_ENV`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/handler/object_routes.py`
+
+#### `METADATA_FETCH_EVENT`
+
+- **Import:** `from application_sdk.handler.routes import METADATA_FETCH_EVENT`
+- **Signature:** `METADATA_FETCH_EVENT: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/handler/routes.py`
 
 #### `SAFE_EXT_RE`
 
@@ -8964,6 +8970,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 
+#### `AUTH_TEST_EVENT`
+
+- **Import:** `from application_sdk.observability.events import AUTH_TEST_EVENT`
+- **Signature:** `AUTH_TEST_EVENT: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/events.py`
+
 #### `CENSUS`
 
 - **Import:** `from application_sdk.observability.sizing_census import CENSUS`
@@ -9097,6 +9110,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `LOCAL_OBS_SUBDIR_MAP`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/observability.py`
+
+#### `METADATA_FETCH_EVENT`
+
+- **Import:** `from application_sdk.observability.events import METADATA_FETCH_EVENT`
+- **Signature:** `METADATA_FETCH_EVENT: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/events.py`
 
 #### `METRIC_ENRICHMENT_KEYS`
 
@@ -11741,14 +11761,6 @@ SQL metadata extractor templates and their contracts
 - **Signature:** `marker_to_wire(marker: str | None) -> str`
 - **Summary:** Encode a Python marker for a task contract: ``None`` becomes ``""``.
 - **Defined in:** `application_sdk/templates/contracts/incremental_sql.py`
-
-#### `_orjson_default` (deprecated)
-
-- **Deprecated:** _orjson_default is deprecated. Use application_sdk.common.asset_serialization.raw_record_bytes for SQL rows: passing a hook to msgspec does not convert Decimal or bytes, which msgspec encodes natively. Will be removed in v3.68.0. Do not use in new code.
-- **Import:** `from application_sdk.templates.sql_app import _orjson_default`
-- **Signature:** `_orjson_default(obj: object) -> object`
-- **Summary:** Preserve the historical SQL template import and its Fragment return type.
-- **Defined in:** `application_sdk/templates/sql_app.py`
 
 ### Constants and Enums
 

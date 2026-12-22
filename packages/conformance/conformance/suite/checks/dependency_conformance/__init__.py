@@ -65,6 +65,13 @@ Rules in this check module:
   been committed: CI holds no credential for the proxy and fails at
   dependency install with ``401 Unauthorized``.
 
+* **D020 OrjsonInLockfile** — the app's ``uv.lock`` must not resolve
+  ``orjson``.  One finding per lock, naming every package with an edge to it
+  and the remedy for each: an ``atlan-application-sdk``/``-api`` below the
+  first orjson-free release (bump), another library (``[tool.uv]`` override,
+  or move off it) or the app's own package (D019).  Anchored on
+  ``pyproject.toml`` like D013.
+
 D004/D005 are metadata-based (need the SDK importable) like D002;
 D006/D007/D008/D009/D017/D018 are pure-text.  D010 is cross-file (source imports + lock/pyproject) and runs in
 ``scan_all``.
@@ -86,6 +93,7 @@ One module per rule family; this package re-exports the public surface.
   so a test patches one attribute.
 * ``_pyproject`` — per-file rules (:func:`scan_text`, :func:`scan_path`).
 * ``_duckdb`` (D010), ``_unused`` (D003), ``_conformance_dep`` (D011),
+  ``_orjson_lock`` (D020),
   ``_index`` (D012/D013/D014), ``_pyright`` (D015) — the repo-level rules
   :func:`scan_all` runs.
 """
@@ -137,6 +145,7 @@ from ._common import (
     RULE_D016,
     RULE_D017,
     RULE_D018,
+    RULE_D020,
     RUNTIME_IMAGE_PYTHON,
     SDK_PACKAGE,
     SDK_PYTHON_FLOOR,
@@ -159,6 +168,7 @@ from ._index import (
     _scan_lockfile_index,
     _scan_resolver_fence,
 )
+from ._orjson_lock import _scan_orjson_lock
 from ._pyproject import scan_path, scan_text
 from ._pyright import (
     PYRIGHT_DEFAULT_EXCLUDES,
@@ -202,6 +212,7 @@ __all__ = [
     "RULE_D016",
     "RULE_D017",
     "RULE_D018",
+    "RULE_D020",
     "RUNTIME_IMAGE_PYTHON",
     "SDK_PACKAGE",
     "SDK_PYTHON_FLOOR",
@@ -295,6 +306,8 @@ def scan_all(
         )
         # ── D003 constraint floors (app-only: the SDK is where floors live) ──
         findings.extend(_scan_constraint_floors(text, rel_pyproject))
+        # ── D020 (repo-level, app-only: the SDK is the parent being dropped) ──
+        findings.extend(_scan_orjson_lock(root, text, rel_pyproject))
 
     # ── D011 (repo-level: a property of the root pyproject, not of each) ────
     findings.extend(_scan_conformance_dependency(text, rel_pyproject, root))

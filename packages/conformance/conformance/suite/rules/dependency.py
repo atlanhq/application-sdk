@@ -31,6 +31,9 @@ SDK upgrades.  These rules enforce two invariants:
 * ``D018`` — ``[project.dependencies]`` does not request a test-only SDK
   extra (``[tests]``, ``[harness]``), which would ship test tooling in the
   production image.
+* ``D019`` — ``orjson`` is not declared in the app's ``pyproject.toml``.
+* ``D020`` — ``orjson`` is not resolved in the app's ``uv.lock``, whichever
+  package pulls it in.
 * ``D010`` — an app whose code path uses the SDK query transformer
   (``application_sdk.transformers.query`` / ``transform_metadata``) must
   resolve ``duckdb`` — via the SDK's ``[sql]``/``[incremental]`` extra or a
@@ -1319,18 +1322,98 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="D019",
         name="OrjsonDependency",
-        tier=EnforcementTier.WARN,
+        tier=EnforcementTier.BLOCK,
         scope=RuleScope.APP,
         fix_locus=FixLocus.PACKAGING,
         canonical_reference="atlan-openapi-app pyproject.toml — the application relies on the SDK for JSON support.",
         category="canonical-dependency",
         autofixable=True,
         since="0.68.0",
-        rationale="Downstream applications must run when the SDK removes orjson. The SDK provides msgspec.json for JSON input and output.",
+        rationale=(
+            "Downstream applications must run when the SDK removes orjson. The SDK "
+            "provides msgspec.json for JSON input and output. "
+            "Customer impact: an app that declares orjson keeps it in the image it ships "
+            "to the customer's tenant after the SDK has dropped it, so a native extension "
+            "the SDK no longer tests or patches stays in production, its CVEs land on the "
+            "customer's image, and the image scan cannot come back clean."
+        ),
         short_description="Remove orjson from app dependencies and dependency groups",
         full_description="Migrate source and test imports first. Remove the requirement, regenerate the lockfile and check for other parents. FND-6481.",
         remediation_reference=RemediationReference(
             kind=RemediationKind.PRESCRIPTION,
+            target="programs/areas/dependency.prose.md",
+        ),
+    ),
+    RuleDefinition(
+        id="D020",
+        name="OrjsonInLockfile",
+        tier=EnforcementTier.BLOCK,
+        scope=RuleScope.APP,
+        fix_locus=FixLocus.PACKAGING,
+        canonical_reference=(
+            "application_sdk uv.lock — no `orjson` package block and no edge to one: "
+            "atlan-application-sdk and atlan-application-sdk-api encode and decode "
+            "JSON with msgspec, so an app locked to a release without orjson "
+            "resolves none unless it or another library asks for it."
+        ),
+        category="canonical-dependency",
+        autofixable=False,
+        since="0.69.0",
+        rationale=(
+            "D019 reads pyproject.toml, so it sees only orjson an app declares itself. "
+            "Almost every app that still ships orjson never declared it: it arrives "
+            "through atlan-application-sdk or atlan-application-sdk-api below the "
+            "release that dropped it, or through a third-party library. The lock is the "
+            "one file that records both, and it is what the image is built from. "
+            "Customer impact: orjson resolved in the lock is installed in the image the "
+            "app ships to the customer's tenant, so a native extension the SDK no longer "
+            "tests or patches stays in production and its CVEs land on the customer's "
+            "image, whichever package pulled it in."
+        ),
+        short_description="uv.lock resolves orjson",
+        full_description=(
+            "The repo's ``uv.lock`` carries an ``orjson`` package.  One\n"
+            "finding per lock; the message names every locked package with a\n"
+            "dependency edge to orjson (runtime, extra or dev group) and the\n"
+            "remedy for each kind of parent:\n"
+            "\n"
+            "* **atlan-application-sdk / atlan-application-sdk-api below\n"
+            "  3.68.0** — the first release of both without orjson.  Bump\n"
+            "  ``atlan-application-sdk`` to ``>=3.68.0`` and run ``uv lock``.\n"
+            "* **Another library** — add\n"
+            "  ``[tool.uv] override-dependencies = [\"orjson; python_version < '0'\"]``\n"
+            "  (a marker no interpreter satisfies, so uv drops orjson from every\n"
+            "  resolution) and run ``uv lock``, after checking that the library\n"
+            "  runs without orjson; or move off that library.\n"
+            "* **The app's own package** (``[project].name``, or a\n"
+            "  ``virtual``/``editable`` source inside the repo) — it declares\n"
+            "  orjson in ``pyproject.toml``; that is D019's finding.  An editable\n"
+            "  checkout outside the repo (a sibling SDK) is graded by name.\n"
+            "  SDK versions compare by PEP 440, so ``3.68.0rc1`` is below the\n"
+            "  floor.\n"
+            "\n"
+            "Several kinds can apply at once, and a bump alone does not clear a\n"
+            "lock that another library also pulls orjson into.\n"
+            "\n"
+            "**The finding is anchored on** ``pyproject.toml``, not on\n"
+            "``uv.lock``, like D013: uv rewrites the lock wholesale, so a comment\n"
+            "in it does not survive.  The anchor is uv's configuration — the first\n"
+            "``[[tool.uv.index]]`` header, else ``[tool.uv]``, else line 1 — and a\n"
+            "deliberate exception is a ``# conformance: ignore[D020] <reason>``\n"
+            "directive on that line or the one above it.  A missing or\n"
+            "unparseable lock never produces a finding.\n"
+            "\n"
+            "BLOCK.  On a pull request or merge-queue run the gate fails only on\n"
+            "a finding the change introduces — a new library that pulls orjson\n"
+            "in, say; a lock that already resolves orjson on the base branch is\n"
+            "inherited and reported, not gating.  A whole-repo run (push to the\n"
+            "default branch) grades every finding, softened only where the\n"
+            "caller passes ``exit-zero``.  Bump the SDK to 3.68.0 with, or\n"
+            "before, the conformance release that carries this rule.\n"
+            "Cite: FND-6481."
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.GUIDE,
             target="programs/areas/dependency.prose.md",
         ),
     ),

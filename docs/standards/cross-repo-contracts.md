@@ -655,10 +655,10 @@ Rollout rules, because the producers and the reader ship separately:
   fields: released senders read only them.
 - **The routing keys stay in the clear.** Heracles routes on `agent-name`,
   and the Automation Engine's preflight checks `agent-type`. Workflow code here
-  routes a sealed spec to the agent path on `may_be_populated()` without
-  opening it; `is_populated()` is False for a sealed spec, and resolution
-  decides on the opened spec, so a sealed name-only placeholder is treated
-  like a plaintext one.
+  routes a sealed spec to the agent path without opening it: `is_populated()`
+  is True for a named sealed spec, so app code that routes on it keeps
+  working once the sender seals. Resolution decides on the opened spec, so a
+  sealed name-only placeholder is treated like a plaintext one.
 - **Open only in activity code.** The workflow input, every activity input the
   SDK copies it into (`credential_ref`), and the preflight snapshot carry
   ciphertext; the opened spec stays in the activity's memory.

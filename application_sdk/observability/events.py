@@ -47,6 +47,14 @@ PREFLIGHT_POSTURE_EVENT: Final = "Preflight gate posture"
 #: denominators) are not polluted by setup-time checks.
 PREFLIGHT_CHECK_EVENT: Final = "Preflight check outcome"
 
+#: The setup form's other two calls, one row each: ``/workflows/v1/auth`` and
+#: ``/workflows/v1/metadata``. Same attribute keys as the preflight row
+#: (``outcome``, ``reason``, ``failure.*``). Declared again in
+#: ``application_sdk.handler.routes``, which the api package ships without this
+#: module; a registry test pins the two equal.
+AUTH_TEST_EVENT: Final = "Auth test outcome"
+METADATA_FETCH_EVENT: Final = "Metadata fetch outcome"
+
 # ── Validation (validation/, app/base.py) ───────────────────────────────────
 
 #: Transformed-asset (NDJSON x pyatlan_v9 model) validation outcome, emitted from
@@ -77,6 +85,8 @@ OUTCOME_EVENT_NAMES: Final[frozenset[str]] = frozenset(
         PREFLIGHT_OUTCOME_EVENT,
         PREFLIGHT_POSTURE_EVENT,
         PREFLIGHT_CHECK_EVENT,
+        AUTH_TEST_EVENT,
+        METADATA_FETCH_EVENT,
         ASSET_VALIDATION_EVENT,
         ARTIFACT_VALIDATION_EVENT,
         ARTIFACT_VALIDATION_POSTURE_EVENT,
@@ -87,6 +97,8 @@ __all__ = [
     "ARTIFACT_VALIDATION_EVENT",
     "ARTIFACT_VALIDATION_POSTURE_EVENT",
     "ASSET_VALIDATION_EVENT",
+    "AUTH_TEST_EVENT",
+    "METADATA_FETCH_EVENT",
     "OUTCOME_EVENT_NAMES",
     "PREFLIGHT_CHECK_EVENT",
     "PREFLIGHT_OUTCOME_EVENT",

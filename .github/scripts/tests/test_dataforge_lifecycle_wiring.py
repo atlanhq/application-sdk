@@ -16,6 +16,7 @@ from typing import Any, cast
 
 import install_twingate
 import pytest
+import twingate_await_online
 from _bump_skip import without_bump_skip
 from _workflows import ACTIONS, WORKFLOWS, load_workflow, tier_jobs, tier_text, triggers
 
@@ -397,16 +398,16 @@ def test_twingate_inner_limits_fit_the_step_limit(jobs: dict) -> None:
         int(n) + int(k or 0)
         for k, n in re.findall(r"timeout (?:-k (\d+) )?(\d+) ", script)
     )
-    # A retried curl can spend --max-time on every attempt plus the delays. The
-    # probe curl (`-w`) is excluded here: probe_attempts below already counts it.
+    # A retried curl can spend --max-time on every attempt plus the delays.
     for flags in re.findall(r"curl (?![^\n]*-w )([^\n]*--max-time \d+)", script):
         max_time = int(re.search(r"--max-time (\d+)", flags).group(1))
         retries = re.search(r"--retry (\d+)", flags)
         delay = re.search(r"--retry-delay (\d+)", flags)
         n = int(retries.group(1)) if retries else 0
         bounded += max_time * (n + 1) + n * (int(delay.group(1)) if delay else 1)
-    probe_attempts = int(action["inputs"]["probe-attempts"]["default"])
-    bounded += probe_attempts * (10 + 3)
+    # The jitter, the wait for the client and the probe (FND-6539).
+    assert "twingate_await_online.py" in script
+    bounded += twingate_await_online.WORST_CASE_S
     # The install, with its retry window for a package-host outage (FND-6223).
     assert "install_twingate.py" in script
     bounded += install_twingate.WORST_CASE_S

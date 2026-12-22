@@ -65,6 +65,7 @@ def _count(n: int, prefix: str = ROOT) -> StoreCount:
             "persistent-artifacts/a", "persistent-artifacts/a/", id="persistent"
         ),
         pytest.param("connection-cache/a/b", "connection-cache/a/b/", id="cache"),
+        pytest.param("system_apps/a/b", "system_apps/a/b/", id="system-apps"),
         pytest.param(
             "/connection-cache/a/", "connection-cache/a/", id="slashes-trimmed"
         ),
@@ -89,6 +90,7 @@ _OUTSIDE = "must sit strictly below one of"
     [
         pytest.param("", _MALFORMED, id="empty"),
         pytest.param("persistent-artifacts", _OUTSIDE, id="root-itself"),
+        pytest.param("system_apps", _OUTSIDE, id="system-apps-root-itself"),
         pytest.param("artifacts/apps", _OUTSIDE, id="nested-root-itself"),
         pytest.param("artifacts/other", _OUTSIDE, id="sibling-of-nested-root"),
         pytest.param("artifacts", _OUTSIDE, id="parent-of-root"),

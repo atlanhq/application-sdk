@@ -67,7 +67,6 @@ from decimal import Decimal
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
 import msgspec
-from typing_extensions import deprecated
 
 from application_sdk.clients.sql_typecasters import _tolerant_utf8_decode
 from application_sdk.common.entity_envelope import (
@@ -92,7 +91,6 @@ __all__ = [
     "ModelDumpAsset",
     "UnserializableValue",
     "entity_bytes",
-    "orjson_default",
     "raw_record_bytes",
 ]
 
@@ -146,30 +144,6 @@ class UnserializableValue(InternalError, TypeError):
             self, message=f"Object of type {type_name} is not JSON-serializable"
         )
         self.type_name = type_name
-
-
-@deprecated(
-    "orjson_default is deprecated. Use raw_record_bytes for SQL rows: passing a "
-    "hook to msgspec does not convert Decimal or bytes, which msgspec encodes "
-    "natively. Will be removed in v3.68.0."
-)
-def orjson_default(obj: Any) -> Any:
-    """Keep the legacy encoder's Fragment contract until consumers migrate."""
-    return _legacy_json_default(obj)
-
-
-def _legacy_json_default(obj: object) -> object:
-    """Adapt raw numeric fragments for callers still using the legacy encoder."""
-    value = _json_enc_hook(obj)
-    if isinstance(value, msgspec.Raw):
-        # Imported here, not at module level: only a caller still on orjson
-        # reaches this branch, and orjson leaves the SDK in FND-6484.
-        # conformance: ignore[O008] FND-6484 compat shim for callers still on orjson
-        import orjson  # noqa: PLC0415 - only callers still on orjson reach this
-
-        # conformance: ignore[O007] FND-6484 orjson default= hooks must return a Fragment
-        return orjson.Fragment(bytes(memoryview(value)))
-    return value
 
 
 def _json_enc_hook(obj: object) -> object:

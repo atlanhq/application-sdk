@@ -43,7 +43,7 @@ dependencies = [
     # was never imported and shipped in every connector image.
     "fastapi>=0.168.0,<0.169.0",
     "uvicorn[standard]>=0.30.0,<1.0.0",
-    "pyatlan>=11.11.1,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
+    "pyatlan>=11.11.2,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
     "httpx>=0.29.0,<1",
     "httpx-retries>=0.6.0,<1",
     # Published floor (not just [tool.uv] constraint-dependencies, which only
@@ -95,7 +95,6 @@ dependencies = [
     # >=1.35.0: older wheels bundle the zip crate <9.0.5 (CVE-2026-115905)
     "temporalio>=1.38.0,<2.0.0",
     "msgspec>=0.23.0,<1.0.0",
-    "orjson>=3.11.6,<4.0.0",
     # Disk-backed SpillableDict. Core (not the [storage] extra) because the
     # upload hook's referential-integrity (orphan) pass needs it: as an extra,
     # whether an app got that check depended on an install choice nobody made
@@ -121,11 +120,10 @@ Documentation = "https://github.com/atlanhq/application-sdk/README.md"
 # which warns every app that still references one. The shim table D017 reads
 # is checked against this file by
 # packages/conformance/tests/test_dependency_conformance.py.
-# Deprecated shim, removed in v4.0.0: temporalio and orjson are core since
-# v3.1. Drop the extra.
+# Deprecated shim, removed in v4.0.0: temporalio is core since v3.1. Drop the
+# extra.
 workflows = [
     "temporalio>=1.38.0,<2.0.0",
-    "orjson>=3.11.6,<4.0.0",
 ]
 # SQL connectors: SqlMetadataExtractor, SqlQueryExtractor, and any SQL-based connector
 sql = [
@@ -196,7 +194,7 @@ mcp = [
     "httpx2>=2.18.0,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
 ]
 tests = [
-    "pandera[io]>=0.36.0,<0.37.0",
+    "pandera[io]>=0.37.1,<0.38.0",
     "httpx>=0.29.0,<1",
     # starlette's TestClient (fastapi.testclient) transport. Apps' tests got it
     # through fastapi[standard]; without it TestClient falls back to httpx with
@@ -247,7 +245,7 @@ dev = [
     # Exact pin, equal to the ruff-pre-commit rev in .pre-commit-config.yaml
     # (enforced by .github/scripts/tests/test_lint_guards.py), so `uv run ruff`
     # and the CI hook lint, format and sort imports identically.
-    "ruff==0.17.7",
+    "ruff==0.17.8",
     # Exact pin: both pyright pre-commit hooks (check_pyright_baseline.py, for
     # the SDK tree and for .github/scripts) run this pyright, and each baseline
     # records it, so a bump must regenerate both baselines in the same PR.

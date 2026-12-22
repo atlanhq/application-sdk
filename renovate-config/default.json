@@ -239,6 +239,14 @@
       "prPriority": -1
     },
     {
+      "description": "Packages pinned by git tag on atlanhq/atlan-query-intelligence-app (joestar, query-redaction). That repo tags each package <name>-vX.Y.Z and also tags the QI app's own releases vX.Y.Z. Without this rule Renovate reads the app tags as package versions and offers them as majors. Regex versioning drops any tag without a <name>-v prefix, and the prefix is the compatibility group, so a package is only offered its own tags.",
+      "matchDepNames": [
+        "joestar",
+        "query-redaction"
+      ],
+      "versioning": "regex:^(?<compatibility>.+)-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
       "description": "GitHub Actions: group every update type in one group and auto-merge minor, patch and digest bumps on green. Majors are carved back out by the next rule (FND-4651). The group still spans majors so that Renovate's separateMajorMinor puts them on their own branch, renovate/major-github-actions, rather than leaving them ungrouped; the fleet dashboard classifier keys the human-review verdict on that slug.",
       "matchManagers": [
         "github-actions"
