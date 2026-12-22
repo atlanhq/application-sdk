@@ -380,14 +380,21 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="O007",
         name="ReplaceOrjson",
-        tier=EnforcementTier.WARN,
+        tier=EnforcementTier.BLOCK,
         scope=RuleScope.BOTH,
         orthogonal_gate="tests",
         canonical_reference="atlan-metabase-app app/utils.py — JSON lines are written as bytes and read one line at a time.",
         category="canonical-dependency",
         autofixable=True,
         since="0.68.0",
-        rationale="Downstream applications must run when the SDK removes orjson. The SDK provides msgspec.json for JSON input and output.",
+        rationale=(
+            "Downstream applications must run when the SDK removes orjson. The SDK "
+            "provides msgspec.json for JSON input and output. "
+            "Customer impact: once the SDK release that drops orjson is installed, an app "
+            "that still calls orjson and does not declare it itself raises "
+            "ModuleNotFoundError when the module loads, so the worker fails to start and "
+            "every workflow run in the customer's tenant fails before it extracts anything."
+        ),
         short_description="Replace orjson calls with msgspec.json",
         full_description="Use msgspec.json.encode and msgspec.json.decode. Review native handling of bytes, Decimal and datetime, exception handling, hooks, flags and raw fragments before changing wire formats. FND-6481.",
         remediation_reference=RemediationReference(
@@ -398,14 +405,20 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="O008",
         name="OrjsonImport",
-        tier=EnforcementTier.WARN,
+        tier=EnforcementTier.BLOCK,
         scope=RuleScope.BOTH,
         orthogonal_gate="tests",
         canonical_reference="atlan-metabase-app app/utils.py — the JSONL helpers share a module-level JSON import.",
         category="canonical-dependency",
         autofixable=True,
         since="0.68.0",
-        rationale="Downstream applications must run when the SDK removes orjson. The SDK provides msgspec.json for JSON input and output.",
+        rationale=(
+            "Downstream applications must run when the SDK removes orjson. The SDK "
+            "provides msgspec.json for JSON input and output. "
+            "Customer impact: a leftover orjson import fails at module load once the SDK "
+            "release that drops orjson is installed, even when nothing calls it, so the "
+            "worker fails to start and every workflow run in the customer's tenant fails."
+        ),
         short_description="Remove orjson imports",
         full_description="Replace uses first (O007), then remove stale imports including aliases and from-imports. The SDK is retiring this dependency. FND-6481.",
         remediation_reference=RemediationReference(

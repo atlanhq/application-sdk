@@ -29,8 +29,8 @@ reassigned.
 | [O004](#o004) | `LegacyPyatlanAssetImport` | `warn` | `app` | `asset-mapper` | — | 0.8.0 |
 | [O005](#o005) | `UnresolvedAppNamePlaceholder` | `warn` | `both` | `dag-write-path` | yes | 0.18.0 |
 | [O006](#o006) | `DirectRocksdictImport` | `warn` | `app` | `canonical-dependency` | — | 0.18.0 |
-| [O007](#o007) | `ReplaceOrjson` | `warn` | `both` | `canonical-dependency` | yes | 0.68.0 |
-| [O008](#o008) | `OrjsonImport` | `warn` | `both` | `canonical-dependency` | yes | 0.68.0 |
+| [O007](#o007) | `ReplaceOrjson` | `block` | `both` | `canonical-dependency` | yes | 0.68.0 |
+| [O008](#o008) | `OrjsonImport` | `block` | `both` | `canonical-dependency` | yes | 0.68.0 |
 
 ---
 
@@ -313,12 +313,15 @@ tuning, or association-list output like `rocks_backed_dict.py`'s `append_to_key`
 
 ## O007 — `ReplaceOrjson` {#o007}
 
-**Tier:** `warn` · **Scope:** `both` · **Category:** `canonical-dependency` · **Autofixable:** yes · **Since:** 0.68.0
+**Tier:** `block` · **Scope:** `both` · **Category:** `canonical-dependency` · **Autofixable:** yes · **Since:** 0.68.0
 
 > Replace orjson calls with msgspec.json
 
 **Rationale:** Downstream applications must run when the SDK removes orjson. The SDK provides
-msgspec.json for JSON input and output.
+msgspec.json for JSON input and output. Customer impact: once the SDK release that drops
+orjson is installed, an app that still calls orjson and does not declare it itself
+raises ModuleNotFoundError when the module loads, so the worker fails to start and every
+workflow run in the customer's tenant fails before it extracts anything.
 
 ### What correct looks like
 
@@ -334,12 +337,15 @@ wire formats. FND-6481.
 
 ## O008 — `OrjsonImport` {#o008}
 
-**Tier:** `warn` · **Scope:** `both` · **Category:** `canonical-dependency` · **Autofixable:** yes · **Since:** 0.68.0
+**Tier:** `block` · **Scope:** `both` · **Category:** `canonical-dependency` · **Autofixable:** yes · **Since:** 0.68.0
 
 > Remove orjson imports
 
 **Rationale:** Downstream applications must run when the SDK removes orjson. The SDK provides
-msgspec.json for JSON input and output.
+msgspec.json for JSON input and output. Customer impact: a leftover orjson import fails
+at module load once the SDK release that drops orjson is installed, even when nothing
+calls it, so the worker fails to start and every workflow run in the customer's tenant
+fails.
 
 ### What correct looks like
 

@@ -88,3 +88,18 @@ dev=["orjson==3.13.0"]
         if f.rule_id == "D019"
     ]
     assert sorted(f.suppressed for f in findings) == [False, True]
+
+
+@pytest.mark.parametrize("rule_id", ["O007", "O008", "D019"])
+def test_orjson_rules_block(rule_id):
+    """BLOCK since FND-6481: the fleet migration is done and the SDK drops orjson.
+
+    Pinned per rule because the tier is what decides whether a whole-repo run
+    fails. Stdlib ``json`` is O001, which stays WARN: scripts run by a bare
+    ``python3`` and other deliberate stdlib sites are unaffected.
+    """
+    from conformance.suite.rules import get_rule
+    from conformance.suite.schema.disposition import EnforcementTier
+
+    assert get_rule(rule_id).tier is EnforcementTier.BLOCK
+    assert get_rule("O001").tier is EnforcementTier.WARN
