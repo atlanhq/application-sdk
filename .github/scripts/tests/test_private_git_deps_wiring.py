@@ -402,12 +402,12 @@ def test_setup_deps_tokenless_install_is_unchanged() -> None:
     assert "uv sync --all-extras --all-groups" in authed["run"]
 
 
-# ── Release bump: callers pinned to an older sdk_scripts_ref ─────────────────
+# ── Release bump: callers without private git dependencies ───────────────────
 
 
 def test_release_bump_relocks_without_git_auth_when_not_opted_in() -> None:
-    """A caller pinning ``sdk_scripts_ref`` to a revision without git_auth.py
-    must still bump: the no-private-deps path never runs it."""
+    """A caller with no private git dependencies bumps with a plain ``uv lock``:
+    that path never runs git_auth.py."""
     relocks = [
         s
         for s in steps(job(load_workflow("release-version-bump.yaml"), "bump-version"))

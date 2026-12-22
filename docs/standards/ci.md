@@ -2109,9 +2109,9 @@ Ruled out:
 - **A caller-supplied ref.** An input that picks the SDK ref is a pinning knob,
   and pinning is what the fleet is moving away from. `sdk_scripts_ref` (on
   `commits.yaml`, `release-version-bump.yaml` and `tag-and-release.yaml`) and
-  `sdk_ref` (on `conformance-upload-sarif-reusable.yaml`) are still declared so
-  callers that pass them keep validating, and are ignored (FND-4905). No caller
-  in the fleet passed either.
+  `sdk_ref` (on `conformance-upload-sarif-reusable.yaml`) did that. They were
+  ignored from FND-4905 and removed in v3.68.0 (FND-6156). No caller in the
+  fleet passed either.
 - **An omitted ref.** It resolves to `main` today, but the reader cannot tell
   that was meant.
 - **Any other expression**, above all `github.job_workflow_sha` (below).

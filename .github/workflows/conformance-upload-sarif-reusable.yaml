@@ -50,15 +50,6 @@ on:
            {"slug": "prescriptions", "name": "Upload Prescriptions SARIF"},
            {"slug": "preflight", "name": "Upload Preflight SARIF"},
            {"slug": "optimizations", "name": "Upload Optimizations SARIF"}]
-      sdk_ref:
-        description: >-
-          Deprecated and ignored (FND-4905). The availability probe is read
-          from main, like the @main this reusable is called at. Still
-          declared so callers that pass it keep validating. Will be removed
-          in v3.68.0 (FND-6156).
-        type: string
-        required: false
-        default: "main"
 
 jobs:
   upload:

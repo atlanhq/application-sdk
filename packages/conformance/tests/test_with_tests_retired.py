@@ -1,18 +1,14 @@
-"""`with-tests` is still accepted by the reusable and reaches nothing.
+"""`with-tests` is gone from the reusable, the detect action and the CLI.
 
 Conformance checks that the preflight scenarios are defined; whether they
 pass is the test gate's measure. So no conformance leg syncs an environment
-or runs pytest. The `with-tests` switch that used to ask for that stays a
-no-op input on the reusable; the detect action's input and the CLI's
+or runs pytest. The detect action's `with-tests` input and the CLI's
 `--with-tests` / `--preflight-report` / `--test-timeout` / `--test-python`
-flags were removed in v0.40.0.
+flags were removed in v0.40.0. The reusable kept a no-op input until SDK
+v3.68.0 (FND-6156), once no caller in the fleet passed it.
 
-"Accepted" and "reaches nothing" are both load-bearing. Dropping the input
-from the reusable workflow would fail every caller that still passes it at
-startup, with no check run to say why. Leaving it forwarded would keep the
-env sync on the F leg and keep `--with-tests` flowing into `detect`. Each
-link is asserted off the parsed YAML and the real function, because a
-string search passes just as happily on a forwarded-but-ignored input.
+Each link is asserted off the parsed YAML and the real function, so the
+switch cannot come back at one level and flow into the next.
 """
 
 from __future__ import annotations
@@ -45,12 +41,9 @@ def _load_build_args_module() -> Any:
     return module
 
 
-def test_the_reusable_still_accepts_the_input() -> None:
+def test_the_reusable_no_longer_declares_the_input() -> None:
     # `on:` parses as the boolean True in YAML 1.1.
-    inputs = _suite_doc()[True]["workflow_call"]["inputs"]
-    assert _INPUT in inputs, "removing the input fails every caller that passes it"
-    assert inputs[_INPUT]["required"] is False
-    assert "Deprecated no-op" in inputs[_INPUT]["description"]
+    assert _INPUT not in _suite_doc()[True]["workflow_call"]["inputs"]
 
 
 def test_the_reusable_reads_the_input_nowhere() -> None:
