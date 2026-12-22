@@ -239,6 +239,13 @@
       "prPriority": -1
     },
     {
+      "description": "joestar is pinned by git tag on atlanhq/atlan-query-intelligence-app, a repo that also carries the QI app's own release tags (vX.Y.Z). Without this rule Renovate reads those app tags as joestar versions and offers them as joestar majors. Regex versioning keeps only joestar-vX.Y.Z tags: a tag that does not match is not a valid version, so it is never offered.",
+      "matchDepNames": [
+        "joestar"
+      ],
+      "versioning": "regex:^joestar-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
       "description": "GitHub Actions: group every update type in one group and auto-merge minor, patch and digest bumps on green. Majors are carved back out by the next rule (FND-4651). The group still spans majors so that Renovate's separateMajorMinor puts them on their own branch, renovate/major-github-actions, rather than leaving them ungrouped; the fleet dashboard classifier keys the human-review verdict on that slug.",
       "matchManagers": [
         "github-actions"
