@@ -1033,8 +1033,8 @@ generate.shell = """
   set -e
   PKL="$(python -m application_sdk.dev.pkl path)"
   "$PKL" eval --project-dir contract -m . contract/app.pkl
-  uvx ruff==0.17.7 check --fix --quiet --force-exclude app/generated
-  uvx ruff==0.17.7 format --force-exclude app/generated
+  uvx ruff==0.17.8 check --fix --quiet --force-exclude app/generated
+  uvx ruff==0.17.8 format --force-exclude app/generated
 """
 ```
 

@@ -59,7 +59,7 @@ GENERATED_DIR = "app/generated"
 # fleet gate sparse-checks out only ``.github/scripts``.
 # ``tests/test_pkl_contract_layout.py`` fails any change (Renovate's ``ruff``
 # group included) that moves the pyproject pin without this.
-GENERATED_RUFF_VERSION = "0.17.7"
+GENERATED_RUFF_VERSION = "0.17.8"
 
 # The argv prefix that runs it. Tests stubbing the formatter match on this.
 UVX_RUFF = ["uvx", f"ruff=={GENERATED_RUFF_VERSION}"]
