@@ -428,8 +428,15 @@ class OutputWorkflowInboundInterceptor(WorkflowInboundInterceptor):
                 result = {k: v for k, v in result.items() if k != _DICT_CARRIER_KEY}
             if self._outbound is not None:
                 self._outbound.flush()
-            # Only App.continue_with reads it (into its memo); never a run output.
+            # Only App.continue_with reads it (into its memo); never a run output,
+            # including on a task's Output that run() returns unchanged.
             self._collector._metrics.pop(_FETCH_FAILURES_SCOPED_UPLOADED_METRIC, None)
+            if isinstance(
+                result, Output
+            ) and _FETCH_FAILURES_SCOPED_UPLOADED_METRIC in (result.metrics or {}):
+                metrics = dict(result.metrics or {})
+                del metrics[_FETCH_FAILURES_SCOPED_UPLOADED_METRIC]
+                result = result.model_copy(update={_METRICS_KEY: metrics or None})
             result = _mark_partial_success(result, self._collector)
             if self.merge_outputs_into_result and self._collector.has_data():
                 result = _merge_outputs_into_result(result, self._collector)

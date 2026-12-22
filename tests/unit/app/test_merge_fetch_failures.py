@@ -787,7 +787,26 @@ async def test_a_lost_scoped_part_beside_a_cap_loss_keeps_the_marker(store, tmp_
     assert marker == {"truncated": 0, "unpersisted": 1, "missing_runs": 1}
     metrics = collector.to_dict()["metrics"]
     assert metrics[FETCH_FAILURES_UNPERSISTED_METRIC] == 1
+    assert metrics[FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC] == 1  # = marker's
     assert metrics[FETCH_FAILURES_TRUNCATED_METRIC] == 1
+
+
+async def test_lines_not_matching_the_runs_fail_the_merge_and_keep_the_marker(
+    store,
+):
+    with mock.patch(
+        "application_sdk.execution.build_output_path", return_value=_prefix("run-2")
+    ):
+        with pytest.raises(ValueError, match="zip"):
+            await base.App.merge_fetch_failures(
+                mock.MagicMock(),
+                MergeFetchFailuresInput(
+                    failure_count=1, earlier_run_ids=["run-1"], earlier_run_lines=[]
+                ),
+            )
+
+    marker = store[f"{_prefix('run-2')}/{FETCH_FAILURES_INCOMPLETE_FILE}"]
+    assert msgspec.json.decode(marker) == {"pending": True}
 
 
 async def test_a_scope_repeated_across_activities_before_a_hop_is_no_loss(

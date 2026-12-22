@@ -24,6 +24,7 @@ from application_sdk.execution._temporal.interceptors.outputs import (
     OutputActivityInboundInterceptor,
     OutputInterceptor,
     OutputWorkflowInboundInterceptor,
+    _RunRecordsOnlyWorkflowInboundInterceptor,
 )
 from application_sdk.execution._temporal.worker import build_interceptors
 from application_sdk.execution.settings import InterceptorSettings
@@ -521,6 +522,25 @@ class TestOutputWorkflowInboundInterceptor:
         result = await interceptor.execute_workflow(ExecuteInput())
 
         assert result["metrics"] == {FETCH_FAILURES_METRIC: 2}
+
+    async def test_the_private_metric_is_stripped_from_a_returned_task_output(
+        self, mock_next_inbound
+    ):
+        """Records-only mode: run() returning a task's Output unchanged."""
+        task_out = _TaskOutput(
+            rows=1,
+            metrics={
+                FETCH_FAILURES_METRIC: 2,
+                _FETCH_FAILURES_SCOPED_UPLOADED_METRIC: 1,
+            },
+        )
+        mock_next_inbound.execute_workflow.return_value = task_out
+        interceptor = _RunRecordsOnlyWorkflowInboundInterceptor(mock_next_inbound)
+
+        result = await interceptor.execute_workflow(ExecuteInput())
+
+        assert result.metrics == {FETCH_FAILURES_METRIC: 2}
+        assert result.rows == 1
 
     async def test_handle_already_done_when_returned_is_still_merged(
         self, interceptor, outbound, mock_next_inbound, mock_next_outbound

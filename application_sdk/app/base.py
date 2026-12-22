@@ -119,6 +119,7 @@ from application_sdk.outputs.fetch_failures import (
     _FETCH_FAILURES_CARRY_MEMO,
     FETCH_FAILURES_LAYOUT,
     FETCH_FAILURES_SCOPED_TRUNCATED_METRIC,
+    FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC,
     FETCH_FAILURES_TRUNCATED_METRIC,
     FETCH_FAILURES_UNPERSISTED_METRIC,
     _clear_incomplete_marker,
@@ -2457,9 +2458,12 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
                 Metric(name=FETCH_FAILURES_TRUNCATED_METRIC, value=truncated)
             )
         if lost:
-            get_outputs().add_metric(
-                Metric(name=FETCH_FAILURES_UNPERSISTED_METRIC, value=lost)
-            )
+            # Scoped lines, as in a part that failed to upload.
+            for name in (
+                FETCH_FAILURES_UNPERSISTED_METRIC,
+                FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC,
+            ):
+                get_outputs().add_metric(Metric(name=name, value=lost))
         if scoped_dropped:
             get_outputs().add_metric(
                 Metric(
