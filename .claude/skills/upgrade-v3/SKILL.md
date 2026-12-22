@@ -843,6 +843,7 @@ Read the findings, but check these first — each is something this skill's earl
 | `P022 UnawaitedCoroutine` | **block** | An `execute_activity` call rewritten to a direct method call in Phase 1b, with the `await` dropped. Silent in tests, wrong at runtime. |
 | `D001` / `D005` / `D011` | **block** | The dependency work from Phase 0. |
 | `O007` / `O008` / `D019` | **block** | v2 code carried over still calling or importing `orjson`, or `orjson` declared in `pyproject.toml`. The SDK no longer ships it; use `msgspec.json`, which it does. |
+| `D020` | **block** | `orjson` still resolved in `uv.lock`: an SDK below 3.68.0, another library, or the app's own declaration (D019). The finding names each parent and its fix; bump the SDK and run `uv lock`. |
 | `I001`–`I005` | **block** | The Dockerfile — see the Dockerfile gotcha below. |
 | `P030 SdrUploadNotCalled` | **block** | SDR app (`self_deployed_runtime: true` in `atlan.yaml`) whose `run()` never calls `self.upload()` / `self.upload_refs()`. This is the silent-failure rule: the DAG goes green and nothing lands in Atlan's bucket. |
 | `P008 FrameworkTransferInsideTask` | warn | `self.upload()` called from inside a `@task` rather than from `run()`. |

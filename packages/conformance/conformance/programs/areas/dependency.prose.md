@@ -19,7 +19,7 @@ findings in the working tree, as reported by `suite.runner --series D`.
 The fingerprint-set of all unsuppressed FAILING D-series results.  Extends to
 include WARNING results in strict mode —
 D002/D003/D004/D006/D007/D008/D012/D013/D014/D015/D016/D017/D018 are WARN-tier, so they are
-processed in strict mode; D001, D005, D009, D010, D011 and D019 are BLOCK-tier and
+processed in strict mode; D001, D005, D009, D010, D011, D019 and D020 are BLOCK-tier and
 processed in both modes.
 
 This facet's fingerprint moves when any D-series finding is resolved (fixed or
@@ -470,6 +470,43 @@ for human confirmation):
   to keep one carve-out while the repo-wide fence is still reported.  A
   suppression here must name an owner — an unattributed hold is how these rot.
 
+- **D020 OrjsonInLockfile** (`classification = "judgment"`,
+  `not_remediable = true`, FND-6481) — **always route to residue; never edit
+  `uv.lock`.**  The lock resolves orjson.  Every remedy ends in `uv lock`, which
+  the loop's write scope cannot run, and one of them needs an SDK release that
+  may not be published yet, so a text edit cannot clear the finding.
+
+  The message names every package with an edge to orjson and one remedy per kind
+  of parent.  Emit a residue entry that lists the parents and, for each kind
+  named in the message:
+
+  - **SDK below 3.68.0** (`atlan-application-sdk` / `atlan-application-sdk-api`)
+    — raise the `atlan-application-sdk` floor in `[project.dependencies]` to
+    `>=3.68.0` (keep the existing `<4` cap) and run `uv lock`.  If 3.68.0 is not
+    on PyPI yet, say the finding waits for the release; do not pin a pre-release.
+  - **Another library** (named in the message) — first check whether that
+    library imports orjson unconditionally: read its import site in the
+    installed package.  If it falls back to stdlib `json`, propose
+    `[tool.uv] override-dependencies = ["orjson; python_version < '0'"]` in
+    `pyproject.toml`, `uv lock`, and the app's tests.  If it does not, the
+    override breaks it at import time: propose moving off the library, or a
+    suppression with an owner, and say which.
+  - **The app's own package** — orjson is declared in `pyproject.toml`; that is
+    D019's finding, and fixing D019 (after O007/O008) clears this branch.
+
+  Several kinds can apply to one lock; a bump alone does not clear a lock that
+  another library also pulls orjson into, so the residue entry must list every
+  branch the message names.  After the fix, re-run
+  `atlan-application-sdk-conformance detect --repo . --rule D020`: the
+  re-detection gate reads the lock, so only a regenerated lock clears it.
+
+  D020 is BLOCK-tier, so the lane never proposes a suppression for it.  A
+  deliberate exception is a human decision, written as
+  `# conformance: ignore[D020] <reason and owner>` on the finding's line in
+  `pyproject.toml` (uv's configuration — the first `[[tool.uv.index]]` header,
+  else `[tool.uv]`, else line 1), never in `uv.lock`, which uv rewrites
+  wholesale.
+
 - **D010 QueryTransformerWithoutDuckdb** — the app imports the SDK query
   transformer (`application_sdk.transformers.query`; the finding message names
   the import site) but `duckdb` does not resolve: it is missing from `uv.lock`
@@ -553,10 +590,11 @@ justified exception for this app.  Applicable rules and notes:
 
 The justification must describe *why* the deviation is acceptable here, not
 merely that the rule is being suppressed.  Route every suppression to residue
-for human audit.  D001, D009, D011 and D019 are BLOCK-tier and have no suppress
-path in default mode: a deliberate D019 exception is a human decision.
+for human audit.  D001, D009, D011, D019 and D020 are BLOCK-tier and have no
+suppress path in default mode: a deliberate D019 or D020 exception is a human
+decision.
 
 - **D019 OrjsonDependency** (FND-6481) — resolve O007 and O008 first, then remove
   orjson from project requirements, extras and dependency groups. Use the SDK
   version that provides msgspec. Run `uv lock`, check for remaining transitive
-  parents, rerun detection and run the app tests. Report remaining parents.
+  parents (D020 names them), rerun detection and run the app tests. Report remaining parents.

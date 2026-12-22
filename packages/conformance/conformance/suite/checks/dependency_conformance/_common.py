@@ -72,7 +72,20 @@ RULE_D017 = "D017"
 RULE_D018 = "D018"
 
 
+RULE_D020 = "D020"
+
+
 SDK_PACKAGE = "atlan-application-sdk"
+
+
+# The SDK distributions that pulled orjson in until it was dropped (D020), and
+# the first release of both without it (#5805). Nothing in the repo records
+# that version — the SDK's own pyproject is still on the release before it —
+# so it is named once here. Both packages version in lockstep.
+SDK_ORJSON_PARENTS = frozenset({"atlan-application-sdk", "atlan-application-sdk-api"})
+
+
+ORJSON_FREE_SDK_VERSION = "3.68.0"
 
 
 # The conformance suite itself (D011).  Apps declare it in a dev group so
