@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from typing_extensions import deprecated
 
 from application_sdk._runtime.offload import run_in_thread
+from application_sdk.common.atomic import classify_disk_full_oserror
 from application_sdk.common.incremental.helpers import (
     copy_directory_parallel,
     count_json_files_recursive,
@@ -62,6 +63,7 @@ from application_sdk.constants import (
     INCREMENTAL_DIFF_SUBPATH_TEMPLATE,
     TRANSFORMED_SUBDIR,
 )
+from application_sdk.errors import DiskFullError
 from application_sdk.execution import get_object_store_prefix
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.storage._concurrency import _run_drained
@@ -163,22 +165,50 @@ async def materialize_previous_state(
 ) -> Path:
     """Materialize the committed snapshot into *dest* for diffing; return *dest*.
 
-    Probes first unless *snapshot* is given. Any failure is raised as the
-    typed state-download error: without the previous state a diff cannot
-    detect deletions and backfill cannot detect tables new to the filter, so
-    the task must fail and retry rather than proceed without it.
+    Probes first unless *snapshot* is given. Any failure fails the task:
+    without the previous state a diff cannot detect deletions and backfill
+    cannot detect tables new to the filter, so the task must fail rather than
+    proceed without it.
+
+    A full local volume is not an object-store outage: writing the snapshot
+    into *dest* can run out of space on the worker's own disk, and that is
+    raised as the disk-full class (the SDR variant on a Self-Deployed Runtime
+    agent) so it routes to whoever owns the volume. Every other failure is
+    raised as the typed state-download error.
 
     Raises:
-        StateDownloadError: If the probe or a download fails.
+        DiskFullError: If the local volume is full while writing *dest*.
+        StateDownloadError: If the probe or a download fails for any other reason.
     """
     try:
         if snapshot is None:
             snapshot = await store.probe()
         logger.info("Materializing previous state from %s", store.s3_prefix)
         return await store.materialize(snapshot, dest)
-    # conformance: ignore[E004] re-raises as typed StateDownloadError; exception propagates to caller
+    except DiskFullError:
+        raise
+    # conformance: ignore[E004] re-raises as a typed error; exception propagates to caller
     except Exception as e:
+        disk_full = _disk_full_in_chain(e)
+        if disk_full is not None:
+            raise disk_full from e
         raise StateDownloadError(cause=e) from e
+
+
+def _disk_full_in_chain(exc: BaseException) -> DiskFullError | None:
+    """Classify a disk-full ``OSError`` that *exc* is, or chains to, as a new typed error.
+
+    Returns ``None`` when no disk-full local-write ``OSError`` is in the chain.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        typed = classify_disk_full_oserror(current)
+        if typed is not None:
+            return typed
+        current = current.__cause__ or current.__context__
+    return None
 
 
 @deprecated(
