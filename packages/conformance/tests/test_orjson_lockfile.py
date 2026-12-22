@@ -243,3 +243,36 @@ def test_description_names_the_floor_the_check_uses() -> None:
     """The docs and the detector must not drift apart on the SDK floor."""
     rule = get_rule("D020")
     assert f">={ORJSON_FREE_SDK_VERSION}" in rule.full_description
+
+
+def test_sdk_prerelease_of_the_floor_is_below_it(tmp_path: Path) -> None:
+    """A release candidate cut before the drop may still carry orjson."""
+    lock = _lock(_sdk(f"{ORJSON_FREE_SDK_VERSION}rc1"), _ORJSON)
+    (finding,) = _scan(tmp_path, lock)
+    assert f"bump atlan-application-sdk to >={ORJSON_FREE_SDK_VERSION}" in (
+        finding.message
+    )
+    assert "override-dependencies" not in finding.message
+
+
+def test_editable_sibling_sdk_is_not_the_apps_own_package(tmp_path: Path) -> None:
+    """D019 never reads a checkout outside the repo, so it is graded by name."""
+    sibling = (
+        '\n[[package]]\nname = "atlan-application-sdk"\nversion = "3.67.0"\n'
+        'source = { editable = "../sdk" }\n'
+        'dependencies = [\n    { name = "orjson" },\n]\n'
+    )
+    (finding,) = _scan(tmp_path, _lock(sibling, _ORJSON))
+    assert "bump atlan-application-sdk" in finding.message
+    assert "D019" not in finding.message
+
+
+def test_editable_workspace_member_is_the_apps_own_package(tmp_path: Path) -> None:
+    member = (
+        '\n[[package]]\nname = "demo-lib"\nversion = "0.1.0"\n'
+        'source = { editable = "packages/lib" }\n'
+        'dependencies = [\n    { name = "orjson" },\n]\n'
+    )
+    (finding,) = _scan(tmp_path, _lock(_sdk("3.68.0", orjson=False), member, _ORJSON))
+    assert "demo-lib is built from this repo" in finding.message
+    assert "see D019" in finding.message

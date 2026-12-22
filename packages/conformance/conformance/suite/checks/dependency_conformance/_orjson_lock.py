@@ -15,11 +15,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from packaging.version import InvalidVersion, Version
+
 from conformance.suite.checks._ast_common import (
     parse_toml_suppressions,
     safe_read_text,
 )
-from conformance.suite.checks._version import parse_version, version_reached
 from conformance.suite.schema.findings import Finding
 
 from ._common import (
@@ -75,41 +76,69 @@ def _edges(pkg: Mapping[str, Any]) -> list[object]:
     return edges
 
 
-def _is_project_package(pkg: Mapping[str, Any], app_name: str | None) -> bool:
-    """True for a package built from this repo rather than fetched from an index.
+def _inside(root: Path, rel: object) -> bool:
+    """True when the lock-relative source path *rel* stays inside *root*."""
+    if not isinstance(rel, str):
+        return False
+    base = root.resolve()
+    target = (base / rel).resolve()
+    return target == base or base in target.parents
 
-    The app's own ``[project].name``, or any lock entry whose source is the
-    working tree (``virtual``/``editable`` — the root project and workspace
+
+def _is_project_package(
+    pkg: Mapping[str, Any], app_name: str | None, root: Path
+) -> bool:
+    """True for a package built from this repo rather than fetched elsewhere.
+
+    The app's own ``[project].name``, or a lock entry whose ``virtual`` /
+    ``editable`` source lies inside the repo (the root project and workspace
     members).  orjson on one of those is declared in this repo's
-    ``pyproject.toml`` files, which is D019's finding.
+    ``pyproject.toml`` files, which is D019's finding.  An editable source
+    outside the repo — a sibling SDK checkout (``editable = "../sdk"``) — is
+    not: D019 never reads its pyproject, so it is graded by name like any
+    other parent.
     """
     if app_name is not None and _normalise_name(str(pkg.get("name", ""))) == app_name:
         return True
     source = pkg.get("source")
-    return isinstance(source, dict) and ("virtual" in source or "editable" in source)
+    if not isinstance(source, dict):
+        return False
+    return any(_inside(root, source.get(key)) for key in ("virtual", "editable"))
 
 
-def _classify(pkg: Mapping[str, Any], app_name: str | None) -> _Parent:
+def _below_floor(version: str | None) -> bool:
+    """True unless *version* is at or past :data:`ORJSON_FREE_SDK_VERSION`.
+
+    PEP 440 ordering, so a pre-release of the floor (``3.68.0rc1``) is below
+    it: a release candidate cut before the drop may still carry orjson, and
+    the remedy is the final release.  An unreadable version is assumed old: a
+    bump is the only remedy that could apply.
+    """
+    if version is None:
+        return True
+    try:
+        return Version(version) < Version(ORJSON_FREE_SDK_VERSION)
+    except InvalidVersion:
+        return True
+
+
+def _classify(pkg: Mapping[str, Any], app_name: str | None, root: Path) -> _Parent:
     name = _normalise_name(str(pkg.get("name", "")))
     raw_version = pkg.get("version")
     version = str(raw_version) if raw_version is not None else None
-    if _is_project_package(pkg, app_name):
+    if _is_project_package(pkg, app_name, root):
         return _Parent(name, version, "own")
-    if name in SDK_ORJSON_PARENTS:
-        parsed = parse_version(version) if version else None
-        floor = parse_version(ORJSON_FREE_SDK_VERSION)
-        # An SDK at or past the floor that still pulls orjson is not something
-        # a bump fixes, so it is graded like any other library.  An unreadable
-        # version is assumed old: a bump is the only remedy that could apply.
-        if parsed is None or floor is None or not version_reached(floor, parsed):
-            return _Parent(name, version, "sdk")
+    # An SDK at or past the floor that still pulls orjson is not something a
+    # bump fixes, so it is graded like any other library.
+    if name in SDK_ORJSON_PARENTS and _below_floor(version):
+        return _Parent(name, version, "sdk")
     return _Parent(name, version, "other")
 
 
 def orjson_parents(
-    lock: Mapping[str, Any], app_name: str | None
+    lock: Mapping[str, Any], app_name: str | None, root: Path
 ) -> tuple[bool, list[_Parent]]:
-    """Return ``(orjson_locked, parents)`` for a parsed ``uv.lock``.
+    """Return ``(orjson_locked, parents)`` for a parsed ``root/uv.lock``.
 
     *orjson_locked* is whether the lock carries an ``orjson`` package block —
     the presence D020 grades.  *parents* is every locked package with an edge
@@ -132,7 +161,7 @@ def orjson_parents(
             and _normalise_name(str(edge.get("name", ""))) == _ORJSON
             for edge in _edges(pkg)
         ):
-            parent = _classify(pkg, app_name)
+            parent = _classify(pkg, app_name, root)
             parents[(parent.name, parent.version)] = parent
     return locked, sorted(parents.values(), key=lambda p: (p.name, p.version or ""))
 
@@ -201,7 +230,7 @@ def _scan_orjson_lock(root: Path, text: str, rel_pyproject: str) -> list[Finding
 
     raw_name = _project_name(text)
     app_name = _normalise_name(raw_name) if raw_name else None
-    locked, parents = orjson_parents(lock, app_name)
+    locked, parents = orjson_parents(lock, app_name, root)
     if not locked:
         return []
 
