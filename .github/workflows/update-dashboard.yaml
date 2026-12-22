@@ -18,20 +18,15 @@
 # k.atlan.dev/security-dashboard any more, and Connector Pulse reads the
 # agent-sdk fleet conformance ledger instead of k.atlan.dev/conformance-dashboard.
 # The central collector stopped publishing both, so a shim that has not resynced
-# must not keep refreshing them; only test-readiness remains. `dashboard_path`
-# and `scan_workflow` are now unused but stay declared, because a shim that
-# still passes them would otherwise fail at startup.
+# must not keep refreshing them; only test-readiness remains. `scan_workflow`
+# is now unused but stays declared, because a shim that still passes it would
+# otherwise fail at startup.
 #
 name: Update Security Dashboard
 
 on:
   workflow_call:
     inputs:
-      dashboard_path:
-        description: "Deprecated, ignored: the dashboard jobs that read it are gone (FND-3462). Still declared so an unresynced shim that passes it keeps validating. Will be removed in v3.68.0 (FND-6156)."
-        required: false
-        type: string
-        default: "security-dashboard"
       scan_workflow:
         description: "Deprecated, ignored: the dashboard jobs that read it are gone (FND-3462). Still declared so an unresynced shim that passes it keeps validating. Will be removed in v3.72.0 (FND-6156): some apps' update-dashboard.yml still passes it."
         required: false
