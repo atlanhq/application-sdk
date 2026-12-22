@@ -1347,7 +1347,7 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="D020",
         name="OrjsonInLockfile",
-        tier=EnforcementTier.WARN,
+        tier=EnforcementTier.BLOCK,
         scope=RuleScope.APP,
         fix_locus=FixLocus.PACKAGING,
         canonical_reference=(
@@ -1403,9 +1403,14 @@ RULES: tuple[RuleDefinition, ...] = (
             "directive on that line or the one above it.  A missing or\n"
             "unparseable lock never produces a finding.\n"
             "\n"
-            "WARN while the fleet moves to 3.68.0: at BLOCK it would fail every\n"
-            "app that has not bumped yet.  Promote it to BLOCK once the\n"
-            "post-release census (FND-6484) reaches zero.  Cite: FND-6481."
+            "BLOCK.  On a pull request or merge-queue run the gate fails only on\n"
+            "a finding the change introduces — a new library that pulls orjson\n"
+            "in, say; a lock that already resolves orjson on the base branch is\n"
+            "inherited and reported, not gating.  A whole-repo run (push to the\n"
+            "default branch) grades every finding, softened only where the\n"
+            "caller passes ``exit-zero``.  Bump the SDK to 3.68.0 with, or\n"
+            "before, the conformance release that carries this rule.\n"
+            "Cite: FND-6481."
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,

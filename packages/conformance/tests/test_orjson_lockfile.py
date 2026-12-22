@@ -228,14 +228,14 @@ def test_sdk_itself_is_exempt(tmp_path: Path) -> None:
     assert _scan(tmp_path, _lock(_sdk(), _ORJSON), body) == []
 
 
-def test_d020_is_app_scoped_warn() -> None:
-    """WARN until the post-release census (FND-6484) reaches zero.
+def test_d020_is_app_scoped_block() -> None:
+    """BLOCK: orjson in the lock ships in the customer's image.
 
-    At BLOCK it would fail every app still locked below the first orjson-free
-    SDK release; promote it once none is.
+    Pull requests gate only on what they introduce, so an app whose lock
+    already resolves orjson is not failed by an unrelated change.
     """
     rule = get_rule("D020")
-    assert rule.tier is EnforcementTier.WARN
+    assert rule.tier is EnforcementTier.BLOCK
     assert rule.scope is RuleScope.APP
 
 

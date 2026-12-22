@@ -34,7 +34,7 @@ Suppress a finding on the violating line or the line directly above it:
 | [D017](#d017) | `DeprecatedSdkExtra` | `warn` | `app` | `dependency-pinning` | yes | 0.55.0 |
 | [D018](#d018) | `SdkTestExtraInRuntimeDependencies` | `warn` | `app` | `dependency-pinning` | yes | 0.57.0 |
 | [D019](#d019) | `OrjsonDependency` | `block` | `app` | `canonical-dependency` | yes | 0.68.0 |
-| [D020](#d020) | `OrjsonInLockfile` | `warn` | `app` | `canonical-dependency` | — | 0.69.0 |
+| [D020](#d020) | `OrjsonInLockfile` | `block` | `app` | `canonical-dependency` | — | 0.69.0 |
 
 ---
 
@@ -1005,7 +1005,7 @@ and check for other parents. FND-6481.
 
 ## D020 — `OrjsonInLockfile` {#d020}
 
-**Tier:** `warn` · **Scope:** `app` · **Fix belongs in:** `packaging` · **Category:** `canonical-dependency` · **Autofixable:** — · **Since:** 0.69.0
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `packaging` · **Category:** `canonical-dependency` · **Autofixable:** — · **Since:** 0.69.0
 
 > uv.lock resolves orjson
 
@@ -1050,8 +1050,11 @@ configuration — the first `[[tool.uv.index]]` header, else `[tool.uv]`, else l
 and a deliberate exception is a `# conformance: ignore[D020] <reason>` directive on that
 line or the one above it.  A missing or unparseable lock never produces a finding.
 
-WARN while the fleet moves to 3.68.0: at BLOCK it would fail every app that has not
-bumped yet.  Promote it to BLOCK once the post-release census (FND-6484) reaches zero.
-Cite: FND-6481.
+BLOCK.  On a pull request or merge-queue run the gate fails only on a finding the change
+introduces — a new library that pulls orjson in, say; a lock that already resolves
+orjson on the base branch is inherited and reported, not gating.  A whole-repo run (push
+to the default branch) grades every finding, softened only where the caller passes
+`exit-zero`.  Bump the SDK to 3.68.0 with, or before, the conformance release that
+carries this rule. Cite: FND-6481.
 
 ---

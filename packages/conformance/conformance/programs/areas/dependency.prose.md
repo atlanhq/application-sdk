@@ -18,8 +18,8 @@ findings in the working tree, as reported by `suite.runner --series D`.
 
 The fingerprint-set of all unsuppressed FAILING D-series results.  Extends to
 include WARNING results in strict mode —
-D002/D003/D004/D006/D007/D008/D012/D013/D014/D015/D016/D017/D018/D020 are WARN-tier, so they are
-processed in strict mode; D001, D005, D009, D010, D011 and D019 are BLOCK-tier and
+D002/D003/D004/D006/D007/D008/D012/D013/D014/D015/D016/D017/D018 are WARN-tier, so they are
+processed in strict mode; D001, D005, D009, D010, D011, D019 and D020 are BLOCK-tier and
 processed in both modes.
 
 This facet's fingerprint moves when any D-series finding is resolved (fixed or
@@ -500,10 +500,12 @@ for human confirmation):
   `atlan-application-sdk-conformance detect --repo . --rule D020`: the
   re-detection gate reads the lock, so only a regenerated lock clears it.
 
-  A deliberate exception is `# conformance: ignore[D020] <reason and owner>` on
-  the finding's line in `pyproject.toml` (uv's configuration — the first
-  `[[tool.uv.index]]` header, else `[tool.uv]`, else line 1), never in
-  `uv.lock`, which uv rewrites wholesale.
+  D020 is BLOCK-tier, so the lane never proposes a suppression for it.  A
+  deliberate exception is a human decision, written as
+  `# conformance: ignore[D020] <reason and owner>` on the finding's line in
+  `pyproject.toml` (uv's configuration — the first `[[tool.uv.index]]` header,
+  else `[tool.uv]`, else line 1), never in `uv.lock`, which uv rewrites
+  wholesale.
 
 - **D010 QueryTransformerWithoutDuckdb** — the app imports the SDK query
   transformer (`application_sdk.transformers.query`; the finding message names
@@ -588,8 +590,9 @@ justified exception for this app.  Applicable rules and notes:
 
 The justification must describe *why* the deviation is acceptable here, not
 merely that the rule is being suppressed.  Route every suppression to residue
-for human audit.  D001, D009, D011 and D019 are BLOCK-tier and have no suppress
-path in default mode: a deliberate D019 exception is a human decision.
+for human audit.  D001, D009, D011, D019 and D020 are BLOCK-tier and have no
+suppress path in default mode: a deliberate D019 or D020 exception is a human
+decision.
 
 - **D019 OrjsonDependency** (FND-6481) — resolve O007 and O008 first, then remove
   orjson from project requirements, extras and dependency groups. Use the SDK
