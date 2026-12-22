@@ -1247,7 +1247,9 @@ jobs:
     # candidate (build skipped on purpose).
     if: ${{ !failure() && !cancelled() && needs.prepare.result == 'success' && (needs.build.result == 'success' || needs.prepare.outputs.promote_source != '') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 20, not 10: the SDR path now also pulls each platform's layers for the
+    # SBOM (attest_image.py), and large connector images take minutes to fetch.
+    timeout-minutes: 20
     # A job-level `permissions` block REPLACES the workflow-level default, so we
     # re-declare what merge needs. `id-token: write` is required for cosign
     # keyless signing of the Docker Hub image (OIDC token exchange with Fulcio).
@@ -1405,6 +1407,44 @@ jobs:
           set -euo pipefail
           cosign sign --yes "${DIGEST_REF}"
           echo "Signed (keyless): ${DIGEST_REF}"
+
+      # SBOM + SLSA provenance for the signed Docker Hub digest. Customer
+      # security reviews ask for both; the build steps set `provenance: false`
+      # because buildx attestations would not survive manifest.py + crane copy,
+      # so they are attached here, keyless like the signature. Trivy is the
+      # repo's pinned CLI (test_trivy_image_scan.py holds this copy to it); SBOM
+      # mode runs no vuln scan, so no DB is needed.
+      - name: Install Trivy (SBOM)
+        if: needs.prepare.outputs.enable_sdr == 'true'
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.70.0
+          cache: true
+
+      - name: Attest SBOM and provenance (cosign keyless)
+        if: needs.prepare.outputs.enable_sdr == 'true'
+        env:
+          DIGEST_REF:          ${{ steps.dockerhub_push.outputs.digest_ref }}
+          SOURCE_REF:          ${{ inputs.ref || github.ref }}
+          COMMIT_SHA:          ${{ needs.prepare.outputs.commit_sha }}
+          BASE_BUILD_CONTEXTS: ${{ needs.prepare.outputs.base_build_contexts }}
+          RUNNER_ENVIRONMENT:  ${{ runner.environment }}
+        run: |
+          python3 .sdk-entrypoint/.github/scripts/attest_image.py \
+            --image "${DIGEST_REF}" \
+            --server-url "${GITHUB_SERVER_URL}" \
+            --repository "${GITHUB_REPOSITORY}" \
+            --repository-id "${GITHUB_REPOSITORY_ID}" \
+            --repository-owner-id "${GITHUB_REPOSITORY_OWNER_ID}" \
+            --ref "${SOURCE_REF}" \
+            --commit-sha "${COMMIT_SHA}" \
+            --workflow-ref "${GITHUB_WORKFLOW_REF}" \
+            --event-name "${GITHUB_EVENT_NAME}" \
+            --runner-environment "${RUNNER_ENVIRONMENT}" \
+            --run-id "${GITHUB_RUN_ID}" \
+            --run-attempt "${GITHUB_RUN_ATTEMPT}" \
+            --base-build-contexts "${BASE_BUILD_CONTEXTS}" \
+            --workdir "${RUNNER_TEMP}/attestations"
 
       - name: Summary
         run: |
