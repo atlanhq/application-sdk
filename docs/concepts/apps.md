@@ -1250,6 +1250,16 @@ marker reflects it. On a `PublishInputMixin` result the workflow sets `fetch_fai
 `fetch_failure_count` to the run's `fetch-failures` count (0 when none; the default `-1` means
 unknown).
 
+Fetch failures survive `continue_with()`. The hop carries the chain's fetch-failure counts, the
+IDs of earlier runs that recorded any, and the scoped lines each uploaded, in the continue-as-new
+memo. The final run's count, merged file, bounds and marker then cover every run of the chain: the
+merge reads the earlier runs' parts first. If the carry cannot be read (or has no `lines`), or an
+earlier run's parts hold fewer scoped lines than it uploaded (a part is gone), the marker stays
+(with `"missing_runs"`) and those scoped lines count as `fetch-failures-unpersisted`, so Publish
+keeps everything. Unscoped lines are not checked: one an earlier run lost to the line cap counts as
+`fetch-failures-truncated`, as in a single run, and does not keep the marker. An app that calls
+`workflow.continue_as_new` directly carries nothing.
+
 Use `skip_record` for a record the app *received* and chose not to emit; use
 `record_fetch_failure` when there is no record because the fetch failed. See
 [ADR-0022](../adr/0022-skipped-record-capture.md).
