@@ -357,15 +357,47 @@ def _function_store_counts(
 def _direct_assignment_values(
     function: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> list[tuple[ast.expr, ast.expr, ast.stmt]]:
-    """Return simple assignments written directly in a function body."""
+    """Return assignments in function suites and straight-line try/with bodies.
+
+    A try/with-body assignment can be skipped when an earlier statement raises
+    into a handler or a suppressing context manager, so a later read may still
+    see the name's previous value. For a local that previous state is unbound
+    (no iteration happens), but a function parameter keeps the caller's value,
+    so a try/with-body rebinding of a parameter proves nothing.
+    """
+    arguments = function.args
+    parameters = {
+        argument.arg
+        for argument in (
+            *arguments.posonlyargs,
+            *arguments.args,
+            *arguments.kwonlyargs,
+            *(a for a in (arguments.vararg, arguments.kwarg) if a is not None),
+        )
+    }
     assignments: list[tuple[ast.expr, ast.expr, ast.stmt]] = []
-    for statement in function.body:
+    pending: list[tuple[ast.stmt, bool]] = [
+        (statement, False) for statement in reversed(function.body)
+    ]
+    while pending:
+        statement, guarded = pending.pop()
         if isinstance(statement, ast.Assign):
-            assignments.extend(
-                (target, statement.value, statement) for target in statement.targets
-            )
+            targets = list(statement.targets)
+            value = statement.value
         elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
-            assignments.append((statement.target, statement.value, statement))
+            targets = [statement.target]
+            value = statement.value
+        else:
+            if isinstance(statement, (ast.Try, ast.With, ast.AsyncWith)):
+                pending.extend((child, True) for child in reversed(statement.body))
+            continue
+        assignments.extend(
+            (target, value, statement)
+            for target in targets
+            if not (
+                guarded and isinstance(target, ast.Name) and target.id in parameters
+            )
+        )
     return assignments
 
 
@@ -393,6 +425,9 @@ def _is_loop_source_reference(
     parent = parents.get(node)
     if isinstance(parent, (ast.For, ast.AsyncFor)) and parent.iter is node:
         return True
+    if isinstance(parent, ast.IfExp) and (parent.body is node or parent.orelse is node):
+        loop = parents.get(parent)
+        return isinstance(loop, (ast.For, ast.AsyncFor)) and loop.iter is parent
     if isinstance(parent, ast.Attribute) and parent.value is node:
         call = parents.get(parent)
         if (
@@ -463,6 +498,12 @@ def _iterable_cap(
     cap = _literal_iterable_cap(iterable, shadowed)
     if cap is not None:
         return cap
+    if isinstance(iterable, ast.IfExp):
+        body_cap = _iterable_cap(iterable.body, local_caps, shadowed)
+        else_cap = _iterable_cap(iterable.orelse, local_caps, shadowed)
+        if body_cap is None or else_cap is None:
+            return None
+        return max(body_cap, else_cap)
     if isinstance(iterable, ast.Name):
         return local_caps.get(iterable.id)
     mapping = _mapping_items_receiver(iterable)
