@@ -553,6 +553,73 @@ def write_assets():
     assert "L006" not in _ids(src)
 
 
+def test_l006_silent_for_conditional_small_local_literal_sequence() -> None:
+    src = """
+from loguru import logger
+
+def write_routes(include_routes):
+    try:
+        with route_scope():
+            routes = (
+                ("source_a", "target_a"),
+                ("source_b", "target_b"),
+            )
+            for source, target in (routes if include_routes else ()):
+                logger.info("wrote %s", source)
+    except RouteError:
+        raise
+"""
+    assert "L006" not in _ids(src)
+
+
+def test_l006_fires_for_conditional_iterable_with_unknown_branch() -> None:
+    src = """
+from loguru import logger
+
+def write_routes(include_routes, incoming_routes):
+    routes = (("source_a", "target_a"), ("source_b", "target_b"))
+    for source, target in (routes if include_routes else incoming_routes):
+        logger.info("wrote %s", source)
+"""
+    assert "L006" in _ids(src)
+
+
+def test_l006_fires_for_conditional_iterable_with_large_branch() -> None:
+    src = """
+from loguru import logger
+
+def write_routes(use_short_routes):
+    short_routes = ("source_a", "source_b")
+    long_routes = (
+        "route_0",
+        "route_1",
+        "route_2",
+        "route_3",
+        "route_4",
+        "route_5",
+        "route_6",
+        "route_7",
+        "route_8",
+        "route_9",
+        "route_10",
+    )
+    for route in (short_routes if use_short_routes else long_routes):
+        logger.info("wrote %s", route)
+"""
+    assert "L006" in _ids(src)
+
+
+def test_l006_fires_for_unbounded_record_loop_near_conditional_case() -> None:
+    src = """
+from loguru import logger
+
+def write_records(records):
+    for record in records:
+        logger.info("wrote %s", record)
+"""
+    assert "L006" in _ids(src)
+
+
 def test_l006_silent_for_zip_with_small_local_literal() -> None:
     src = """
 from loguru import logger
