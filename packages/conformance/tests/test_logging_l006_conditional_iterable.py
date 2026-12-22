@@ -80,3 +80,45 @@ def write_records(records):
         logger.info("wrote %s", record)
 """
     assert "L006" in _ids(src)
+
+
+def test_l006_fires_when_handler_sees_parameter_rebound_in_try_body() -> None:
+    src = """
+from loguru import logger
+
+def write_routes(include_routes, routes):
+    try:
+        load_routes()
+        routes = ("source_a", "source_b")
+    except RouteError:
+        for route in (routes if include_routes else ()):
+            logger.info("wrote %s", route)
+"""
+    assert "L006" in _ids(src)
+
+
+def test_l006_fires_after_suppressing_with_that_rebinds_parameter() -> None:
+    src = """
+from contextlib import suppress
+from loguru import logger
+
+def write_routes(routes):
+    with suppress(RouteError):
+        load_routes()
+        routes = ("source_a", "source_b")
+    for route in routes:
+        logger.info("wrote %s", route)
+"""
+    assert "L006" in _ids(src)
+
+
+def test_l006_silent_for_parameter_rebound_directly_in_function_body() -> None:
+    src = """
+from loguru import logger
+
+def write_routes(routes):
+    routes = ("source_a", "source_b")
+    for route in routes:
+        logger.info("wrote %s", route)
+"""
+    assert "L006" not in _ids(src)
