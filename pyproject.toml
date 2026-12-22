@@ -95,7 +95,6 @@ dependencies = [
     # >=1.35.0: older wheels bundle the zip crate <9.0.5 (CVE-2026-115905)
     "temporalio>=1.38.0,<2.0.0",
     "msgspec>=0.23.0,<1.0.0",
-    "orjson>=3.11.6,<4.0.0",
     # Disk-backed SpillableDict. Core (not the [storage] extra) because the
     # upload hook's referential-integrity (orphan) pass needs it: as an extra,
     # whether an app got that check depended on an install choice nobody made
@@ -121,11 +120,10 @@ Documentation = "https://github.com/atlanhq/application-sdk/README.md"
 # which warns every app that still references one. The shim table D017 reads
 # is checked against this file by
 # packages/conformance/tests/test_dependency_conformance.py.
-# Deprecated shim, removed in v4.0.0: temporalio and orjson are core since
-# v3.1. Drop the extra.
+# Deprecated shim, removed in v4.0.0: temporalio is core since v3.1. Drop the
+# extra.
 workflows = [
     "temporalio>=1.38.0,<2.0.0",
-    "orjson>=3.11.6,<4.0.0",
 ]
 # SQL connectors: SqlMetadataExtractor, SqlQueryExtractor, and any SQL-based connector
 sql = [
