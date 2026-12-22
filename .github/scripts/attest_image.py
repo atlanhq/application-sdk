@@ -30,7 +30,12 @@ and the one the signature covers):
   platform's manifest (``metadata.component`` names the platform digest);
 * one SLSA v1 provenance statement naming the source repository and commit,
   the caller workflow, the reusable build workflow, the run, and the pinned
-  base image digest when the GHCR base redirect resolved one.
+  base image digest when the GHCR base redirect resolved one. These are read
+  from the image's own labels (``com.atlan.build.*`` plus the OCI source and
+  revision), which the build job stamps: a release that promotes a scanned
+  bump-PR candidate does not rebuild, so this run's context would name the
+  wrong run, ref and base. An image built before the labels existed gets no
+  provenance (a warning), never provenance borrowed from this run.
 
 A single-platform image (no index) gets one SBOM for the image itself.
 
@@ -148,9 +153,27 @@ def base_dependencies(build_contexts: str) -> list[dict[str, object]]:
     return deps
 
 
+#: Labels the build job stamps on every image (build-and-publish-app.yaml,
+#: build step `labels:`). Read back here so provenance names the run that BUILT
+#: the image even when a release promotes a bump-PR candidate without rebuilding.
+SOURCE_LABEL = "org.opencontainers.image.source"
+REVISION_LABEL = "org.opencontainers.image.revision"
+BUILD_LABEL = "com.atlan.build."
+_REQUIRED_BUILD_LABELS = (
+    "repository-id",
+    "repository-owner-id",
+    "ref",
+    "workflow-ref",
+    "event-name",
+    "runner-environment",
+    "run-id",
+    "run-attempt",
+)
+
+
 @dataclass(frozen=True)
 class BuildContext:
-    """What the run knows about how the image was built."""
+    """How the image was built, as its labels record it."""
 
     server_url: str
     repository: str
@@ -166,8 +189,69 @@ class BuildContext:
     base_build_contexts: str
 
 
+def _labels(raw_config: str) -> dict[str, str]:
+    try:
+        parsed = json.loads(raw_config)
+    except json.JSONDecodeError as exc:
+        raise AttestError(f"could not parse the image config ({exc})") from exc
+    config = (
+        cast("dict[str, Any]", parsed).get("config")
+        if isinstance(parsed, dict)
+        else None
+    )
+    labels = (
+        cast("dict[str, Any]", config).get("Labels")
+        if isinstance(config, dict)
+        else None
+    )
+    if not isinstance(labels, dict):
+        return {}
+    return {str(k): str(v) for k, v in cast("dict[str, Any]", labels).items()}
+
+
+def context_from_labels(raw_config: str) -> tuple[BuildContext | None, list[str]]:
+    """Read the build context from an image config's labels.
+
+    Returns ``(None, missing)`` when the image predates the build labels (an
+    older promoted candidate): the caller skips provenance rather than fill the
+    gaps from the current run, which did not build the image.
+    """
+    labels = _labels(raw_config)
+    needed = [SOURCE_LABEL, REVISION_LABEL]
+    needed += [BUILD_LABEL + name for name in _REQUIRED_BUILD_LABELS]
+    missing = [name for name in needed if not labels.get(name)]
+    if missing:
+        return None, missing
+    source = labels[SOURCE_LABEL].rstrip("/")
+    scheme, sep, rest = source.partition("://")
+    host, slash, repository = rest.partition("/")
+    if not sep or not slash or repository.count("/") != 1:
+        return None, [f"{SOURCE_LABEL} (not a repository URL: {source!r})"]
+
+    def get(name: str) -> str:
+        return labels[BUILD_LABEL + name]
+
+    return (
+        BuildContext(
+            server_url=f"{scheme}://{host}",
+            repository=repository,
+            repository_id=get("repository-id"),
+            repository_owner_id=get("repository-owner-id"),
+            ref=get("ref"),
+            commit_sha=labels[REVISION_LABEL],
+            workflow_ref=get("workflow-ref"),
+            event_name=get("event-name"),
+            runner_environment=get("runner-environment"),
+            run_id=get("run-id"),
+            run_attempt=get("run-attempt"),
+            base_build_contexts=labels.get(BUILD_LABEL + "base-build-contexts", ""),
+        ),
+        [],
+    )
+
+
 def provenance_predicate(ctx: BuildContext) -> dict[str, Any]:
-    """Build an SLSA v1 provenance predicate for the run."""
+    """Build an SLSA v1 provenance predicate for the build run."""
     if not ctx.commit_sha:
         raise AttestError("no commit SHA: provenance must name the source commit")
     # workflow_ref is "<owner>/<repo>/<path>@<ref>" for the caller workflow.
@@ -213,7 +297,7 @@ def _slug(platform: str) -> str:
     return platform.replace("/", "-") or "image"
 
 
-def attest(image: str, ctx: BuildContext, workdir: Path) -> list[str]:
+def attest(image: str, workdir: Path) -> list[str]:
     """Generate and attach the SBOMs and provenance. Returns summary lines."""
     split_digest_ref(image)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -226,10 +310,24 @@ def attest(image: str, ctx: BuildContext, workdir: Path) -> list[str]:
         run(trivy)
         run(_cosign_attest(image, "cyclonedx", sbom))
         lines.append(f"| SBOM ({target.platform or 'image'}) | `{target.ref}` |")
+    # Every platform of one index comes from the same build run, so the first
+    # platform's labels speak for the image.
+    ctx, missing = context_from_labels(run(["crane", "config", targets[0].ref]))
+    if ctx is None:
+        print(
+            f"::warning::{image} has no build labels ({', '.join(missing)}); it "
+            "was built before they existed, so SLSA provenance is skipped rather "
+            "than recorded from this run, which did not build it."
+        )
+        lines.append("| SLSA provenance | skipped: image has no build labels |")
+        return lines
     predicate = workdir / "provenance.slsa.json"
     predicate.write_text(json.dumps(provenance_predicate(ctx), indent=2) + "\n")
     run(_cosign_attest(image, "slsaprovenance1", predicate))
-    lines.append(f"| SLSA provenance | `{image}` (commit `{ctx.commit_sha}`) |")
+    lines.append(
+        f"| SLSA provenance | `{image}` (commit `{ctx.commit_sha}`, "
+        f"run {ctx.run_id}/{ctx.run_attempt}) |"
+    )
     return lines
 
 
@@ -250,42 +348,13 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     p.add_argument("--image", required=True, help="repo@sha256:... to attest")
     p.add_argument("--workdir", default="attestations")
-    for name in (
-        "server-url",
-        "repository",
-        "repository-id",
-        "repository-owner-id",
-        "ref",
-        "commit-sha",
-        "workflow-ref",
-        "event-name",
-        "runner-environment",
-        "run-id",
-        "run-attempt",
-    ):
-        p.add_argument(f"--{name}", required=True)
-    p.add_argument("--base-build-contexts", default="")
     return p.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse(argv)
-    ctx = BuildContext(
-        server_url=args.server_url,
-        repository=args.repository,
-        repository_id=args.repository_id,
-        repository_owner_id=args.repository_owner_id,
-        ref=args.ref,
-        commit_sha=args.commit_sha,
-        workflow_ref=args.workflow_ref,
-        event_name=args.event_name,
-        runner_environment=args.runner_environment,
-        run_id=args.run_id,
-        run_attempt=args.run_attempt,
-        base_build_contexts=args.base_build_contexts,
-    )
     try:
-        lines = attest(args.image, ctx, Path(args.workdir))
+        lines = attest(args.image, Path(args.workdir))
     except AttestError as exc:
         print(f"::error::{exc}", file=sys.stderr)
         return 1

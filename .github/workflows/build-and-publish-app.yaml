@@ -1222,9 +1222,25 @@ jobs:
           # commit the image was NOT built from. It is the same value baked into
           # app/atlan_build.json, so the label a puller reads and the identity
           # the pod reports cannot disagree.
+          #
+          # The com.atlan.build.* labels record the run that BUILT the image, for
+          # the SLSA provenance attest_image.py attaches at publish. A release
+          # that promotes a scanned bump-PR candidate does not rebuild, so the
+          # release run's own context would name the wrong run, ref and base
+          # digest; labels travel with the image through promotion and the
+          # crane copy, so provenance read from them is right either way.
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.prepare.outputs.commit_sha }}
+            com.atlan.build.repository-id=${{ github.repository_id }}
+            com.atlan.build.repository-owner-id=${{ github.repository_owner_id }}
+            com.atlan.build.ref=${{ inputs.ref || github.ref }}
+            com.atlan.build.workflow-ref=${{ github.workflow_ref }}
+            com.atlan.build.event-name=${{ github.event_name }}
+            com.atlan.build.runner-environment=${{ runner.environment }}
+            com.atlan.build.run-id=${{ github.run_id }}
+            com.atlan.build.run-attempt=${{ github.run_attempt }}
+            com.atlan.build.base-build-contexts=${{ needs.prepare.outputs.base_build_contexts }}
           # The git token reaches the build ONLY as a BuildKit secret, never as a
           # build arg. Build args are recorded in image config and are readable
           # via `docker history` by anyone who can pull the image, so the
@@ -1424,26 +1440,13 @@ jobs:
       - name: Attest SBOM and provenance (cosign keyless)
         if: needs.prepare.outputs.enable_sdr == 'true'
         env:
-          DIGEST_REF:          ${{ steps.dockerhub_push.outputs.digest_ref }}
-          SOURCE_REF:          ${{ inputs.ref || github.ref }}
-          COMMIT_SHA:          ${{ needs.prepare.outputs.commit_sha }}
-          BASE_BUILD_CONTEXTS: ${{ needs.prepare.outputs.base_build_contexts }}
-          RUNNER_ENVIRONMENT:  ${{ runner.environment }}
+          DIGEST_REF: ${{ steps.dockerhub_push.outputs.digest_ref }}
+        # Provenance comes from the image's com.atlan.build.* labels (set by the
+        # build job), not this run: a promoted release candidate was built by
+        # another run, from another ref.
         run: |
           python3 .sdk-entrypoint/.github/scripts/attest_image.py \
             --image "${DIGEST_REF}" \
-            --server-url "${GITHUB_SERVER_URL}" \
-            --repository "${GITHUB_REPOSITORY}" \
-            --repository-id "${GITHUB_REPOSITORY_ID}" \
-            --repository-owner-id "${GITHUB_REPOSITORY_OWNER_ID}" \
-            --ref "${SOURCE_REF}" \
-            --commit-sha "${COMMIT_SHA}" \
-            --workflow-ref "${GITHUB_WORKFLOW_REF}" \
-            --event-name "${GITHUB_EVENT_NAME}" \
-            --runner-environment "${RUNNER_ENVIRONMENT}" \
-            --run-id "${GITHUB_RUN_ID}" \
-            --run-attempt "${GITHUB_RUN_ATTEMPT}" \
-            --base-build-contexts "${BASE_BUILD_CONTEXTS}" \
             --workdir "${RUNNER_TEMP}/attestations"
 
       - name: Summary
