@@ -862,3 +862,27 @@ async def test_earlier_prefixes_are_listed_concurrently_and_merged_in_order(
         f"r{i}" for i in range(40)
     ]
     assert f"{_prefix('run-40')}/{FETCH_FAILURES_INCOMPLETE_FILE}" not in store
+
+
+async def test_a_two_value_appender_from_3_65_still_merges(store, tmp_path):
+    """F-d3611e: an ``append`` hook returning (in_cap, outside) keeps working."""
+    store[f"{_prefix('run-1')}/fetch-failures/parts/0.ndjson"] = _line(
+        0, "default/snowflake/1/DB0"
+    )
+    seen = []
+
+    def two_value(part, merged, room):
+        seen.append(part.name)
+        merged.write_bytes(merged.read_bytes() + part.read_bytes())
+        return 1, 0
+
+    with mock.patch("application_sdk.outputs.skipped.get_outputs"):
+        result = await skipped.merge_run_log(
+            _prefix("run-1"),
+            str(tmp_path),
+            fetch_failures.FETCH_FAILURES_LAYOUT,
+            append=two_value,
+        )
+
+    assert seen == ["part-0.ndjson"]
+    assert result.kept == 1

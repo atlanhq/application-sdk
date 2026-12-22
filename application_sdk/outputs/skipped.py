@@ -754,11 +754,11 @@ async def merge_run_skips(run_prefix: str, scratch_dir: str) -> MergeResult:
     return await merge_run_log(run_prefix, scratch_dir, SKIPPED_RECORDS_LAYOUT)
 
 
-#: Appends one downloaded part to the merged file: ``(part, merged, room)`` ->
-#: (lines appended that count against the cap, lines appended outside it).
-#: (part, merged file, room) -> (lines in the cap, lines kept outside it,
-#: lines outside it read).
-_PartAppender = Callable[[Path, Path, int], tuple[int, int, int]]
+#: Appends one downloaded part to the merged file: ``(part, merged file, room)``
+#: -> (lines in the cap, lines kept outside it[, lines outside it read]).
+#: The third value is optional so a two-value appender written against 3.65
+#: keeps working; without it, the lines kept outside the cap count as read.
+_PartAppender = Callable[[Path, Path, int], "tuple[int, int] | tuple[int, int, int]"]
 
 
 def _capped_only(part: Path, merged: Path, room: int) -> tuple[int, int, int]:
@@ -825,9 +825,9 @@ async def merge_run_log(
             break
         local_part = work / f"part-{index}.ndjson"
         await download_file(part_key, local_path=local_part)
-        in_cap, outside, read = await run_in_thread(
-            append or _capped_only, local_part, merged, room
-        )
+        counts = await run_in_thread(append or _capped_only, local_part, merged, room)
+        in_cap, outside = counts[0], counts[1]
+        read = counts[2] if len(counts) > 2 else outside
         if owner < earlier:
             earlier_outside[owner] += read
         capped, kept = capped + in_cap, kept + in_cap + outside
