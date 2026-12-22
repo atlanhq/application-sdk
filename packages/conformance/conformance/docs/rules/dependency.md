@@ -5,7 +5,7 @@
 
 # Dependency Rules (D-series)
 
-**19 rules** · Checker: `suite.checks.dependency_conformance` (TOML-based, static)
+**20 rules** · Checker: `suite.checks.dependency_conformance` (TOML-based, static)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -34,6 +34,7 @@ Suppress a finding on the violating line or the line directly above it:
 | [D017](#d017) | `DeprecatedSdkExtra` | `warn` | `app` | `dependency-pinning` | yes | 0.55.0 |
 | [D018](#d018) | `SdkTestExtraInRuntimeDependencies` | `warn` | `app` | `dependency-pinning` | yes | 0.57.0 |
 | [D019](#d019) | `OrjsonDependency` | `block` | `app` | `canonical-dependency` | yes | 0.68.0 |
+| [D020](#d020) | `OrjsonInLockfile` | `warn` | `app` | `canonical-dependency` | — | 0.69.0 |
 
 ---
 
@@ -999,5 +1000,56 @@ on the customer's image, and the image scan cannot come back clean.
 
 Migrate source and test imports first. Remove the requirement, regenerate the lockfile
 and check for other parents. FND-6481.
+
+---
+
+## D020 — `OrjsonInLockfile` {#d020}
+
+**Tier:** `warn` · **Scope:** `app` · **Fix belongs in:** `packaging` · **Category:** `canonical-dependency` · **Autofixable:** — · **Since:** 0.69.0
+
+> uv.lock resolves orjson
+
+**Rationale:** D019 reads pyproject.toml, so it sees only orjson an app declares itself. Almost every
+app that still ships orjson never declared it: it arrives through atlan-application-sdk
+or atlan-application-sdk-api below the release that dropped it, or through a third-party
+library. The lock is the one file that records both, and it is what the image is built
+from. Customer impact: orjson resolved in the lock is installed in the image the app
+ships to the customer's tenant, so a native extension the SDK no longer tests or patches
+stays in production and its CVEs land on the customer's image, whichever package pulled
+it in.
+
+### What correct looks like
+
+- **Compliant example:** application_sdk uv.lock — no `orjson` package block and no edge to one:
+  atlan-application-sdk and atlan-application-sdk-api encode and decode JSON with
+  msgspec, so an app locked to a release without orjson resolves none unless it or
+  another library asks for it.
+- **Migrate with:** [`programs/areas/dependency.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/dependency.prose.md)
+
+The repo's `uv.lock` carries an `orjson` package.  One finding per lock; the message
+names every locked package with a dependency edge to orjson (runtime, extra or dev
+group) and the remedy for each kind of parent:
+
+* **atlan-application-sdk / atlan-application-sdk-api below 3.68.0** — the first release
+  of both without orjson.  Bump `atlan-application-sdk` to `>=3.68.0` and run `uv lock`.
+* **Another library** — add `[tool.uv] override-dependencies = ["orjson; python_version
+  < '0'"]` (a marker no interpreter satisfies, so uv drops orjson from every resolution)
+  and run `uv lock`, after checking that the library runs without orjson; or move off
+  that library.
+* **The app's own package** (`[project].name`, or any `virtual`/`editable` source in the
+  lock) — it declares orjson in `pyproject.toml`; that is D019's finding.
+
+Several kinds can apply at once, and a bump alone does not clear a lock that another
+library also pulls orjson into.
+
+**The finding is anchored on** `pyproject.toml`, not on `uv.lock`, like D013: uv
+rewrites the lock wholesale, so a comment in it does not survive.  The anchor is uv's
+configuration — the first `[[tool.uv.index]]` header, else `[tool.uv]`, else line 1 —
+and a deliberate exception is a `# conformance: ignore[D020] <reason>` directive on that
+line or the one above it.  A missing or unparseable lock never produces a finding.
+
+WARN while the fleet moves to 3.68.0: at BLOCK it would fail every app that has not
+bumped yet.  Promote it to BLOCK once the post-release census (FND-6484) reaches zero.
+Cite: FND-6481.
 
 ---
