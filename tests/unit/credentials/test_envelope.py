@@ -500,19 +500,42 @@ class TestDerivationFailure:
 
 
 class TestSpec:
-    def test_sealed_spec_is_not_populated_until_opened(
-        self, worker_env: AgentKeyPair
-    ) -> None:
+    def test_sealed_spec_is_populated_unopened(self, worker_env: AgentKeyPair) -> None:
         agent_json = _sealed_agent_json(worker_env, CLOUDSQL_POSTGRES_AGENT_JSON)
         spec = AgentCredentialSpec.model_validate(agent_json)
         assert spec.sealed == agent_json[ENVELOPE_KEY]
         assert spec.agent_name == "cloudsql-postgres-agent"
+        # Its fields are inside the envelope: only the opened spec has them.
         assert spec.secret_path == ""
-        # Its anchor is inside the envelope: only the opened spec can say.
-        assert not spec.is_populated()
-        assert spec.may_be_populated()
-        assert open_agent_spec(spec).is_populated()
+        # Apps route on is_populated() in workflow code: a sealed spec must
+        # still route to the agent, as its plaintext form did before sealing.
+        assert spec.is_populated()
+        opened = open_agent_spec(spec)
+        assert opened.sealed is None
+        assert opened.is_populated()
         assert is_sealed(agent_json)
+
+    def test_app_style_routing_sends_a_sealed_spec_to_the_agent(
+        self, worker_env: AgentKeyPair
+    ) -> None:
+        """The pattern connector apps use in workflow code:
+        ``if agent.is_populated(): ref = CredentialRef.resolve(input)``."""
+        from application_sdk.credentials.ref import CredentialRef
+        from application_sdk.templates.contracts.sql_metadata import ExtractionInput
+
+        source = ExtractionInput.model_validate(
+            {
+                "extraction_method": "agent",
+                "agent_json": _sealed_agent_json(
+                    worker_env, CLOUDSQL_POSTGRES_AGENT_JSON
+                ),
+            }
+        )
+        assert source.agent_json is not None
+        assert source.agent_json.is_populated()
+        ref = CredentialRef.resolve(source)
+        assert ref.agent_spec is not None
+        assert ref.agent_spec.sealed is not None
 
     def test_sealed_placeholder_opens_to_an_unpopulated_spec(
         self, worker_env: AgentKeyPair
@@ -520,15 +543,25 @@ class TestSpec:
         spec = AgentCredentialSpec.model_validate(
             _sealed_agent_json(worker_env, {"agent-name": "placeholder"})
         )
-        assert spec.may_be_populated()
+        # Unopened it cannot be told from a real spec; the opened one decides.
+        assert spec.is_populated()
         assert not open_agent_spec(spec).is_populated()
 
-    def test_sealed_spec_without_a_name_may_not_be_populated(
+    def test_sealed_spec_without_a_name_is_not_populated(
         self, worker_env: AgentKeyPair
     ) -> None:
         agent_json = _sealed_agent_json(worker_env, CLOUDSQL_POSTGRES_AGENT_JSON)
         agent_json.pop("agent-name")
-        assert not AgentCredentialSpec.model_validate(agent_json).may_be_populated()
+        assert not AgentCredentialSpec.model_validate(agent_json).is_populated()
+
+    def test_may_be_populated_is_a_deprecated_alias(
+        self, worker_env: AgentKeyPair
+    ) -> None:
+        spec = AgentCredentialSpec.model_validate(
+            _sealed_agent_json(worker_env, CLOUDSQL_POSTGRES_AGENT_JSON)
+        )
+        with pytest.warns(DeprecationWarning, match="is_populated"):
+            assert spec.may_be_populated() is spec.is_populated()
 
     def test_sealed_spec_parses_from_a_json_string(
         self, worker_env: AgentKeyPair
