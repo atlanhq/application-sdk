@@ -363,39 +363,47 @@ def test_restarts_daprd_in_place_when_it_dies_after_startup(
 
     assert returncode == 0, stderr
     assert starts.read_text().strip() == "3"
-    assert "restarting it in 0s (restart 1 of 3)" in stderr
-    assert "restarting it in 0s (restart 2 of 3)" in stderr
+    assert (
+        "WARN: daprd exited with code 1 while the app was running; "
+        "restarting it in 0s (restart 1 in a row)"
+    ) in stderr
+    assert "(restart 2 in a row)" in stderr
     assert not stopped.exists(), "the app was stopped although daprd came back"
 
 
-def test_exits_when_daprd_keeps_dying(tmp_path: Path, shell: str) -> None:
-    """Once the restarts are used up, the app is stopped and the script exits 1."""
-    starts, stopped = _supervision_stubs(tmp_path, deaths=10)
+def test_keeps_restarting_daprd_and_escalates_to_error(
+    tmp_path: Path, shell: str
+) -> None:
+    """A daprd that keeps dying is restarted every time; the app and the
+    container are never stopped for it, and the log turns ERROR from the 4th
+    restart in a row."""
+    starts, stopped = _supervision_stubs(tmp_path, deaths=5)
 
-    returncode, stderr = _run_supervised(tmp_path, shell, {"DAPR_MAX_RESTARTS": "2"})
+    returncode, stderr = _run_supervised(tmp_path, shell, {})
 
-    assert returncode == 1, stderr
-    assert starts.read_text().strip() == "3"
-    assert "after 2 restart(s); stopping the app" in stderr
-    assert stopped.exists(), "the app was not told to stop"
-
-
-def test_zero_max_restarts_exits_on_first_death(tmp_path: Path, shell: str) -> None:
-    """``DAPR_MAX_RESTARTS=0`` skips the in-place restart."""
-    starts, stopped = _supervision_stubs(tmp_path, deaths=10)
-
-    returncode, stderr = _run_supervised(tmp_path, shell, {"DAPR_MAX_RESTARTS": "0"})
-
-    assert returncode == 1, stderr
-    assert starts.read_text().strip() == "1"
-    assert "restarting it" not in stderr
-    assert stopped.exists(), "the app was not told to stop"
+    assert returncode == 0, stderr
+    assert starts.read_text().strip() == "6"
+    assert "WARN: daprd exited with code 1" in stderr
+    assert (
+        "WARN: "
+        + "daprd exited with code 1 while the app was running; restarting it in 0s (restart 3 in a row)"
+        in stderr
+    )
+    for n in (4, 5):
+        assert (
+            "ERROR: daprd exited with code 1 while the app was running; "
+            f"restarting it in 0s (restart {n} in a row)"
+        ) in stderr
+    assert "(restart 6 in a row)" not in stderr
+    assert not stopped.exists(), "the app was stopped because daprd kept dying"
 
 
 def test_sigterm_during_restart_backoff_stops_at_once(
     tmp_path: Path, shell: str
 ) -> None:
-    """A SIGTERM that lands in the backoff runs the shutdown trap on delivery."""
+    """A SIGTERM that lands in the backoff runs the shutdown trap on delivery.
+
+    A 100s step also shows the backoff is capped at 60s."""
     starts, stopped = _supervision_stubs(tmp_path, deaths=1)
     stderr_file = tmp_path / "stderr"
     # stderr goes to a file, not a pipe: the backoff's `sleep 60` outlives the
@@ -406,7 +414,7 @@ def test_sigterm_during_restart_backoff_stops_at_once(
             env={
                 "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
                 "DAPR_STOP_TIMEOUT_SECONDS": "2",
-                "DAPR_RESTART_BACKOFF_SECONDS": "60",
+                "DAPR_RESTART_BACKOFF_SECONDS": "100",
             },
             stdout=subprocess.DEVNULL,
             stderr=stderr_out,
@@ -438,11 +446,11 @@ def test_sigterm_during_restart_backoff_stops_at_once(
         proc.wait()
 
 
-@pytest.mark.parametrize("var", ["DAPR_MAX_RESTARTS", "DAPR_RESTART_BACKOFF_SECONDS"])
 @pytest.mark.parametrize("value", ["-1", "two", "1.5"])
-def test_rejects_malformed_restart_settings(
-    tmp_path: Path, shell: str, var: str, value: str
+def test_rejects_malformed_restart_backoff(
+    tmp_path: Path, shell: str, value: str
 ) -> None:
+    var = "DAPR_RESTART_BACKOFF_SECONDS"
     result, args_file = _run_entrypoint(tmp_path, shell, {var: value})
 
     assert result.returncode == 1
