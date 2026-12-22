@@ -2,6 +2,43 @@
 
 Releases from earlier major versions are archived in [docs/changelog/](https://github.com/atlanhq/application-sdk/tree/main/docs/changelog), one file per major.
 
+## v3.68.0 (December 22, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.67.0...v3.68.0
+
+### Features
+
+- log an outcome row for every /auth and /metadata call (#5762) (by @Divyanshu-Patel in [91560c3](https://github.com/atlanhq/application-sdk/commit/91560c3))
+- allow store checks under system_apps/ (#5799) (by @mitshah-atlan in [69b3c27](https://github.com/atlanhq/application-sdk/commit/69b3c27))
+
+### Bug Fixes
+
+- count a sealed agent_json spec as populated [FND-6543] (#5766) (by @vaibhavatlan in [9554b4f](https://github.com/atlanhq/application-sdk/commit/9554b4f))
+- keep fetch failures recorded before a continue_with hop [FND-6231] (#5764) (by @chetanchoudhary-atlan in [46d9a0e](https://github.com/atlanhq/application-sdk/commit/46d9a0e))
+
+### Refactoring
+
+- remove the deprecated orjson hooks and drop orjson from the SDK [FND-6527] (#5805) (by @vaibhavatlan in [88ef945](https://github.com/atlanhq/application-sdk/commit/88ef945))
+
+### Chores
+
+- update github-actions (#5741) (by @renovate[bot] in [643d705](https://github.com/atlanhq/application-sdk/commit/643d705))
+- update google-github-actions/auth digest to 9f73408 (#5743) (by @renovate[bot] in [fe443e5](https://github.com/atlanhq/application-sdk/commit/fe443e5))
+- update postgres:19.0 docker digest to d11f64f (#5744) (by @renovate[bot] in [4ec62b1](https://github.com/atlanhq/application-sdk/commit/4ec62b1))
+- update postgres:19.0 docker digest to 063f4a7 (#5745) (by @renovate[bot] in [3cd9fa3](https://github.com/atlanhq/application-sdk/commit/3cd9fa3))
+- update postgres:19.0 docker digest to f8f9045 (#5746) (by @renovate[bot] in [f0ddac1](https://github.com/atlanhq/application-sdk/commit/f0ddac1))
+- update the pinned pkl toolchain to v0.33.2 (#5753) (by @renovate[bot] in [c8d5891](https://github.com/atlanhq/application-sdk/commit/c8d5891))
+- update github-actions (#5748) (by @renovate[bot] in [e036c68](https://github.com/atlanhq/application-sdk/commit/e036c68))
+- update nginx docker tag to v1.31.11 (#5751) (by @renovate[bot] in [eb28947](https://github.com/atlanhq/application-sdk/commit/eb28947))
+- update azure/login digest to dd104cc (#5756) (by @renovate[bot] in [cbff01f](https://github.com/atlanhq/application-sdk/commit/cbff01f))
+- clear 4 vulnerabilities (starlette) (#5755) (by @connectivity-ai[bot] in [a082057](https://github.com/atlanhq/application-sdk/commit/a082057))
+- update linear/linear-release-action action to v0.18.6 (#5761) (by @renovate[bot] in [7000197](https://github.com/atlanhq/application-sdk/commit/7000197))
+- lock file maintenance (#5797) (by @renovate[bot] in [5096cc7](https://github.com/atlanhq/application-sdk/commit/5096cc7))
+- update ruff to v0.17.8 (#5752) (by @renovate[bot] in [a8ae610](https://github.com/atlanhq/application-sdk/commit/a8ae610))
+- update dependency pandera to >=0.37.1,<0.38.0 (#5754) (by @renovate[bot] in [9f69f0b](https://github.com/atlanhq/application-sdk/commit/9f69f0b))
+- update dependency pyatlan to >=11.11.2,<12 (#5803) (by @renovate[bot] in [340d869](https://github.com/atlanhq/application-sdk/commit/340d869))
+
+
 ## v3.67.0 (December 18, 2026)
 
 Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.66.0...v3.67.0
