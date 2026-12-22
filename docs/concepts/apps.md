@@ -519,8 +519,8 @@ customer tenant never has it. When enabled:
   check. It returns counts, never values.
 - Parquet checks load pyarrow only when they run, so pyarrow stays an optional
   extra. On a worker without it, a parquet check fails with a clear message.
-- Prefixes must sit strictly below `artifacts/apps/`, `persistent-artifacts/` or
-  `connection-cache/`.
+- Prefixes must sit strictly below `artifacts/apps/`, `persistent-artifacts/`,
+  `connection-cache/` or `system_apps/`.
 - One run checks at most 20 prefixes and scans at most 10,000 keys per prefix.
 
 Its workflow type and activity name are reserved: an app that registers either
