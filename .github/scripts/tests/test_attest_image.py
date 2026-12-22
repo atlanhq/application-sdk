@@ -10,6 +10,7 @@ and ``cosign`` are stubbed at ``run``; everything else runs for real.
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import attest_image as ai
@@ -290,3 +291,31 @@ def test_a_tool_failure_fails_the_run(
 
     assert ai.main(["--image", _IMAGE, "--workdir", str(tmp_path)]) == 1
     assert "::error::cosign failed" in capsys.readouterr().err
+
+
+def test_run_turns_a_nonzero_exit_into_an_attest_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 3, stdout="", stderr="denied\n")
+
+    monkeypatch.setattr(ai.subprocess, "run", fake_run)
+
+    with pytest.raises(
+        ai.AttestError, match=r"`crane manifest` failed \(exit 3\): denied"
+    ):
+        ai.run(["crane", "manifest", _IMAGE])
+
+
+def test_run_bounds_the_command_and_reports_a_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_run(cmd: list[str], *, timeout: float, **_: object) -> None:
+        raise subprocess.TimeoutExpired(cmd, timeout)
+
+    monkeypatch.setattr(ai.subprocess, "run", fake_run)
+
+    with pytest.raises(
+        ai.AttestError, match=f"`cosign attest` timed out after {ai.COMMAND_TIMEOUT_S}s"
+    ):
+        ai.run(["cosign", "attest", _IMAGE])

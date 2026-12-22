@@ -67,6 +67,11 @@ BUILDER_ID = (
     "build-and-publish-app.yaml"
 )
 
+#: Per-command deadline, so a stalled registry or Sigstore request fails here and
+#: not at the job timeout. Above Trivy's own 5-minute default, so that a slow
+#: scan reports Trivy's error.
+COMMAND_TIMEOUT_S = 360
+
 
 class AttestError(RuntimeError):
     """The image could not be attested."""
@@ -74,7 +79,18 @@ class AttestError(RuntimeError):
 
 def run(cmd: list[str]) -> str:
     """Run one external command and return its stdout. The only subprocess seam."""
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=COMMAND_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise AttestError(
+            f"`{' '.join(cmd[:2])}` timed out after {COMMAND_TIMEOUT_S}s"
+        ) from exc
     if proc.returncode != 0:
         raise AttestError(
             f"`{' '.join(cmd[:2])}` failed (exit {proc.returncode}): "
