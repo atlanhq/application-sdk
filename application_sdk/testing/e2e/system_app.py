@@ -51,7 +51,8 @@ the same pod and store binding the app used — and grades the verdict that node
 returns. Every SDK worker serves that workflow, but it reads nothing unless the
 app's pod has ``ATLAN_STORE_ASSERT_ENABLED=true``, which the SDK's e2e install
 sets for the leased tenant. It only LISTs, only under ``artifacts/apps/``,
-``persistent-artifacts/`` and ``connection-cache/``, and returns counts::
+``persistent-artifacts/``, ``connection-cache/`` and ``system_apps/``, and
+returns counts::
 
     class TestPurge(SystemAppE2ETest):
         def store_expectations(self):
@@ -180,8 +181,8 @@ class SystemAppE2ETest(BaseE2ETest):
         Returns:
             At most
             :data:`~application_sdk.execution._temporal.store_assert.MAX_STORE_EXPECTATIONS`
-            claims; each prefix must sit strictly below ``artifacts/apps/``,
-            ``persistent-artifacts/`` or ``connection-cache/``.
+            claims; each prefix must sit strictly below one of
+            :data:`~application_sdk.execution._temporal.store_assert.STORE_ASSERT_ROOTS`.
         """
         return ()
 
