@@ -315,9 +315,9 @@ The SDK names `App.pkl` needs to render `_input.py` without shadowing the SDK: t
 
 The module also holds the e2e and artifact names `App.pkl` copies from the SDK. `mustacheSubstitutionFields` and `sqlMustacheSubstitutionFields` are the fields of the SDK's two substitution parents, which a generated `_e2e_substitutions.py` never redeclares; CI checks they equal the SDK models' fields. `e2eBaseAttributes` are the class attributes a generated `_e2e_base.py` may assign: `App.pkl` refuses to emit any other, CI checks each is declared on `BaseE2ETest`, and it checks every name a generated base assigns is declared on its SDK base class. `e2eConnectionCategoryDefault` is `BaseE2ETest.connection_category`'s default, which the base leaves out. `artifactFieldTypes`, `artifactFieldTypesExtended` and `artifactFormats` must equal the SDK's `ARTIFACT_FIELD_TYPES`, `ARTIFACT_FIELD_TYPES_EXTENDED` and `ARTIFACT_FORMATS`, and `tests/artifact_schemas_test.pkl` checks the `ArtifactFieldType`, `ArtifactFieldTypeExtended` and `ArtifactFormat` typealiases accept exactly these.
 
-### Removed in 2.0.0
+### Removed in 1.4.0
 
-app-contract-toolkit 2.0.0 removes the node properties the Query Intelligence and Lineage apps no longer read:
+app-contract-toolkit 1.4.0 removes the node properties the Query Intelligence and Lineage apps no longer read:
 
 - `QueryIntelligenceNode`: `timestampKey`, `parsingMode`, `extraFilter`, `columnsToPreserve`, `parserArtifactsKey`, `connectionCacheKey`, `instanceName`. The node no longer emits `timestamp_key`, `parsing_mode`, `extra_filter`, `columns_to_preserve`, `parser_artifacts_key`, `connection_cache_key` or `instance_name`.
 - `LineageNode`: `cachePath`. The node no longer emits `cache_path`; the Lineage app picks the connection caches from the run's catalog scope through JoeStar.
