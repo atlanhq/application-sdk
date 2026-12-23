@@ -523,3 +523,42 @@ class TestAzureMsiExtras:
         config = mock_az_cls.call_args.kwargs["config"]
         assert "azure_storage_msi_endpoint" in config
         assert "azure_storage_msi_resource_id" in config
+
+
+class TestAzurePlainHttpWarning:
+    """An Azure binding on plain HTTP warns once, naming the binding only."""
+
+    @pytest.mark.parametrize(
+        ("extra", "reason"),
+        [
+            ({"endpoint": "http://127.0.0.1:10000"}, "http:// endpoint"),
+            ({"useEmulator": "true"}, "useEmulator=true"),
+        ],
+    )
+    @patch("obstore.store.AzureStore")
+    def test_warns_once_per_binding(
+        self,
+        mock_az_cls: MagicMock,
+        tmp_path: Path,
+        extra: dict[str, str],
+        reason: str,
+    ) -> None:
+        components_dir = _write_component(
+            tmp_path,
+            "objectstore",
+            "bindings.azure.blobstorage",
+            {"accountName": "acct", "containerName": "ctr", **extra},
+        )
+        mock_az_cls.return_value = MagicMock()
+        with patch("application_sdk.storage.binding._get_logger") as get_logger:
+            mock_logger = MagicMock()
+            get_logger.return_value = mock_logger
+            create_store_from_binding("objectstore", components_dir=components_dir)
+            create_store_from_binding("objectstore", components_dir=components_dir)
+
+        plain_http = [
+            c for c in mock_logger.warning.call_args_list if "plain HTTP" in c.args[0]
+        ]
+        assert len(plain_http) == 1
+        assert plain_http[0].args[1:] == ("objectstore", reason)
+        assert mock_az_cls.call_args.kwargs["client_options"]["allow_http"] is True
