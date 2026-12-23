@@ -1058,6 +1058,15 @@ class E007Mixin:
             if _is_log_call_stmt(stmt):
                 warned = warned or self._is_sanitized_failure_log(stmt, node)
                 continue
+            readers = carriers | {node.name}
+            if call is not None and any(
+                isinstance(inner, ast.Name) and inner.id in readers
+                for argument in [*call.args, *(kw.value for kw in call.keywords)]
+                for inner in ast.walk(argument)
+            ):
+                # A context/helper call is not itself a durable record, but
+                # does not invalidate a writer that follows on this straight path.
+                continue
             if (
                 isinstance(stmt, (ast.For, ast.AsyncFor))
                 and not stmt.orelse
@@ -1101,7 +1110,9 @@ class E007Mixin:
         binding (imported ``record_residual_failure`` or an app writer,
         :meth:`_is_app_failure_record_call`) — directly or through a local
         built from it (``record = {... str(e) ...}``) — optionally ending in
-        ``return`` / ``return None`` / ``continue``.  Also allowed:
+        ``return`` / ``return None`` / ``continue``. A straight-line call that
+        reads the binding or a tracked carrier is neutral, but never counts as
+        the record itself. Also allowed:
 
         - a ``for`` loop whose body only assigns (``record[attr] = val``);
         - an ``if`` whose every branch records (or follows a record), logs or

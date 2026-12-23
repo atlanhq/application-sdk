@@ -8354,6 +8354,38 @@ def test_e004_e007_no_finding_after_a_durable_failure_record(record: str) -> Non
     assert "E007" not in found
 
 
+_E004_RECORD_SKIP_WITH_PREFIX = """\
+async def consume(item_id):
+    try:
+        return await fetch(item_id)
+    except Exception as error:
+        remember_context(error, item_id)
+        {record}
+        return None
+"""
+
+
+def test_e004_no_finding_when_a_durable_record_follows_a_helper_call() -> None:
+    src = _E004_RECORD_SKIP_WITH_PREFIX.format(
+        record="await write_failure(failure_path, item_id, build_failure_record(item_id, error))"
+    )
+    assert "E004" not in _findings(src)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        "remember_context(error, item_id)",
+        "await write_failure(failure_path, item_id, build_failure_record(item_id))",
+    ],
+)
+def test_e004_still_fires_when_the_record_after_a_helper_call_is_unproven(
+    record: str,
+) -> None:
+    src = _E004_RECORD_SKIP_WITH_PREFIX.format(record=record)
+    assert "E004" in _findings(src)
+
+
 @pytest.mark.parametrize(
     "record",
     [
