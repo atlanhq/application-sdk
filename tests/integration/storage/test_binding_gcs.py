@@ -40,6 +40,11 @@ from tests.integration.storage.conftest import (
 # actually engage — the paths the hermetic storage-testbench emulator can't
 # serve, so GCS large-payload coverage lives here (real GCS, on-demand).
 _LARGE_BYTES = int(os.environ.get("SDK_LARGE_PAYLOAD_MIB", "101")) * 1024 * 1024
+# The large round trip moves the payload four times over the public internet,
+# so it gets its own limit and not the job's 60 s per-test one: a healthy run
+# takes about 30 s, and one slow transfer (a single PUT has taken 58 s) used up
+# the rest. Sized for four transfers at that rate.
+_LARGE_ROUND_TRIP_TIMEOUT_SECONDS = 300
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -97,6 +102,7 @@ async def test_bindings_gcs_type_alias(tmp_path):
 
 
 @pytest.mark.gcs_integration
+@pytest.mark.timeout(_LARGE_ROUND_TRIP_TIMEOUT_SECONDS)
 async def test_large_payload_round_trip(tmp_path):
     """>=100 MiB round-trip against real GCS — the multipart/streaming paths the
     storage-testbench emulator can't serve (hermetic GCS test stays write+read).
