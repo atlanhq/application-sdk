@@ -588,6 +588,24 @@ def _build_temporal_proxy_config(
     return HttpConnectProxyConfig(target_host=target_host, basic_auth=basic_auth)
 
 
+def _log_plaintext_connect(host: str, namespace: str, *, has_auth: bool) -> None:
+    """Log a plaintext connect; warn when an auth token rides on it.
+
+    With auth on and TLS off the bearer token crosses the network in clear
+    text on every call. Behaviour is unchanged; this only makes it visible.
+    """
+    logger.info(
+        "Connecting to Temporal (plaintext): host=%s namespace=%s", host, namespace
+    )
+    if has_auth:
+        logger.warning(
+            "Temporal auth is enabled but TLS is disabled: the auth token is "
+            "sent to %s in plain text. Set ATLAN_TEMPORAL_TLS_ENABLED=true "
+            "unless this is a local development server.",
+            host,
+        )
+
+
 async def create_temporal_client(
     host: str = "localhost:7233",
     namespace: str = "default",
@@ -668,9 +686,7 @@ async def create_temporal_client(
             bool(tls_client_cert_path),
         )
     else:
-        logger.info(
-            "Connecting to Temporal (plaintext): host=%s namespace=%s", host, namespace
-        )
+        _log_plaintext_connect(host, namespace, has_auth=bool(api_key))
 
     # Temporal's client ignores proxy env vars, so forward an HTTP CONNECT proxy
     # explicitly when HTTPS_PROXY/HTTP_PROXY is set (selected by TLS state).
