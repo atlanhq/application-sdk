@@ -2,6 +2,23 @@
 
 All notable changes to `atlan-application-sdk-conformance` are documented here.
 
+## [0.69.0] - 2026-12-22
+
+### Features
+
+- block on orjson in an app's uv.lock [FND-6481] (#5807) ([8eef6e4](https://github.com/atlanhq/application-sdk/commit/8eef6e4))
+- promote O007, O008 and D019 to BLOCK [FND-6481] (#5806) ([9884786](https://github.com/atlanhq/application-sdk/commit/9884786))
+
+### Bug fixes
+
+- remove the six deprecated workflow inputs due in v3.68.0 [FND-6156] (#5810) ([ed8b123](https://github.com/atlanhq/application-sdk/commit/ed8b123))
+- L006 false positive on compliant code (1 repo) (#5804) ([610fb72](https://github.com/atlanhq/application-sdk/commit/610fb72))
+- count a sealed agent_json spec as populated [FND-6543] (#5766) ([9554b4f](https://github.com/atlanhq/application-sdk/commit/9554b4f))
+
+### Other changes
+
+- refactor(json): remove the deprecated orjson hooks and drop orjson from the SDK [FND-6527] (#5805) ([88ef945](https://github.com/atlanhq/application-sdk/commit/88ef945))
+
 ## [0.68.0] - 2026-12-18
 
 ### Features

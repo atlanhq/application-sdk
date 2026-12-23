@@ -56,7 +56,7 @@ import hashlib
 import re
 import tempfile
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -698,10 +698,20 @@ def _append_capped(part: Path, merged: Path, room: int) -> int:
 
 @dataclass(frozen=True)
 class MergeResult:
-    """What :func:`merge_run_skips` (or the fetch-failure merge) produced."""
+    """What :func:`merge_run_skips` (or the fetch-failure merge) produced.
+
+    ``earlier_outside`` is the lines outside the cap (scoped fetch-failure
+    lines, kept or not) the appender read from each of the
+    ``earlier_run_prefixes``' parts, in order.
+    """
 
     key: str | None
     kept: int
+    earlier_outside: tuple[int, ...] = ()
+
+
+#: Object-store listings ``merge_run_log`` runs at once for a long chain.
+_LIST_CONCURRENCY: Final = 16
 
 
 @dataclass(frozen=True)
@@ -744,13 +754,15 @@ async def merge_run_skips(run_prefix: str, scratch_dir: str) -> MergeResult:
     return await merge_run_log(run_prefix, scratch_dir, SKIPPED_RECORDS_LAYOUT)
 
 
-#: Appends one downloaded part to the merged file: ``(part, merged, room)`` ->
-#: (lines appended that count against the cap, lines appended outside it).
-_PartAppender = Callable[[Path, Path, int], tuple[int, int]]
+#: Appends one downloaded part to the merged file: ``(part, merged file, room)``
+#: -> (lines in the cap, lines kept outside it[, lines outside it read]).
+#: The third value is optional so a two-value appender written against 3.65
+#: keeps working; without it, the lines kept outside the cap count as read.
+_PartAppender = Callable[[Path, Path, int], "tuple[int, int] | tuple[int, int, int]"]
 
 
-def _capped_only(part: Path, merged: Path, room: int) -> tuple[int, int]:
-    return _append_capped(part, merged, room), 0
+def _capped_only(part: Path, merged: Path, room: int) -> tuple[int, int, int]:
+    return _append_capped(part, merged, room), 0, 0
 
 
 async def merge_run_log(
@@ -758,6 +770,7 @@ async def merge_run_log(
     scratch_dir: str,
     layout: RunLogLayout,
     append: _PartAppender | None = None,
+    earlier_run_prefixes: Sequence[str] = (),
 ) -> MergeResult:
     """Concatenate one run log's parts into one capped file and register the artifact.
 
@@ -768,6 +781,12 @@ async def merge_run_log(
     ``append`` replaces the default per-part copy when a log keeps some lines
     outside the cap (the fetch-failures log keeps every scoped line). It is
     then called for every part, even once the cap is full.
+
+    ``earlier_run_prefixes`` are the prefixes of earlier runs of the same
+    workflow (a ``continue_with`` chain). Their parts are merged first, in
+    the given order, then this run's; the merged file is written under
+    ``run_prefix`` only. The prefixes are listed at most
+    :data:`_LIST_CONCURRENCY` at a time.
     """
     from application_sdk._runtime.offload import (  # noqa: PLC0415 — keep the workflow sandbox import set small
         run_in_thread,
@@ -778,9 +797,21 @@ async def merge_run_log(
         upload_file,
     )
 
-    parts = sorted(await list_data_keys(f"{run_prefix}/{layout.parts_dir}/"))
+    gate = asyncio.Semaphore(_LIST_CONCURRENCY)
+
+    async def _list(prefix: str) -> list[str]:
+        async with gate:
+            return sorted(await list_data_keys(f"{prefix}/{layout.parts_dir}/"))
+
+    # gather returns in argument order: earlier runs first, in chain order.
+    listed = await asyncio.gather(
+        *(_list(prefix) for prefix in (*earlier_run_prefixes, run_prefix))
+    )
+    earlier = len(earlier_run_prefixes)
+    earlier_outside = [0] * earlier
+    parts = [(owner, key) for owner, found in enumerate(listed) for key in found]
     if not parts:
-        return MergeResult(key=None, kept=0)
+        return MergeResult(key=None, kept=0, earlier_outside=tuple(earlier_outside))
 
     work = Path(scratch_dir) / f"{layout.artifact}-merge"
     merged = work / layout.file_name
@@ -788,15 +819,17 @@ async def merge_run_log(
     await run_in_thread(merged.write_bytes, b"")  # truncate a retried attempt's file
 
     kept = capped = 0
-    for index, part_key in enumerate(parts):
+    for index, (owner, part_key) in enumerate(parts):
         room = MAX_SKIPPED_RECORDS - capped
         if room <= 0 and append is None:
             break
         local_part = work / f"part-{index}.ndjson"
         await download_file(part_key, local_path=local_part)
-        in_cap, outside = await run_in_thread(
-            append or _capped_only, local_part, merged, room
-        )
+        counts = await run_in_thread(append or _capped_only, local_part, merged, room)
+        in_cap, outside = counts[0], counts[1]
+        read = counts[2] if len(counts) > 2 else outside
+        if owner < earlier:
+            earlier_outside[owner] += read
         capped, kept = capped + in_cap, kept + in_cap + outside
 
     key = f"{run_prefix}/{layout.file_name}"
@@ -804,4 +837,4 @@ async def merge_run_log(
     get_outputs().add_artifact(
         Artifact(name=layout.artifact, path=key, display_name=layout.display_name)
     )
-    return MergeResult(key=key, kept=kept)
+    return MergeResult(key=key, kept=kept, earlier_outside=tuple(earlier_outside))

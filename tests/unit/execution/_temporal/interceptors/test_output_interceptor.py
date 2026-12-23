@@ -24,6 +24,7 @@ from application_sdk.execution._temporal.interceptors.outputs import (
     OutputActivityInboundInterceptor,
     OutputInterceptor,
     OutputWorkflowInboundInterceptor,
+    _RunRecordsOnlyWorkflowInboundInterceptor,
 )
 from application_sdk.execution._temporal.worker import build_interceptors
 from application_sdk.execution.settings import InterceptorSettings
@@ -41,6 +42,7 @@ from application_sdk.outputs import (
     skip_record,
 )
 from application_sdk.outputs.fetch_failures import (
+    _FETCH_FAILURES_SCOPED_UPLOADED_METRIC,
     FETCH_FAILURES_LAYOUT,
     FETCH_FAILURES_METRIC,
 )
@@ -494,6 +496,51 @@ class TestOutputWorkflowInboundInterceptor:
             "metrics": {"count": 80, "other": 10},
             "artifacts": {"a": "p"},
         }
+
+    async def test_the_private_scoped_uploaded_metric_is_not_a_run_output(
+        self, interceptor, outbound, mock_next_inbound, mock_next_outbound
+    ):
+        """Only ``App.continue_with`` reads it; the run's result never carries it."""
+        mock_next_outbound.start_activity.side_effect = [
+            self._completed(
+                _TaskOutput(
+                    rows=1,
+                    metrics={
+                        FETCH_FAILURES_METRIC: 2,
+                        _FETCH_FAILURES_SCOPED_UPLOADED_METRIC: 1,
+                    },
+                )
+            )
+        ]
+
+        async def run(input):
+            await outbound.start_activity(mock.MagicMock())
+            return {"base": "data"}
+
+        mock_next_inbound.execute_workflow.side_effect = run
+
+        result = await interceptor.execute_workflow(ExecuteInput())
+
+        assert result["metrics"] == {FETCH_FAILURES_METRIC: 2}
+
+    async def test_the_private_metric_is_stripped_from_a_returned_task_output(
+        self, mock_next_inbound
+    ):
+        """Records-only mode: run() returning a task's Output unchanged."""
+        task_out = _TaskOutput(
+            rows=1,
+            metrics={
+                FETCH_FAILURES_METRIC: 2,
+                _FETCH_FAILURES_SCOPED_UPLOADED_METRIC: 1,
+            },
+        )
+        mock_next_inbound.execute_workflow.return_value = task_out
+        interceptor = _RunRecordsOnlyWorkflowInboundInterceptor(mock_next_inbound)
+
+        result = await interceptor.execute_workflow(ExecuteInput())
+
+        assert result.metrics == {FETCH_FAILURES_METRIC: 2}
+        assert result.rows == 1
 
     async def test_handle_already_done_when_returned_is_still_merged(
         self, interceptor, outbound, mock_next_inbound, mock_next_outbound

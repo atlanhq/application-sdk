@@ -1,45 +1,91 @@
-"""Disk-full nested in a wrapping exception still surfaces as disk-full."""
+"""A full local volume reached through a wrapped error while materializing state.
+
+A download client can wrap the ``OSError`` it hit while writing the previous
+state onto the worker's local volume. The disk-full error must still surface
+as the typed disk-full error, not as a state-download failure, and on a
+Self-Deployed Runtime agent as the agent-owned variant (a production RCA).
+"""
+
+from __future__ import annotations
 
 import errno
 import os
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from application_sdk import constants
 from application_sdk.common import atomic
-from application_sdk.common.incremental.incremental_errors import StateDownloadError
 from application_sdk.common.incremental.state.state_writer import (
     materialize_previous_state,
 )
-from application_sdk.errors import DiskFullError
+from application_sdk.errors import DiskFullError, SdrDiskFullError
 
 
-def _store(exc: BaseException) -> MagicMock:
+class _DownloadClientError(Exception):
+    """Stands in for a storage client's own error type."""
+
+
+def _enospc() -> OSError:
+    path = os.path.join(
+        atomic.TEMPORARY_PATH,
+        "artifacts/apps/example-app/workflows/example-run-extract",
+    )
+    return OSError(errno.ENOSPC, "No space left on device", path)
+
+
+def _wrapped(inner: BaseException) -> _DownloadClientError:
+    try:
+        try:
+            raise inner
+        except BaseException as exc:
+            raise _DownloadClientError("download failed") from exc
+    except _DownloadClientError as wrapper:
+        return wrapper
+
+
+def _store_raising(exc: BaseException) -> MagicMock:
     store = MagicMock()
-    store.s3_prefix = "persistent-artifacts/apps/example-app/connection/c"
-    store.probe = AsyncMock(return_value=MagicMock(name="snapshot"))
+    store.s3_prefix = "persistent-artifacts/apps/example-app/current-state"
+    store.probe = AsyncMock(return_value=MagicMock())
     store.materialize = AsyncMock(side_effect=exc)
     return store
 
 
-def _wrapped_enospc() -> RuntimeError:
-    path = os.path.join(atomic.TEMPORARY_PATH, "artifacts/x/previous_state/y")
+async def _raised_by(coro) -> BaseException:
     try:
-        try:
-            raise OSError(errno.ENOSPC, "No space left on device", path)
-        except OSError as inner:
-            raise RuntimeError("chunk write failed") from inner
-    except RuntimeError as outer:
-        return outer
+        await coro
+    except BaseException as exc:  # noqa: BLE001 - the test inspects whatever escapes
+        return exc
+    pytest.fail("materialize_previous_state returned instead of raising")
 
 
-async def test_enospc_in_the_cause_chain_surfaces_as_disk_full(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(constants, "ENABLE_ATLAN_UPLOAD", False)
-    with pytest.raises(DiskFullError) as raised:
-        await materialize_previous_state(_store(_wrapped_enospc()), tmp_path / "p")
-    assert not isinstance(raised.value, StateDownloadError)
-    assert isinstance(raised.value, DiskFullError)
+async def test_wrapped_enospc_surfaces_as_disk_full(tmp_path: Path) -> None:
+    store = _store_raising(_wrapped(_enospc()))
+
+    raised = await _raised_by(materialize_previous_state(store, tmp_path / "prev"))
+
+    assert isinstance(raised, DiskFullError), type(raised).__name__
+    assert raised.code == "RESOURCE_EXHAUSTED_DISK_FULL"
+
+
+async def test_wrapped_typed_disk_full_is_surfaced_unchanged(tmp_path: Path) -> None:
+    disk_full = DiskFullError(
+        message="local write failed: no space left on device",
+        path=os.path.join(atomic.TEMPORARY_PATH, "x"),
+        operation="local write",
+    )
+    store = _store_raising(_wrapped(disk_full))
+
+    raised = await _raised_by(materialize_previous_state(store, tmp_path / "prev"))
+
+    assert raised is disk_full
+
+
+async def test_enospc_on_sdr_agent_surfaces_as_sdr_disk_full(tmp_path: Path) -> None:
+    store = _store_raising(_enospc())
+
+    with patch.object(atomic, "is_sdr_worker", return_value=True):
+        raised = await _raised_by(materialize_previous_state(store, tmp_path / "prev"))
+
+    assert isinstance(raised, SdrDiskFullError), type(raised).__name__

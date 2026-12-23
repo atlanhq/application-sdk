@@ -1222,9 +1222,25 @@ jobs:
           # commit the image was NOT built from. It is the same value baked into
           # app/atlan_build.json, so the label a puller reads and the identity
           # the pod reports cannot disagree.
+          #
+          # The com.atlan.build.* labels record the run that BUILT the image, for
+          # the SLSA provenance attest_image.py attaches at publish. A release
+          # that promotes a scanned bump-PR candidate does not rebuild, so the
+          # release run's own context would name the wrong run, ref and base
+          # digest; labels travel with the image through promotion and the
+          # crane copy, so provenance read from them is right either way.
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.prepare.outputs.commit_sha }}
+            com.atlan.build.repository-id=${{ github.repository_id }}
+            com.atlan.build.repository-owner-id=${{ github.repository_owner_id }}
+            com.atlan.build.ref=${{ inputs.ref || github.ref }}
+            com.atlan.build.workflow-ref=${{ github.workflow_ref }}
+            com.atlan.build.event-name=${{ github.event_name }}
+            com.atlan.build.runner-environment=${{ runner.environment }}
+            com.atlan.build.run-id=${{ github.run_id }}
+            com.atlan.build.run-attempt=${{ github.run_attempt }}
+            com.atlan.build.base-build-contexts=${{ needs.prepare.outputs.base_build_contexts }}
           # The git token reaches the build ONLY as a BuildKit secret, never as a
           # build arg. Build args are recorded in image config and are readable
           # via `docker history` by anyone who can pull the image, so the
@@ -1247,7 +1263,9 @@ jobs:
     # candidate (build skipped on purpose).
     if: ${{ !failure() && !cancelled() && needs.prepare.result == 'success' && (needs.build.result == 'success' || needs.prepare.outputs.promote_source != '') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 20, not 10: the SDR path now also pulls each platform's layers for the
+    # SBOM (attest_image.py), and large connector images take minutes to fetch.
+    timeout-minutes: 20
     # A job-level `permissions` block REPLACES the workflow-level default, so we
     # re-declare what merge needs. `id-token: write` is required for cosign
     # keyless signing of the Docker Hub image (OIDC token exchange with Fulcio).
@@ -1405,6 +1423,31 @@ jobs:
           set -euo pipefail
           cosign sign --yes "${DIGEST_REF}"
           echo "Signed (keyless): ${DIGEST_REF}"
+
+      # SBOM + SLSA provenance for the signed Docker Hub digest. Customer
+      # security reviews ask for both; the build steps set `provenance: false`
+      # because buildx attestations would not survive manifest.py + crane copy,
+      # so they are attached here, keyless like the signature. Trivy is the
+      # repo's pinned CLI (test_trivy_image_scan.py holds this copy to it); SBOM
+      # mode runs no vuln scan, so no DB is needed.
+      - name: Install Trivy (SBOM)
+        if: needs.prepare.outputs.enable_sdr == 'true'
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.70.0
+          cache: true
+
+      - name: Attest SBOM and provenance (cosign keyless)
+        if: needs.prepare.outputs.enable_sdr == 'true'
+        env:
+          DIGEST_REF: ${{ steps.dockerhub_push.outputs.digest_ref }}
+        # Provenance comes from the image's com.atlan.build.* labels (set by the
+        # build job), not this run: a promoted release candidate was built by
+        # another run, from another ref.
+        run: |
+          python3 .sdk-entrypoint/.github/scripts/attest_image.py \
+            --image "${DIGEST_REF}" \
+            --workdir "${RUNNER_TEMP}/attestations"
 
       - name: Summary
         run: |

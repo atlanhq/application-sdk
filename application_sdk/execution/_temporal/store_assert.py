@@ -75,6 +75,7 @@ STORE_ASSERT_ROOTS: tuple[str, ...] = (
     "artifacts/apps",
     "persistent-artifacts",
     "connection-cache",
+    "system_apps",
 )
 """Roots an expectation may look under. A prefix must name something strictly
 below one of them, so no single check can enumerate a whole root."""

@@ -124,8 +124,9 @@ routing, polling, grading and teardown are unchanged.
   the app used. The harness then reads that node's verdict back from AE and
   grades it. If the verdict can't be read, the test fails as unreadable, never
   as a pass.
-  - Prefixes must sit strictly below `artifacts/apps/`, `persistent-artifacts/`
-    or `connection-cache/`.
+  - Prefixes must sit strictly below `artifacts/apps/`, `persistent-artifacts/`,
+    `connection-cache/` or `system_apps/`. System apps keep their own
+    per-connection state under `system_apps/`.
   - A suite can declare at most 20 claims.
   - `ABSENT` is strict: it also counts zero-byte folder markers, including one
     at the prefix itself.

@@ -19,10 +19,10 @@ remediability.
 The fingerprint-set of all unsuppressed FAILING O-series results in the
 current working tree, as reported by `suite.runner --series O`.
 
-O-series rules are WARN-tier, so in **default** mode this facet is typically
-empty (warnings do not fail the gate).  In **strict** mode the fingerprint-set
-includes unsuppressed WARNING results, which is where O001 remediation
-actually runs.
+Most O-series rules are WARN-tier; O007 and O008 are BLOCK-tier (FND-6481),
+so in **default** mode this facet holds only their FAILING results (warnings do
+not fail the gate).  In **strict** mode the fingerprint-set also includes
+unsuppressed WARNING results, which is where O001 remediation actually runs.
 
 This facet's fingerprint moves when any O-series finding is resolved (fixed or
 suppressed with justification) or when new ones appear.  An unchanged

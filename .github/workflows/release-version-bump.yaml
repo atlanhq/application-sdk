@@ -36,11 +36,6 @@ on:
         required: false
         type: string
         default: "release"
-      sdk_scripts_ref:
-        description: "Deprecated and ignored (FND-4905): the SDK helper scripts are always checked out from main, like the @main this reusable is called at, so a caller cannot pin them to another ref. Still declared so callers that pass it keep validating. Will be removed in v3.68.0 (FND-6156)."
-        required: false
-        type: string
-        default: "main"
       first_release_version:
         description: "Minimum version for an app's *first* release (a repo with no v* tag yet). Apps are scaffolded at 0.1.0, so without this their first ever release would be 0.2.0; a first release is a 1.0.0 event. Applied as a floor, not an assignment — an app already at or past it keeps bumping normally. Set to an empty string to disable and use the plain conventional-commit bump."
         required: false

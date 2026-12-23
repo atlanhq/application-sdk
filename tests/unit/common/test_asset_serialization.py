@@ -27,7 +27,6 @@ from application_sdk.common.asset_serialization import (
     NestedDictAsset,
     _json_enc_hook,
     entity_bytes,
-    orjson_default,
     raw_record_bytes,
 )
 from application_sdk.common.entity_envelope import EntityEnvelopePolicy, EnvelopeShape
@@ -760,17 +759,11 @@ class TestJsonEncHook:
             (b"hello", b'{"n":"hello"}'),
         ],
     )
-    def test_legacy_encoders_still_accept_the_deprecated_hooks(self, value, expected):
-        # Callers still on orjson pass it as ``default=``; msgspec.Raw is not
-        # something orjson can encode, so the hook must hand back a Fragment.
-        orjson = pytest.importorskip("orjson")
-
-        from application_sdk.templates.sql_app import _orjson_default
-
-        for hook in (orjson_default, _orjson_default):
-            with pytest.warns(DeprecationWarning, match="raw_record_bytes"):
-                assert orjson.dumps({"n": value}, default=hook) == expected
+    def test_enc_hook_output_encodes_to_the_wire_bytes(self, value, expected):
+        # The bytes the removed orjson hooks wrote (FND-6527): the hook's output
+        # and the raw-JSONL encoder both still produce them.
         assert msgspec.json.encode({"n": _json_enc_hook(value)}) == expected
+        assert raw_record_bytes({"n": value}) == expected + b"\n"
 
     def test_msgspec_never_calls_an_enc_hook_for_decimal_or_bytes(self):
         # Why the hook is private and SQL rows go through raw_record_bytes:
@@ -837,7 +830,7 @@ class TestJsonEncHook:
         assert out == "café"
         mock_logger.warning.assert_not_called()
 
-    def test_unknown_type_raises_typeerror_for_the_orjson_protocol(self):
+    def test_unknown_type_raises_typeerror_for_the_msgspec_protocol(self):
         with pytest.raises(TypeError):
             _json_enc_hook(NotAnAsset(name="x"))
 

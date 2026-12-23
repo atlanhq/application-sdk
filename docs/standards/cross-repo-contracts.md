@@ -264,7 +264,7 @@ renaming existing ones.
 | | |
 |---|---|
 | **Produced by** | `record_fetch_failure` and `persist_activity_fetch_failures` in `application_sdk/outputs/fetch_failures.py`, merged by `merge_run_log`; scheduled by `App.merge_fetch_failures` ([ADR-0022](../adr/0022-skipped-record-capture.md)) |
-| **Layout** | `{run prefix}/fetch-failures.ndjson` (merged, one per run), `{run prefix}/fetch-failures/parts/{activity_id}.ndjson`, and `{run prefix}/fetch-failures.incomplete.json`, written as `{"pending": true}` (plus `"unpersisted"`) before the merge, overwritten with `{"truncated": N, "unpersisted": M}` (scoped lines) when a scoped line may be missing, and deleted otherwise (a present marker means "incomplete"; lost unscoped lines are metrics only); the run prefix is `WORKFLOW_OUTPUT_PATH_TEMPLATE`. the workflow sets `PublishInputMixin.fetch_failures_path` (the merged file's key) and `fetch_failure_count` (the run's `fetch-failures` count; `-1` unknown) on the result |
+| **Layout** | `{run prefix}/fetch-failures.ndjson` (merged, one per run), `{run prefix}/fetch-failures/parts/{activity_id}.ndjson`, and `{run prefix}/fetch-failures.incomplete.json`, written as `{"pending": true}` (plus `"unpersisted"`) before the merge, overwritten with `{"truncated": N, "unpersisted": M}` (scoped lines; plus `"missing_runs"` when an earlier run of a `continue_with` chain has fewer scoped lines in its parts than it uploaded) when a scoped line may be missing, and deleted otherwise (a present marker means "incomplete"; lost unscoped lines are metrics only); the run prefix is `WORKFLOW_OUTPUT_PATH_TEMPLATE`. the workflow sets `PublishInputMixin.fetch_failures_path` (the merged file's key) and `fetch_failure_count` (the run's `fetch-failures` count; `-1` unknown) on the result. Across `continue_with`, the counts, earlier run IDs and each run's uploaded scoped-line count (`lines`, required) travel in the memo key `fetch_failures_carry`, and the final run's merged file and `fetch_failure_count` cover the whole chain (chain-wide, not per run) |
 | **Line shape** | `{"record_id", "entity_type", "reason", "endpoint", "http_status", "detail", "scope"}`; `reason` is a `FetchFailureReason` value (`source_unavailable`, `not_found`, `forbidden`, `rate_limited`, `invalid_request`); `scope` is `null` or `{"prefix": <qualified-name prefix>, "types": null \| [<type name>, ...]}` (`FetchFailureScope`; spaces allowed; `types` sorted and deduplicated), kept once per (prefix, types, reason) outside the line cap; `detail` is capped as for skipped records (2 KB of UTF-8, `…[truncated N bytes]` marker) |
 | **Run outputs** | artifact `fetch-failures`; metrics `fetch-failures`, `fetch-failures-<reason>` (kebab-case), `fetch-failures-truncated`, `fetch-failures-unpersisted`, `fetch-failures-scoped-truncated`, `fetch-failures-scoped-unpersisted`, `fetch-failures-scoped-duplicates`; status `partial_success` |
 | **Read by** | Run-output consumers (the Automation Engine UI), anyone aggregating extraction gaps across the fleet, and the Publish App (through `fetch_failures_path`, once a connector's AE manifest maps it), which keeps cached assets inside a line's `scope` and skips deletes when the incomplete marker exists |
@@ -655,10 +655,10 @@ Rollout rules, because the producers and the reader ship separately:
   fields: released senders read only them.
 - **The routing keys stay in the clear.** Heracles routes on `agent-name`,
   and the Automation Engine's preflight checks `agent-type`. Workflow code here
-  routes a sealed spec to the agent path on `may_be_populated()` without
-  opening it; `is_populated()` is False for a sealed spec, and resolution
-  decides on the opened spec, so a sealed name-only placeholder is treated
-  like a plaintext one.
+  routes a sealed spec to the agent path without opening it: `is_populated()`
+  is True for a named sealed spec, so app code that routes on it keeps
+  working once the sender seals. Resolution decides on the opened spec, so a
+  sealed name-only placeholder is treated like a plaintext one.
 - **Open only in activity code.** The workflow input, every activity input the
   SDK copies it into (`credential_ref`), and the preflight snapshot carry
   ciphertext; the opened spec stays in the activity's memory.

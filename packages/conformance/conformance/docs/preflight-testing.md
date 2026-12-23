@@ -12,7 +12,7 @@ Run the checks:
 uv run atlan-application-sdk-conformance detect --repo . --series F --output preflight.sarif
 ```
 
-`--with-tests`, `--preflight-report`, `--test-timeout` and `--test-python` were removed from the CLI in v0.40.0, as were the detect action's `with-tests` input and the pytest plugin's `--preflight-report` / `--preflight-rules` options. The reusable conformance workflow still accepts `with-tests` as a no-op, because a reusable rejects an undeclared input at startup.
+`--with-tests`, `--preflight-report`, `--test-timeout` and `--test-python` were removed from the CLI in v0.40.0, as were the detect action's `with-tests` input and the pytest plugin's `--preflight-report` / `--preflight-rules` options. The reusable conformance workflow's no-op `with-tests` input was removed in SDK v3.68.0; a caller that still passes it fails at startup, so delete it from the caller.
 
 ## Defining a scenario
 

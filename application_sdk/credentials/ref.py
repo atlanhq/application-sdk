@@ -181,7 +181,7 @@ class CredentialRef(BaseModel, frozen=True):
         # A sealed spec routes to the agent here, unopened: workflow code never
         # opens it. The resolver opens it in the activity and refuses a sealed
         # name-only placeholder there, as this refuses a plaintext one.
-        agent_populated = agent is not None and agent.may_be_populated()
+        agent_populated = agent is not None and agent.is_populated()
 
         if method == "agent" and agent_populated:
             return cls(agent_spec=agent)
@@ -302,11 +302,11 @@ class CredentialRef(BaseModel, frozen=True):
         spec = normalize_agent_json(workflow_args.get("agent_json"))
         guid = workflow_args.get("credential_guid") or ""
         if method == "agent" and spec is not None and spec.is_populated():
+            if spec.sealed is not None:
+                # Decided once the resolver opens it, which falls back to the
+                # GUID carried here if it turns out to be a placeholder.
+                return cls(agent_spec=spec, credential_guid=guid)
             return cls(agent_spec=spec)
-        if method == "agent" and spec is not None and spec.may_be_populated():
-            # Sealed: decided once the resolver opens it, which falls back to
-            # the GUID carried here if it turns out to be a placeholder.
-            return cls(agent_spec=spec, credential_guid=guid)
 
         if guid:
             return cls(
@@ -412,7 +412,11 @@ def _names_a_credential(source: object) -> bool:
     if isinstance(method, str) and method.strip().lower() == "agent":
         return True
     agent = getattr(source, "agent_json", None)
-    return isinstance(agent, AgentCredentialSpec) and agent.is_populated()
+    return (
+        isinstance(agent, AgentCredentialSpec)
+        and agent.sealed is None
+        and agent.is_populated()
+    )
 
 
 def _route_named_credential(source: object) -> CredentialRef | None:

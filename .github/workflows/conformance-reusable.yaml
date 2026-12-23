@@ -281,19 +281,6 @@ on:
         required: false
         default: false
         type: boolean
-      with-tests:
-        description: >
-          Deprecated no-op.  Kept so a caller that still passes it keeps
-          working: a reusable rejects an undeclared input at startup, with no
-          check run to say why.  Nothing reads it.  Conformance
-          checks that the preflight scenarios are defined (F016 reads their
-          registrations statically, and a fully defined matrix clears F019's
-          value-level gaps); whether those tests pass is the test gate's measure,
-          so no conformance series syncs an environment or runs pytest for it.
-          Will be removed in v3.68.0 (FND-6156).
-        required: false
-        default: false
-        type: boolean
     secrets:
       ORG_PAT_GITHUB:
         required: false

@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 74 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 61 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 251 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 250 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 108 |
@@ -37,7 +37,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.preflight` | _(no description)_ | 78 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 31 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 150 |
-| `application_sdk.templates` | SQL metadata extractor templates and their contracts | 33 |
+| `application_sdk.templates` | SQL metadata extractor templates and their contracts | 32 |
 | `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 528 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
@@ -2586,14 +2586,6 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `get_safe_num_threads()`
 - **Summary:** Get recommended number of threads for parallel processing.
 - **Defined in:** `application_sdk/common/concurrency.py`
-
-#### `orjson_default` (deprecated)
-
-- **Deprecated:** orjson_default is deprecated. Use raw_record_bytes for SQL rows: passing a hook to msgspec does not convert Decimal or bytes, which msgspec encodes natively. Will be removed in v3.68.0. Do not use in new code.
-- **Import:** `from application_sdk.common.asset_serialization import orjson_default`
-- **Signature:** `orjson_default(obj: Any) -> Any`
-- **Summary:** Keep the legacy encoder's Fragment contract until consumers migrate.
-- **Defined in:** `application_sdk/common/asset_serialization.py`
 
 #### `persist_marker_to_storage` (deprecated)
 
@@ -9365,7 +9357,7 @@ Output collectors and record models for Automation Engine
 #### `MergeResult`
 
 - **Import:** `from application_sdk.outputs.skipped import MergeResult`
-- **Signature:** `class MergeResult(key: str | None, kept: int) -> None`
+- **Signature:** `class MergeResult(key: str | None, kept: int, earlier_outside: tuple[int, ...] = ()) -> None`
 - **Summary:** What :func:`merge_run_skips` (or the fetch-failure merge) produced.
 - **Defined in:** `application_sdk/outputs/skipped.py`
 
@@ -11769,14 +11761,6 @@ SQL metadata extractor templates and their contracts
 - **Signature:** `marker_to_wire(marker: str | None) -> str`
 - **Summary:** Encode a Python marker for a task contract: ``None`` becomes ``""``.
 - **Defined in:** `application_sdk/templates/contracts/incremental_sql.py`
-
-#### `_orjson_default` (deprecated)
-
-- **Deprecated:** _orjson_default is deprecated. Use application_sdk.common.asset_serialization.raw_record_bytes for SQL rows: passing a hook to msgspec does not convert Decimal or bytes, which msgspec encodes natively. Will be removed in v3.68.0. Do not use in new code.
-- **Import:** `from application_sdk.templates.sql_app import _orjson_default`
-- **Signature:** `_orjson_default(obj: object) -> object`
-- **Summary:** Preserve the historical SQL template import and its Fragment return type.
-- **Defined in:** `application_sdk/templates/sql_app.py`
 
 ### Constants and Enums
 

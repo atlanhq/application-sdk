@@ -197,9 +197,8 @@ fixed in this skill, except the **owner decisions**.
     app's directory in the same change, or it is a **live transformer** site.
   - `TransformerNotImplementedError` in an `except` or `isinstance` →
     `application_sdk.errors.UnimplementedError` (its base).
-  - An SDK private that has a public alias for the same object, for example
-    `application_sdk.templates.sql_app._orjson_default` →
-    `application_sdk.common.asset_serialization.orjson_default`.
+  - An SDK private that has a public alias for the same object → that public
+    name.
   - Third-party privates with a public home, for example
     a library's private submodule → the public package that re-exports the
     name (check the name imports from it at the locked version), or

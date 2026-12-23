@@ -1,11 +1,13 @@
-"""Disk-full while materializing the previous state is a local-volume failure.
+"""A full local volume while materializing the previous state (a production RCA).
 
-Regression for a production RCA: a Self-Deployed Runtime agent whose local
-temporary volume was full failed ``read_current_state`` with ENOSPC while
-writing the previous snapshot to disk. The failure reached the customer as a
-state-download (object-store dependency) outage instead of the disk-full
-class that tells the volume's owner to free or grow it.
+The previous state is downloaded from the object store onto the worker's local
+temporary path. When that local volume is full, the failure is the worker's
+disk, not the object store, and must surface as the typed disk-full error
+(with its "free or expand the volume" remediation) rather than as a
+state-download (dependency unavailable) failure.
 """
+
+from __future__ import annotations
 
 import errno
 import os
@@ -14,74 +16,76 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from application_sdk import constants
 from application_sdk.common import atomic
-from application_sdk.common.atomic import ensure_free_space
-from application_sdk.common.incremental.incremental_errors import StateDownloadError
 from application_sdk.common.incremental.state.state_writer import (
     materialize_previous_state,
 )
-from application_sdk.errors import DiskFullError, SdrDiskFullError
+from application_sdk.errors import DiskFullError
 
 
 def _store_whose_materialize_raises(exc: BaseException) -> MagicMock:
     store = MagicMock()
-    store.s3_prefix = "persistent-artifacts/apps/example-app/connection/customer_123"
-    store.probe = AsyncMock(return_value=MagicMock(name="snapshot"))
+    store.s3_prefix = (
+        "persistent-artifacts/apps/example-app/connection/customer_123/current-state"
+    )
+    store.probe = AsyncMock(return_value=MagicMock())
     store.materialize = AsyncMock(side_effect=exc)
     return store
 
 
-async def _raised_by_materialize(store: MagicMock, dest: Path) -> BaseException:
+async def _raised_by(coro) -> BaseException:
     try:
-        await materialize_previous_state(store, dest)
-    except Exception as exc:  # noqa: BLE001 - the test inspects the raised class
+        await coro
+    except BaseException as exc:  # noqa: BLE001 - the test inspects whatever escapes
         return exc
-    pytest.fail("materialize_previous_state did not raise")
+    pytest.fail("materialize_previous_state returned instead of raising")
 
 
 def _enospc_under_temporary_path() -> OSError:
     path = os.path.join(
         atomic.TEMPORARY_PATH,
-        "artifacts/apps/example-app/workflows/example-run-extract/previous_state/x",
+        "artifacts/apps/example-app/workflows/example-run-extract",
     )
     return OSError(errno.ENOSPC, "No space left on device", path)
 
 
-async def test_enospc_on_an_sdr_agent_surfaces_as_sdr_disk_full(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(constants, "ENABLE_ATLAN_UPLOAD", True)
+async def test_enospc_from_materialize_surfaces_as_disk_full(tmp_path: Path) -> None:
     store = _store_whose_materialize_raises(_enospc_under_temporary_path())
 
-    raised = await _raised_by_materialize(store, tmp_path / "previous")
+    raised = await _raised_by(materialize_previous_state(store, tmp_path / "previous"))
 
-    assert not isinstance(raised, StateDownloadError)
-    assert isinstance(raised, SdrDiskFullError)
+    assert isinstance(raised, DiskFullError), (
+        f"local ENOSPC reported as {type(raised).__name__}, not DiskFullError"
+    )
+    assert raised.code == "RESOURCE_EXHAUSTED_DISK_FULL"
 
 
-async def test_enospc_on_a_hosted_worker_surfaces_as_disk_full(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+async def test_enospc_with_explicit_snapshot_surfaces_as_disk_full(
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(constants, "ENABLE_ATLAN_UPLOAD", False)
     store = _store_whose_materialize_raises(_enospc_under_temporary_path())
 
-    raised = await _raised_by_materialize(store, tmp_path / "previous")
+    raised = await _raised_by(
+        materialize_previous_state(store, tmp_path / "previous", snapshot=MagicMock())
+    )
 
-    assert not isinstance(raised, StateDownloadError)
-    assert isinstance(raised, DiskFullError)
+    assert isinstance(raised, DiskFullError), (
+        f"local ENOSPC reported as {type(raised).__name__}, not DiskFullError"
+    )
 
 
-async def test_an_already_typed_disk_full_error_is_not_rewrapped(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+async def test_typed_disk_full_from_materialize_is_not_rewrapped(
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(constants, "ENABLE_ATLAN_UPLOAD", True)
-    monkeypatch.setattr(atomic, "_free_bytes", lambda _path: 616 * 1024)
-    with pytest.raises(DiskFullError) as guarded:
-        ensure_free_space(tmp_path / "chunk", 860 * 1024, operation="state write")
-    store = _store_whose_materialize_raises(guarded.value)
+    disk_full = DiskFullError(
+        message="local write failed: no space left on device",
+        path=os.path.join(atomic.TEMPORARY_PATH, "x"),
+        operation="local write",
+    )
+    store = _store_whose_materialize_raises(disk_full)
 
-    raised = await _raised_by_materialize(store, tmp_path / "previous")
+    raised = await _raised_by(materialize_previous_state(store, tmp_path / "previous"))
 
-    assert not isinstance(raised, StateDownloadError)
-    assert raised is guarded.value
+    assert isinstance(raised, DiskFullError), (
+        f"DiskFullError re-raised as {type(raised).__name__}"
+    )

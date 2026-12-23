@@ -111,6 +111,7 @@ NAMED_ABSENT: Mapping[tuple[str, str], Absent] = {
     ("P055", "metabase_questions"): Absent("the mapper never populates it"),
     ("P059", "json.dumps"): Absent("no field holds a json.dumps string"),
     ("B009", "application_sdk.test_utils"): Absent("removed from the SDK"),
+    ("D020", "orjson"): Absent("the SDK's own lock resolves none since #5805"),
 }
 
 _FILE_EXT = r"(?:py|pkl|ya?ml|json|jsonl|toml|sql|lock|cfg|txt|md|sh)"
