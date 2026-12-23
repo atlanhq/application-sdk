@@ -219,7 +219,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.15"
+          version: "0.13.16"
 
       # The only step that holds the token: it mirror-clones the private deps
       # into $RUNNER_TEMP/git-mirrors and exits, so no build backend uv runs
