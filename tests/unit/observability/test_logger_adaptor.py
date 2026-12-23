@@ -884,8 +884,16 @@ class TestAsyncErrorFlushIsBounded:
                 requested_flushes += 1
                 await run_requested_flush(request)
 
-            with mock.patch.object(
-                owner, "_run_requested_flush", _counted_requested_flush
+            # The bound is on batches handed to the store, not on uploads: one
+            # flush uploads a file per hour partition, so a burst that crosses
+            # the top of an hour costs one more upload without one more flush.
+            with (
+                mock.patch.object(
+                    owner, "_run_requested_flush", _counted_requested_flush
+                ),
+                mock.patch.object(
+                    owner, "_flush_records", wraps=owner._flush_records
+                ) as flush_records,
             ):
                 try:
                     for i in range(200):
@@ -902,7 +910,8 @@ class TestAsyncErrorFlushIsBounded:
         assert requested_flushes == 1
         assert peak_tracked <= 2, f"{peak_tracked} flush tasks in flight"
         assert on_test_loop == []
-        assert 1 <= len(uploads) <= 2, f"{len(uploads)} uploads"
+        flushes = flush_records.call_count
+        assert 1 <= flushes <= 2, f"{flushes} flushes"
         assert set(uploads) == {THREAD_NAME}
 
     async def test_errors_without_a_periodic_flush_respect_the_inflight_cap(self):
@@ -1017,6 +1026,9 @@ class TestWorkerThreadErrorFlush:
         in_requested_flush: contextvars.ContextVar[bool] = contextvars.ContextVar(
             "in_requested_flush", default=False
         )
+        # Batches a requested flush handed to the store: the bound is on
+        # these, as a flush uploads one file per hour partition.
+        requested_batches = 0
         all_logged = threading.Event()
 
         async def _counting_upload(local_path: str, remote_key: str) -> None:
@@ -1044,13 +1056,23 @@ class TestWorkerThreadErrorFlush:
 
         with _live_store_sink(tmp_path, _counting_upload) as owner:
             run_requested_flush = owner._run_requested_flush
+            flush_records = owner._flush_records
 
             async def _marked_requested_flush(request) -> None:
                 in_requested_flush.set(True)
                 await run_requested_flush(request)
 
-            with mock.patch.object(
-                owner, "_run_requested_flush", _marked_requested_flush
+            async def _counted_flush_records(records) -> None:
+                nonlocal requested_batches
+                if in_requested_flush.get():
+                    requested_batches += 1
+                await flush_records(records)
+
+            with (
+                mock.patch.object(
+                    owner, "_run_requested_flush", _marked_requested_flush
+                ),
+                mock.patch.object(owner, "_flush_records", _counted_flush_records),
             ):
                 try:
                     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -1059,7 +1081,7 @@ class TestWorkerThreadErrorFlush:
                     all_logged.set()
                 _wait_for_requested_flush(owner)
 
-        assert 1 <= len(requested_uploads) <= 2, f"{len(requested_uploads)} uploads"
+        assert 1 <= requested_batches <= 2, f"{requested_batches} flushes"
         # Uploaded on the observability loop, not on the logging thread.
         assert set(uploads) == {THREAD_NAME}
         # The requested flushes carried every row, in order: none was left
