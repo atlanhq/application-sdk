@@ -400,7 +400,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             names = json.loads(args.names_json)
         except json.JSONDecodeError as e:
-            raise SystemExit(f"::error::--names-json is not valid JSON: {e}")
+            raise SystemExit(f"::error::--names-json is not valid JSON: {e}") from e
         if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
             raise SystemExit("::error::--names-json must be a JSON array of strings")
     else:

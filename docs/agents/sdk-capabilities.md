@@ -17,27 +17,28 @@ do-not-edit:   re-run the skill instead of hand-editing
 
 | Subpackage | Purpose | Exports |
 |---|---|---|
-| `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
-| `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
+| `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 74 |
+| `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 61 |
 | `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 250 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
-| `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
+| `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 108 |
 | `application_sdk.dev` | Local-iteration helpers — embedded Dapr and Temporal daemons managed by the SDK, no host install needed | 11 |
 | `application_sdk.discovery` | Dynamic App and Handler loading from "module.path:ClassName" strings at container startup | 5 |
-| `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 87 |
+| `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 86 |
 | `application_sdk.execution` | Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal client | 69 |
-| `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 127 |
-| `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 57 |
+| `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 130 |
+| `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 56 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
-| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 155 |
-| `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
+| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 157 |
+| `application_sdk.outputs` | Output collectors and record models for Automation Engine | 51 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
-| `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
-| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
-| `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
-| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 520 |
+| `application_sdk.preflight` | _(no description)_ | 78 |
+| `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 31 |
+| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 150 |
+| `application_sdk.templates` | SQL metadata extractor templates and their contracts | 32 |
+| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 528 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
 | `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
@@ -430,7 +431,7 @@ Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPol
 #### `mcp_tool`
 
 - **Import:** `from application_sdk.app import mcp_tool`
-- **Signature:** `mcp_tool(name: str | None = None, description: str | None = None, visible: bool = True, *args, **kwargs)`
+- **Signature:** `mcp_tool(name: str | None = None, description: str | None = None, visible: bool = True, *args: object, **kwargs: object)`
 - **Summary:** Decorator to mark functions as MCP tools.
 - **Defined in:** `application_sdk/server/mcp/decorators.py`
 
@@ -586,13 +587,6 @@ Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPol
 - **Signature:** `CONTRACT_VALIDATION`
 - **Summary:** Deprecated alias, served with a warning.
 
-#### `get_all_versions` (deprecated)
-
-- **Deprecated:** AppRegistry.get_all_versions is deprecated; use AppRegistry.get(name, version) for a known version or AppRegistry.get(name) for the latest. No replacement enumerates every version, and it has no caller in the SDK. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.app.registry import get_all_versions`
-- **Signature:** `get_all_versions`
-- **Summary:** Deprecated alias, served with a warning.
-
 #### `get_execution_context` (deprecated)
 
 - **Deprecated:** get_execution_context is deprecated; use application_sdk.observability.context.get_execution_context — it was only ever re-exported here as a side effect of an import. Will be removed in v4.0.0. Do not use in new code.
@@ -648,7 +642,14 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 
 - **Import:** `from application_sdk.clients.azure.azure_errors import AzureClientAuthError`
 - **Signature:** `class AzureClientAuthError(*, ...)`
-- **Summary:** Azure client authentication or connection failed.
+- **Summary:** Azure rejected the client's credentials, or the client is closed.
+- **Defined in:** `application_sdk/clients/azure/azure_errors.py`
+
+#### `AzureClientUnreachableError`
+
+- **Import:** `from application_sdk.clients.azure.azure_errors import AzureClientUnreachableError`
+- **Signature:** `class AzureClientUnreachableError(*, ...)`
+- **Summary:** The Azure client could not reach Azure; retryable, not an auth failure.
 - **Defined in:** `application_sdk/clients/azure/azure_errors.py`
 
 #### `AzureCredentialError`
@@ -1623,7 +1624,7 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 
 - **Import:** `from application_sdk.common.asset_serialization import UnserializableValue`
 - **Signature:** `class UnserializableValue(type_name: str) -> None`
-- **Summary:** A nested value ``orjson_default`` cannot render, naming its type.
+- **Summary:** A nested value ``_json_enc_hook`` cannot render, naming its type.
 - **Defined in:** `application_sdk/common/asset_serialization.py`
 
 #### `WorkflowError`
@@ -2218,13 +2219,6 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Summary:** Remove nanoseconds from marker timestamp (e.g., .123456789Z -> Z).
 - **Defined in:** `application_sdk/common/incremental/helpers.py`
 
-#### `orjson_default`
-
-- **Import:** `from application_sdk.common.asset_serialization import orjson_default`
-- **Signature:** `orjson_default(obj: Any) -> Any`
-- **Summary:** Fallback serialiser for orjson — covers types it doesn't handle natively.
-- **Defined in:** `application_sdk/common/asset_serialization.py`
-
 #### `other_published_workflows`
 
 - **Import:** `from application_sdk.common.published_workflows import other_published_workflows`
@@ -2669,6 +2663,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 
 - **Import:** `from application_sdk.common.build_identity import BUILD_ID_ENV`
 - **Signature:** `BUILD_ID_ENV`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/common/build_identity.py`
+
+#### `BUILD_ID_HEADER`
+
+- **Import:** `from application_sdk.common.build_identity import BUILD_ID_HEADER`
+- **Signature:** `BUILD_ID_HEADER`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/common/build_identity.py`
 
@@ -3329,7 +3330,7 @@ Import-time configuration read from env vars once at import — paths, Dapr comp
 #### `LOG_LEVEL`
 
 - **Import:** `from application_sdk.constants import LOG_LEVEL`
-- **Signature:** `LOG_LEVEL`
+- **Signature:** `LOG_LEVEL: str`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/constants.py`
 
@@ -4606,6 +4607,20 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** Typed envelope for an agent-shape credential payload.
 - **Defined in:** `application_sdk/credentials/spec.py`
 
+#### `AgentJsonKeyMismatchError`
+
+- **Import:** `from application_sdk.credentials.errors import AgentJsonKeyMismatchError`
+- **Signature:** `class AgentJsonKeyMismatchError(message: str, ...)`
+- **Summary:** A sealed SDR ``agent_json`` names a worker key this worker does not hold.
+- **Defined in:** `application_sdk/credentials/errors.py`
+
+#### `AgentKeyPair`
+
+- **Import:** `from application_sdk.credentials.envelope import AgentKeyPair`
+- **Signature:** `class AgentKeyPair(private_raw: bytes, ...)`
+- **Summary:** A worker's keys: X25519 (v1 and v2) and ML-KEM-768 (v2).
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
 #### `ApiKeyCredential`
 
 - **Import:** `from application_sdk.credentials import ApiKeyCredential`
@@ -4954,6 +4969,13 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** The spec class *model_cls* declares for its ``agent_json`` field.
 - **Defined in:** `application_sdk/credentials/ingress.py`
 
+#### `derive_key_pair`
+
+- **Import:** `from application_sdk.credentials.envelope import derive_key_pair`
+- **Signature:** `derive_key_pair(secret: str, *, client_id: str = '') -> AgentKeyPair`
+- **Summary:** Derive the worker keys from *secret*, bound to *client_id*.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
 #### `expand_dotted_keys`
 
 - **Import:** `from application_sdk.credentials import expand_dotted_keys`
@@ -5001,12 +5023,33 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** Create a CredentialRef for a Git token (PAT/deploy token) credential.
 - **Defined in:** `application_sdk/credentials/ref.py`
 
+#### `is_sealed`
+
+- **Import:** `from application_sdk.credentials.envelope import is_sealed`
+- **Signature:** `is_sealed(value: object) -> bool`
+- **Summary:** True for an ``agent_json`` dict that carries :data:`ENVELOPE_KEY`.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
 #### `kebab_to_camel`
 
 - **Import:** `from application_sdk.credentials import kebab_to_camel`
 - **Signature:** `kebab_to_camel(key: str)`
 - **Summary:** Convert a kebab-case key to camelCase.
 - **Defined in:** `application_sdk/common/transforms.py`
+
+#### `kem_key_id`
+
+- **Import:** `from application_sdk.credentials.envelope import kem_key_id`
+- **Signature:** `kem_key_id(public_raw: bytes, kem_public_raw: bytes) -> str`
+- **Summary:** The v2 key id: a prefix of SHA-256(X25519 public || ML-KEM public).
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
+#### `key_id`
+
+- **Import:** `from application_sdk.credentials.envelope import key_id`
+- **Signature:** `key_id(public_raw: bytes) -> str`
+- **Summary:** The v1 key id of a raw X25519 public key: a prefix of its SHA-256.
+- **Defined in:** `application_sdk/credentials/envelope.py`
 
 #### `lift_agent_json`
 
@@ -5054,6 +5097,20 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** Create a CredentialRef for an OAuth client credential.
 - **Defined in:** `application_sdk/credentials/ref.py`
 
+#### `open_agent_spec`
+
+- **Import:** `from application_sdk.credentials.envelope import open_agent_spec`
+- **Signature:** `open_agent_spec(spec: _S) -> _S`
+- **Summary:** *spec* with its envelope opened, or *spec* itself when not sealed.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
+#### `open_envelope`
+
+- **Import:** `from application_sdk.credentials.envelope import open_envelope`
+- **Signature:** `open_envelope(envelope: Mapping[str, Any], *, agent_name: str, key_pair: AgentKeyPair | Sequence[AgentKeyPair]) -> bytes`
+- **Summary:** Open *envelope* (v1 or v2) with the matching key. Activity code only.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
 #### `parse_credentials_extra`
 
 - **Import:** `from application_sdk.credentials import parse_credentials_extra`
@@ -5099,6 +5156,20 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** Route an input's credential channels into one :class:`ResolvedCredentials`.
 - **Defined in:** `application_sdk/credentials/routing.py`
 
+#### `seal`
+
+- **Import:** `from application_sdk.credentials.envelope import seal`
+- **Signature:** `seal(plaintext: str | bytes, *, ...)`
+- **Summary:** Seal *plaintext* (the ``agent_json`` object as JSON) for a worker, v1.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
+#### `seal_v2`
+
+- **Import:** `from application_sdk.credentials.envelope import seal_v2`
+- **Signature:** `seal_v2(plaintext: str | bytes, *, ...)`
+- **Summary:** Seal *plaintext* for a worker with the hybrid v2 suite.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
 #### `selected_auth_type`
 
 - **Import:** `from application_sdk.credentials.requirements import selected_auth_type`
@@ -5106,12 +5177,40 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** The credential's auth type, else the form's declared default, else ``""``.
 - **Defined in:** `application_sdk/credentials/requirements.py`
 
+#### `token_refresh_key_fields`
+
+- **Import:** `from application_sdk.credentials.envelope import token_refresh_key_fields`
+- **Signature:** `token_refresh_key_fields() -> dict[str, str]`
+- **Summary:** This worker's key as the flat strings ``token_refresh`` carries.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
 #### `transform_agent_credentials`
 
 - **Import:** `from application_sdk.credentials import transform_agent_credentials`
 - **Signature:** `transform_agent_credentials(agent_json: dict[str, Any])`
 - **Summary:** Transform raw agent JSON into the format connectors expect.
 - **Defined in:** `application_sdk/common/transforms.py`
+
+#### `worker_key_pair`
+
+- **Import:** `from application_sdk.credentials.envelope import worker_key_pair`
+- **Signature:** `worker_key_pair() -> AgentKeyPair | None`
+- **Summary:** This worker's current keys, or ``None`` when it holds no secret.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
+#### `worker_key_ring`
+
+- **Import:** `from application_sdk.credentials.envelope import worker_key_ring`
+- **Signature:** `worker_key_ring() -> tuple[AgentKeyPair, ...]`
+- **Summary:** Every key this worker opens with: current first, then the previous one.
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
+#### `worker_public_key_advert`
+
+- **Import:** `from application_sdk.credentials.envelope import worker_public_key_advert`
+- **Signature:** `worker_public_key_advert() -> dict[str, Any] | None`
+- **Summary:** :meth:`AgentKeyPair.advert` for this worker, or ``None`` when it reports
+- **Defined in:** `application_sdk/credentials/envelope.py`
 
 #### `legacy_credential_ref` (deprecated)
 
@@ -5183,6 +5282,41 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/credentials/spec.py`
 
+#### `ENVELOPE_ALG`
+
+- **Import:** `from application_sdk.credentials.envelope import ENVELOPE_ALG`
+- **Signature:** `ENVELOPE_ALG`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
+#### `ENVELOPE_ALG_V2`
+
+- **Import:** `from application_sdk.credentials.envelope import ENVELOPE_ALG_V2`
+- **Signature:** `ENVELOPE_ALG_V2`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
+#### `ENVELOPE_KEY`
+
+- **Import:** `from application_sdk.credentials.envelope import ENVELOPE_KEY`
+- **Signature:** `ENVELOPE_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
+#### `ENVELOPE_VERSION`
+
+- **Import:** `from application_sdk.credentials.envelope import ENVELOPE_VERSION`
+- **Signature:** `ENVELOPE_VERSION`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
+#### `ENVELOPE_VERSION_V2`
+
+- **Import:** `from application_sdk.credentials.envelope import ENVELOPE_VERSION_V2`
+- **Signature:** `ENVELOPE_VERSION_V2`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
 #### `GUID_ROUTED_EXTRACTION_METHODS`
 
 - **Import:** `from application_sdk.credentials.ref import GUID_ROUTED_EXTRACTION_METHODS`
@@ -5198,12 +5332,40 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** The ``credentials`` field of an entry-point input: v3 ``[{key, value}]`` pairs or a dict.
 - **Defined in:** `application_sdk/credentials/routing.py`
 
+#### `KEY_SEED_ENV`
+
+- **Import:** `from application_sdk.credentials.envelope import KEY_SEED_ENV`
+- **Signature:** `KEY_SEED_ENV`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
 #### `OBJECT_STORE_PREFIX`
 
 - **Import:** `from application_sdk.credentials.utils import OBJECT_STORE_PREFIX`
 - **Signature:** `OBJECT_STORE_PREFIX`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/credentials/utils.py`
+
+#### `PLAINTEXT_RECEIVED_METRIC`
+
+- **Import:** `from application_sdk.credentials.envelope import PLAINTEXT_RECEIVED_METRIC`
+- **Signature:** `PLAINTEXT_RECEIVED_METRIC`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
+#### `PREVIOUS_KEY_SEED_ENV`
+
+- **Import:** `from application_sdk.credentials.envelope import PREVIOUS_KEY_SEED_ENV`
+- **Signature:** `PREVIOUS_KEY_SEED_ENV`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/credentials/envelope.py`
+
+#### `PUBLIC_KEY_FIELD`
+
+- **Import:** `from application_sdk.credentials.envelope import PUBLIC_KEY_FIELD`
+- **Signature:** `PUBLIC_KEY_FIELD`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/credentials/envelope.py`
 
 #### `RUN_CREDENTIAL_FIELD_ATTR`
 
@@ -5218,13 +5380,6 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Signature:** `VALUE_SOURCES_KEY`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/credentials/spec.py`
-
-#### `build_token_request_data` (deprecated)
-
-- **Deprecated:** AtlanOAuthClient.build_token_request_data is deprecated and will be removed in v4.0.0. No SDK token exchange sends this payload (OAuthTokenService always form-encodes, and the Atlan OAuth exchange runs in pyatlan's token manager), so ATLAN_INTERNAL_HERACLES_URL has no effect through it. Use create_async_atlan_client(). Do not use in new code.
-- **Import:** `from application_sdk.credentials.atlan import build_token_request_data`
-- **Signature:** `build_token_request_data`
-- **Summary:** Deprecated alias, served with a warning.
 
 #### `CREDENTIAL_ERROR` (deprecated)
 
@@ -5252,20 +5407,6 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Deprecated:** CREDENTIAL_VALIDATION_ERROR is deprecated; use the code ClassVar of a typed application_sdk.errors.AppError subclass — AAF-* codes are a second error vocabulary beside code. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.credentials.errors import CREDENTIAL_VALIDATION_ERROR`
 - **Signature:** `CREDENTIAL_VALIDATION_ERROR`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `effective_token_url` (deprecated)
-
-- **Deprecated:** AtlanOAuthClient.effective_token_url is deprecated and will be removed in v4.0.0. Nothing in the SDK exchanges an AtlanOAuthClient against this URL: create_async_atlan_client() hands client_id/client_secret to pyatlan's AsyncAtlanClient, whose token manager resolves the token endpoint itself. Use create_async_atlan_client(). Do not use in new code.
-- **Import:** `from application_sdk.credentials.atlan import effective_token_url`
-- **Signature:** `effective_token_url`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `from_workflow_args` (deprecated)
-
-- **Deprecated:** CredentialRef.from_workflow_args is deprecated; use CredentialRef.resolve(input) instead, passing the typed Input itself (a dict-only caller validates it first: CredentialRef.resolve(ExtractionInput.model_validate(workflow_args))) — resolve routes on extraction_method, where this falls through to the GUID. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.credentials.ref import from_workflow_args`
-- **Signature:** `from_workflow_args`
 - **Summary:** Deprecated alias, served with a warning.
 
 ## `application_sdk.dev`
@@ -5881,13 +6022,6 @@ Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundE
 - **Signature:** `DISCOVERY_ERROR`
 - **Summary:** Deprecated alias, served with a warning.
 - **Defined in:** `application_sdk/errors/_legacy_codes.py`
-
-#### `error_code` (deprecated)
-
-- **Deprecated:** error_code is deprecated; use the error's code (or qualified_code) instead — AAF-* codes are a second error vocabulary beside code. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.errors.base import error_code`
-- **Signature:** `error_code`
-- **Summary:** Deprecated alias, served with a warning.
 
 #### `EVENT_BUS` (deprecated)
 
@@ -6513,7 +6647,7 @@ Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal clien
 #### `run_in_thread`
 
 - **Import:** `from application_sdk.execution.heartbeat import run_in_thread`
-- **Signature:** `run_in_thread(func: Callable[..., T], *args: Any, **kwargs: Any)`
+- **Signature:** `run_in_thread(func: Callable[..., T], *args: Any, offload_timeout: float | None = None, **kwargs: Any)`
 - **Summary:** Last-resort escape hatch: run a blocking function in a thread pool.
 - **Defined in:** `application_sdk/_runtime/offload.py`
 
@@ -6610,6 +6744,13 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 - **Signature:** `class ApiMetadataOutput`
 - **Summary:** Metadata output for BI / API connectors (apitree widget).
 - **Defined in:** `application_sdk/handler/contracts.py`
+
+#### `AppIdentity`
+
+- **Import:** `from application_sdk.handler.context import AppIdentity`
+- **Signature:** `class AppIdentity(name: str, app_id: str | None = None, version: str | None = None) -> None`
+- **Summary:** Which app a handler invocation runs for.
+- **Defined in:** `application_sdk/handler/context.py`
 
 #### `AppManifest`
 
@@ -6748,7 +6889,7 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 
 - **Import:** `from application_sdk.handler.routes import LoggingPreflightObserver`
 - **Signature:** `class LoggingPreflightObserver(app_name: str) -> None`
-- **Summary:** Default observer: one structured log line per verdict or crash.
+- **Summary:** Default observer: the ``Preflight check outcome`` row, through the SDK logger.
 - **Defined in:** `application_sdk/handler/routes.py`
 
 #### `ManifestInput`
@@ -6826,7 +6967,7 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 
 - **Import:** `from application_sdk.handler.routes import PreflightObserver`
 - **Signature:** `class PreflightObserver`
-- **Summary:** Where the ``/check`` route reports a verdict or a crash.
+- **Summary:** Where the ``/check`` route reports a verdict or a crash: the row's sink.
 - **Defined in:** `application_sdk/handler/routes.py`
 
 #### `PreflightOutput`
@@ -7079,7 +7220,7 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 #### `bind_invocation_context`
 
 - **Import:** `from application_sdk.handler.context import bind_invocation_context`
-- **Signature:** `bind_invocation_context(app_name: str, credentials: list[Any]) -> Iterator[HandlerContext]`
+- **Signature:** `bind_invocation_context(app_name: str | AppIdentity, credentials: list[Any]) -> Iterator[HandlerContext]`
 - **Summary:** Build and bind a per-invocation :class:`HandlerContext` for the block.
 - **Defined in:** `application_sdk/handler/context.py`
 
@@ -7262,7 +7403,7 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 #### `register_workflow_routes`
 
 - **Import:** `from application_sdk.handler.workflow_routes import register_workflow_routes`
-- **Signature:** `register_workflow_routes(app: FastAPI, source: WorkflowRoutesSource) -> None`
+- **Signature:** `register_workflow_routes(app: FastAPI, source: WorkflowRoutesSource, *, include_start: bool = True) -> None`
 - **Summary:** Register the workflow lifecycle routes (start, stop, result, status) on *app*.
 - **Defined in:** `application_sdk/handler/workflow_routes.py`
 
@@ -7368,6 +7509,13 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/handler/contracts.py`
 
+#### `AUTH_TEST_EVENT`
+
+- **Import:** `from application_sdk.handler.routes import AUTH_TEST_EVENT`
+- **Signature:** `AUTH_TEST_EVENT: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/handler/routes.py`
+
 #### `ComputeManifest`
 
 - **Import:** `from application_sdk.handler.metadata_routes import ComputeManifest`
@@ -7437,6 +7585,13 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 - **Signature:** `MAX_UPLOAD_BYTES_ENV`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/handler/object_routes.py`
+
+#### `METADATA_FETCH_EVENT`
+
+- **Import:** `from application_sdk.handler.routes import METADATA_FETCH_EVENT`
+- **Signature:** `METADATA_FETCH_EVENT: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/handler/routes.py`
 
 #### `SAFE_EXT_RE`
 
@@ -7679,7 +7834,7 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 
 - **Import:** `from application_sdk.infrastructure import SecretStoreAccessDeniedError`
 - **Also importable from:** `application_sdk.infrastructure.secrets`
-- **Signature:** `class SecretStoreAccessDeniedError`
+- **Signature:** `class SecretStoreAccessDeniedError(message: str, ...)`
 - **Summary:** The secret store answered with a permission denial for this identity
 - **Defined in:** `application_sdk/infrastructure/secrets.py`
 
@@ -7958,13 +8113,6 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 - **Deprecated:** STATE_STORE_ERROR is deprecated; use the code ClassVar of a typed application_sdk.errors.AppError subclass — AAF-* codes are a second error vocabulary beside code. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.infrastructure.state import STATE_STORE_ERROR`
 - **Signature:** `STATE_STORE_ERROR`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `subscribe` (deprecated)
-
-- **Deprecated:** PubSub.subscribe is deprecated and will be removed in v4.0.0. DaprPubSub.subscribe never delivered a message to its handler; declare a SubscriptionConfig (application_sdk.handler.contracts) and pass it to create_app_handler_service(subscriptions=...) instead. Do not use in new code.
-- **Import:** `from application_sdk.infrastructure.pubsub import subscribe`
-- **Signature:** `subscribe`
 - **Summary:** Deprecated alias, served with a warning.
 
 ## `application_sdk.main`
@@ -8498,14 +8646,21 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 
 - **Import:** `from application_sdk.observability.cgroup import memory_peak_bytes`
 - **Signature:** `memory_peak_bytes() -> int | None`
-- **Summary:** Kernel high-water mark. Un-reset it is pod-lifetime, so attributable to
+- **Summary:** Kernel high-water mark, as a fresh descriptor sees it. Un-reset it is
 - **Defined in:** `application_sdk/observability/cgroup.py`
 
 #### `memory_usage_bytes`
 
 - **Import:** `from application_sdk.observability.cgroup import memory_usage_bytes`
 - **Signature:** `memory_usage_bytes() -> int | None`
-- **Summary:** Current container memory usage — the counter the OOM killer acts on.
+- **Summary:** Current container memory usage, page cache included — the counter the
+- **Defined in:** `application_sdk/observability/cgroup.py`
+
+#### `memory_working_set_bytes`
+
+- **Import:** `from application_sdk.observability.cgroup import memory_working_set_bytes`
+- **Signature:** `memory_working_set_bytes(current: int | None = None) -> int | None`
+- **Summary:** Usage less the inactive file cache — the kubelet's working set, and what
 - **Defined in:** `application_sdk/observability/cgroup.py`
 
 #### `metrics`
@@ -8546,7 +8701,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 
 - **Import:** `from application_sdk.observability.cgroup import prepare_memory_watermark`
 - **Signature:** `prepare_memory_watermark(current: int | None = None) -> bool`
-- **Summary:** Whether ``memory.peak`` can later be read as this block's peak: either a
+- **Summary:** Whether the shared peak (a fresh descriptor's read) can later be read as
 - **Defined in:** `application_sdk/observability/cgroup.py`
 
 #### `record_observation`
@@ -8581,7 +8736,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 
 - **Import:** `from application_sdk.observability.cgroup import reset_memory_peak`
 - **Signature:** `reset_memory_peak() -> bool`
-- **Summary:** Reset the high-water mark; ``True`` only if *proven* by reading it back.
+- **Summary:** Reset the cgroup v1 high-water mark; ``True`` only if *proven* by reading
 - **Defined in:** `application_sdk/observability/cgroup.py`
 
 #### `sample`
@@ -8815,6 +8970,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 
+#### `AUTH_TEST_EVENT`
+
+- **Import:** `from application_sdk.observability.events import AUTH_TEST_EVENT`
+- **Signature:** `AUTH_TEST_EVENT: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/events.py`
+
 #### `CENSUS`
 
 - **Import:** `from application_sdk.observability.sizing_census import CENSUS`
@@ -8900,6 +9062,20 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 
+#### `GATE_DECISION_KEY`
+
+- **Import:** `from application_sdk.observability.logger_adaptor import GATE_DECISION_KEY`
+- **Signature:** `GATE_DECISION_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/logger_adaptor.py`
+
+#### `GATE_DECISION_REASON_KEY`
+
+- **Import:** `from application_sdk.observability.logger_adaptor import GATE_DECISION_REASON_KEY`
+- **Signature:** `GATE_DECISION_REASON_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/logger_adaptor.py`
+
 #### `GATE_DURATION_KEY`
 
 - **Import:** `from application_sdk.observability.logger_adaptor import GATE_DURATION_KEY`
@@ -8934,6 +9110,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `LOCAL_OBS_SUBDIR_MAP`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/observability.py`
+
+#### `METADATA_FETCH_EVENT`
+
+- **Import:** `from application_sdk.observability.events import METADATA_FETCH_EVENT`
+- **Signature:** `METADATA_FETCH_EVENT: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/events.py`
 
 #### `METRIC_ENRICHMENT_KEYS`
 
@@ -9062,13 +9245,6 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 
-#### `activity` (deprecated)
-
-- **Deprecated:** AtlanLoggerAdapter.activity is deprecated; use AtlanLoggerAdapter.info and pass log_type='activity' if a reader needs the tag — it has no caller in the SDK. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.observability.logger_adaptor import activity`
-- **Signature:** `activity`
-- **Summary:** Deprecated alias, served with a warning.
-
 #### `env_str` (deprecated)
 
 - **Deprecated:** env_str is deprecated; use application_sdk.common._env.env_str — it was only ever re-exported here as a side effect of an import. Will be removed in v4.0.0. Do not use in new code.
@@ -9102,20 +9278,6 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Deprecated:** METRICS_RETENTION_DAYS is deprecated; use an object-store bucket lifecycle rule — the SDK retention sweep never deleted exported metric files. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.observability.metrics_adaptor import METRICS_RETENTION_DAYS`
 - **Signature:** `METRICS_RETENTION_DAYS`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `objectstore_sink` (deprecated)
-
-- **Deprecated:** AtlanLoggerAdapter.objectstore_sink is deprecated; use AtlanLoggerAdapter.add_record — the SDK registers no sink by this name, so a record routed here skips the path production uses. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.observability.logger_adaptor import objectstore_sink`
-- **Signature:** `objectstore_sink`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `otlp_sink` (deprecated)
-
-- **Deprecated:** AtlanLoggerAdapter.otlp_sink is deprecated; use AtlanLoggerAdapter.add_record for the object store, and leave OTLP export to the SDK — no sink by this name is registered. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.observability.logger_adaptor import otlp_sink`
-- **Signature:** `otlp_sink`
 - **Summary:** Deprecated alias, served with a warning.
 
 #### `SIZING_CLEANUP_ENABLED` (deprecated)
@@ -9162,6 +9324,14 @@ Output collectors and record models for Automation Engine
 - **Summary:** Why an item could not be fetched. A closed set, so failures aggregate across the fleet.
 - **Defined in:** `application_sdk/outputs/fetch_failures.py`
 
+#### `FetchFailureScope`
+
+- **Import:** `from application_sdk.outputs import FetchFailureScope`
+- **Also importable from:** `application_sdk.outputs.fetch_failures`
+- **Signature:** `class FetchFailureScope(prefix: str, types: tuple[str, ...] | None = None)`
+- **Summary:** The part of the source a fetch failure left unfetched, by qualified-name prefix.
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
 #### `FetchFailureSink`
 
 - **Import:** `from application_sdk.outputs.fetch_failures import FetchFailureSink`
@@ -9172,7 +9342,7 @@ Output collectors and record models for Automation Engine
 #### `FetchFailureSnapshot`
 
 - **Import:** `from application_sdk.outputs.fetch_failures import FetchFailureSnapshot`
-- **Signature:** `class FetchFailureSnapshot(seen: int, by_reason: dict[FetchFailureReason, int], lines: tuple[bytes, ...]) -> None`
+- **Signature:** `class FetchFailureSnapshot(seen: int, ...)`
 - **Summary:** What one activity recorded, taken once when its sink is closed.
 - **Defined in:** `application_sdk/outputs/fetch_failures.py`
 
@@ -9187,7 +9357,7 @@ Output collectors and record models for Automation Engine
 #### `MergeResult`
 
 - **Import:** `from application_sdk.outputs.skipped import MergeResult`
-- **Signature:** `class MergeResult(key: str | None, kept: int) -> None`
+- **Signature:** `class MergeResult(key: str | None, kept: int, earlier_outside: tuple[int, ...] = ()) -> None`
 - **Summary:** What :func:`merge_run_skips` (or the fetch-failure merge) produced.
 - **Defined in:** `application_sdk/outputs/skipped.py`
 
@@ -9273,7 +9443,7 @@ Output collectors and record models for Automation Engine
 #### `merge_run_log`
 
 - **Import:** `from application_sdk.outputs.skipped import merge_run_log`
-- **Signature:** `merge_run_log(run_prefix: str, scratch_dir: str, layout: RunLogLayout) -> MergeResult`
+- **Signature:** `merge_run_log(run_prefix: str, ...)`
 - **Summary:** Concatenate one run log's parts into one capped file and register the artifact.
 - **Defined in:** `application_sdk/outputs/skipped.py`
 
@@ -9367,6 +9537,13 @@ Output collectors and record models for Automation Engine
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/outputs/fetch_failures.py`
 
+#### `FETCH_FAILURES_INCOMPLETE_FILE`
+
+- **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_INCOMPLETE_FILE`
+- **Signature:** `FETCH_FAILURES_INCOMPLETE_FILE: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
 #### `FETCH_FAILURES_LAYOUT`
 
 - **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_LAYOUT`
@@ -9388,6 +9565,27 @@ Output collectors and record models for Automation Engine
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/outputs/fetch_failures.py`
 
+#### `FETCH_FAILURES_SCOPED_DUPLICATES_METRIC`
+
+- **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_SCOPED_DUPLICATES_METRIC`
+- **Signature:** `FETCH_FAILURES_SCOPED_DUPLICATES_METRIC: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
+#### `FETCH_FAILURES_SCOPED_TRUNCATED_METRIC`
+
+- **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_SCOPED_TRUNCATED_METRIC`
+- **Signature:** `FETCH_FAILURES_SCOPED_TRUNCATED_METRIC: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
+#### `FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC`
+
+- **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC`
+- **Signature:** `FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
 #### `FETCH_FAILURES_TRUNCATED_METRIC`
 
 - **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_TRUNCATED_METRIC`
@@ -9399,6 +9597,13 @@ Output collectors and record models for Automation Engine
 
 - **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_UNPERSISTED_METRIC`
 - **Signature:** `FETCH_FAILURES_UNPERSISTED_METRIC: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
+#### `MAX_SCOPED_FETCH_FAILURES`
+
+- **Import:** `from application_sdk.outputs.fetch_failures import MAX_SCOPED_FETCH_FAILURES`
+- **Signature:** `MAX_SCOPED_FETCH_FAILURES: Final`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/outputs/fetch_failures.py`
 
@@ -9486,11 +9691,572 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Summary:** The pkl version CI renders every contract with.
 - **Defined in:** `application_sdk/pkl_version.py`
 
+## `application_sdk.preflight`
+
+### Classes
+
+#### `Attempt`
+
+- **Import:** `from application_sdk.preflight.policy import Attempt`
+- **Signature:** `class Attempt(final: bool = True) -> None`
+- **Summary:** Which gate attempt is deciding.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `CategoryPolicy`
+
+- **Import:** `from application_sdk.preflight.policy import CategoryPolicy`
+- **Signature:** `class CategoryPolicy(category: FailureCategory, ...)`
+- **Summary:** The gate's behaviour on a failure in one category, in every posture.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `CredentialsFailed`
+
+- **Import:** `from application_sdk.preflight.runner import CredentialsFailed`
+- **Signature:** `class CredentialsFailed(exc: Exception, deadline_reached: bool) -> None`
+- **Summary:** Credential resolution raised before the handler was called.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `CredentialSource`
+
+- **Import:** `from application_sdk.preflight.runner import CredentialSource`
+- **Signature:** `class CredentialSource`
+- **Summary:** Where one surface's credentials come from. One per surface.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `GateAction`
+
+- **Import:** `from application_sdk.preflight.policy import GateAction`
+- **Signature:** `class GateAction(action: GateActionKind, reason: GateReason) -> None`
+- **Summary:** :func:`gate_action`'s answer: what the gate does, and which row said so.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `GateActionKind`
+
+- **Import:** `from application_sdk.preflight.policy import GateActionKind`
+- **Signature:** `class GateActionKind`
+- **Summary:** What the gate does with a started run.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `GateBehaviour`
+
+- **Import:** `from application_sdk.preflight.policy import GateBehaviour`
+- **Signature:** `class GateBehaviour`
+- **Summary:** What the gate does with a started run on a failure in one category.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `GateDecision`
+
+- **Import:** `from application_sdk.preflight.policy import GateDecision`
+- **Signature:** `class GateDecision`
+- **Summary:** What the gate did with a run, as the outcome row's ``gate_decision`` says.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `GateFields`
+
+- **Import:** `from application_sdk.preflight.outcome import GateFields`
+- **Signature:** `class GateFields(*, ...)`
+- **Summary:** The fields only the Temporal gate's row carries.
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GateReason`
+
+- **Import:** `from application_sdk.preflight.policy import GateReason`
+- **Signature:** `class GateReason`
+- **Summary:** Why :func:`gate_action` decided as it did: one value per row of its table.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `GateVerdict`
+
+- **Import:** `from application_sdk.preflight.policy import GateVerdict`
+- **Signature:** `class GateVerdict(kind: VerdictKind, category: FailureCategory | None = None) -> None`
+- **Summary:** What the gate found, and the category of the failure it is attributed to.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `HandlerRaised`
+
+- **Import:** `from application_sdk.preflight.runner import HandlerRaised`
+- **Signature:** `class HandlerRaised(exc: Exception, handler_budget: int) -> None`
+- **Summary:** The handler raised, or returned something that is not a verdict.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `InProcessPreflightTransport`
+
+- **Import:** `from application_sdk.preflight.transport import InProcessPreflightTransport`
+- **Signature:** `class InProcessPreflightTransport(handler: Handler, *, app_package: str = 'app') -> None`
+- **Summary:** The default transport: call an app's handler in this process.
+- **Defined in:** `application_sdk/preflight/transport.py`
+
+#### `OutcomeRow`
+
+- **Import:** `from application_sdk.preflight.outcome import OutcomeRow`
+- **Signature:** `class OutcomeRow(*, ...)`
+- **Summary:** One preflight outcome, as every surface records it.
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `OutsideTiers`
+
+- **Import:** `from application_sdk.preflight.runner import OutsideTiers`
+- **Signature:** `class OutsideTiers(names: list[str], exc: InternalError, output: PreflightOutput, handler_budget: int) -> None`
+- **Summary:** The handler returned rows outside the requested tiers.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `PlatformCheck`
+
+- **Import:** `from application_sdk.preflight.runner import PlatformCheck`
+- **Signature:** `class PlatformCheck`
+- **Summary:** A check the platform adds to the handler's verdict, as rows of its own.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `Posture`
+
+- **Import:** `from application_sdk.preflight.policy import Posture`
+- **Signature:** `class Posture(gate_mode: PreflightGateMode = PreflightGateMode.SOFT, ...)`
+- **Summary:** The app's declared preflight posture: every per-app preflight setting.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `PreflightRowOutcome`
+
+- **Import:** `from application_sdk.preflight.outcome import PreflightRowOutcome`
+- **Signature:** `class PreflightRowOutcome`
+- **Summary:** The ``outcome`` vocabulary the SDK's own machinery stamps on preflight rows.
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `PreflightSurface`
+
+- **Import:** `from application_sdk.preflight.outcome import PreflightSurface`
+- **Signature:** `class PreflightSurface`
+- **Summary:** Which surface ran ``Handler.preflight_check`` outside a gated run.
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `PreflightTransport`
+
+- **Import:** `from application_sdk.preflight.transport import PreflightTransport`
+- **Signature:** `class PreflightTransport`
+- **Summary:** How a preflight surface calls an app's preflight handler.
+- **Defined in:** `application_sdk/preflight/transport.py`
+
+#### `RequestCredentials`
+
+- **Import:** `from application_sdk.preflight.runner import RequestCredentials`
+- **Signature:** `class RequestCredentials(credentials: Sequence[HandlerCredential], ...)`
+- **Summary:** The credentials a request carried, already resolved.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `ResolvedCredentials`
+
+- **Import:** `from application_sdk.preflight.runner import ResolvedCredentials`
+- **Signature:** `class ResolvedCredentials(credentials: list[HandlerCredential] = list(), ...)`
+- **Summary:** The credentials one run hands the handler.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `RunBudget`
+
+- **Import:** `from application_sdk.preflight.runner import RunBudget`
+- **Signature:** `class RunBudget(seconds: float, started: float, clock: Callable[[], float] = time.monotonic) -> None`
+- **Summary:** The run's whole budget, and the clock it is measured on.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `StoragePlatformCheck`
+
+- **Import:** `from application_sdk.preflight.platform import StoragePlatformCheck`
+- **Signature:** `class StoragePlatformCheck`
+- **Summary:** Object-store access as a platform check on the preflight runner.
+- **Defined in:** `application_sdk/preflight/platform.py`
+
+#### `SurfaceStep`
+
+- **Import:** `from application_sdk.preflight.runner import SurfaceStep`
+- **Signature:** `class SurfaceStep`
+- **Summary:** A step one surface runs before the handler, in the run's budget.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `TimedOut`
+
+- **Import:** `from application_sdk.preflight.runner import TimedOut`
+- **Signature:** `class TimedOut(exc: AppTimeoutError, handler_budget: int) -> None`
+- **Summary:** The handler did not answer within its budget; the call was abandoned.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `Verdict`
+
+- **Import:** `from application_sdk.preflight.runner import Verdict`
+- **Signature:** `class Verdict(output: PreflightOutput, handler_budget: int, platform_failed: bool = False) -> None`
+- **Summary:** The handler answered with a typed verdict about the requested tiers.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `VerdictKind`
+
+- **Import:** `from application_sdk.preflight.policy import VerdictKind`
+- **Signature:** `class VerdictKind`
+- **Summary:** What the gate found, as :func:`gate_action` reads it.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `WarmupBehaviour`
+
+- **Import:** `from application_sdk.preflight.policy import WarmupBehaviour`
+- **Signature:** `class WarmupBehaviour`
+- **Summary:** What a warmup probe's raise in one category does to the gate's wait.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `WarmupFields`
+
+- **Import:** `from application_sdk.preflight.outcome import WarmupFields`
+- **Signature:** `class WarmupFields(*, ...)`
+- **Summary:** A gate row's warmup wait, already in its wire form.
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+### Functions
+
+#### `check_budget_seconds`
+
+- **Import:** `from application_sdk.preflight.runner import check_budget_seconds`
+- **Signature:** `check_budget_seconds(requested: object) -> int`
+- **Summary:** An interactive run's budget, from the request's ``timeout_seconds``.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `coerce_gate_mode`
+
+- **Import:** `from application_sdk.preflight.policy import coerce_gate_mode`
+- **Signature:** `coerce_gate_mode(declared: object) -> PreflightGateMode`
+- **Summary:** The posture a declared gate or warmup mode value resolves to.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `describe`
+
+- **Import:** `from application_sdk.preflight.policy import describe`
+- **Signature:** `describe() -> Mapping[FailureCategory, CategoryPolicy]`
+- **Summary:** Return the gate's behaviour for every category, in declaration order.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `downgrade_on_storage_failure`
+
+- **Import:** `from application_sdk.preflight.platform import downgrade_on_storage_failure`
+- **Signature:** `downgrade_on_storage_failure(result: PreflightOutput, error: FailureDetails, *, message: str | None = None) -> bool`
+- **Summary:** The one rule for a failed store: ``READY`` and ``PARTIAL`` become ``NOT_READY``.
+- **Defined in:** `application_sdk/preflight/platform.py`
+
+#### `gate_action`
+
+- **Import:** `from application_sdk.preflight.policy import gate_action`
+- **Signature:** `gate_action(verdict: GateVerdict, posture: Posture, attempt: Attempt) -> GateAction`
+- **Summary:** Decide what the gate does with a started run.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `policy`
+
+- **Import:** `from application_sdk.preflight import policy`
+- **Summary:** The preflight gate's category policy: which failures block a run, as data.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `redact_rows`
+
+- **Import:** `from application_sdk.preflight.runner import redact_rows`
+- **Signature:** `redact_rows(result: PreflightOutput, credentials: Sequence[HandlerCredential] = ()) -> PreflightOutput`
+- **Summary:** Redact the handler-authored text on *result*, in place, and return it.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `run_preflight`
+
+- **Import:** `from application_sdk.preflight.runner import run_preflight`
+- **Signature:** `run_preflight(transport: PreflightTransport, *, ...)`
+- **Summary:** Run the handler's preflight checks once, in *budget*, and report what happened.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+### Constants and Enums
+
+#### `APP_NAME_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import APP_NAME_KEY`
+- **Signature:** `APP_NAME_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `ATTRIBUTION_RANKS`
+
+- **Import:** `from application_sdk.preflight.policy import ATTRIBUTION_RANKS`
+- **Signature:** `ATTRIBUTION_RANKS: tuple[frozenset[FailureCategory], ...]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `BLOCKING`
+
+- **Import:** `from application_sdk.preflight.policy import BLOCKING`
+- **Signature:** `BLOCKING: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `CHECK_BUDGET_MAX_SECONDS`
+
+- **Import:** `from application_sdk.preflight.runner import CHECK_BUDGET_MAX_SECONDS`
+- **Signature:** `CHECK_BUDGET_MAX_SECONDS`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `CHECK_BUDGET_MIN_SECONDS`
+
+- **Import:** `from application_sdk.preflight.runner import CHECK_BUDGET_MIN_SECONDS`
+- **Signature:** `CHECK_BUDGET_MIN_SECONDS`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `CHECK_MATRIX_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import CHECK_MATRIX_KEY`
+- **Signature:** `CHECK_MATRIX_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `CHECKS_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import CHECKS_KEY`
+- **Signature:** `CHECKS_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `ContextBinder`
+
+- **Import:** `from application_sdk.preflight.runner import ContextBinder`
+- **Signature:** `ContextBinder`
+- **Summary:** Binds the ``HandlerContext`` the handler call runs in, given its credentials.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `DEPRECATED_FAIL_OPEN`
+
+- **Import:** `from application_sdk.preflight.policy import DEPRECATED_FAIL_OPEN`
+- **Signature:** `DEPRECATED_FAIL_OPEN: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `DEPRECATED_FAIL_OPEN_REMOVED_IN`
+
+- **Import:** `from application_sdk.preflight.policy import DEPRECATED_FAIL_OPEN_REMOVED_IN`
+- **Signature:** `DEPRECATED_FAIL_OPEN_REMOVED_IN`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `DETERMINISTIC_BLOCKING`
+
+- **Import:** `from application_sdk.preflight.policy import DETERMINISTIC_BLOCKING`
+- **Signature:** `DETERMINISTIC_BLOCKING: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `EMPTY_CHECK_MATRIX`
+
+- **Import:** `from application_sdk.preflight.outcome import EMPTY_CHECK_MATRIX`
+- **Signature:** `EMPTY_CHECK_MATRIX`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `ENTRYPOINT_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import ENTRYPOINT_KEY`
+- **Signature:** `ENTRYPOINT_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `FAILURE_AUDIENCE_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import FAILURE_AUDIENCE_KEY`
+- **Signature:** `FAILURE_AUDIENCE_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `FAILURE_CHECK_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import FAILURE_CHECK_KEY`
+- **Signature:** `FAILURE_CHECK_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `FAILURE_MESSAGE_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import FAILURE_MESSAGE_KEY`
+- **Signature:** `FAILURE_MESSAGE_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `FAILURE_SUGGESTED_ACTION_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import FAILURE_SUGGESTED_ACTION_KEY`
+- **Signature:** `FAILURE_SUGGESTED_ACTION_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_ATTEMPTS_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_ATTEMPTS_KEY`
+- **Signature:** `GATE_ATTEMPTS_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_CLASSIFICATION_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_CLASSIFICATION_KEY`
+- **Signature:** `GATE_CLASSIFICATION_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_DECISION_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_DECISION_KEY`
+- **Signature:** `GATE_DECISION_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_DECISION_REASON_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_DECISION_REASON_KEY`
+- **Signature:** `GATE_DECISION_REASON_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_DURATION_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_DURATION_KEY`
+- **Signature:** `GATE_DURATION_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_MODE_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_MODE_KEY`
+- **Signature:** `GATE_MODE_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_TIER_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_TIER_KEY`
+- **Signature:** `GATE_TIER_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_TIMEOUT_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_TIMEOUT_KEY`
+- **Signature:** `GATE_TIMEOUT_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `INTERACTIVE_RAISE_OUTCOMES`
+
+- **Import:** `from application_sdk.preflight.outcome import INTERACTIVE_RAISE_OUTCOMES`
+- **Signature:** `INTERACTIVE_RAISE_OUTCOMES: tuple[PreflightRowOutcome, ...]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `MIN_HANDLER_SECONDS`
+
+- **Import:** `from application_sdk.preflight.runner import MIN_HANDLER_SECONDS`
+- **Signature:** `MIN_HANDLER_SECONDS`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `NEVER_BLOCKING`
+
+- **Import:** `from application_sdk.preflight.policy import NEVER_BLOCKING`
+- **Signature:** `NEVER_BLOCKING: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `OUTCOME_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import OUTCOME_KEY`
+- **Signature:** `OUTCOME_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `PREFLIGHT_CHECK_EVENT`
+
+- **Import:** `from application_sdk.preflight.outcome import PREFLIGHT_CHECK_EVENT`
+- **Signature:** `PREFLIGHT_CHECK_EVENT: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `PREFLIGHT_FALLBACK_CODE`
+
+- **Import:** `from application_sdk.preflight.outcome import PREFLIGHT_FALLBACK_CODE`
+- **Signature:** `PREFLIGHT_FALLBACK_CODE`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `PREFLIGHT_SURFACE_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import PREFLIGHT_SURFACE_KEY`
+- **Signature:** `PREFLIGHT_SURFACE_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `PreflightRun`
+
+- **Import:** `from application_sdk.preflight.runner import PreflightRun`
+- **Signature:** `PreflightRun`
+- **Summary:** What one run found. The surface decides what each means for its caller.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `REASON_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import REASON_KEY`
+- **Signature:** `REASON_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `REQUEST_ID_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import REQUEST_ID_KEY`
+- **Signature:** `REQUEST_ID_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `RETRIED`
+
+- **Import:** `from application_sdk.preflight.policy import RETRIED`
+- **Signature:** `RETRIED: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `WARMUP_DURATION_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import WARMUP_DURATION_KEY`
+- **Signature:** `WARMUP_DURATION_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `WARMUP_OUTCOME_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import WARMUP_OUTCOME_KEY`
+- **Signature:** `WARMUP_OUTCOME_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `WARMUP_TERMINAL`
+
+- **Import:** `from application_sdk.preflight.policy import WARMUP_TERMINAL`
+- **Signature:** `WARMUP_TERMINAL: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `WARMUP_TRANSITIONS_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import WARMUP_TRANSITIONS_KEY`
+- **Signature:** `WARMUP_TRANSITIONS_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
 ## `application_sdk.server`
 
 FastAPI server, MCP integration, middleware, health endpoint
 
 ### Classes
+
+#### `BuildIdentityHeaderMiddleware`
+
+- **Import:** `from application_sdk.server.middleware import BuildIdentityHeaderMiddleware`
+- **Also importable from:** `application_sdk.server.middleware.build_identity`
+- **Signature:** `class BuildIdentityHeaderMiddleware(app: ASGIApp, *, build_id: str)`
+- **Summary:** Add :data:`BUILD_ID_HEADER` with *build_id* to every HTTP response.
+- **Defined in:** `application_sdk/server/middleware/build_identity.py`
 
 #### `HealthStatus`
 
@@ -9512,7 +10278,7 @@ FastAPI server, MCP integration, middleware, health endpoint
 - **Import:** `from application_sdk.server.mcp import MCPMetadata`
 - **Also importable from:** `application_sdk.server.mcp.models`
 - **Signature:** `class MCPMetadata`
-- **Summary:** _(no docstring)_
+- **Summary:** What ``@mcp_tool`` records on a task for the MCP server to register.
 - **Defined in:** `application_sdk/server/mcp/models.py`
 
 #### `MCPServer`
@@ -9685,7 +10451,7 @@ FastAPI server, MCP integration, middleware, health endpoint
 #### `mcp_tool`
 
 - **Import:** `from application_sdk.server.mcp.decorators import mcp_tool`
-- **Signature:** `mcp_tool(name: str | None = None, description: str | None = None, visible: bool = True, *args, **kwargs)`
+- **Signature:** `mcp_tool(name: str | None = None, description: str | None = None, visible: bool = True, *args: object, **kwargs: object)`
 - **Summary:** Decorator to mark functions as MCP tools.
 - **Defined in:** `application_sdk/server/mcp/decorators.py`
 
@@ -9893,6 +10659,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Import:** `from application_sdk.storage.errors import ObjectStoreNotProvidedError`
 - **Signature:** `class ObjectStoreNotProvidedError(*, ...)`
 - **Summary:** No object store is available — must pass store= or configure infrastructure.
+- **Defined in:** `application_sdk/storage/errors.py`
+
+#### `ObjectStorePreflightConfigError`
+
+- **Import:** `from application_sdk.storage import ObjectStorePreflightConfigError`
+- **Also importable from:** `application_sdk.storage.errors`
+- **Signature:** `class ObjectStorePreflightConfigError(message: str, ...)`
+- **Summary:** The SDR boot-time access preflight failed for a configuration reason.
 - **Defined in:** `application_sdk/storage/errors.py`
 
 #### `ObjectStorePreflightError`
@@ -10178,15 +10952,15 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 
 #### `JsonFileReader` (deprecated)
 
-- **Deprecated:** JsonFileReader is deprecated and will be removed in v4.0. Migrate now: declare the upstream artifact as a FileReference field on your task's typed Input — the SDK's activity interceptor auto-materialises it to a local path before the task runs (with sha256 sidecar verification + parallel transfers), then read it directly with orjson / json. This reader coerces values through pandas (an int column with a missing key comes back as float, 3 → 3.0; the missing key as NaN); orjson returns the values in the file. Fix callers that relied on the coercion: row.get(key) for an optional key (row[key] raises KeyError), `is None` for NaN checks, and record any value formatted into a published key or name, since 3.0 becomes 3. See docs/agents/coding-standards.md. Do not use in new code.
+- **Deprecated:** JsonFileReader is deprecated; use FileReference and msgspec.json.decode instead — declare the upstream artifact as a FileReference field on your task's typed Input — the SDK's activity interceptor auto-materialises it to a local path before the task runs (with sha256 sidecar verification + parallel transfers), then read it directly with msgspec / json. This reader coerces values through pandas (an int column with a missing key comes back as float, 3 → 3.0; the missing key as NaN); msgspec returns the values in the file. Fix callers that relied on the coercion: row.get(key) for an optional key (row[key] raises KeyError), `is None` for NaN checks, and record any value formatted into a published key or name, since 3.0 becomes 3. See docs/agents/coding-standards.md. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.storage.formats.json import JsonFileReader`
 - **Signature:** `class JsonFileReader(path: str, ...)`
-- **Summary:** JSON File Reader class to read data from JSON files using orjson.
+- **Summary:** JSON File Reader class to read data from JSON files using msgspec.
 - **Defined in:** `application_sdk/storage/formats/json.py`
 
 #### `JsonFileWriter` (deprecated)
 
-- **Deprecated:** JsonFileWriter is deprecated and will be removed in v4.0. Migrate now: use application_sdk.storage.rolling.RollingFileWriter (time-based rollover, heartbeat-friendly) or write JSON locally (orjson.dumps + open(path, 'wb')) and return a FileReference for the output directory — the Temporal activity interceptor persists it with SHA-256 sidecars and parallel transfers, no caller-side upload code needed. See the 'Replacing ParquetFileWriter / JsonFileWriter' section in docs/agents/coding-standards.md. Do not use in new code.
+- **Deprecated:** JsonFileWriter is deprecated; use application_sdk.storage.rolling.RollingFileWriter instead — use application_sdk.storage.rolling.RollingFileWriter (time-based rollover, heartbeat-friendly) or write JSON locally (msgspec.json.encode + open(path, 'wb')) and return a FileReference for the output directory — the Temporal activity interceptor persists it with SHA-256 sidecars and parallel transfers, no caller-side upload code needed. See the 'Replacing ParquetFileWriter / JsonFileWriter' section in docs/agents/coding-standards.md. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.storage.formats.json import JsonFileWriter`
 - **Signature:** `class JsonFileWriter(path: str, ...)`
 - **Summary:** Output handler for writing data to JSON files.
@@ -10450,6 +11224,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Also importable from:** `application_sdk.storage.batch`
 - **Signature:** `list_data_objects(prefix: str = '', store: BoundStore | ObjectStore | None = None, *, normalize: bool = True)`
 - **Summary:** List data objects under *prefix*, pairing each with its sidecar flag.
+- **Defined in:** `application_sdk/storage/batch.py`
+
+#### `list_folders`
+
+- **Import:** `from application_sdk.storage import list_folders`
+- **Also importable from:** `application_sdk.storage.batch`
+- **Signature:** `list_folders(prefix: str = '', *, store: BoundStore | ObjectStore | None = None, normalize: bool = True)`
+- **Summary:** List the names of the folders directly under *prefix*, one level deep.
 - **Defined in:** `application_sdk/storage/batch.py`
 
 #### `list_keys`
@@ -10997,13 +11779,6 @@ SQL metadata extractor templates and their contracts
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/templates/incremental_sql_metadata_extractor.py`
 
-#### `_build_transform_input` (deprecated)
-
-- **Deprecated:** SqlApp._build_transform_input is deprecated; use the public SqlApp.build_transform_input instead. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.templates.sql_app import _build_transform_input`
-- **Signature:** `_build_transform_input`
-- **Summary:** Deprecated alias, served with a warning.
-
 #### `_error_from_failure_details` (deprecated)
 
 - **Deprecated:** _error_from_failure_details is deprecated; use application_sdk.errors.wire.error_from_failure_details — the FailureDetails rebuild moved to errors.wire so non-SQL apps can use it. Will be removed in v4.0.0. Do not use in new code.
@@ -11011,39 +11786,11 @@ SQL metadata extractor templates and their contracts
 - **Signature:** `_error_from_failure_details`
 - **Summary:** Deprecated alias, served with a warning.
 
-#### `_extract_entity` (deprecated)
-
-- **Deprecated:** SqlApp._extract_entity is deprecated; use the public SqlApp.extract_entity instead. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.templates.sql_app import _extract_entity`
-- **Signature:** `_extract_entity`
-- **Summary:** Deprecated alias, served with a warning.
-
 #### `_redacted_validation_reason` (deprecated)
 
 - **Deprecated:** _redacted_validation_reason is deprecated; use application_sdk.errors.wire.redacted_validation_reason — the FailureDetails rebuild moved to errors.wire so non-SQL apps can use it. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.templates.sql_app import _redacted_validation_reason`
 - **Signature:** `_redacted_validation_reason`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `_resolve_credential_ref` (deprecated)
-
-- **Deprecated:** SqlApp._resolve_credential_ref is deprecated; use the public SqlApp.resolve_credential_ref instead. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.templates.sql_app import _resolve_credential_ref`
-- **Signature:** `_resolve_credential_ref`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `_resolve_output_path` (deprecated)
-
-- **Deprecated:** SqlApp._resolve_output_path is deprecated; use the public SqlApp.resolve_output_path instead. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.templates.sql_app import _resolve_output_path`
-- **Signature:** `_resolve_output_path`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `_transform_entity` (deprecated)
-
-- **Deprecated:** SqlApp._transform_entity is deprecated; use the public SqlApp.transform_entity instead. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.templates.sql_app import _transform_entity`
-- **Signature:** `_transform_entity`
 - **Summary:** Deprecated alias, served with a warning.
 
 #### `Audience` (deprecated)
@@ -11096,13 +11843,6 @@ SQL metadata extractor templates and their contracts
 - **Signature:** `TEMPORARY_PATH`
 - **Summary:** Deprecated alias, served with a warning.
 - **Defined in:** `application_sdk/constants.py`
-
-#### `upload_to_atlan` (deprecated)
-
-- **Deprecated:** upload_to_atlan is deprecated and will be removed in v4.0.0. Migrate to App.upload(UploadInput(local_path=..., tier=StorageTier.RETAINED)). See docs/concepts/file-reference.md for migration guidance. Do not use in new code.
-- **Import:** `from application_sdk.templates.base_metadata_extractor import upload_to_atlan`
-- **Signature:** `upload_to_atlan`
-- **Summary:** Deprecated alias, served with a warning.
 
 #### `UploadInput` (deprecated)
 
@@ -11980,12 +12720,45 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** The scenario's starting state could not be read, so nothing was dispatched.
 - **Defined in:** `application_sdk/testing/harness/_errors.py`
 
+#### `PreflightFault`
+
+- **Import:** `from application_sdk.testing.preflight import PreflightFault`
+- **Also importable from:** `application_sdk.testing.preflight_harness`
+- **Signature:** `class PreflightFault`
+- **Summary:** One fault a scenario injects. ``NONE`` is the healthy run.
+- **Defined in:** `application_sdk/testing/preflight_harness.py`
+
 #### `PreflightOutcomeCapture`
 
 - **Import:** `from application_sdk.testing import PreflightOutcomeCapture`
+- **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `class PreflightOutcomeCapture()`
 - **Summary:** The outcome rows a test captured, with the level each arrived at.
-- **Defined in:** `application_sdk/testing/preflight.py`
+- **Defined in:** `application_sdk/testing/_preflight_capture.py`
+
+#### `PreflightScenarioReport`
+
+- **Import:** `from application_sdk.testing.preflight import PreflightScenarioReport`
+- **Also importable from:** `application_sdk.testing.preflight_harness`
+- **Signature:** `class PreflightScenarioReport(results: tuple[PreflightScenarioResult, ...])`
+- **Summary:** Every cell :func:`run_preflight_scenarios` ran.
+- **Defined in:** `application_sdk/testing/preflight_harness.py`
+
+#### `PreflightScenarioResult`
+
+- **Import:** `from application_sdk.testing.preflight import PreflightScenarioResult`
+- **Also importable from:** `application_sdk.testing.preflight_harness`
+- **Signature:** `class PreflightScenarioResult(fault: PreflightFault, ...)`
+- **Summary:** What one fault did on one surface, and what was wrong with it.
+- **Defined in:** `application_sdk/testing/preflight_harness.py`
+
+#### `PreflightSurface`
+
+- **Import:** `from application_sdk.testing.preflight import PreflightSurface`
+- **Also importable from:** `application_sdk.testing.preflight_harness`
+- **Signature:** `class PreflightSurface`
+- **Summary:** Where a scenario runs the app's preflight.
+- **Defined in:** `application_sdk/testing/preflight_harness.py`
 
 #### `Present`
 
@@ -12485,6 +13258,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Signature:** `class WorkflowRunHandle(*, workflow_id: str, run_id: str, task_queue: str)`
 - **Summary:** A run started directly on a task queue.
 - **Defined in:** `application_sdk/testing/harness/starters/_specs.py`
+
+#### `WorkflowSlugScan`
+
+- **Import:** `from application_sdk.testing.harness.automation_engine import WorkflowSlugScan`
+- **Signature:** `class WorkflowSlugScan(slugs: tuple[str, ...], complete: bool)`
+- **Summary:** The slugs one pass over AE's workflow listing read, and whether it read them all.
+- **Defined in:** `application_sdk/testing/harness/automation_engine/client.py`
 
 #### `WorkflowStartConflictError`
 
@@ -12999,6 +13779,7 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 #### `capture_preflight_outcomes`
 
 - **Import:** `from application_sdk.testing import capture_preflight_outcomes`
+- **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `capture_preflight_outcomes(monkeypatch: pytest.MonkeyPatch)`
 - **Summary:** Capture the gate's outcome rows from the real log sink and yield them.
 - **Defined in:** `application_sdk/testing/preflight.py`
@@ -13216,6 +13997,7 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 #### `first_outcome_or_none`
 
 - **Import:** `from application_sdk.testing import first_outcome_or_none`
+- **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `first_outcome_or_none(mock_logger: MagicMock)`
 - **Summary:** The first outcome row, or ``None`` — for paths asserting no row was emitted.
 - **Defined in:** `application_sdk/testing/preflight.py`
@@ -13550,13 +14332,22 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 #### `outcome_level`
 
 - **Import:** `from application_sdk.testing import outcome_level`
+- **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `outcome_level(mock_logger: MagicMock)`
 - **Summary:** The level the latest outcome row was emitted at, or ``None`` if no row was.
 - **Defined in:** `application_sdk/testing/preflight.py`
 
+#### `outcome_row_capture`
+
+- **Import:** `from application_sdk.testing.preflight import outcome_row_capture`
+- **Signature:** `outcome_row_capture(*, scoped: bool = False)`
+- **Summary:** The sink behind :func:`capture_preflight_outcomes`, as a context manager.
+- **Defined in:** `application_sdk/testing/_preflight_capture.py`
+
 #### `outcome_rows`
 
 - **Import:** `from application_sdk.testing import outcome_rows`
+- **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `outcome_rows(mock_logger: MagicMock)`
 - **Summary:** Every outcome row a ``MagicMock`` gate logger was called with, oldest first.
 - **Defined in:** `application_sdk/testing/preflight.py`
@@ -13679,6 +14470,14 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** Run every check and grade what they observed.
 - **Defined in:** `application_sdk/testing/harness/preconditions.py`
 
+#### `run_preflight_scenarios`
+
+- **Import:** `from application_sdk.testing.preflight import run_preflight_scenarios`
+- **Also importable from:** `application_sdk.testing.preflight_harness`
+- **Signature:** `run_preflight_scenarios(handler: Handler | None, *, ...)`
+- **Summary:** Run each fault on each surface against *handler* and judge the result.
+- **Defined in:** `application_sdk/testing/preflight_harness.py`
+
 #### `run_sync`
 
 - **Import:** `from application_sdk.testing.harness import run_sync`
@@ -13753,6 +14552,7 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 #### `single_outcome`
 
 - **Import:** `from application_sdk.testing import single_outcome`
+- **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `single_outcome(mock_logger: MagicMock)`
 - **Summary:** The single outcome row from a ``MagicMock`` gate logger, asserting exactly one.
 - **Defined in:** `application_sdk/testing/preflight.py`
@@ -14390,6 +15190,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 
 ### Constants and Enums
 
+#### `ABSENT`
+
+- **Import:** `from application_sdk.testing.golden import ABSENT`
+- **Signature:** `ABSENT`
+- **Summary:** The value a :class:`FieldDiff` carries for a side that has no such key.
+- **Defined in:** `application_sdk/testing/golden.py`
+
 #### `ADMIN_ROLE_NAME`
 
 - **Import:** `from application_sdk.testing.harness.atlas import ADMIN_ROLE_NAME`
@@ -14484,6 +15291,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/testing/harness/expectations.py`
 
+#### `DEFAULT_TOLERANCE_SECONDS`
+
+- **Import:** `from application_sdk.testing.preflight_harness import DEFAULT_TOLERANCE_SECONDS`
+- **Signature:** `DEFAULT_TOLERANCE_SECONDS`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/testing/preflight_harness.py`
+
 #### `DEFAULT_TYPE_NAMES`
 
 - **Import:** `from application_sdk.testing.harness.atlas import DEFAULT_TYPE_NAMES`
@@ -14538,6 +15352,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** Everything :func:`_coerce` accepts from a handler or authorizer.
 - **Defined in:** `application_sdk/testing/fake_source.py`
 
+#### `HARNESS_SECRET_KEY`
+
+- **Import:** `from application_sdk.testing.preflight_harness import HARNESS_SECRET_KEY`
+- **Signature:** `HARNESS_SECRET_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/testing/preflight_harness.py`
+
 #### `LineageEdgeRead`
 
 - **Import:** `from application_sdk.testing.harness.expectations import LineageEdgeRead`
@@ -14564,9 +15385,10 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 #### `OUTCOME_LEVELS`
 
 - **Import:** `from application_sdk.testing import OUTCOME_LEVELS`
+- **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `OUTCOME_LEVELS: tuple[str, ...]`
 - **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/testing/preflight.py`
+- **Defined in:** `application_sdk/testing/_preflight_capture.py`
 
 #### `PLACEHOLDER`
 
@@ -14697,13 +15519,6 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Deprecated:** auth_credentials_strategy is deprecated; use a strategy built from your app's own credential model — it generates the v2 server's credential dict. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.testing.hypothesis.strategies.server.fastapi import auth_credentials_strategy`
 - **Signature:** `auth_credentials_strategy`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `client` (deprecated)
-
-- **Deprecated:** BaseE2ETest.client is deprecated and will be removed in v4.0. Use application_sdk.testing.harness.automation_engine.AEClient and application_sdk.testing.harness.atlas directly, reaching them from synchronous code through application_sdk.testing.harness.run_sync. Do not use in new code.
-- **Import:** `from application_sdk.testing.e2e.base import client`
-- **Signature:** `client`
 - **Summary:** Deprecated alias, served with a warning.
 
 #### `common_credential_keys` (deprecated)
@@ -14983,13 +15798,6 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Deprecated:** state_store_key_strategy is deprecated; use a strategy built from your app's own state-store keys — no SDK code or test uses this module. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.testing.hypothesis.strategies.outputs.statestore import state_store_key_strategy`
 - **Signature:** `state_store_key_strategy`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `subscribe` (deprecated)
-
-- **Deprecated:** MockPubSub.subscribe is deprecated and will be removed in v4.0.0. It delivers published messages, but DaprPubSub.subscribe never did, so a test that passed here received nothing in production. Declare a SubscriptionConfig (application_sdk.handler.contracts) and call its handler directly in the test instead. Do not use in new code.
-- **Import:** `from application_sdk.testing.mocks import subscribe`
-- **Signature:** `subscribe`
 - **Summary:** Deprecated alias, served with a warning.
 
 #### `uuid_strategy` (deprecated)
@@ -15909,7 +16717,7 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 - **Import:** `from application_sdk.validation import FORMAT_NDJSON`
 - **Also importable from:** `application_sdk.validation.artifacts`
 - **Signature:** `FORMAT_NDJSON: Final`
-- **Summary:** Line-delimited JSON. Streamed line by line; stdlib and ``orjson`` only.
+- **Summary:** Line-delimited JSON. Streamed line by line; stdlib and ``msgspec`` only.
 - **Defined in:** `application_sdk/validation/artifacts.py`
 
 #### `FORMAT_PARQUET`
@@ -16163,6 +16971,8 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `output_path: str` `= ''` — SDK output path. Used to derive ``transformed_data_prefix``.
   - `output_prefix: str` `= ''` — Prefix to strip from ``output_path`` before deriving transformed prefix.
   - `transformed_data_prefix: str` `= ''` — Object-store-relative path to transformed data files.
+  - `fetch_failures_path: str` `= ''` — Object-store key of the run's merged ``fetch-failures.ndjson``.
+  - `fetch_failure_count: int` `= -1` — The run's ``fetch-failures`` metric, set by the framework on the
   - `connection_qualified_name: str` `= ''` — Qualified name of the Atlan connection.
   - `publish_state_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.
   - `staging_data_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.
@@ -16579,6 +17389,7 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `aws_auth_method: str` `= Field(default='', alias='aws-auth-method')` — AWS auth method: ``iam``, ``iam-assume-role``, ``access-key``.
   - `azure_auth_method: str` `= Field(default='', alias='azure-auth-method')` — Azure auth method: ``managed_identity``, ``service_principal``.
   - `value_sources: Annotated[dict[str, Annotated[dict[str, str], MaxItems(16)]], MaxItems(_VALUE_SOURCES_MAX)] | None` `= Field(default=None, alias=VALUE_SOURCES_KEY)` — Declared ``secretKeyRef`` sources, ``{field: {"name", "key"}}``, of a
+  - `sealed: dict[str, Any] | None` — The sealed configuration (``agent-json-envelope``), or ``None``.
 - **Defined in:** `application_sdk/credentials/spec.py`
 
 ### `application_sdk.templates.contracts`
@@ -16658,6 +17469,8 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `output_path: str` `= ''` — Resolved local base path used during extraction. Subclasses that need
   - `output_prefix: str` `= ''` — Prefix to strip from ``output_path`` before deriving transformed prefix.
   - `transformed_data_prefix: str` `= ''` — Object-store-relative path to transformed data files.
+  - `fetch_failures_path: str` `= ''` — Object-store key of the run's merged ``fetch-failures.ndjson``.
+  - `fetch_failure_count: int` `= -1` — The run's ``fetch-failures`` metric, set by the framework on the
   - `connection_qualified_name: str` `= ''` — Qualified name of the Atlan connection.
   - `publish_state_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.
   - `staging_data_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.
@@ -17025,6 +17838,8 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `output_path: str` `= ''` — Resolved local base path used during extraction. Subclasses that need
   - `output_prefix: str` `= ''` — Prefix to strip from ``output_path`` before deriving transformed prefix.
   - `transformed_data_prefix: str` `= ''` — Object-store-relative path to transformed data files.
+  - `fetch_failures_path: str` `= ''` — Object-store key of the run's merged ``fetch-failures.ndjson``.
+  - `fetch_failure_count: int` `= -1` — The run's ``fetch-failures`` metric, set by the framework on the
   - `connection_qualified_name: str` `= ''` — Qualified name of the Atlan connection.
   - `publish_state_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.
   - `staging_data_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.

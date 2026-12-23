@@ -450,13 +450,13 @@ class TestSQLAppAgentJsonHook:
 
     def test_blob_and_flat_rows_agree(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Same source, so the JSON blob cannot disagree with the flat rows."""
-        import orjson
+        import msgspec
 
         monkeypatch.delenv("ATLAN_APPLICATION_NAME", raising=False)
         monkeypatch.delenv("ATLAN_DEPLOYMENT_NAME", raising=False)
         t = self._make_test(RunMode.AGENT)
         params = _submit_params(t._build_ae_payload("mysql-slug"))
-        blob = orjson.loads(params["agent-json"])
+        blob = msgspec.json.decode(params["agent-json"])
         assert blob == t.agent_json()
         for key, value in blob.items():
             flat = f"agent-json.{key}"

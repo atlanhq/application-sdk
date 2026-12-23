@@ -2,20 +2,22 @@ import asyncio
 import atexit
 import concurrent.futures
 import logging
+import os
 import sys
 import threading
 import time
 import traceback as tb_module
+import types
 from collections.abc import Callable
 from typing import Any, ClassVar
 
 from loguru import logger
 from opentelemetry import trace as otel_trace
-from opentelemetry._logs import LogRecord, SeverityNumber
 from opentelemetry.context import Context
+from opentelemetry.logs import LogRecord, SeverityNumber
 from opentelemetry.metrics import Counter
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
 from typing_extensions import deprecated
 
 from application_sdk import _deprecation, _env
@@ -68,7 +70,10 @@ from application_sdk.observability.correlation import get_correlation_context
 from application_sdk.observability.logger_adaptor_errors import (
     UnsupportedLogRecordError,
 )
-from application_sdk.observability.observability import AtlanObservability
+from application_sdk.observability.observability import (
+    _MAX_INFLIGHT_FLUSHES,
+    AtlanObservability,
+)
 from application_sdk.observability.utils import (
     build_otel_resource,
     get_observability_dir,
@@ -104,6 +109,8 @@ __all__ = [
     "flush_otlp_logs",
     "GATE_ATTEMPTS_KEY",
     "GATE_CLASSIFICATION_KEY",
+    "GATE_DECISION_KEY",
+    "GATE_DECISION_REASON_KEY",
     "GATE_DURATION_KEY",
     "GATE_MODE_KEY",
     "GATE_TIER_KEY",
@@ -126,6 +133,13 @@ CHECK_MATRIX_KEY = "check_matrix"
 GATE_MODE_KEY = "gate_mode"
 GATE_CLASSIFICATION_KEY = "gate_classification"
 GATE_TIMEOUT_KEY = "gate_timeout_seconds"
+
+# What the gate did with the run (``blocked`` / ``proceeded``) and which row of
+# ``application_sdk.preflight.policy.gate_action``'s table decided it (FND-4104).
+# A NOT_READY verdict reads the same whether the run stopped or went on; these
+# say which. Only the worker gate's rows carry them, never ``/check``'s.
+GATE_DECISION_KEY = "gate_decision"
+GATE_DECISION_REASON_KEY = "gate_decision_reason"
 
 # The gate's *own* measurement of how long it took, and which attempt produced
 # the row. Per-check ``duration_ms`` inside ``check_matrix`` is written by the
@@ -295,6 +309,8 @@ _KNOWN_EXTRA_KEYS = frozenset(
         CHECK_MATRIX_KEY,
         GATE_MODE_KEY,
         GATE_CLASSIFICATION_KEY,
+        GATE_DECISION_KEY,
+        GATE_DECISION_REASON_KEY,
         GATE_TIMEOUT_KEY,
         GATE_DURATION_KEY,
         GATE_ATTEMPTS_KEY,
@@ -658,7 +674,7 @@ def _otlp_log_processor(endpoint: str) -> BatchLogRecordProcessor:
     otherwise pay for — including the handler on an API-only pod, which exports
     nothing over OTLP (FND-4257).
     """
-    from opentelemetry.exporter.otlp.proto.grpc._log_exporter import (  # noqa: PLC0415 — cold path: only when OTLP log export is enabled
+    from opentelemetry.exporter.otlp.proto.grpc.log_exporter import (  # noqa: PLC0415 — cold path: only when OTLP log export is enabled
         OTLPLogExporter,
     )
 
@@ -865,6 +881,57 @@ def _apply_atlan_context(kwargs: dict[str, Any], *, prefer_caller: bool) -> None
             kwargs["correlation_id"] = v3_ctx.correlation_id
 
 
+def _caller_depth() -> int:
+    """loguru ``opt(depth=...)`` that attributes a record to the code that logged it.
+
+    Counts frames up from the function that calls this one (depth 0) to the
+    first frame outside the logging machinery: stdlib ``logging``, this module,
+    the ``AppContext.logger`` facade in ``application_sdk/app/context.py``, and
+    frozen ``importlib`` bootstrap. That frame's file, function and line
+    become loguru's ``file`` / ``function`` / ``line``, exported as OTel
+    ``code.filepath`` / ``code.function`` / ``code.lineno`` and as the
+    object-store row's ``file`` / ``function`` / ``line``.
+
+    Walking instead of a fixed depth is what stdlib ``Logger.findCaller`` does:
+    the number of internal frames depends on the entry point (``exception()``
+    calls ``error()``; ``log()`` dispatches to a level method; the stdlib
+    bridge enters through ``callHandlers`` and this module's ``handle``), so
+    any constant attributes some path to an internal frame.
+    """
+    frame: types.FrameType | None = sys._getframe(1)
+    depth = 0
+    while frame is not None:
+        filename = frame.f_code.co_filename
+        if not (
+            filename in _LOGGING_FACADE_FILES
+            or filename == logging.__file__
+            or filename.startswith("<frozen importlib._bootstrap")
+        ):
+            return depth
+        frame = frame.f_back
+        depth += 1
+    # Every frame was internal (cannot happen from a real call site): point at
+    # the function that asked rather than past the top of the stack.
+    return 0
+
+
+# The compiled filename of this module, compared against ``co_filename`` the
+# way stdlib logging compares against its own ``_srcfile``.
+_THIS_FILE = _caller_depth.__code__.co_filename
+
+# Files whose frames are logging machinery, not the code that logged: this
+# module, and ``app/context.py``, whose ``AppContext.logger`` (what a task's
+# ``self.logger`` returns) and ``log_*`` helpers forward to this adapter. Built
+# from this file's path rather than by importing ``app.context``, which imports
+# the app layer into observability.
+_LOGGING_FACADE_FILES: frozenset[str] = frozenset(
+    {
+        _THIS_FILE,
+        os.path.join(os.path.dirname(os.path.dirname(_THIS_FILE)), "app", "context.py"),
+    }
+)
+
+
 class InterceptHandler(logging.Handler):
     """Bridge Python's stdlib logging into loguru, preserving ``extra={...}``.
 
@@ -903,16 +970,9 @@ class InterceptHandler(logging.Handler):
         except ValueError:  # conformance: ignore[E009] unknown log level; numeric levelno fallback is benign
             level = record.levelno
 
-        # Find caller from where originated the logged message
-        frame, depth = logging.currentframe(), 2
-        while frame and frame.f_code.co_filename == logging.__file__:
-            filename = frame.f_code.co_filename
-            is_logging = filename == logging.__file__
-            is_frozen = "importlib" in filename and "_bootstrap" in filename
-            if depth > 0 and not (is_logging or is_frozen):
-                break
-            frame = frame.f_back
-            depth += 1
+        # Attribute the record to the code that called the stdlib logger, not
+        # to ``callHandlers`` or this handler's ``handle``.
+        depth = _caller_depth()
 
         # Forward caller-supplied ``extra={...}``. Python's stdlib spreads
         # ``extra`` directly into ``record.__dict__``; the delta vs. a blank
@@ -1051,6 +1111,23 @@ SEVERITY_MAPPING = {
     ],  # Using DEBUG severity for tracing level
 }
 
+#: OTel severity for each loguru level name. ``SEVERITY_MAPPING`` holds stdlib
+#: level numbers (INFO is 20), which are loguru's level numbers, not OTel's:
+#: on OTel's 1-24 scale 20 is ERROR4, and WARNING/ERROR/CRITICAL fall outside
+#: it. opentelemetry-sdk below 1.46 dropped a plain int on the wire (every
+#: record went out as UNSPECIFIED); 1.46 sends it as is, so the OTLP record is
+#: built from this table instead. An unknown level stays UNSPECIFIED.
+_OTEL_SEVERITY: dict[str, SeverityNumber] = {
+    "DEBUG": SeverityNumber.DEBUG,
+    "INFO": SeverityNumber.INFO,
+    "WARNING": SeverityNumber.WARN,
+    "ERROR": SeverityNumber.ERROR,
+    "CRITICAL": SeverityNumber.FATAL,
+    "ACTIVITY": SeverityNumber.INFO,
+    "METRIC": SeverityNumber.DEBUG,
+    "TRACING": SeverityNumber.DEBUG,
+}
+
 
 def _stdlib_level_method(level: int) -> str:
     """Name of the level method that serves stdlib integer *level*.
@@ -1071,14 +1148,20 @@ def _stdlib_level_method(level: int) -> str:
 class _LazyLoggerProxy:
     """Returned by AtlanLoggerAdapter.opt(); context is pre-bound, loguru handles lazy eval."""
 
-    __slots__ = ("_logger",)
+    __slots__ = ("_logger", "_opt_kwargs", "_extra_depth")
 
-    def __init__(self, bound_opt_logger: Any) -> None:
-        self._logger = bound_opt_logger
+    def __init__(self, bound_logger: Any, opt_kwargs: dict[str, Any]) -> None:
+        self._logger = bound_logger
+        self._extra_depth: int = opt_kwargs.pop("depth", 0)
+        self._opt_kwargs = opt_kwargs
 
     def _emit(self, level_name: str, msg: str, kwargs: dict[str, Any]) -> None:
         try:
-            self._logger.log(level_name, msg, **kwargs)
+            # Resolved per call: ``log()`` reaches here through one more of this
+            # module's frames than ``info()`` does.
+            self._logger.opt(
+                depth=_caller_depth() + self._extra_depth, **self._opt_kwargs
+            ).log(level_name, msg, **kwargs)
         except Exception:
             self_failure_logger.warning(
                 "Error in lazy %s logging", level_name.lower(), exc_info=True
@@ -1400,7 +1483,7 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         Returns:
             LogRecord: OpenTelemetry LogRecord object with mapped severity and attributes.
         """
-        severity_number = SEVERITY_MAPPING.get(
+        severity_number = _OTEL_SEVERITY.get(
             record["level"], SeverityNumber.UNSPECIFIED
         )
 
@@ -1478,11 +1561,12 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         - Adds correlation context if available
         """
         kwargs["logger_name"] = self.logger_name
-        # An explicit ``app_name`` (the preflight gate's outcome row names the
-        # app it gated) wins over the context default, as on the stdlib bridge.
-        # An empty one is no answer, so it still gets the default.
-        if not kwargs.get("app_name"):
-            kwargs["app_name"] = _context_app_name() or APPLICATION_NAME
+        # Always the context's app name, never a caller's (ADR-0025). The run
+        # page reads a step's logs by equality on its DAG node's ``app_name``
+        # (#2951, CNCT-129), so a record stamped with any other value (e.g. the
+        # registered app name a preflight row or an App lifecycle line passes)
+        # vanishes from that run's log view.
+        kwargs["app_name"] = _context_app_name() or APPLICATION_NAME
         kwargs["deployment_name"] = DEPLOYMENT_NAME
         # Provenance (CNCT-106): stamp the record's origin automatically so
         # every line answers "who emitted this" (sdk / <app name> / ae /
@@ -1561,12 +1645,12 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
             if log_type is not None:
                 kwargs["log_type"] = log_type
             msg, kwargs = self.process(msg, kwargs)
-            # depth=1 attributes the record (loguru's function/line, exported
-            # as OTel code.function/code.lineno) to the public level method
-            # that called here, as it was before the methods shared a body.
-            self.logger.bind(**kwargs).opt(depth=1, exception=exc_info or None).log(
-                level_name, msg, *args
-            )
+            # Attribute the record (loguru's file/function/line, exported as
+            # OTel code.*) to the app code that called the level method, past
+            # however many of this module's frames the entry point used.
+            self.logger.bind(**kwargs).opt(
+                depth=_caller_depth(), exception=exc_info or None
+            ).log(level_name, msg, *args)
             if flush:
                 self._sync_flush()
         except Exception:
@@ -1638,19 +1722,18 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         Primary use case is lazy=True for performance-critical debug paths where
         the argument expression is expensive to compute:
 
-            self.logger.opt(lazy=True).debug("record {data}", data=lambda: json.dumps(record))
+            self.logger.opt(lazy=True).debug("record {data}", data=lambda: msgspec.json.encode(record).decode())
 
         The lambda is evaluated only when DEBUG is enabled. Use loguru's {key}
         format (not %-style) when passing lazy kwargs.
         """
         _, ctx_kwargs = self.process("", {})
-        # +1 for the proxy's shared ``_emit`` frame, so records stay attributed
-        # to the proxy's level method (or to wherever a caller's depth points).
-        depth = loguru_opt_kwargs.pop("depth", 0) + 1
-        bound = self.logger.bind(**ctx_kwargs).opt(
-            lazy=lazy, depth=depth, **loguru_opt_kwargs
+        # The proxy resolves the frame depth when it emits: a caller's own
+        # ``depth`` counts up from the code that called the proxy.
+        return _LazyLoggerProxy(
+            self.logger.bind(**ctx_kwargs),
+            {"lazy": lazy, **loguru_opt_kwargs},
         )
-        return _LazyLoggerProxy(bound)
 
     @deprecated(
         "AtlanLoggerAdapter.activity is deprecated; use AtlanLoggerAdapter.info "
@@ -1700,8 +1783,14 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         from any other logger would find nothing to write. Works in three
         contexts:
 
-        - Async context (running event loop in this thread): schedules a task
-          in the owner's ``_flush_tasks``, so ``flush_all`` waits for it.
+        - Async context (running event loop in this thread): requests one
+          flush on the loop that runs the owner's periodic flush, as a worker
+          thread does (see :meth:`_request_flush`), so a burst of errors costs
+          one or two uploads, not one per line, and none runs on the caller's
+          loop. ``flush_all`` waits for it. When no periodic flush runs,
+          starts a task in the owner's ``_flush_tasks`` instead, unless
+          ``_MAX_INFLIGHT_FLUSHES`` are already running (a stalled object
+          store): the records then wait in the buffer for the next flush.
         - Worker thread with no running loop (a sync activity or a
           ``run_in_thread`` body): requests one flush on the loop that runs
           the owner's periodic flush and returns without waiting for it (see
@@ -1727,10 +1816,18 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         try:
             try:
                 asyncio.get_running_loop()
-                # We're in an async context: schedule a non-blocking flush,
-                # tracked so ``flush_all`` waits for the records it took.
-                with owner._buffer_lock:
-                    owner._create_flush_task_locked(owner._flush_buffer())
+                # We're in an async context. Coalesce into one requested
+                # flush, as a worker thread does: a task per error line would
+                # pile up one upload, and one swapped-out batch, per call
+                # while the store stalls (FND-6145).
+                if not owner._request_flush():
+                    # No periodic flush to ask: flush here, tracked so
+                    # ``flush_all`` waits for the records it took, within the
+                    # cap ``add_record`` honours. Past it the records wait in
+                    # the buffer for the next flush.
+                    with owner._buffer_lock:
+                        if len(owner._flush_tasks) < _MAX_INFLIGHT_FLUSHES:
+                            owner._create_flush_task_locked(owner._flush_buffer())
             except RuntimeError:
                 # No running loop in this thread. Off the main thread, hand
                 # the flush to the periodic flush's loop: a new loop and a

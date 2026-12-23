@@ -96,7 +96,7 @@ Bytes already in memory go through `upload_bytes(key, data)`, the one byte-put p
 | A state directory mirrored as-is (RocksDB, DuckDB, a parquet dataset) | `upload_prefix` / `download_prefix` (no local markers, no manifest) |
 | A customer's own bucket | `CloudStore` |
 
-Every row except `put_json`, `get_bytes` and `get_json` ends in the same primitives: `upload_file` / `upload_bytes` for writes and `download_file` / `download_file_chunked` for reads, so transfer integrity is the same whichever of those you call. `put_json` writes small configs with a plain PUT and skips both the readback and the sidecar; use `upload_bytes(key, orjson.dumps(obj))` when a JSON object needs them. `get_bytes` and `get_json` read a small object into memory with a plain GET and do not check its `.sha256` sidecar, even when `upload_bytes` wrote one; use `download_file` when a read must be verified. `put_json` takes only JSON values — dicts with `str` keys, lists, strings, 64-bit ints, finite floats, booleans and `None` — plus tuples, written as arrays, and `StrEnum` / `IntEnum` members, written as their value. It raises `NonJsonValueError` before writing anything else, rather than storing a `datetime` as a string or `NaN` as `null`. The state store's `save` and pub/sub `publish` apply the same rule. The same table is in the `application_sdk.storage` module docstring.
+Every row except `put_json`, `get_bytes` and `get_json` ends in the same primitives: `upload_file` / `upload_bytes` for writes and `download_file` / `download_file_chunked` for reads, so transfer integrity is the same whichever of those you call. `put_json` writes small configs with a plain PUT and skips both the readback and the sidecar; use `upload_bytes(key, msgspec.json.encode(obj))` when a JSON object needs them. `get_bytes` and `get_json` read a small object into memory with a plain GET and do not check its `.sha256` sidecar, even when `upload_bytes` wrote one; use `download_file` when a read must be verified. `put_json` takes only JSON values — dicts with `str` keys, lists, strings, 64-bit ints, finite floats, booleans and `None` — plus tuples, written as arrays, and `StrEnum` / `IntEnum` members, written as their value. It raises `NonJsonValueError` before writing anything else, rather than storing a `datetime` as a string or `NaN` as `null`. The state store's `save` and pub/sub `publish` apply the same rule. The same table is in the `application_sdk.storage` module docstring.
 
 ### Additional operations
 
@@ -108,12 +108,35 @@ found = await exists("artifacts/my-app/output.json")
 keys = await list_keys("artifacts/my-app/")  # returns list[str]
 ```
 
+`list_folders(prefix)` returns the names of the folders directly under a
+prefix, one level deep and sorted: with `state/snowflake/1/a.parquet` and
+`state/snowflake/2/x/b.parquet` in the store, `list_folders("state/snowflake/")`
+returns `["1", "2"]`. It is a delimiter listing, so the store never sends the
+keys inside the folders; use it instead of deriving folder names from
+`list_keys`, which lists every key below the prefix. A key directly under the
+prefix is not a folder, and a prefix that does not exist returns `[]`. It takes
+the same `store` and `normalize` keywords as `list_keys`.
+
+An empty "folder" object (an S3 `folder/` key, a GCS console folder) or an empty
+local directory counts as a folder, but `list_keys` skips those markers, so
+`list_keys` on a folder that `list_folders` named can return `[]`. The local
+store keeps a directory after its keys are deleted, so there a folder stays
+listed until the directory itself is removed. If the store,
+or a proxy in front of it, ignores the delimiter and sends back nested keys,
+`list_folders` raises `StorageError` rather than returning `[]`.
+
 `delete_prefix(prefix)` removes every object under a prefix and returns the
 number of objects this call actually removed. A key that vanishes between the
 listing and the delete — a concurrent writer removed it first — is benign (the
 desired end state is already true for it): it is logged as a warning naming the
 prefix and excluded from the returned count rather than failing the caller.
 Every other deletion error still raises `StorageError`.
+
+`delete_prefix` refuses a prefix that names the store root — `""`, `"."`,
+`"/"`, or the staging root `./local/tmp` itself — with `StorageRootKeyError`
+(an `InvalidInputValueError`) before it lists anything: each of those
+normalises to the empty prefix, which is every object in the bucket. With
+`normalize=False`, `""` and an all-`/` prefix are refused.
 
 ### Prefix downloads
 
@@ -293,7 +316,7 @@ The ref `download()` returns gets its tier from `DownloadInput.tier`. When that 
 - **`cleanup_files()`** — removes local temp paths from tracked `FileReference` objects, then the run's scratch directory (`{TEMPORARY_PATH}/artifacts/apps/{app}/workflows/{workflow_id}/{run_id}/`), or instead the directories listed in `ATLAN_CLEANUP_BASE_PATHS` when that is set. A `download()` or materialise with no `local_path` lands in the run's scratch directory, so the default sweep removes it. `ATLAN_CLEANUP_BASE_PATHS` replaces that sweep rather than adding to it. `cleanup_files()` runs on one worker; every other worker that ran one of the run's tasks deletes its own copy of the run's scratch directory once the run has closed and nothing of it still runs there, whatever `ATLAN_CLEANUP_BASE_PATHS` says. A run started with cleanup off keeps it on every worker. That also covers a run that was terminated or timed out, which never reaches `cleanup_files()`.
 - **`cleanup_storage()`** — deletes remote files according to their `StorageTier`. It sees the refs tracked on the worker it runs on and the stored refs the workflow read off every task's input and result, so a `TRANSIENT` file uploaded by a task on another worker is deleted too. The workflow passes at most 2000 refs, durable ones first; in a run with more, a `TRANSIENT` ref left out is deleted only if the cleanup runs on the worker that tracked it, and otherwise stays until the store's own expiry.
 
-Tracked refs live in the run's in-memory app state on the worker that ran the task. Once the run has closed, each worker releases that state: it closes any cached client and, unless `APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR` is `false`, deletes the local files of the refs it tracked.
+Tracked refs live in the run's in-memory app state on the worker that ran the task. Once the run has closed, each worker releases that state: it closes any cached client and, unless the run was started with `APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR` `false`, deletes the local files of the refs it tracked. The value pinned on the run decides, not the releasing worker's own, so a run started with cleanup off keeps those files on every worker.
 
 Both are called automatically by the default `on_complete()` implementation. Do not call them directly from `run()` — cleanup is tied to workflow completion, not mid-run state.
 
@@ -483,6 +506,8 @@ write and reported identically.
 ## Backend Selection
 
 The object-store backend is configured via Dapr component YAML at deploy time (see `components/objectstore.yaml` in the repo). No code changes are needed to switch between S3, GCS, Azure Blob, or local filesystem. For local development, the default components target a local filesystem path.
+
+The SDK finds the component in `DAPR_COMPONENTS_PATH` the way the Dapr sidecar does: `*.yaml` and `*.yml` files, several `---`-separated components in one file, and a file that does not parse skipped with a `WARNING` rather than failing the lookup. A component the sidecar registers is one the SDK resolver sees.
 
 ---
 

@@ -29,6 +29,7 @@ application_sdk/clients/sql_typecasters.py
 application_sdk/clients/ssl_utils.py
 application_sdk/common/__init__.py
 application_sdk/common/_generated_tree.py
+application_sdk/common/_json_text.py
 application_sdk/common/_listing.py
 application_sdk/common/atomic.py
 application_sdk/common/aws_utils.py
@@ -80,6 +81,11 @@ application_sdk/handler/object_routes.py
 application_sdk/handler/request_contract.py
 application_sdk/handler/routes.py
 application_sdk/handler/service_errors.py
+application_sdk/preflight/__init__.py
+application_sdk/preflight/outcome.py
+application_sdk/preflight/policy.py
+application_sdk/preflight/runner.py
+application_sdk/preflight/transport.py
 application_sdk/storage/__init__.py
 application_sdk/storage/_budget.py
 application_sdk/storage/_classify.py

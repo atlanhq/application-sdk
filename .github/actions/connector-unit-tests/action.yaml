@@ -51,29 +51,19 @@ inputs:
       review too — parity with connector-integration-tests.
     default: ""
 
+  # Passed to setup-deps unchanged; its input of the same name says what each
+  # does. Described there once, not here and in the sibling test action.
   lfs:
     required: false
-    description: |
-      "true" to check out the caller repo's git-LFS objects, passed to
-      setup-deps. For apps whose tests load LFS-tracked files (e.g. a vendored
-      parser jar). Default "false" checks out as before, with no LFS fetch.
+    description: Passed to setup-deps; see its input of the same name.
     default: "false"
-
   git-auth-token:
     required: false
-    description: |
-      Read-only GitHub token for a PRIVATE atlanhq git dependency, passed to
-      setup-deps and to the SDK repin's `uv sync`, each through
-      `.github/scripts/git_auth.py` so no git config is written (FND-4740).
-      Empty (the default) installs without one.
+    description: Passed to setup-deps; see its input of the same name.
     default: ""
-
   checkout:
     required: false
-    description: |
-      "false" when the job already checked the caller repo out, passed to
-      setup-deps so it skips its own checkout. The default "true" keeps
-      setup-deps checking it out, for callers that rely on that.
+    description: Passed to setup-deps; see its input of the same name.
     default: "true"
 
 runs:
@@ -86,23 +76,7 @@ runs:
         git-auth-token: ${{ inputs.git-auth-token }}
         lfs: ${{ inputs.lfs }}
         checkout: ${{ inputs.checkout }}
-
-    - name: Pin application-sdk to dispatched ref
-      if: inputs.application-sdk-ref != ''
-      shell: bash
-      env:
-        SDK_REF: ${{ inputs.application-sdk-ref }}
-      # Reuse the integration action's repin script (a generic pyproject
-      # [tool.uv.sources] rewriter, not integration-specific) rather than
-      # keeping a third copy. Both actions are checked out together from the
-      # application-sdk tree, so the sibling path resolves — the same
-      # cross-action-file pattern connector-integration-tests already relies on
-      # for ../../scripts/ and ../../../application_sdk/version.py.
-      run: |
-        REPIN="${{ github.action_path }}/../connector-integration-tests/repin-application-sdk.sh"
-        chmod +x "$REPIN"
-        "$REPIN"
-        python3 "${{ github.action_path }}/../../scripts/git_auth.py" run -- uv sync --all-extras --all-groups
+        application-sdk-ref: ${{ inputs.application-sdk-ref }}
 
     - name: Run unit tests with coverage
       id: tests

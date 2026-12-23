@@ -8,6 +8,14 @@ name = "entrypoint-names"
 icon = "https://assets.atlan.com/assets/snowflake.svg"
 hasCredentialConfig = false
 
+// `query_miner` is not kebab-case, so it has no derived step name (ADR-0026);
+// the fixture declares the one it runs on.
+legacy {
+  entrypoints {
+    ["query_miner"] { stepName = "entrypoint-names-query-miner" }
+  }
+}
+
 entrypoints {
   new Entrypoint {
     name = "query_miner"

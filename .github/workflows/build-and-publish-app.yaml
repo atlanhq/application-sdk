@@ -449,9 +449,9 @@ jobs:
           echo "UV_PYTHON=${VERSION}" >> "$GITHUB_ENV"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.10"
+          version: "0.13.16"
 
       # Before `uv sync`: a dependency that builds a native extension (hive's
       # pykerberos needs libkrb5-dev) cannot install without its headers, and
@@ -540,7 +540,7 @@ jobs:
         # here, by name, instead of silently running on the org PAT. The
         # private-deps install uses its own scoped token below.
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
@@ -592,9 +592,9 @@ jobs:
           echo "UV_PYTHON=${VERSION}" >> "$GITHUB_ENV"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.10"
+          version: "0.13.16"
 
       # ── 1. v3 shape ─────────────────────────────────────────────────────────
       # check_migration is stdlib only, so it runs on the runner's python3
@@ -773,7 +773,7 @@ jobs:
 
       - name: Mint fleet App token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
@@ -1222,9 +1222,25 @@ jobs:
           # commit the image was NOT built from. It is the same value baked into
           # app/atlan_build.json, so the label a puller reads and the identity
           # the pod reports cannot disagree.
+          #
+          # The com.atlan.build.* labels record the run that BUILT the image, for
+          # the SLSA provenance attest_image.py attaches at publish. A release
+          # that promotes a scanned bump-PR candidate does not rebuild, so the
+          # release run's own context would name the wrong run, ref and base
+          # digest; labels travel with the image through promotion and the
+          # crane copy, so provenance read from them is right either way.
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ needs.prepare.outputs.commit_sha }}
+            com.atlan.build.repository-id=${{ github.repository_id }}
+            com.atlan.build.repository-owner-id=${{ github.repository_owner_id }}
+            com.atlan.build.ref=${{ inputs.ref || github.ref }}
+            com.atlan.build.workflow-ref=${{ github.workflow_ref }}
+            com.atlan.build.event-name=${{ github.event_name }}
+            com.atlan.build.runner-environment=${{ runner.environment }}
+            com.atlan.build.run-id=${{ github.run_id }}
+            com.atlan.build.run-attempt=${{ github.run_attempt }}
+            com.atlan.build.base-build-contexts=${{ needs.prepare.outputs.base_build_contexts }}
           # The git token reaches the build ONLY as a BuildKit secret, never as a
           # build arg. Build args are recorded in image config and are readable
           # via `docker history` by anyone who can pull the image, so the
@@ -1247,7 +1263,9 @@ jobs:
     # candidate (build skipped on purpose).
     if: ${{ !failure() && !cancelled() && needs.prepare.result == 'success' && (needs.build.result == 'success' || needs.prepare.outputs.promote_source != '') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 20, not 10: the SDR path now also pulls each platform's layers for the
+    # SBOM (attest_image.py), and large connector images take minutes to fetch.
+    timeout-minutes: 20
     # A job-level `permissions` block REPLACES the workflow-level default, so we
     # re-declare what merge needs. `id-token: write` is required for cosign
     # keyless signing of the Docker Hub image (OIDC token exchange with Fulcio).
@@ -1406,6 +1424,31 @@ jobs:
           cosign sign --yes "${DIGEST_REF}"
           echo "Signed (keyless): ${DIGEST_REF}"
 
+      # SBOM + SLSA provenance for the signed Docker Hub digest. Customer
+      # security reviews ask for both; the build steps set `provenance: false`
+      # because buildx attestations would not survive manifest.py + crane copy,
+      # so they are attached here, keyless like the signature. Trivy is the
+      # repo's pinned CLI (test_trivy_image_scan.py holds this copy to it); SBOM
+      # mode runs no vuln scan, so no DB is needed.
+      - name: Install Trivy (SBOM)
+        if: needs.prepare.outputs.enable_sdr == 'true'
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.70.0
+          cache: true
+
+      - name: Attest SBOM and provenance (cosign keyless)
+        if: needs.prepare.outputs.enable_sdr == 'true'
+        env:
+          DIGEST_REF: ${{ steps.dockerhub_push.outputs.digest_ref }}
+        # Provenance comes from the image's com.atlan.build.* labels (set by the
+        # build job), not this run: a promoted release candidate was built by
+        # another run, from another ref.
+        run: |
+          python3 .sdk-entrypoint/.github/scripts/attest_image.py \
+            --image "${DIGEST_REF}" \
+            --workdir "${RUNNER_TEMP}/attestations"
+
       - name: Summary
         run: |
           echo "### Build complete" >> $GITHUB_STEP_SUMMARY
@@ -1459,7 +1502,11 @@ jobs:
     # true: certify now also runs on main pushes (see its `if:`), which is
     # exactly when this job can fire, so 'success' is always reachable and
     # 'skipped' no longer means "never checked".
-    if: ${{ !failure() && !cancelled() && needs.merge.result == 'success' && needs.security-scan.result == 'success' && needs.certify.result == 'success' && github.ref == 'refs/heads/main' && needs.prepare.outputs.enable_sdr == 'true' }}
+    #
+    # Reference-repo exemption (FND-6094): atlanhq/atlan-app-template (repo ID
+    # 1171587589) is a reference repo, not a deployable app, so it never
+    # deploys. See `publish` for why the repository ID, and the site list.
+    if: ${{ !failure() && !cancelled() && needs.merge.result == 'success' && needs.security-scan.result == 'success' && needs.certify.result == 'success' && github.ref == 'refs/heads/main' && needs.prepare.outputs.enable_sdr == 'true' && github.repository_id != '1171587589' }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     strategy:
@@ -1468,7 +1515,7 @@ jobs:
     steps:
       - name: Mint fleet App token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
@@ -1493,11 +1540,22 @@ jobs:
   publish:
     name: Publish to Marketplace
     needs: [prepare, merge, security-scan, certify]
-    if: ${{ !failure() && !cancelled() && needs.prepare.result == 'success' && needs.merge.result == 'success' && needs.security-scan.result == 'success' && needs.certify.result == 'success' && inputs.publish }}
+    # Reference-repo exemption (FND-6094): atlanhq/atlan-app-template (repo ID
+    # 1171587589) is a reference repo, not a deployable app. Its release tags,
+    # builds, certifies and scans like any app's, but publishes nothing to the
+    # marketplace: this job is skipped. Matched on the repository ID, which in
+    # a reusable workflow is always the caller's and is set by GitHub: a
+    # rename, recreate, fork or generated repo gets a new ID, and no input,
+    # variable or file lets an app opt in. The other sites, all pinned by
+    # .github/scripts/tests/test_reference_repo_exemption.py:
+    #   build-and-publish-app.yaml: app-deployment-dispatcher
+    #   tests-reusable.yaml: discover-e2e, the scorecard's two
+    #     configured-clouds steps, the e2e-verdict hold
+    if: ${{ !failure() && !cancelled() && needs.prepare.result == 'success' && needs.merge.result == 'success' && needs.security-scan.result == 'success' && needs.certify.result == 'success' && inputs.publish && github.repository_id != '1171587589' }}
     # The Twingate client needs systemd, apt and a tun device, which the
     # ubuntu-slim container runner does not provide.
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 21
 
     steps:
       - name: Checkout SDK helper scripts
@@ -1518,7 +1576,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Connect to Twingate (marketplace egress)
-        timeout-minutes: 8
+        timeout-minutes: 14
         uses: ./.sdk-entrypoint/.github/actions/twingate-connect
         with:
           service-key: ${{ secrets.TWINGATE_SHARED_KEY }}

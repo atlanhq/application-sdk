@@ -27,8 +27,8 @@ _NOQA_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Mapping from noqa code to conformance rule id.  Only series that have a recognised
-# noqa equivalent appear here (today: E-series try/except shorthands).  Other
+# Mapping from noqa code to conformance rule id.  Only series that have a
+# recognised noqa equivalent appear here (today: E-series try/except shorthands).  Other
 # series have no noqa form, so a noqa comment never suppresses their findings —
 # the mapping being E-only is incidental, not a coupling to the E-series.
 _NOQA_TO_RULES: dict[str, frozenset[str]] = {

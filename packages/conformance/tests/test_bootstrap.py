@@ -7,11 +7,11 @@ tests exercise the same code path a caller would use.
 
 from __future__ import annotations
 
-import json
 import os
 import pathlib
 import re
 
+import msgspec
 import pytest
 import yaml
 
@@ -574,7 +574,7 @@ def test_cmd_bootstrap_contract_ledger_holds_only_consumer_contracts(
     in would be permanent, and any app class sharing one of those names would
     draw B005 "field removed" for every SDK field it does not have, forever.
     Same invariant as `gen-contract-ledger`, via the shared baseline helper."""
-    import json
+    import msgspec
 
     from conformance.suite.checks.deprecation._ledger_schema import load_sdk_ledger
 
@@ -587,7 +587,7 @@ def test_cmd_bootstrap_contract_ledger_holds_only_consumer_contracts(
     )
     monkeypatch.chdir(tmp_path)
     _cmd_bootstrap([])
-    payload = json.loads((tmp_path / "contract_schema.lock.json").read_text())
+    payload = msgspec.json.decode((tmp_path / "contract_schema.lock.json").read_text())
     contracts = {f["contract"] for f in payload["fields"]}
     assert contracts == {"MyInput"}
 
@@ -605,11 +605,11 @@ def test_cmd_bootstrap_contract_ledger_is_empty_without_consumer_contracts(
     """An app with no entrypoint contracts yet scaffolds an EMPTY ledger, not
     the SDK's. B006 has nothing to be stale against, which is the correct
     day-one state."""
-    import json
+    import msgspec
 
     monkeypatch.chdir(tmp_path)
     _cmd_bootstrap([])
-    payload = json.loads((tmp_path / "contract_schema.lock.json").read_text())
+    payload = msgspec.json.decode((tmp_path / "contract_schema.lock.json").read_text())
     assert payload["fields"] == []
 
 
@@ -1083,10 +1083,10 @@ def test_renovate_json_uses_match_package_names_not_patterns() -> None:
 
 def test_renovate_json_automerge_false_is_valid_json() -> None:
     """Rendered renovate.json with automerge=false is parseable JSON."""
-    import json
+    import msgspec
 
     content = render("renovate.json", automerge="false")
-    parsed = json.loads(content)
+    parsed = msgspec.json.decode(content)
     assert parsed["extends"] == [
         "github>atlanhq/application-sdk//renovate-config/default.json"
     ]
@@ -1101,10 +1101,10 @@ def test_renovate_json_soft_mode_conformance_package_carve_out() -> None:
     packageRules in order and the last matching rule wins per option — and must
     be scoped to minor/patch (majors stay human-reviewed, like the preset).
     """
-    import json
+    import msgspec
 
     content = render("renovate.json", automerge="false")
-    rules = json.loads(content)["packageRules"]
+    rules = msgspec.json.decode(content)["packageRules"]
     star_idx = next(i for i, r in enumerate(rules) if r["matchPackageNames"] == ["*"])
     conf_idx = next(
         i
@@ -1579,7 +1579,7 @@ def test_resync_reported_in_json_manifest(
     wf.write_text(_drifted_tests_yaml(app_name="app"))
     capsys.readouterr()
     _cmd_bootstrap(["--resync", "--json"])
-    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    payload = msgspec.json.decode(capsys.readouterr().out.strip().splitlines()[-1])
     assert ".github/workflows/tests.yaml" in payload["touched"]
     assert ".github/workflows/tests.yaml.bak" in payload["touched"]
 
@@ -1775,7 +1775,7 @@ def test_resync_refusal_touches_nothing(
     wf.write_text(_tests_yaml_with_an_extra_job())
     capsys.readouterr()
     _cmd_bootstrap(["--resync", "--json"])
-    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    payload = msgspec.json.decode(capsys.readouterr().out.strip().splitlines()[-1])
     assert ".github/workflows/tests.yaml" not in payload["touched"]
 
 
@@ -1791,9 +1791,9 @@ def _drifted_renovate_json(automerge: str) -> str:
     structural drift without also destroying the value the resync must
     preserve.
     """
-    payload = json.loads(render("renovate.json", automerge=automerge))
+    payload = msgspec.json.decode(render("renovate.json", automerge=automerge))
     payload.pop("$schema")
-    return json.dumps(payload, indent=2) + "\n"
+    return msgspec.json.format(msgspec.json.encode(payload), indent=2).decode() + "\n"
 
 
 def test_drifted_renovate_json_fixture_is_actually_drifted() -> None:
@@ -2390,7 +2390,7 @@ def test_cmd_bootstrap_retired_workflow_absent_is_not_touched(
     removal nor as an unchanged path, since it does not and will not exist."""
     monkeypatch.chdir(tmp_path)
     _cmd_bootstrap(["--json"])
-    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    payload = msgspec.json.decode(capsys.readouterr().out.strip().splitlines()[-1])
     for name in RETIRED_WORKFLOWS:
         rel = f".github/workflows/{name}"
         assert rel not in payload["touched"]
@@ -2408,7 +2408,7 @@ def test_cmd_bootstrap_json_reports_a_removal_as_touched(
         (wf_dir / name).write_text("name: legacy\n")
     monkeypatch.chdir(tmp_path)
     _cmd_bootstrap(["--json"])
-    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    payload = msgspec.json.decode(capsys.readouterr().out.strip().splitlines()[-1])
     for name in RETIRED_WORKFLOWS:
         assert f".github/workflows/{name}" in payload["touched"]
 
@@ -2481,7 +2481,7 @@ def test_cmd_bootstrap_removes_a_dependabot_config_and_leaves_renovate(
     dest.write_text("version: 2\nupdates: []\n")
     monkeypatch.chdir(tmp_path)
     _cmd_bootstrap(["--json"])
-    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    payload = msgspec.json.decode(capsys.readouterr().out.strip().splitlines()[-1])
     assert not dest.exists()
     assert rel in payload["touched"]
     assert (tmp_path / "renovate.json").exists()
@@ -2492,7 +2492,7 @@ def test_cmd_bootstrap_without_dependabot_config_reports_nothing(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     _cmd_bootstrap(["--json"])
-    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    payload = msgspec.json.decode(capsys.readouterr().out.strip().splitlines()[-1])
     for rel in _DEPENDABOT_CONFIGS:
         assert rel not in payload["touched"]
         assert rel not in payload["unchanged"]
@@ -2554,7 +2554,7 @@ def test_cmd_bootstrap_removes_an_unmarked_sarif_upload(
     dest.write_text(_UNMARKED_SARIF_COPY)
     monkeypatch.chdir(tmp_path)
     _cmd_bootstrap([*argv, "--json"])
-    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    payload = msgspec.json.decode(capsys.readouterr().out.strip().splitlines()[-1])
     assert not dest.exists()
     assert _SARIF_REL in payload["touched"]
 
@@ -2567,7 +2567,7 @@ def test_cmd_bootstrap_keeps_an_opted_in_sarif_upload(
     _cmd_bootstrap(["--sarif-upload", "true"])
     capsys.readouterr()
     _cmd_bootstrap(["--resync", "--json"])
-    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    payload = msgspec.json.decode(capsys.readouterr().out.strip().splitlines()[-1])
     assert (tmp_path / _SARIF_REL).read_text() == render(SARIF_UPLOAD_WORKFLOW)
     assert _SARIF_REL in payload["unchanged"]
 
@@ -2586,7 +2586,7 @@ def test_cmd_bootstrap_sarif_upload_absent_is_not_reported(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     _cmd_bootstrap(["--json"])
-    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    payload = msgspec.json.decode(capsys.readouterr().out.strip().splitlines()[-1])
     assert _SARIF_REL not in payload["touched"]
     assert _SARIF_REL not in payload["unchanged"]
 
@@ -2839,7 +2839,7 @@ def _last_json_line(out: str):
     ``--json`` appends its summary as the last line after all the normal
     human-readable output, so callers only need the tail of stdout.
     """
-    return json.loads(out.strip().splitlines()[-1])
+    return msgspec.json.decode(out.strip().splitlines()[-1])
 
 
 def test_cmd_bootstrap_json_first_run_reports_everything_touched(
@@ -2929,7 +2929,7 @@ def test_cmd_bootstrap_without_json_flag_prints_no_json_line(
     monkeypatch.chdir(tmp_path)
     _cmd_bootstrap([])
     out = capsys.readouterr().out
-    with pytest.raises(json.JSONDecodeError):
+    with pytest.raises(msgspec.DecodeError):
         _last_json_line(out)
 
 

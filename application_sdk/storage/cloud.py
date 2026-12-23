@@ -66,7 +66,7 @@ from typing import Any, TypeVar
 from urllib.parse import quote
 
 import httpx
-import orjson
+import msgspec
 from obstore.exceptions import (  # noqa: F401 — importable from here in past releases
     PermissionDeniedError,
     UnauthenticatedError,
@@ -202,8 +202,8 @@ class CloudStore:
             extra = {}
         if isinstance(extra, str):
             try:
-                extra = orjson.loads(extra) if extra else {}
-            except orjson.JSONDecodeError as exc:
+                extra = msgspec.json.decode(extra) if extra else {}
+            except msgspec.DecodeError as exc:
                 raise StorageConfigError(
                     f"Invalid JSON in 'extra' field: {exc}"
                 ) from exc
@@ -340,7 +340,7 @@ class CloudStore:
         await self._ensure_region()
 
         output = Path(output_dir)
-        output.mkdir(parents=True, exist_ok=True)
+        output.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 — one mkdir of the download dir before an async download
 
         if key:
             return await self._download_single(key, output)
@@ -636,7 +636,7 @@ class CloudStore:
         await self._ensure_region()
         path = Path(local_path)
         try:
-            size = path.stat().st_size
+            size = path.stat().st_size  # noqa: ASYNC240 — one stat for the upload size before an async upload
         # conformance: ignore[E004] re-raise only; a missing/unreadable source file is wrapped in StorageError, matching the pre-FND-306 contract
         except OSError as exc:
             raise StorageError(f"Failed to upload key: {key}", cause=exc) from exc

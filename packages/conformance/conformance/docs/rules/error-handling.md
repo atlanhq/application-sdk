@@ -565,7 +565,18 @@ under production conditions where it produces wrong results at scale.
 - **Fix by:** [`programs/areas/error-handling.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/error-handling.prose.md)
 
 Exception sets a flag or default value with no trace.  Combines P007's error-hiding with
-no logging.  Add a `logger.warning(..., exc_info=True)` before the assignment.
+no logging.  Outside preflight, log before the assignment: use `logger.warning(...,
+exc_info=True)` when the exception can be logged without exposing secrets, or a
+recognized sanitizer at WARNING on a credential path.
+
+Preflight exception: inside F005's preflight scope (a `preflight_check` override and the
+helpers it reaches), when the handler records the failure in a typed
+`PreflightCheck`/result that is returned or staged for return, keep that result and the
+fallback that produces it.  Log sanitized diagnostics at DEBUG
+(`sanitize_cause_repr(exc)` or `safe_traceback(exc)`) before the assignment, not at
+WARNING/ERROR or with `exc_info=True`: the check carries the customer-facing failure,
+and the traceback may expose credentials.  Outside that scope DEBUG does not clear E004
+under a broad `except Exception`: narrow the catch, or follow the guidance above.
 
 Not flagged: a stash the owning function provably re-raises (`error = exc` ... `if error
 is not None: raise error`), the same predicate E004 uses — the failure is deferred, not
@@ -711,10 +722,10 @@ outright crash — callers may act on the wrong result for a long time.
 ### What correct looks like
 
 - **Compliant example:** atlan-metabase-app app/utils.py — the expected ValueError for a candidate date-format
-  mismatch is logged at DEBUG without exc_info before continuing. For an unparseable QI
-  line, app/lineage/qi_reader.py's `iter_qi_records` logs at WARNING with exc_info=True
-  before continuing. Reserve tracebacks for genuine unexpected failures, not routine
-  format probes.
+  mismatch is logged at DEBUG without exc_info before continuing. For an unparseable
+  JSONL line, the same file's `iter_jsonl` logs at WARNING with exc_info=True before
+  continuing. Reserve tracebacks for genuine unexpected failures, not routine format
+  probes.
 - **Fix by:** [`programs/areas/error-handling.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/error-handling.prose.md)
 
 An `except` block inside a loop whose body is only `continue`, `break`, or `pass` — with

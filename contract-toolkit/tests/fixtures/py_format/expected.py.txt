@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-import orjson
+import msgspec
 from application_sdk.contracts.base import Input
 from application_sdk.contracts.types import (
     ConnectionRef,

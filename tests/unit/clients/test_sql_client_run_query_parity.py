@@ -192,3 +192,19 @@ async def test_a_driver_error_is_wrapped_identically(
     assert type(exc_info.value) is SqlPandasResultError
     assert exc_info.value.__cause__ is driver_error
     assert exc_info.value.effective_retryable is True
+
+
+@CLIENTS
+@CURSOR_MODES
+async def test_a_row_shorter_than_its_columns_is_refused(
+    make_client: _Factory, server_side: bool
+) -> None:
+    """A row with fewer values than the cursor has columns raises instead of
+    yielding a dict that silently lacks the trailing columns."""
+    cursor = _FakeCursor(["a", "b", "c"], [("x", "y")])
+
+    with pytest.raises(SqlPandasResultError) as exc_info:
+        await _rows(make_client, cursor, server_side)
+
+    assert type(exc_info.value) is SqlPandasResultError
+    assert isinstance(exc_info.value.__cause__, ValueError)

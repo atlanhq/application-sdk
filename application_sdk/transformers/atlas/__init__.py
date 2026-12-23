@@ -11,7 +11,7 @@ import warnings
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-import orjson
+import msgspec
 from pyatlan.model.enums import AtlanConnectorType, EntityStatus
 
 if TYPE_CHECKING:
@@ -170,7 +170,7 @@ class AtlasTransformer(TransformerInterface):
                         typename,
                         sorted(row.keys()) if isinstance(row, dict) else None,
                         hashlib.sha256(
-                            orjson.dumps(row, option=orjson.OPT_SORT_KEYS, default=str)
+                            msgspec.json.encode(row, order="sorted", enc_hook=str)
                         ).hexdigest()[:16]
                         if isinstance(row, dict)
                         else None,

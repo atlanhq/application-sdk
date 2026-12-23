@@ -14,7 +14,8 @@ from conformance.suite.checks.prescriptions._decorator_provenance import (
 )
 from conformance.suite.schema.findings import Finding
 
-from ._common import SCENARIO_COVERAGE, Registry, Source, find_preflight_check_sites
+from ._behaviours import FAILURE_DETAILS, VERDICT, CoveredBehaviour
+from ._common import Registry, Source, find_preflight_check_sites
 
 Function = ast.FunctionDef | ast.AsyncFunctionDef
 _UNKNOWN = object()
@@ -254,8 +255,13 @@ class _Checker:
         node: ast.AST,
         rule: str,
         message: str,
-        cleared_by: frozenset[str] = frozenset(),
+        behaviour: CoveredBehaviour | None = None,
     ) -> None:
+        """Record one finding per site and rule.
+
+        *behaviour* marks a value-level F019 gap: the F016 scenarios that
+        exercise it clear it (see ``_behaviours``).
+        """
         key = (src.rel, node.lineno, node.col_offset, rule)
         if key not in self.seen:
             self.seen.add(key)
@@ -266,7 +272,8 @@ class _Checker:
                     node=node,
                     message=message,
                     directives=src.directives,
-                    cleared_by=cleared_by,
+                    cleared_by=behaviour.cleared_by if behaviour else frozenset(),
+                    properties=behaviour.properties if behaviour else None,
                 )
             )
 
@@ -468,8 +475,11 @@ class _Checker:
                 src,
                 error,
                 "F019",
-                "Expanded failure constructor arguments are unresolved; define the F016 scenarios, whose assert_preflight_result checks message and suggested_action on every failed check.",
-                SCENARIO_COVERAGE,
+                "Expanded failure constructor arguments are unresolved; define the F016 "
+                f"scenarios {FAILURE_DETAILS.scenario_list}, whose "
+                "assert_preflight_result checks message and suggested_action on every "
+                "failed check.",
+                FAILURE_DETAILS,
             )
             return
         values = self.defaults(src, error.func)
@@ -488,15 +498,16 @@ class _Checker:
                     src,
                     error,
                     "F019",
-                    "Computed suggested_action is unresolved; define the F016 scenarios, whose assert_preflight_result checks the final failed-check action is nonblank.",
-                    SCENARIO_COVERAGE,
+                    "Computed suggested_action is unresolved; define the F016 "
+                    f"scenarios {FAILURE_DETAILS.scenario_list}, whose "
+                    "assert_preflight_result checks the final failed-check action is "
+                    "nonblank.",
+                    FAILURE_DETAILS,
                 )
             if (
                 value is None
-                or isinstance(value, str)
-                and not value.strip()
-                or details
-                and field not in values
+                or (isinstance(value, str) and not value.strip())
+                or (details and field not in values)
             ):
                 missing.append(field)
         if missing:
@@ -596,8 +607,11 @@ class _Checker:
                     src,
                     call,
                     "F019",
-                    "Computed preflight aggregation is unresolved: mandatory/advisory roles, short-circuiting, and retry/fallback semantics need the F016 real-handler scenarios defined. This is not a proven verdict violation.",
-                    SCENARIO_COVERAGE,
+                    "Computed preflight aggregation is unresolved: mandatory/advisory "
+                    "roles, short-circuiting, and retry/fallback semantics need the "
+                    f"F016 real-handler scenarios {VERDICT.scenario_list} defined. "
+                    "This is not a proven verdict violation.",
+                    VERDICT,
                 )
             return
         if not checks.elts:
@@ -620,8 +634,8 @@ class _Checker:
                     "verdict cannot be read from the list; wrapping an opaque "
                     "aggregation in a list display does not resolve it. Build the row "
                     "inline or in a resolvable helper, or define the F016 real-handler "
-                    "scenarios that assert it.",
-                    SCENARIO_COVERAGE,
+                    f"scenarios that assert it ({VERDICT.scenario_list}).",
+                    VERDICT,
                 )
         passed = [
             _literal(_kwargs(c).get("passed"))
@@ -629,11 +643,15 @@ class _Checker:
             else _UNKNOWN
             for c in checks.elts
         ]
-        if (
-            status_name == "READY"
-            and any(p is False for p in passed)
-            or status_name == "NOT_READY"
-            and all(p is True for p in passed)
+        if status_name == "NOT_READY" and self.transient_verdict(src, func, checks):
+            self.emit(
+                src,
+                call,
+                "F008",
+                "A transient is returned as the only evidence of a NOT_READY verdict. The source could not be asked, so there is no verdict to return: raise the retryable SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf instead. The gate records the raise as an unverifiable source and never blocks on a TIMEOUT; a hard gate retries SOURCE_UNAVAILABLE and RATE_LIMITED, and blocks on them only at its final attempt.",
+            )
+        if (status_name == "READY" and any(p is False for p in passed)) or (
+            status_name == "NOT_READY" and all(p is True for p in passed)
         ):
             self.emit(
                 src,
@@ -641,6 +659,91 @@ class _Checker:
                 "F009",
                 "Preflight status contradicts its literal check results; aggregate mandatory and advisory checks explicitly and test both outcomes.",
             )
+
+    def _sole_assignment(self, func: Function, name: ast.Name) -> ast.expr | None:
+        """The one value bound to ``name`` before its use in ``func``, else None.
+
+        Every binding form counts toward "one": an annotated, augmented, loop,
+        ``with``, walrus or ``except ... as`` rebinding makes the value unknown,
+        so a stale earlier assignment is never read as the current one.
+        """
+        bindings = 0
+        value: ast.expr | None = None
+        for node in _nodes(func):
+            if getattr(node, "lineno", name.lineno) >= name.lineno:
+                continue
+            if isinstance(node, ast.ExceptHandler) and node.name == name.id:
+                bindings += 1
+            elif (
+                isinstance(node, ast.Name)
+                and node.id == name.id
+                and isinstance(node.ctx, ast.Store)
+            ):
+                bindings += 1
+            elif isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == name.id
+                for target in node.targets
+            ):
+                value = node.value
+            elif (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and node.target.id == name.id
+            ):
+                value = node.value
+        return value if bindings == 1 else None
+
+    def _row_error(self, func: Function, error: ast.AST | None) -> ast.AST | None:
+        """The error constructor a row's ``error=`` reads, through one binding
+        and one ``.to_failure_details()`` on either side."""
+        if isinstance(error, ast.Name):
+            error = self._sole_assignment(func, error)
+        if (
+            isinstance(error, ast.Call)
+            and isinstance(error.func, ast.Attribute)
+            and error.func.attr == "to_failure_details"
+        ):
+            error = error.func.value
+        if isinstance(error, ast.Name):
+            error = self._sole_assignment(func, error)
+        return error
+
+    def transient_verdict(
+        self, src: Source, func: Function, checks: ast.List | ast.Tuple
+    ) -> bool:
+        """Whether a literal NOT_READY check list rests only on raisable transients.
+
+        Conservative: any row the analysis cannot read (a helper call, a name
+        bound more than once, a computed ``passed`` or ``error``) clears the
+        list, and so does any failed row whose error is not a retryable
+        SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf.
+        """
+        transient = False
+        for element in checks.elts:
+            row: ast.AST | None = element
+            if isinstance(row, ast.Await):
+                row = row.value
+            if isinstance(row, ast.Name):
+                row = self._sole_assignment(func, row)
+            if not (
+                isinstance(row, ast.Call) and _sdk(src, row.func, "PreflightCheck")
+            ):
+                return False
+            kwargs = _kwargs(row)
+            passed = _literal(kwargs.get("passed"))
+            if passed is True:
+                continue
+            if passed is not False:
+                return False
+            error = self._row_error(func, kwargs.get("error"))
+            if not (
+                isinstance(error, ast.Call)
+                and self.typed_error(src, error.func)
+                and self.raisable_transient(src, error)
+            ):
+                return False
+            transient = True
+        return transient
 
     def helper(self, src: Source, func: Function, call: ast.Call):
         resolved = self.symbol(src, call.func)
@@ -735,10 +838,10 @@ class _Checker:
                     and self.typed_error(src, expr.func)
                     and not self.error_names(src, expr.func).intersection(caught)
                     and not self.raisable_transient(src, expr)
-                    or (
+                ) or (
+                    (
                         expr is None
-                        or isinstance(expr, ast.Name)
-                        and expr.id == error_name
+                        or (isinstance(expr, ast.Name) and expr.id == error_name)
                     )
                     and expected
                     and not caught.intersection({"Exception", "BaseException"})
@@ -747,7 +850,7 @@ class _Checker:
                         src,
                         node,
                         "F008",
-                        "Expected typed preflight failure escapes the handler. Return it as a failed check on the verdict; raise only a retryable SOURCE_UNAVAILABLE or TIMEOUT leaf, never a deprecated fail-open category.",
+                        "Expected typed preflight failure escapes the handler. Return it as a failed check on the verdict; raise only a retryable SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf, never a deprecated fail-open category.",
                     )
             if isinstance(node, ast.Call):
                 self.result(src, func, node)
@@ -781,8 +884,10 @@ class _Checker:
         for node in _nodes(func):
             if isinstance(node, ast.Return) and (
                 isinstance(node.value, ast.Dict)
-                or isinstance(node.value, ast.Constant)
-                and isinstance(node.value.value, bool)
+                or (
+                    isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, bool)
+                )
             ):
                 self.emit(
                     src,
@@ -814,10 +919,8 @@ class _Checker:
                         continue
                     kwargs = _kwargs(node)
                     entrypoint = _literal(kwargs.get("entrypoint"))
-                    if (
-                        "entrypoint" not in kwargs
-                        or isinstance(entrypoint, str)
-                        and entrypoint != name
+                    if "entrypoint" not in kwargs or (
+                        isinstance(entrypoint, str) and entrypoint != name
                     ):
                         self.emit(
                             src,

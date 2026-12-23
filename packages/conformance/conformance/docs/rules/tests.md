@@ -362,8 +362,11 @@ def test_extracts_users():
     assert result.record_count == 3
 ```
 
-A test whose sole purpose is confirming the call doesn't raise (a best-effort or
-swallow-errors path) marks the call instead of suppressing:
+When successful completion itself is the substantive behavior under test and the call
+has no meaningful return value or separate observable outcome to assert (for example, a
+successful TLS handshake), mark the call with `# should not raise` / `# must not raise`.
+The marker is a recognized assertion, not a reason to leave the finding in residue or
+invent a constant assertion:
 
 ```python
 async def test_close_is_idempotent():
@@ -371,8 +374,9 @@ async def test_close_is_idempotent():
     await client.close()  # should not raise
 ```
 
-Prefer folding the no-raise expectation into a test that also asserts on the outcome
-(the resource is released, the state is reset) when there is one to assert.
+Prefer asserting on a meaningful return value or observable state change when the test
+has one to verify. If the intended outcome is unclear after inspecting the test and
+callee, route it to residue with that assessment.
 
 ---
 
@@ -923,6 +927,11 @@ Suppress with `# conformance: ignore[T016] <reason>` on the assignment line only
 the overlay is intentionally single-queue (never fans out across matrix legs) and the
 hard-coded name is deliberate.
 
+**Naming.** The queue both sides must meet on is the derived task queue
+`atlan-{app}-{deployment}`, where `{app}` is the marketplace name
+([ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/0026-app-names-derive-from-the-marketplace-name.md),
+rule 2). P074 checks the app's own names against the same table.
+
 ---
 
 ## T017 — `E2EAgentSpecPinsQueue` {#t017}
@@ -989,6 +998,11 @@ overlay and the agent_spec together, never one alone.
 Suppress with `# conformance: ignore[T017] <reason>` on the `def agent_spec` line only
 when the hard-coded queue is deliberate (e.g. a single-leg suite that never fans out and
 whose overlay also hard-codes the same un-suffixed value).
+
+**Naming.** `agent_name` must resolve to `{app}-{deployment}` so the harness queue is
+the derived task queue `atlan-{app}-{deployment}`, where `{app}` is the marketplace name
+([ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/0026-app-names-derive-from-the-marketplace-name.md),
+rule 2). P074 checks the app's own names against the same table.
 
 ---
 
@@ -1491,6 +1505,11 @@ inheritance is resolved across the repo's own classes.
 Suppress with `# conformance: ignore[T024] <reason>` on the `class` line when the mode
 is set dynamically (e.g. parametrised from an env var) rather than as a class attribute.
 
+**Naming.** The per-leg queue AGENT mode routes to is the derived task queue
+`atlan-{app}-{deployment}`, where `{app}` is the marketplace name
+([ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/0026-app-names-derive-from-the-marketplace-name.md),
+rule 2).
+
 ---
 
 ## T025 — `EntrypointWithoutE2ECoverage` {#t025}
@@ -1604,6 +1623,12 @@ Suppress a single entrypoint instead with `# conformance: ignore[T025:<entrypoin
 the `miner` finding while the others stay reported. A bare `ignore[T025]` suppresses
 every entrypoint's finding at once. Each finding carries its entrypoint as a fingerprint
 discriminator, so per-entrypoint findings never share a SARIF fingerprint.
+
+**Naming.** In a bundle each tile is its `@entrypoint` (workflow type
+`{app}:{entrypoint}`, step name `{app}-{tile}`), so the tiles this rule lists are the
+derived names in
+[ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/0026-app-names-derive-from-the-marketplace-name.md),
+rules 2 and 4. P016 and P074 enforce those names.
 
 ---
 

@@ -139,7 +139,7 @@ def _config_allows_extra(value: ast.expr) -> bool:
             and k.value == "extra"
             and isinstance(v, ast.Constant)
             and v.value == "allow"
-            for k, v in zip(value.keys, value.values)
+            for k, v in zip(value.keys, value.values, strict=True)
         )
     return False
 

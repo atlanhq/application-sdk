@@ -7,11 +7,11 @@ names the failed check and its reason.
 
 from __future__ import annotations
 
-import json
 import warnings
 from typing import Any
 from unittest import mock
 
+import msgspec
 import pytest
 
 from application_sdk.errors.categories import FailureCategory
@@ -76,12 +76,36 @@ def _outcome_record(records: list[dict[str, Any]]) -> dict[str, Any]:
 class TestPreflightGateOutcomeEvent:
     """The activity emits the queryable 'Preflight gate outcome' event (connector-pulse)."""
 
-    async def test_row_carries_the_gates_app_name(
+    async def test_blocked_row_is_filed_under_the_runs_app_name(
         self, capture_preflight_outcomes
     ) -> None:
-        out = PreflightOutput(status=PreflightStatus.READY, checks=[])
-        await _verdict_gate(out)(PreflightGateInput(entrypoint="crawl"))
-        assert capture_preflight_outcomes.one["app_name"] == "myapp"
+        """The run page reads a step's logs by its DAG node's ``app_name``, and
+        a blocked run's ERROR outcome row is the only record carrying the reason
+        at the default Error filter. Stamped with the gate's registered name
+        (``myapp``) instead of the node's, it vanished from the run page while
+        the WARN lifecycle lines stayed — "No error logs available" on a run
+        that plainly said why it stopped."""
+        from application_sdk.observability.context import (
+            ExecutionContext,
+            _execution_ctx,
+        )
+
+        out = PreflightOutput(
+            status=PreflightStatus.NOT_READY,
+            checks=[
+                PreflightCheck(name="auth", passed=False, error=AuthError(message="x"))
+            ],
+        )
+        token = _execution_ctx.set(ExecutionContext(app_name="myapp-crawler"))
+        try:
+            with pytest.raises(ApplicationError):
+                await _verdict_gate(out)(PreflightGateInput(entrypoint="crawl"))
+        finally:
+            _execution_ctx.reset(token)
+        assert capture_preflight_outcomes.level == "error"
+        row = capture_preflight_outcomes.one
+        assert row["outcome"] == "blocked"
+        assert row["app_name"] == "myapp-crawler"
 
     async def test_proceeded_ready(self, capture_preflight_outcomes) -> None:
         out = PreflightOutput(
@@ -198,7 +222,7 @@ class TestPreflightGateOutcomeEvent:
         assert ev["reason"] == "AUTH"
         # Pin the full row on the would_block path too, mirroring the block path,
         # so an error_code/duration_ms field drop is caught here as well.
-        assert json.loads(ev[CHECK_MATRIX_KEY]) == [
+        assert msgspec.json.decode(ev[CHECK_MATRIX_KEY]) == [
             {
                 "name": "auth",
                 "passed": False,
@@ -336,7 +360,7 @@ class TestPreflightGateOutcomeEvent:
         await _verdict_gate(out)(PreflightGateInput())
         ev = _outcome_event(capture_preflight_outcomes)
         assert isinstance(ev[CHECK_MATRIX_KEY], str)
-        assert json.loads(ev[CHECK_MATRIX_KEY]) == [
+        assert msgspec.json.decode(ev[CHECK_MATRIX_KEY]) == [
             {
                 "name": "auth",
                 "passed": False,
@@ -365,7 +389,7 @@ class TestPreflightGateOutcomeEvent:
         )
         with pytest.raises(ApplicationError):
             await _verdict_gate(out)(PreflightGateInput())
-        matrix = json.loads(
+        matrix = msgspec.json.decode(
             _outcome_event(capture_preflight_outcomes)[CHECK_MATRIX_KEY]
         )
         # Pin the full row on the block path too, so error_code/duration_ms drift
@@ -382,7 +406,7 @@ class TestPreflightGateOutcomeEvent:
     async def test_check_matrix_implausible_duration_coerced_to_sentinel(
         self, capture_preflight_outcomes
     ) -> None:
-        # nan/inf (orjson would emit null) and negatives collapse to the -1.0
+        # nan/inf (msgspec would emit null) and negatives collapse to the -1.0
         # "not measured" sentinel so the ClickHouse row stays numeric and
         # garbage never reads as a real duration; never raised (a raise here
         # would fail the gate open and lose the whole event).
@@ -396,7 +420,7 @@ class TestPreflightGateOutcomeEvent:
             ],
         )
         await _verdict_gate(out)(PreflightGateInput())
-        matrix = json.loads(
+        matrix = msgspec.json.decode(
             _outcome_event(capture_preflight_outcomes)[CHECK_MATRIX_KEY]
         )  # must parse
         assert [row["duration_ms"] for row in matrix] == [-1.0, -1.0, -1.0, -1.0]
@@ -423,7 +447,7 @@ class TestPreflightGateOutcomeEvent:
             ],
         )
         await _verdict_gate(out)(PreflightGateInput())
-        (row,) = json.loads(
+        (row,) = msgspec.json.decode(
             _outcome_event(capture_preflight_outcomes)[CHECK_MATRIX_KEY]
         )
         assert set(row) == {"name", "passed", "error_code", "duration_ms"}
@@ -464,7 +488,7 @@ class TestEmitPreflightCheckOutcome:
         assert kwargs["checks"] == 1
         assert kwargs[PREFLIGHT_SURFACE_KEY] == "http"
         assert kwargs["request_id"] == "r-1"
-        assert json.loads(kwargs[CHECK_MATRIX_KEY])[0]["name"] == "auth"
+        assert msgspec.json.decode(kwargs[CHECK_MATRIX_KEY])[0]["name"] == "auth"
         assert FAILURE_AUDIENCE_KEY not in kwargs
 
     def test_sdr_not_ready_is_error_with_reason_and_audience(self) -> None:
@@ -904,6 +928,7 @@ class TestOutcomeRowNamesTheFailure:
             duration_ms=1.0,
             budget_seconds=150,
             attempt=1,
+            decision=None,
             primary=_primary_failure(verdict, "myapp"),
         )
         assert row[FAILURE_CHECK_KEY] == UNVERIFIABLE_CHECK_NAME

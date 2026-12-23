@@ -37,11 +37,9 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="P016",
         canonical_reference=(
-            "atlan-metabase-app app/connector.py — its two @entrypoints, "
-            "`extract_metadata` and `extract_lineage`, are exactly the routes the "
-            "manifest DAG declares, and the comment above them names the DAG nodes in "
-            "contract/app.pkl they correspond to; a third, bespoke @entrypoint would be a "
-            "route the DAG never dispatches. atlan-openapi-app app/connector.py is the "
+            "atlan-metabase-app app/connector.py — its one @entrypoint, "
+            "`extract_metadata`, is exactly the route the manifest DAG declares; a "
+            "second, bespoke @entrypoint would be a route the DAG never dispatches. atlan-openapi-app app/connector.py is the "
             "single-entrypoint form: no @entrypoint at all, just the implicit `run()`."
         ),
         terminal_state=(

@@ -183,3 +183,62 @@ def test_activity_utils_temporary_path_is_a_deprecated_alias() -> None:
     with pytest.warns(DeprecationWarning, match="application_sdk.constants"):
         value = activity_utils.TEMPORARY_PATH
     assert value == constants.TEMPORARY_PATH
+
+
+# ---------------------------------------------------------------------------
+# Root-key guard: require_non_root_key refuses exactly the store root
+# ---------------------------------------------------------------------------
+
+
+@given(key=_clean_key, spelling=_key_spellings)
+@settings(max_examples=100)
+def test_require_non_root_key_returns_normalize_key_for_non_root(
+    key: str, spelling
+) -> None:
+    """Every documented spelling of a real key passes the guard unchanged
+    from what ``normalize_key`` gives — the guard only adds the refusal."""
+    from application_sdk._storage_keys import require_non_root_key
+
+    with mock.patch.object(constants, "TEMPORARY_PATH", _STAGING_ROOT):
+        value = spelling(key)
+        assert require_non_root_key(value, field="prefix") == normalize_key(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        ".",
+        "/",
+        "//",
+        "\\",
+        _STAGING_ROOT,
+        _STAGING_ROOT + "/",
+    ],
+)
+def test_require_non_root_key_refuses_every_root_spelling(value: str) -> None:
+    from application_sdk._storage_keys import StorageRootKeyError, require_non_root_key
+
+    with mock.patch.object(constants, "TEMPORARY_PATH", _STAGING_ROOT):
+        assert normalize_key(value) == ""
+        with pytest.raises(StorageRootKeyError):
+            require_non_root_key(value, field="prefix")
+
+
+@given(key=_clean_key, trailing=st.booleans())
+@settings(max_examples=50)
+def test_require_non_root_key_raw_mode_returns_value_as_given(
+    key: str, trailing: bool
+) -> None:
+    from application_sdk._storage_keys import require_non_root_key
+
+    value = key + "/" if trailing else key
+    assert require_non_root_key(value, field="prefix", normalize=False) == value
+
+
+@pytest.mark.parametrize("value", ["", "/", "///"])
+def test_require_non_root_key_raw_mode_refuses_root(value: str) -> None:
+    from application_sdk._storage_keys import StorageRootKeyError, require_non_root_key
+
+    with pytest.raises(StorageRootKeyError):
+        require_non_root_key(value, field="prefix", normalize=False)

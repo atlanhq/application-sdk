@@ -17,9 +17,10 @@ contract field names, shaped like the toolkit's real output.
 
 from __future__ import annotations
 
-import json
 from contextlib import contextmanager
 from pathlib import Path
+
+import msgspec
 
 from conformance.suite.checks._sdk_contract_mixins import (
     SDK_MODEL_BACKED_ARTIFACT_FIELDS,
@@ -63,14 +64,14 @@ def monkeypatched_sdk_template(class_name: str, fields: tuple[SdkField, ...]):
 
 def _write_manifest(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"dag": {}}), encoding="utf-8")
+    path.write_text(msgspec.json.encode({"dag": {}}).decode(), encoding="utf-8")
 
 
 def _write_schemas(path: Path, *field_names: str) -> None:
     """Write a well-formed declarations envelope keyed by *field_names*."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        json.dumps(
+        msgspec.json.encode(
             {
                 "version": 1,
                 "schemas": {
@@ -88,7 +89,7 @@ def _write_schemas(path: Path, *field_names: str) -> None:
                     for name in field_names
                 },
             }
-        ),
+        ).decode(),
         encoding="utf-8",
     )
 
@@ -560,9 +561,9 @@ def test_a_malformed_file_means_unknown_not_undeclared(tmp_path: Path) -> None:
 
     for body in (
         "{not json at all",
-        json.dumps({"version": 1}),
-        json.dumps({"version": 1, "schemas": ["raw_queries"]}),
-        json.dumps([]),
+        msgspec.json.encode({"version": 1}).decode(),
+        msgspec.json.encode({"version": 1, "schemas": ["raw_queries"]}).decode(),
+        msgspec.json.encode([]).decode(),
     ):
         path.write_text(body, encoding="utf-8")
         result = read_declarations(tmp_path, "single", None)

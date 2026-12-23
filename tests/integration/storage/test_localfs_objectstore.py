@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from application_sdk._storage_keys import StorageRootKeyError
 from application_sdk.storage.batch import (
     delete_prefix,
     download_prefix,
@@ -252,10 +253,14 @@ async def test_empty_prefix_lists_entire_store(local_store, tmp_path):
 
 
 @pytest.mark.integration
-async def test_empty_prefix_download_and_delete_cover_entire_store(
+async def test_empty_prefix_downloads_entire_store_but_delete_is_refused(
     local_store, tmp_path
 ):
-    """download_prefix("") and delete_prefix("") operate on the whole store."""
+    """download_prefix("") covers the whole store; delete_prefix("") is refused.
+
+    An empty prefix names the store root, so a delete on it would remove every
+    object in the bucket (FND-6121): it raises and leaves every object in place.
+    """
     src = tmp_path / "y.txt"
     src.write_text("y")
     await upload_file("a/one.txt", src, local_store)
@@ -268,9 +273,12 @@ async def test_empty_prefix_download_and_delete_cover_entire_store(
         "b/two.txt",
     ]
 
+    before = await list_keys("", local_store)
     # 4 = 2 data objects + their integrity sidecars.
-    assert await delete_prefix("", local_store) == 4
-    assert await list_keys("", local_store) == []
+    assert len(before) == 4
+    with pytest.raises(StorageRootKeyError):
+        await delete_prefix("", local_store)
+    assert await list_keys("", local_store) == before
 
 
 @pytest.mark.integration

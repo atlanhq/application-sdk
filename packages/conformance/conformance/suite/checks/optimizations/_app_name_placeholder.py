@@ -1,4 +1,7 @@
-"""O005 UnresolvedAppNamePlaceholder — flag a hardcoded, unsubstituted ``{app_name}`` token.
+"""Formerly O005 UnresolvedAppNamePlaceholder; now part of P074 — flag a hardcoded, unsubstituted ``{app_name}`` token.
+
+The check reports under P074 (``checks.app_identity``), which calls
+:func:`check_o005` with its own rule ID. O005 stays in the catalog as a pointer.
 
 The AE-DAG-write path builds identifiers (task-queue names, workflow-input
 fields, manifest values) that need ``app_name`` interpolated at write time.  A
@@ -341,8 +344,14 @@ def check_o005(
     tree: ast.AST,
     filename: str,
     directives: dict[int, _IgnoreDirective],
+    *,
+    rule_id: str,
 ) -> list[Finding]:
-    """Emit O005 for a plain string literal that still carries an unresolved '{app_name}' token."""
+    """Flag a plain string literal that still carries an unresolved '{app_name}' token.
+
+    Formerly O005. It now reports under P074 (``app_identity``), which passes its
+    own *rule_id*: a frozen ``{app_name}`` is a name that is not the derived one.
+    """
     findings: list[Finding] = []
     exempt = (
         _resolving_format_receivers(tree)
@@ -405,7 +414,7 @@ def check_o005(
         findings.append(
             make_finding(
                 filename=filename,
-                rule_id="O005",
+                rule_id=rule_id,
                 node=node,
                 message=_MESSAGE,
                 directives=directives,

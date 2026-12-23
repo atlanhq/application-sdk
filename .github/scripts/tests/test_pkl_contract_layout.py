@@ -1,12 +1,11 @@
 """Tests for .github/scripts/pkl_contract_layout.py.
 
-The module's job is to place `pkl eval` output for BOTH contract families —
-`App.pkl` (keys prefixed `app/generated/`) and `NativeApp.pkl` /
-`NativeAppBundle.pkl` (bare keys relative to the generated dir). Getting the
-native family wrong is not a cosmetic bug: it was silently placing nothing,
-which let toolkit bumps merge with stale artifacts behind a green check.
+The module places `App.pkl` `pkl eval` output (keys prefixed `app/generated/`)
+into the working tree, and refuses the unprefixed output of a legacy
+`NativeApp.pkl` / `NativeAppBundle.pkl` contract outright (FND-5565): placing
+nothing at all is the only safe answer once those templates are gone.
 
-The end-to-end wiring (commit messages, degrade-to-lock-only) is covered in
+The end-to-end wiring (commit messages, holding the bump) is covered in
 test_renovate_pkl_sync.py; this file pins the placement rules themselves.
 """
 
@@ -42,15 +41,15 @@ def test_detect_prefixed(tree):
     assert mod.detect_layout(tree / "out") == "prefixed"
 
 
-def test_detect_native_bare_keys(tree):
+def test_detect_unprefixed_bare_keys(tree):
     _write(tree / "out" / "manifest.json")
-    assert mod.detect_layout(tree / "out") == "native"
+    assert mod.detect_layout(tree / "out") == "unprefixed"
 
 
-def test_detect_native_entrypoint_keys(tree):
+def test_detect_unprefixed_entrypoint_keys(tree):
     _write(tree / "out" / "crawler" / "manifest.json")
     _write(tree / "out" / "atlan.yaml")
-    assert mod.detect_layout(tree / "out") == "native"
+    assert mod.detect_layout(tree / "out") == "unprefixed"
 
 
 def test_detect_root_only(tree):
@@ -87,7 +86,7 @@ def test_prefixed_creates_missing_target(tree):
 
 def test_prefixed_preserves_reserved_frontend_subdir(tree):
     """`frontend/` (the app-playground install target) is not an orphan — no
-    pkl contract, in any family or version, ever emits it — so it must survive
+    pkl contract, in any toolkit version, ever emits it — so it must survive
     the wholesale rmtree+copytree untouched, unlike `orphan.json` above."""
     _write(tree / "app" / "generated" / "frontend" / "static" / "index.html", "ui\n")
     _write(tree / "out" / "app" / "generated" / "manifest.json", "fresh\n")
@@ -183,102 +182,48 @@ def test_prefixed_prunes_the_last_caller_node_but_not_contract(tree):
     assert (tree / "contract" / "app.pkl").read_text() == "app\n"
 
 
-def test_native_never_prunes_caller_nodes(tree):
-    """The native family emits no caller node; it must not delete one."""
-    _write(tree / "app" / "generated" / "manifest.json", "old\n")
+# ── swap_outputs: unprefixed (legacy) output is refused ─────────────────────
+
+
+def test_unprefixed_output_is_refused_and_touches_nothing(tree, capsys):
+    """A legacy NativeApp/NativeAppBundle eval emits bare keys and, for a
+    bundle, a root atlan.yaml. None of it is placed — not the generated
+    artifacts, not the root file, not a caller node, and nothing is deleted —
+    and the warning names the migration."""
+    _write(tree / "app" / "generated" / "manifest.json", "committed\n")
+    _write(tree / "app" / "generated" / "__init__.py", "")
+    _write(tree / "atlan.yaml", "committed: true\n")
     _write(tree / "contract" / "generated" / "input.pkl", "kept\n")
     _write(tree / "out" / "manifest.json", "fresh\n")
-
-    assert mod.swap_outputs(tree / "out") is True
-
-    assert (tree / "contract" / "generated" / "input.pkl").read_text() == "kept\n"
-
-
-def test_native_does_not_map_contract_generated(tree):
-    """Only the prefixed family keys output repo-root-relative. A native
-    contract's bare `contract/...` key would be relative to the generated dir."""
-    _write(tree / "out" / "contract" / "generated" / "input.pkl")
-
-    _, plan = mod.plan_swap(tree / "out")
-
-    assert Path("contract/generated/input.pkl") not in plan
-
-
-# ── swap_outputs: native family ──────────────────────────────────────────────
-
-
-def test_native_overwrites_without_deleting_app_owned_files(tree):
-    """Overwrite-only: the generated dir holds files pkl does not emit (an
-    `__init__.py` the app's generate task touches, a post-processed artifact),
-    and bare keys give no way to tell those from orphans. Deleting them is the
-    worse failure, so they survive."""
-    _write(tree / "app" / "generated" / "manifest.json", "stale\n")
-    _write(tree / "app" / "generated" / "__init__.py", "")
-    _write(tree / "out" / "manifest.json", "fresh\n")
-
-    assert mod.swap_outputs(tree / "out") is True
-
-    assert (tree / "app" / "generated" / "manifest.json").read_text() == "fresh\n"
-    assert (tree / "app" / "generated" / "__init__.py").exists()
-
-
-def test_native_bundle_places_entrypoint_dirs(tree):
-    _write(tree / "app" / "generated" / "crawler" / "manifest.json", "stale\n")
     _write(tree / "out" / "crawler" / "manifest.json", "fresh\n")
-    _write(tree / "out" / "atlan.yaml", "deploy: true\n")
-
-    assert mod.swap_outputs(tree / "out") is True
-
-    assert (
-        tree / "app" / "generated" / "crawler" / "manifest.json"
-    ).read_text() == "fresh\n"
-    # Root files land at the repo root, never inside the generated dir.
-    assert (tree / "atlan.yaml").read_text() == "deploy: true\n"
-    assert not (tree / "app" / "generated" / "atlan.yaml").exists()
-
-
-def test_native_merges_new_entrypoint(tree):
-    """A contract growing an entrypoint still swaps: some names overlap the
-    target, the new one does not."""
-    _write(tree / "app" / "generated" / "crawler" / "manifest.json", "stale\n")
-    _write(tree / "out" / "crawler" / "manifest.json", "fresh\n")
-    _write(tree / "out" / "miner" / "manifest.json", "fresh\n")
-
-    assert mod.swap_outputs(tree / "out") is True
-
-    assert (tree / "app" / "generated" / "miner" / "manifest.json").exists()
-
-
-def test_native_refuses_mismatched_generated_dir(tree, capsys):
-    """A multi-variant app generating into `app/generated/<variant>` emits the
-    same bare keys. Placing them at `app/generated/` would create wrong files
-    beside the real ones, so with no overlap at all the swap refuses."""
-    _write(tree / "app" / "generated" / "apache" / "manifest.json", "stale\n")
-    _write(tree / "out" / "manifest.json", "fresh\n")
+    _write(tree / "out" / "atlan.yaml", "fresh: true\n")
 
     assert mod.swap_outputs(tree / "out") is False
 
-    assert not (tree / "app" / "generated" / "manifest.json").exists()
-    assert (
-        tree / "app" / "generated" / "apache" / "manifest.json"
-    ).read_text() == "stale\n"
-    assert "emitted unprefixed contract artifacts" in capsys.readouterr().out
+    gen = tree / "app" / "generated"
+    assert gen.joinpath("manifest.json").read_text() == "committed\n"
+    assert gen.joinpath("__init__.py").exists()
+    assert not gen.joinpath("crawler").exists()
+    assert (tree / "atlan.yaml").read_text() == "committed: true\n"
+    assert (tree / "contract" / "generated" / "input.pkl").read_text() == "kept\n"
+    out = capsys.readouterr().out
+    assert "legacy NativeApp.pkl / NativeAppBundle.pkl contract" in out
+    assert "@app-contract-toolkit/App.pkl" in out
 
 
-def test_native_accepts_empty_target(tree):
-    """A first generation has nothing to compare against."""
-    (tree / "app" / "generated").mkdir(parents=True)
-    _write(tree / "out" / "manifest.json", "fresh\n")
+def test_unprefixed_output_plans_nothing(tree):
+    _write(tree / "out" / "manifest.json")
+    _write(tree / "out" / "atlan.yaml")
+    _write(tree / "out" / "contract" / "generated" / "input.pkl")
 
-    assert mod.swap_outputs(tree / "out") is True
+    layout, plan = mod.plan_swap(tree / "out")
 
-    assert (tree / "app" / "generated" / "manifest.json").read_text() == "fresh\n"
+    assert (layout, plan) == ("unprefixed", {})
 
 
-def test_native_honours_explicit_generated_dir(tree):
-    """The variant app works once it declares its real base."""
-    _write(tree / "app" / "generated" / "apache" / "manifest.json", "stale\n")
-    _write(tree / "out" / "manifest.json", "fresh\n")
+def test_prefixed_honours_explicit_generated_dir(tree):
+    """``generated_dir`` is where the ``app/generated/`` prefix lands."""
+    _write(tree / "out" / "app" / "generated" / "manifest.json", "fresh\n")
 
     assert mod.swap_outputs(tree / "out", "app/generated/apache") is True
 

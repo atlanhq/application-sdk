@@ -21,13 +21,13 @@ file path (same pattern used for .github/scripts/*.py in
 
 import importlib.util
 import inspect
-import json
 import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict  # noqa: UP035 — the rendered `Dict[...]` form is under test
+from typing import Any, ClassVar, Dict  # noqa: UP035 — the rendered `Dict[...]` form is under test
 
+import msgspec
 import pytest
 
 _EXTRACTOR_DIR = (
@@ -672,7 +672,7 @@ def test_contract_members_override_keeps_the_base_position() -> None:
 
 def test_contract_members_fall_back_to_own_members_without_an_mro() -> None:
     class _NoMro:
-        members = {"own": "member"}
+        members: ClassVar[dict[str, str]] = {"own": "member"}
 
         def mro(self) -> list[Any]:
             raise ValueError("cannot compute the MRO")
@@ -719,17 +719,57 @@ def test_a_private_name_in_all_is_not_offered_as_an_import(tmp_path: Path) -> No
 
 
 def test_load_deprecations_keeps_module_level_names_only(tmp_path: Path) -> None:
+    """Records shaped as deprecated_symbols.json writes them: a method or
+    property is stored by its bare name, so only ``kind`` tells it apart from a
+    module-level function (FND-6170)."""
     path = tmp_path / "deprecated_symbols.json"
+
+    def record(kind: str, symbol: str) -> dict[str, str]:
+        return {
+            "kind": kind,
+            "module": "application_sdk.a",
+            "symbol": symbol,
+            "message": f"{symbol} is deprecated.",
+        }
+
     path.write_text(
-        '{"symbols": ['
-        '{"module": "application_sdk.a", "symbol": "Old", "message": "Old is deprecated."},'
-        '{"module": "application_sdk.a", "symbol": "Cls.method", "message": "m."}'
-        "]}",
+        msgspec.json.encode(
+            {
+                "symbols": [
+                    record("class", "OldClass"),
+                    record("function", "old_function"),
+                    record("constant", "OLD_CONSTANT"),
+                    record("method", "get_all_versions"),
+                    record("property", "error_code"),
+                    record("enum_member", "Status.PARTIAL"),
+                    record("some_future_kind", "unknown"),
+                ]
+            }
+        ).decode(),
         encoding="utf-8",
     )
     assert extractor.load_deprecations(path) == {
-        "application_sdk.a:Old": "Old is deprecated."
+        "application_sdk.a:OldClass": "OldClass is deprecated.",
+        "application_sdk.a:old_function": "old_function is deprecated.",
+        "application_sdk.a:OLD_CONSTANT": "OLD_CONSTANT is deprecated.",
     }
+
+
+def test_load_deprecations_reads_no_method_or_property_from_the_committed_table() -> (
+    None
+):
+    """The committed table does hold methods and properties under bare names;
+    none of them becomes a module-level deprecation."""
+    data = msgspec.json.decode(
+        extractor.DEPRECATED_SYMBOLS_PATH.read_text(encoding="utf-8")
+    )
+    on_a_class = {
+        f"{e['module']}:{e['symbol']}"
+        for e in data["symbols"]
+        if e["kind"] in {"method", "property"}
+    }
+    assert "application_sdk.app.registry:get_all_versions" in on_a_class
+    assert not on_a_class & extractor.load_deprecations().keys()
 
 
 def test_load_deprecations_reads_the_committed_table() -> None:
@@ -797,7 +837,7 @@ def test_render_marks_deprecated_symbols_and_contracts(tmp_path: Path) -> None:
         },
     }
     data_path = tmp_path / "normalized.json"
-    data_path.write_text(json.dumps(normalized), encoding="utf-8")
+    data_path.write_text(msgspec.json.encode(normalized).decode(), encoding="utf-8")
     purposes = tmp_path / "purposes.yaml"
     purposes.write_text("", encoding="utf-8")
 
@@ -837,7 +877,7 @@ def test_normalize_sorts_deprecated_symbols_after_the_rest(tmp_path: Path) -> No
         "contracts": {},
     }
     raw_path = tmp_path / "raw.json"
-    raw_path.write_text(json.dumps(raw), encoding="utf-8")
+    raw_path.write_text(msgspec.json.encode(raw).decode(), encoding="utf-8")
     out = subprocess.run(
         [
             sys.executable,
@@ -849,7 +889,7 @@ def test_normalize_sorts_deprecated_symbols_after_the_rest(tmp_path: Path) -> No
         text=True,
         check=True,
     ).stdout
-    names = [s["name"] for s in json.loads(out)["subpackages"]["a"]["symbols"]]
+    names = [s["name"] for s in msgspec.json.decode(out)["subpackages"]["a"]["symbols"]]
     assert names == ["Bnew", "Aold"]
 
 

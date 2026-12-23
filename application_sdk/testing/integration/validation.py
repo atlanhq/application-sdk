@@ -44,7 +44,7 @@ import os
 from glob import glob
 from typing import Any
 
-import orjson
+import msgspec
 from typing_extensions import deprecated
 
 from application_sdk.observability.logger_adaptor import get_logger
@@ -144,7 +144,7 @@ def _get_normalised_dataframe(extracted_file_path: str) -> Any:
             data.extend(df.to_dict(orient="records"))
         elif f_name.endswith(".json"):
             with open(f_name, "rb") as f:
-                data.extend([orjson.loads(line) for line in f])
+                data.extend([msgspec.json.decode(line) for line in f])
 
     if not data:
         raise FileNotFoundError(

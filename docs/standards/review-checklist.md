@@ -48,7 +48,7 @@ Review for critical issues first - these take priority over everything else.
 
 - Loading entire tables without chunking in metadata extraction
 - Missing connection pooling in SQL clients
-- Inefficient serialization using default json instead of orjson
+- Inefficient serialization using default json instead of msgspec
 - Not using appropriate DataFrame dtypes for memory optimization
 - Processing large datasets without generators or chunking
 

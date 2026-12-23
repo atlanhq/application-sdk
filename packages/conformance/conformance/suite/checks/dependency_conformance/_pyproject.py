@@ -276,6 +276,18 @@ def scan_text(
         managed = {_normalise_name(p) for p in sdk_managed_packages}
 
     group_entries = list(_iter_dependency_group_entries(text, data=data))
+    for entry in [*entries, *group_entries]:
+        if entry.name == "orjson":
+            findings.append(
+                _make_finding(
+                    rule_id="D019",
+                    file=file,
+                    line=entry.line,
+                    column=entry.column,
+                    message="Remove orjson from this dependency list after migrating imports to SDK-provided msgspec.json. Regenerate the lockfile.",
+                    suppressions=suppressions,
+                )
+            )
     test_imported = {
         _normalise_name(package) for package in (test_imported_packages or ())
     }

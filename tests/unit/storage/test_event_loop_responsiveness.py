@@ -21,7 +21,7 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
-import orjson
+import msgspec
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -36,7 +36,7 @@ from tests.unit.loop_probe import LoopProbe
 def write_jsonl(path: Path, rows: int) -> Path:
     with path.open("wb") as f:
         for i in range(rows):
-            f.write(orjson.dumps({"id": i, "name": f"row-{i}"}))
+            f.write(msgspec.json.encode({"id": i, "name": f"row-{i}"}))
             f.write(b"\n")
     return path
 
@@ -50,7 +50,7 @@ class TestJsonWriterResponsiveness:
         chunk = pd.DataFrame({"id": [1, 2, 3], "name": ["a", "b", "c"]})
         file_name = str(tmp_path / "out" / "chunk.json")
 
-        real_dumps = orjson.dumps
+        real_dumps = msgspec.json.encode
         slowed = {"done": False}
 
         def _slow_dumps(*args: Any, **kwargs: Any) -> bytes:
@@ -61,7 +61,7 @@ class TestJsonWriterResponsiveness:
             return real_dumps(*args, **kwargs)
 
         monkeypatch.setattr(
-            "application_sdk.storage.formats.json.orjson.dumps", _slow_dumps
+            "application_sdk.storage.formats.json.msgspec.json.encode", _slow_dumps
         )
 
         await probe.run(lambda: writer._write_chunk(chunk, file_name))
@@ -79,7 +79,7 @@ class TestJsonReaderResponsiveness:
         write_jsonl(tmp_path / "records.json", rows=20)
         reader = JsonFileReader(str(tmp_path), chunk_size=10)
 
-        real_loads = orjson.loads
+        real_loads = msgspec.json.decode
         calls = {"n": 0}
 
         def _slow_loads(*args: Any, **kwargs: Any) -> Any:
@@ -90,7 +90,7 @@ class TestJsonReaderResponsiveness:
             return real_loads(*args, **kwargs)
 
         monkeypatch.setattr(
-            "application_sdk.storage.formats.json.orjson.loads", _slow_loads
+            "application_sdk.storage.formats.json.msgspec.json.decode", _slow_loads
         )
 
         async def _drain() -> list[pd.DataFrame]:
@@ -99,7 +99,7 @@ class TestJsonReaderResponsiveness:
         frames = await probe.run(_drain)
 
         assert [len(f) for f in frames] == [10, 10]
-        assert calls["n"] == 20, "the patched orjson.loads path never ran"
+        assert calls["n"] == 20, "the patched msgspec.json.decode path never ran"
         probe.assert_loop_stayed_free("JsonFileReader._get_batched_dataframe")
 
     async def test_whole_file_read_does_not_block_the_loop(
@@ -109,7 +109,7 @@ class TestJsonReaderResponsiveness:
         write_jsonl(tmp_path / "records.json", rows=5)
         reader = JsonFileReader(str(tmp_path))
 
-        real_loads = orjson.loads
+        real_loads = msgspec.json.decode
         slowed = {"done": False}
 
         def _slow_loads(*args: Any, **kwargs: Any) -> Any:
@@ -119,7 +119,7 @@ class TestJsonReaderResponsiveness:
             return real_loads(*args, **kwargs)
 
         monkeypatch.setattr(
-            "application_sdk.storage.formats.json.orjson.loads", _slow_loads
+            "application_sdk.storage.formats.json.msgspec.json.decode", _slow_loads
         )
 
         frame = await probe.run(reader._get_dataframe)

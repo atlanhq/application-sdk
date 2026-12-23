@@ -1,13 +1,12 @@
 """Unit tests for Dapr wrapper classes."""
 
-import json
 import math
 from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.errors.categories import Audience
@@ -93,7 +92,7 @@ class TestDaprStateStore:
         assert exc.value.code == "DEPENDENCY_UNAVAILABLE_STATE_STORE"
 
     async def test_load_returns_data(self):
-        self.client.get_state.return_value = json.dumps({"a": 1})
+        self.client.get_state.return_value = msgspec.json.encode({"a": 1}).decode()
         result = await self.store.load("k1")
         assert result == {"a": 1}
         self.client.get_state.assert_awaited_once_with(store_name="mystate", key="k1")
@@ -149,10 +148,10 @@ class TestDaprSecretStore:
     async def test_get_multi_key_returns_serialized_json(self):
         """Multi-key response (name not in dict) is serialized as JSON."""
         self.client.get_secret.return_value = {"user": "u", "pass": "p"}
-        import orjson
+        import msgspec
 
         result = await self.store.get("some-secret")
-        assert orjson.loads(result) == {"user": "u", "pass": "p"}
+        assert msgspec.json.decode(result) == {"user": "u", "pass": "p"}
 
     async def test_get_raises_not_found_on_empty(self):
         self.client.get_secret.return_value = {}
@@ -510,7 +509,7 @@ class TestDaprSecretStore:
         assert exc.value.effective_retryable is False
         assert not isinstance(exc.value, SecretNotFoundError)
         assert not isinstance(exc.value, SecretStoreTransientError)
-        assert exc.value.code == "DEPENDENCY_UNAVAILABLE_SECRET_STORE_ACCESS_DENIED"
+        assert exc.value.code == "PERMISSION_SECRET_STORE_ACCESS_DENIED"
 
     def test_access_denied_errors_are_exported_from_the_package_root(self):
         import application_sdk.infrastructure as infra
@@ -676,7 +675,7 @@ class TestDaprPubSub:
         self.client.publish_event.assert_awaited_once_with(
             pubsub_name="mypubsub",
             topic="orders",
-            data=orjson.dumps(data).decode(),
+            data=msgspec.json.encode(data).decode(),
             metadata={},
         )
 
@@ -687,7 +686,7 @@ class TestDaprPubSub:
         self.client.publish_event.assert_awaited_once_with(
             pubsub_name="mypubsub",
             topic="orders",
-            data=orjson.dumps(data).decode(),
+            data=msgspec.json.encode(data).decode(),
             metadata=meta,
         )
 
@@ -1010,7 +1009,7 @@ class TestNonJsonValueIsACallerError:
             await DaprPubSub(client).publish("orders", value)
         finally:
             await client.close()
-        assert [orjson.loads(r.content) for r in requests] == [
+        assert [msgspec.json.decode(r.content) for r in requests] == [
             [{"key": "k1", "value": value}],
             value,
         ]

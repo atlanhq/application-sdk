@@ -12,8 +12,7 @@ test at all despite being the rule the typed-error envelope exists to serve.
 
 from __future__ import annotations
 
-import json
-
+import msgspec
 import pytest
 
 from application_sdk.errors.base import (
@@ -31,8 +30,8 @@ SECRETS = ("sup3rs3cr3t", "hunter2", "AKIA-LIVE-KEY")
 
 
 def _wire_blob(obj) -> str:
-    # ensure_ascii=False so the truncation marker stays comparable as itself.
-    return json.dumps(obj, default=str, ensure_ascii=False)
+    # Keep the truncation marker as UTF-8 for the comparison.
+    return msgspec.json.encode(obj, enc_hook=str).decode()
 
 
 # ── string redaction ────────────────────────────────────────────────────────

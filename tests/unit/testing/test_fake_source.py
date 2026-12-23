@@ -20,7 +20,6 @@ import errno
 import http.client
 import http.server
 import ipaddress
-import json
 import socket
 import ssl
 import threading
@@ -31,6 +30,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import msgspec
 import pytest
 
 from application_sdk.testing import fake_source
@@ -115,6 +115,13 @@ OBJECTS = [
     {"id": f"obj-{index:02d}", "name": f"object {index:02d}"} for index in range(1, 8)
 ]
 
+# Client-side bound for every request these tests make. No test here is about
+# the client's timeout, so the bound only decides how long a fake that never
+# answers takes to fail; it must not race a slow-but-correct answer. 5s lost
+# that race on stalled CI runners (Windows and macOS legs), so it matches the
+# TLS test's 60s, still inside the 120s per-test timeout.
+_CLIENT_TIMEOUT_SECONDS = 60
+
 
 def _request(
     url: str,
@@ -126,7 +133,7 @@ def _request(
     """Issue one HTTP call, returning (status, body, headers) even for error codes."""
     req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
     try:
-        with urllib.request.urlopen(req, timeout=5) as response:
+        with urllib.request.urlopen(req, timeout=_CLIENT_TIMEOUT_SECONDS) as response:
             return response.status, response.read(), dict(response.headers.items())
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read(), dict(exc.headers.items())
@@ -134,12 +141,14 @@ def _request(
 
 def _json(url: str, **kwargs: Any) -> tuple[int, Any]:
     status, body, _ = _request(url, **kwargs)
-    return status, json.loads(body) if body else None
+    return status, msgspec.json.decode(body) if body else None
 
 
 def _connect(source: HttpFakeSource) -> http.client.HTTPConnection:
     """A raw keep-alive connection, for request framing urllib cannot express."""
-    return http.client.HTTPConnection("127.0.0.1", source.port, timeout=5)
+    return http.client.HTTPConnection(
+        "127.0.0.1", source.port, timeout=_CLIENT_TIMEOUT_SECONDS
+    )
 
 
 def _headers_only_request(
@@ -158,7 +167,7 @@ def _headers_only_request(
         connection.endheaders()
         response = connection.getresponse()
         body = response.read()
-        return response.status, json.loads(body) if body else None
+        return response.status, msgspec.json.decode(body) if body else None
     finally:
         if conn is None:
             connection.close()
@@ -183,7 +192,7 @@ def _chunked_request(
             connection.sock.shutdown(socket.SHUT_WR)
         response = connection.getresponse()
         body = response.read()
-        return response.status, json.loads(body) if body else None
+        return response.status, msgspec.json.decode(body) if body else None
     finally:
         connection.close()
 
@@ -306,8 +315,10 @@ class TestLifecycle:
         with source:
             assert "0.0.0.0" not in source.base_url
             assert source.base_url == f"http://127.0.0.1:{source.port}"
-            with urllib.request.urlopen(f"{source.base_url}/ping", timeout=5) as resp:
-                assert json.loads(resp.read()) == {"ok": True}
+            with urllib.request.urlopen(
+                f"{source.base_url}/ping", timeout=_CLIENT_TIMEOUT_SECONDS
+            ) as resp:
+                assert msgspec.json.decode(resp.read()) == {"ok": True}
 
     @pytest.mark.parametrize("bind_host", ["127.0.0.1", "0.0.0.0"])  # noqa: S104 — the wildcard case is under test
     def test_starting_never_resolves_the_bound_address(self, bind_host: str) -> None:
@@ -339,7 +350,7 @@ class TestLifecycle:
         ``TestThreadTeardown``.
         """
         cert, key = _self_signed_cert(tmp_path, "127.0.0.1")
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
         ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
 
         source = HttpFakeSource(ssl_context=ctx, connection_timeout=60)
@@ -357,7 +368,30 @@ class TestLifecycle:
                 conn.request("GET", "/ping")
                 resp = conn.getresponse()
                 assert resp.status == 200
-                assert json.loads(resp.read()) == {"ok": True}
+                assert msgspec.json.decode(resp.read()) == {"ok": True}
+
+    @pytest.mark.parametrize(
+        ("requested", "expected"),
+        [
+            (ssl.TLSVersion.MINIMUM_SUPPORTED, ssl.TLSVersion.TLSv1_2),
+            (ssl.TLSVersion.TLSv1_3, ssl.TLSVersion.TLSv1_3),
+        ],
+    )
+    def test_tls_floor_keeps_stricter_contexts(
+        self, requested: ssl.TLSVersion, expected: ssl.TLSVersion
+    ) -> None:
+        context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        context.minimum_version = requested
+        with HttpFakeSource(ssl_context=context):
+            assert context.minimum_version == expected
+
+    def test_incompatible_tls_range_fails_before_serving(self) -> None:
+        context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
+        with pytest.raises(ValueError, match=r"TLS 1\.2"):
+            with HttpFakeSource(ssl_context=context):
+                pytest.fail("an incompatible TLS range must not start")
 
     def test_plain_http_stays_the_default(self) -> None:
         """No ssl_context means no behaviour change for every existing caller."""
@@ -378,7 +412,7 @@ class TestLifecycle:
             # PROTOCOL_TLS_CLIENT raises after bind: check_hostname needs a
             # hostname that a server-side wrap never has.
             source = HttpFakeSource(
-                port=chosen, ssl_context=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                port=chosen, ssl_context=ssl.create_default_context()
             )
             try:
                 source.start()
@@ -587,7 +621,7 @@ class TestRequestBodyFraming:
             conn.request("POST", "/api/echo", body=iter([b"one-", b"two-", b"three"]))
             response = conn.getresponse()
             assert response.status == 200
-            assert json.loads(response.read()) == {"body": "one-two-three"}
+            assert msgspec.json.decode(response.read()) == {"body": "one-two-three"}
         finally:
             conn.close()
 
@@ -599,11 +633,11 @@ class TestRequestBodyFraming:
             conn.request("POST", "/api/echo", body=iter([b"payload"]))
             # Decoded, not byte-compared: the server owns response framing and
             # its JSON writer's whitespace is not part of the contract.
-            assert json.loads(conn.getresponse().read()) == {"body": "payload"}
+            assert msgspec.json.decode(conn.getresponse().read()) == {"body": "payload"}
             conn.request("GET", "/api/objects")
             following = conn.getresponse()
             assert following.status == 200
-            assert json.loads(following.read()) == {"items": OBJECTS}
+            assert msgspec.json.decode(following.read()) == {"items": OBJECTS}
         finally:
             conn.close()
 
@@ -611,7 +645,7 @@ class TestRequestBodyFraming:
         conn = _connect(echo)
         try:
             conn.request("POST", "/api/echo", body=iter([]))
-            assert json.loads(conn.getresponse().read()) == {"body": ""}
+            assert msgspec.json.decode(conn.getresponse().read()) == {"body": ""}
         finally:
             conn.close()
 
@@ -1072,7 +1106,7 @@ class TestThreadTeardown:
     ) -> None:
         """A TCP connect that never speaks TLS must not stall stop() in shutdown()."""
         cert, key = _self_signed_cert(tmp_path, "127.0.0.1")
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
         ctx.load_cert_chain(certfile=str(cert), keyfile=str(key))
         source = HttpFakeSource(ssl_context=ctx, connection_timeout=0.2)
         source.start()
@@ -1205,7 +1239,9 @@ class TestResponseFramingIsServerOwned:
             lambda _r: FakeResponse.json_({"a": 1}, headers={"Content-Length": "999"}),
         )
         with fake:
-            conn = http.client.HTTPConnection("127.0.0.1", fake.port, timeout=5)
+            conn = http.client.HTTPConnection(
+                "127.0.0.1", fake.port, timeout=_CLIENT_TIMEOUT_SECONDS
+            )
             conn.request("GET", "/dup")
             response = conn.getresponse()
             lengths = [
@@ -1224,7 +1260,9 @@ class TestResponseFramingIsServerOwned:
             r"/x", lambda _r: FakeResponse.json_({"a": 1}, headers={header: "chunked"})
         )
         with fake:
-            conn = http.client.HTTPConnection("127.0.0.1", fake.port, timeout=5)
+            conn = http.client.HTTPConnection(
+                "127.0.0.1", fake.port, timeout=_CLIENT_TIMEOUT_SECONDS
+            )
             conn.request("GET", "/x")
             response = conn.getresponse()
             sent = [v for k, v in response.getheaders() if k.lower() == header.lower()]
@@ -1238,7 +1276,9 @@ class TestResponseFramingIsServerOwned:
             r"/x", lambda _r: FakeResponse.json_({"a": 1}, headers={"X-Cursor": "abc"})
         )
         with fake:
-            conn = http.client.HTTPConnection("127.0.0.1", fake.port, timeout=5)
+            conn = http.client.HTTPConnection(
+                "127.0.0.1", fake.port, timeout=_CLIENT_TIMEOUT_SECONDS
+            )
             conn.request("GET", "/x")
             response = conn.getresponse()
             assert response.getheader("X-Cursor") == "abc"
@@ -1256,7 +1296,9 @@ class TestRaisingAuthorizeAnswers:
         fake = HttpFakeSource(name="auth", authorize=boom)
         fake.route(r"/x", lambda _r: FakeResponse.json_({"ok": True}))
         with fake:
-            conn = http.client.HTTPConnection("127.0.0.1", fake.port, timeout=5)
+            conn = http.client.HTTPConnection(
+                "127.0.0.1", fake.port, timeout=_CLIENT_TIMEOUT_SECONDS
+            )
             conn.request("GET", "/x")
             response = conn.getresponse()
             status, body = response.status, response.read()

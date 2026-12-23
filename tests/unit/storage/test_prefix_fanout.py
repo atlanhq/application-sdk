@@ -10,7 +10,6 @@ is still running.
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import threading
 import time
@@ -18,6 +17,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from unittest.mock import patch
 
+import msgspec
 import pytest
 
 from application_sdk._runtime import offload as offload_module
@@ -339,7 +339,7 @@ class TestDrainGivesUpWithoutProgress:
                 now[0] += budget * 0.6
                 releases[i].set()
                 await asyncio.wait_for(
-                    _until(lambda: len(recorded) > i), _START_TIMEOUT
+                    _until(lambda i=i: len(recorded) > i), _START_TIMEOUT
                 )
                 assert not drain.done() or i == count - 1, f"gave up after {i + 1}"
             await asyncio.wait_for(drain, _SAFETY_RELEASE)
@@ -590,8 +590,10 @@ class TestDownloadPrefixSync:
 
         lines = batch_module._sync_index_path(tmp_path / "s").read_text().splitlines()
 
-        assert json.loads(lines[0]) == {"version": batch_module._SYNC_INDEX_VERSION}
-        assert sorted(json.loads(line)["path"] for line in lines[1:]) == [
+        assert msgspec.json.decode(lines[0]) == {
+            "version": batch_module._SYNC_INDEX_VERSION
+        }
+        assert sorted(msgspec.json.decode(line)["path"] for line in lines[1:]) == [
             "a.txt",
             "sub/b.txt",
         ]
@@ -602,7 +604,9 @@ class TestDownloadPrefixSync:
         await _put("s/a.txt", b"alpha", store, normalize=False)
         await download_prefix("s/", tmp_path, store, normalize=False, sync=True)
         batch_module._sync_index_path(tmp_path / "s").write_text(
-            json.dumps({"version": 1, "files": {"a.txt": {"size": 5, "etag": "x"}}})
+            msgspec.json.encode(
+                {"version": 1, "files": {"a.txt": {"size": 5, "etag": "x"}}}
+            ).decode()
         )
 
         fetched, spy = _downloaded_keys()

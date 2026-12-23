@@ -2,6 +2,111 @@
 
 All notable changes to `atlan-application-sdk-conformance` are documented here.
 
+## [0.69.0] - 2026-12-22
+
+### Features
+
+- block on orjson in an app's uv.lock [FND-6481] (#5807) ([8eef6e4](https://github.com/atlanhq/application-sdk/commit/8eef6e4))
+- promote O007, O008 and D019 to BLOCK [FND-6481] (#5806) ([9884786](https://github.com/atlanhq/application-sdk/commit/9884786))
+
+### Bug fixes
+
+- remove the six deprecated workflow inputs due in v3.68.0 [FND-6156] (#5810) ([ed8b123](https://github.com/atlanhq/application-sdk/commit/ed8b123))
+- L006 false positive on compliant code (1 repo) (#5804) ([610fb72](https://github.com/atlanhq/application-sdk/commit/610fb72))
+- count a sealed agent_json spec as populated [FND-6543] (#5766) ([9554b4f](https://github.com/atlanhq/application-sdk/commit/9554b4f))
+
+### Other changes
+
+- refactor(json): remove the deprecated orjson hooks and drop orjson from the SDK [FND-6527] (#5805) ([88ef945](https://github.com/atlanhq/application-sdk/commit/88ef945))
+
+## [0.68.0] - 2026-12-18
+
+### Features
+
+- deprecate the orjson SQL hooks in favour of raw_record_bytes [FND-6483] (#5740) ([161124c](https://github.com/atlanhq/application-sdk/commit/161124c))
+- seal SDR agent_json for the worker that opens it (#5701) ([abfe62a](https://github.com/atlanhq/application-sdk/commit/abfe62a))
+- add list_folders, a one-level listing of the folder names under a prefix [SYSAPPS-1314] (#5733) ([60636d6](https://github.com/atlanhq/application-sdk/commit/60636d6))
+- P075 flags SDR forms that hide test auth, preflight and metadata trees in agent mode (#5707) ([e2e814b](https://github.com/atlanhq/application-sdk/commit/e2e814b))
+- emit a bundle entrypoint's _input.py to an importable directory [FND-6454] (#5703) ([b720ee7](https://github.com/atlanhq/application-sdk/commit/b720ee7))
+- runtime = "handler" declares an HTTP-only app; K004 keys on it [FND-6353] (#5702) ([e215209](https://github.com/atlanhq/application-sdk/commit/e215209))
+- ADR-0026 exempts PopularityWorkflow, renames lineage's card step, and treats bridge's partner extracts as apps of their own [FND-6379] (#5690) ([07815e0](https://github.com/atlanhq/application-sdk/commit/07815e0))
+- P074 blocks any app name not derived from the marketplace name [FND-6324] (#5680) ([27828ff](https://github.com/atlanhq/application-sdk/commit/27828ff))
+- add C005 IsortAlongsideRuff (BLOCK) to keep isort out of app repos [FND-6344] (#5666) ([eeccb40](https://github.com/atlanhq/application-sdk/commit/eeccb40))
+
+### Bug fixes
+
+- L022 false positive on compliant code (1 repo) (#5700) ([77f302a](https://github.com/atlanhq/application-sdk/commit/77f302a))
+- enable the 33 chosen RUF rules in application-sdk and conformance [FND-4194] (#5694) ([e615dd0](https://github.com/atlanhq/application-sdk/commit/e615dd0))
+- give every zip() an explicit strict= and keep Pkl code lines aligned after a form feed in a string [FND-4184] (#5685) ([bc86b61](https://github.com/atlanhq/application-sdk/commit/bc86b61))
+- L006 false positive on compliant code (1 repo) (#5667) ([70f145c](https://github.com/atlanhq/application-sdk/commit/70f145c))
+- correct T005's fix guidance (1 repo) (#5663) ([14e1dac](https://github.com/atlanhq/application-sdk/commit/14e1dac))
+
+### Other changes
+
+- refactor(json): migrate SDK and conformance to msgspec.json [FND-6467] (#5717) ([7fe6c24](https://github.com/atlanhq/application-sdk/commit/7fe6c24))
+- chore(contract-toolkit): release v1.2.0 (#5705) ([7c548c6](https://github.com/atlanhq/application-sdk/commit/7c548c6))
+- chore(lint): clear the in-scope RUF findings (stale noqa, and/or precedence, raises patterns) [FND-4189] (#5689) ([ac61705](https://github.com/atlanhq/application-sdk/commit/ac61705))
+- chore(lint): enable ruff bugbear (B) rules in application-sdk and the conformance package [FND-4191] (#5688) ([f111812](https://github.com/atlanhq/application-sdk/commit/f111812))
+
+## [0.67.0] - 2026-12-11
+
+### Features
+
+- record fetch-failure scope and mark incomplete files [FND-6231] (#5598) ([006457a](https://github.com/atlanhq/application-sdk/commit/006457a))
+- give preflight handlers one way to signal a transient, and have F008 flag a transient returned as a NOT_READY verdict [FND-4112] (#5607) ([931483a](https://github.com/atlanhq/application-sdk/commit/931483a))
+- F019 clears each value-level gap on the F016 scenarios it needs, not the whole matrix [FND-4108] (#5604) ([24c1b5e](https://github.com/atlanhq/application-sdk/commit/24c1b5e))
+- F016 owes each preflight scenario once per distinct input contract, not per @entrypoint [FND-4107] (#5602) ([3df5a31](https://github.com/atlanhq/application-sdk/commit/3df5a31))
+- F016 stops asking apps for the preflight scenarios the SDK proves [FND-4106] (#5600) ([5ab69f5](https://github.com/atlanhq/application-sdk/commit/5ab69f5))
+- give run_in_thread a caller deadline so F011 has an SDK-native fix [FND-4109] (#5583) ([6c080be](https://github.com/atlanhq/application-sdk/commit/6c080be))
+- add AEClient.scan_workflow_slugs and deprecate list_workflow_slugs, which no longer returns a cut-off listing as complete [FND-6187] (#5575) ([665907a](https://github.com/atlanhq/application-sdk/commit/665907a))
+- run HTTP /check and SDR test-connection on the shared preflight runner [FND-4114] (#5564) ([dd33708](https://github.com/atlanhq/application-sdk/commit/dd33708))
+- surface plugins for the runner, with one storage rule, one credential source per surface and per-call app identity [FND-4116] (#5540) ([df6392d](https://github.com/atlanhq/application-sdk/commit/df6392d))
+- run the Temporal gate's handler call through one shared preflight runner [FND-4113] (#5529) ([8f2dfdb](https://github.com/atlanhq/application-sdk/commit/8f2dfdb))
+- K035 blocks a toolkit below 1.0.0; retarget K001/K002 at the removed modules [FND-5567] (#5478) ([80d8937](https://github.com/atlanhq/application-sdk/commit/80d8937))
+
+### Bug fixes
+
+- L022 false positive on compliant code (1 repo) (#5636) ([f2f1e42](https://github.com/atlanhq/application-sdk/commit/f2f1e42))
+- keep the PR author's dismiss and refuse only their waive, which also clears an incomplete review, and make the Release Gate message say so [FND-6150] (#5629) ([c7cd103](https://github.com/atlanhq/application-sdk/commit/c7cd103))
+- share K006's class-registry pass and five other copied check helpers, and fail on the next cloned function body [FND-6177] (#5628) ([1695f09](https://github.com/atlanhq/application-sdk/commit/1695f09))
+- fail when the byte-equality guard between bootstrap's vendored scripts and this repo's copies is removed or narrowed [FND-6175] (#5625) ([9d6219d](https://github.com/atlanhq/application-sdk/commit/9d6219d))
+- keep a bounded sample of asset-model failures, so a drift that fails every record no longer holds and pickles each failure twice [FND-6146] (#5617) ([23b6a2a](https://github.com/atlanhq/application-sdk/commit/23b6a2a))
+- classify a secret-store access denial as PERMISSION and the SDR storage preflight as PRECONDITION [FND-6136] (#5582) ([5618a80](https://github.com/atlanhq/application-sdk/commit/5618a80))
+- match B001 method calls only on the owner class's receivers, deprecate StateStore.list_keys [FND-6220] (#5578) ([1688875](https://github.com/atlanhq/application-sdk/commit/1688875))
+
+### Other changes
+
+- chore(tests): pin L010 on credential attribute arguments [FND-6182] (#5555) ([9637994](https://github.com/atlanhq/application-sdk/commit/9637994))
+- chore(tests): cover second spellings in K029, T014 and T018 readers [FND-6183] (#5554) ([477b2ac](https://github.com/atlanhq/application-sdk/commit/477b2ac))
+- chore(tests): pin P024 against sync AtlanClient from pyatlan_v9 [FND-6180] (#5556) ([b2a4c5f](https://github.com/atlanhq/application-sdk/commit/b2a4c5f))
+- chore(tests): pin every P021 exact-match I/O call and P023's time.sleep [FND-6181] (#5557) ([d1602d1](https://github.com/atlanhq/application-sdk/commit/d1602d1))
+- chore(tests): pin C003 required .gitignore entries independently of the check [FND-6179] (#5553) ([29e5898](https://github.com/atlanhq/application-sdk/commit/29e5898))
+- chore(conformance): teach the Renovate layering model matchCurrentVersion [FND-5568] (#5510) ([17d4788](https://github.com/atlanhq/application-sdk/commit/17d4788))
+
+## [0.66.0] - 2026-12-09
+
+### Features
+
+- make K001 and K002 blocking — a legacy contract base fails the PR that adds it [FND-5561] (#5457) ([22d9204](https://github.com/atlanhq/application-sdk/commit/22d9204))
+- declare every preflight setting in one App.preflight_posture [FND-4123] (#5473) ([be7dead](https://github.com/atlanhq/application-sdk/commit/be7dead))
+- catch a hard gate that can never block on a NOT_READY's category [FND-4121] (#5465) ([c53675a](https://github.com/atlanhq/application-sdk/commit/c53675a))
+- JoeStar catalog seam — block P071/P072/P073 (#5385) ([71a1d7e](https://github.com/atlanhq/application-sdk/commit/71a1d7e))
+- make K034 blocking — a main-worker keda/vpa override fails the PR that adds it [FND-6005] (#5442) ([606070e](https://github.com/atlanhq/application-sdk/commit/606070e))
+
+### Bug fixes
+
+- correct E009's fix guidance (1 repo) (#5480) ([adeb52e](https://github.com/atlanhq/application-sdk/commit/adeb52e))
+- O001 skips post-generate hooks directly in contract/ (#5454) ([f4ac21a](https://github.com/atlanhq/application-sdk/commit/f4ac21a))
+- K001/K002 detect every way a contract reaches a legacy module [FND-5546] (#5204) ([b827230](https://github.com/atlanhq/application-sdk/commit/b827230))
+
+### Other changes
+
+- chore(conformance): derive K003 broad-pin major from the toolkit baseline (#5494) ([609ad19](https://github.com/atlanhq/application-sdk/commit/609ad19))
+- refactor(preflight): remove the four unused 3.40.0 gate aliases and F015's env-var half [FND-4111] (#5470) ([a99fcd1](https://github.com/atlanhq/application-sdk/commit/a99fcd1))
+- test(preflight): pin F015's symbol list and the gate's restated categories to the SDK [FND-4099] (#5467) ([44fe477](https://github.com/atlanhq/application-sdk/commit/44fe477))
+- refactor(preflight): deprecate the _preflight_outcome re-exports in preflight_gate [FND-4122] (#5455) ([75e85ba](https://github.com/atlanhq/application-sdk/commit/75e85ba))
+- chore(contract-toolkit): release v0.41.0 (#5451) ([3a31741](https://github.com/atlanhq/application-sdk/commit/3a31741))
+
 ## [0.65.1] - 2026-12-05
 
 ### Bug fixes

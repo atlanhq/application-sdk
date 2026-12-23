@@ -1,7 +1,7 @@
-"""SDR-readiness rule definitions (P029, P030, P037, P038, P039, P042, P051).
+"""SDR-readiness rule definitions (P029, P030, P037, P038, P039, P042, P051, P075).
 
 Apps that declare ``self_deployed_runtime: true`` in ``atlan.yaml`` must satisfy
-seven structural invariants before they can be considered SDR-ready:
+eight structural invariants before they can be considered SDR-ready:
 
 * ``P029`` — every ``manifest.json`` under ``app/generated/`` must include an
   ``agent_json`` key inside ``dag.extract.inputs.args``.  Missing this field
@@ -61,6 +61,13 @@ seven structural invariants before they can be considered SDR-ready:
   app in a self-deployed runtime offers none of them.  A readiness nudge rather
   than a silent-data-loss bug — hence WARN — and unlike the others it reads the
   locked dependency version, not app source or the manifest.
+
+* ``P075`` — an app whose generated setup form, in agent (SDR) mode, does not
+  render the three interactive setup widgets: Test Authentication on the agent
+  credential widget, a preflight check, and the metadata filter trees the
+  non-agent modes render.  Where P051 asks whether the worker *can* serve them,
+  P075 asks whether the form the customer fills in *offers* them.  WARN for
+  now; to be promoted to BLOCK once the fleet backlog is worked down.
 
 All rules are APP-scoped (the SDK itself does not declare ``self_deployed_runtime``
 and is therefore always skipped) and gate on ``self_deployed_runtime: true``
@@ -392,9 +399,8 @@ RULES: tuple[RuleDefinition, ...] = (
         id="P037",
         canonical_reference=(
             "atlan-metabase-app app/connector.py — `extract_metadata` calls the SDK's "
-            "`route_credentials(input)` once, which goes through `CredentialRef.resolve` "
-            "and so covers direct (credential_guid) and agent (agent_json) modes from one "
-            "call. Resolving by credential_guid alone works in direct mode and silently "
+            "`route_credentials(input)` once, which covers direct (credential_guid) and "
+            "agent (agent_json) modes from one call. Resolving by credential_guid alone works in direct mode and silently "
             "ignores agent_json in SDR mode."
         ),
         scope=RuleScope.APP,
@@ -859,6 +865,145 @@ RULES: tuple[RuleDefinition, ...] = (
             "  version can't be read) the picker falls back to a plain text box. This\n"
             "  follows the same floor gate automatically — no per-connector change\n"
             "  beyond declaring the filter widget.\n"
+            "\n"
+            "P075 (WARN) checks the contract side of all three: that the generated\n"
+            "form actually renders them in agent mode.\n"
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.GUIDE,
+            target="programs/areas/prescriptions.prose.md",
+        ),
+    ),
+    RuleDefinition(
+        id="P075",
+        canonical_reference=(
+            "application_sdk contract-toolkit/src/Widgets.pkl — `AgentSelector` emits "
+            "ui.showTestAuthentication only from `allowTestAuthentication`, so the agent "
+            "credential widget sets it to true; the preflight input is a `SageV2` listed "
+            "in the `UIRule` whose whenInputs pins extraction-method to agent; and each "
+            "include/exclude filter `ConditionalInput` keeps its tree baseWidgetType "
+            "with no extraction-method agent `Condition` replacing it."
+        ),
+        rule_interactions=(
+            "P051 is the worker-side floor for the same three surfaces (the SDK that "
+            "serves sdr:test_auth / sdr:preflight_check / sdr:fetch_metadata); P075 is "
+            "the form side. An app needs both: clearing P051 with a form that hides the "
+            "widgets still shows the customer nothing, and a P075-clean form on a worker "
+            "below the floor has its widgets hidden by the frontend's floor gate. The fix "
+            "is always in the contract (`contract/*.pkl`) followed by the repo's own "
+            "generate task; the generated-freshness rules keep the committed JSON in step "
+            "with the contract, so never hand-edit app/generated/."
+        ),
+        fix_locus=FixLocus.CONTRACT,
+        scope=RuleScope.APP,
+        name="SdrInteractiveSetupWidgetsHidden",
+        tier=EnforcementTier.WARN,
+        category="sdr-readiness",
+        autofixable=False,
+        orthogonal_gate="tests",
+        since="0.69.0",
+        rationale=(
+            "Direct-mode setup gives the customer three ways to prove a connection "
+            "before saving it: Test Authentication on the credential, a preflight check "
+            "that probes connectivity and permissions, and include/exclude filters "
+            "they pick from a tree browsed off the live source. The SDK serves all three "
+            "for a self-deployed runtime (sdr:test_auth, sdr:preflight_check, "
+            "sdr:fetch_metadata, dispatched to the customer's worker), but the frontend "
+            "renders only what the app's generated setup form declares for the "
+            'extraction-method "agent" branch. Most SDR connector forms leave '
+            "ui.showTestAuthentication unset on the agent credential widget, leave the "
+            "preflight widget out of the agent branch, and swap the filter trees for "
+            "plain text inputs in agent mode. "
+            "Customer impact: a customer onboarding a self-deployed runtime saves "
+            "credentials they cannot test, gets no preflight result, and hand-types a "
+            "regex filter with no way to see what it selects. A wrong credential, a "
+            "missing grant or a filter that matches nothing surfaces only when the first "
+            "scheduled run fails on their infrastructure, or worse completes with the "
+            "wrong set of assets, which is the slowest and most support-heavy place to "
+            "find it."
+        ),
+        short_description=(
+            "SDR setup form must render Test Authentication, a preflight check and the "
+            "metadata filter trees in agent mode"
+        ),
+        full_description=(
+            "For apps declaring ``self_deployed_runtime: true`` in ``atlan.yaml``,\n"
+            "every generated setup form under ``app/generated/`` that has an\n"
+            '``extraction-method: "agent"`` branch (an ``anyOf`` entry pinning\n'
+            "``extraction-method`` to ``agent``) must render, in agent mode:\n"
+            "\n"
+            "* **Test Authentication** — the agent credential widget\n"
+            '  (``ui.widget: "agent"``, contract ``AgentSelector``) sets\n'
+            "  ``ui.showTestAuthentication: true``. Contract fix: set\n"
+            "  ``allowTestAuthentication = true`` on the ``AgentSelector``.\n"
+            "* **A preflight check** — a ``sageV2`` (or legacy ``sage``) widget that\n"
+            "  the agent branch renders. Contract fix: add the preflight input's name\n"
+            '  (usually ``"preflight-check"``) to the ``required`` list of the\n'
+            "  ``UIRule`` whose ``whenInputs`` is\n"
+            '  ``{ ["extraction-method"] = "agent" }``; declare a ``SageV2`` input\n'
+            "  first if the form has none. Miner forms (a path under\n"
+            "  ``app/generated/`` that names a miner) are exempt from this part: the\n"
+            "  agent miner's preflight is not yet proven to run the miner's checks\n"
+            "  rather than the crawler's over the SDR dispatch.\n"
+            "* **The metadata filter trees** — every ``sqltree`` / ``apitree`` /\n"
+            "  ``apiTreeSelect`` / ``TableauTreeSelector`` filter that a non-agent\n"
+            "  mode renders is also rendered in agent mode, still as one of those\n"
+            "  widgets. Contract fix: delete the\n"
+            '  ``Condition { property = "extraction-method"; value = "agent" }``\n'
+            "  that overrides the filter's widget with a text input, and list the\n"
+            "  filter in the agent ``UIRule.required`` if it is gated there. A form\n"
+            "  whose non-agent modes render no filter tree (a miner, a connector\n"
+            "  filtered by text inputs) has nothing to keep and passes.\n"
+            "\n"
+            "Visibility follows the frontend's form rules: a property listed in any\n"
+            "``anyOf`` ``required`` set renders only in a branch that lists it, and a\n"
+            '``type: "conditional"`` property takes the first condition that\n'
+            "matches and renders that condition's ``ui``. Only the\n"
+            "``extraction-method`` value is known statically; a condition on any\n"
+            "other property may match, so the rule keeps every rendering it allows and\n"
+            "counts a widget as rendered when some form state renders it. The\n"
+            "composite ``AssetSelection`` widget is not evaluated: its nested filters'\n"
+            "default rendering lives in the frontend component, not the form.\n"
+            "\n"
+            "The rule reads the generated JSON because that is what the app serves\n"
+            "and the frontend renders; the generated-freshness rules keep it in step\n"
+            "with the contract. One finding per form per missing widget, anchored at\n"
+            "the property it names.\n"
+            "\n"
+            "**Tier: WARN for now, BLOCK later.** The widgets are the customer's\n"
+            "only way to validate an SDR connection before the first scheduled run,\n"
+            "and every SDR app on the SDK floor (P051) can serve them, so hiding them\n"
+            "is a contract omission with a direct, contract-only fix. The rule ships\n"
+            "as WARN so the fleet backlog below can be worked down first; it will be\n"
+            "promoted to BLOCK in a later release.\n"
+            "\n"
+            "**Fleet census at introduction** (the shipped detector over the 119\n"
+            "connector-pulse fleet repos plus the app template, default branches of\n"
+            "2026-12-13..15): 66 declare ``self_deployed_runtime: true``, 54 of them\n"
+            "ship a setup form with an agent branch, and 51 of those fail P075 with\n"
+            "157 findings (68 Test Authentication, 55 preflight, 34 metadata filter\n"
+            "tree). Three pass. As a WARN the rule fails no CI run; the findings show\n"
+            "in the SARIF output and on the dashboard. Once promoted, the backlog\n"
+            "still fails no pull request: on ``pull_request`` and ``merge_group`` the\n"
+            "Conformance Gate grades only the blocking findings a change introduces\n"
+            "over its merge-base (``CONFORMANCE_SINCE``).\n"
+            "\n"
+            "**Suppression.** The findings anchor on generated JSON, which can hold no\n"
+            "comment. A deliberate exception goes in the contract instead: a line of\n"
+            "its own in any ``contract/*.pkl`` reading\n"
+            "``// conformance: ignore[P075] <reason>`` suppresses every P075 finding\n"
+            "of the app. It must name P075 and carry a reason.\n"
+            "\n"
+            "A compliant shape in the fleet: the mssql connector's crawler contract\n"
+            "sets ``allowTestAuthentication = true`` on ``agent-json``, keeps\n"
+            "``include-filter`` / ``exclude-filter`` as ``sqltree`` with no agent\n"
+            "``Condition``, and requires ``agent-json``, both filters and\n"
+            "``preflight-check`` in the agent ``UIRule``.\n"
+            "\n"
+            "**Remediation:** edit the entrypoint's contract (``contract/*.pkl``) as\n"
+            "the finding says, run the repo's own generate task (for example\n"
+            "``uv run poe generate``), commit the regenerated ``app/generated/``, and\n"
+            "republish the app so the platform serves the new form.\n"
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,

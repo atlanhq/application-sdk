@@ -14,7 +14,7 @@ import sys
 import textwrap
 from pathlib import Path
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.testing.integration._errors import OutputSchemaDeclarationError
@@ -36,7 +36,7 @@ def _write_ndjson(root: Path, typename: str, records: list[object]) -> Path:
     directory = root / "transformed" / typename
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "part-0.json").write_bytes(
-        b"".join(orjson.dumps(r) + b"\n" for r in records)
+        b"".join(msgspec.json.encode(r) + b"\n" for r in records)
     )
     return root
 
@@ -280,7 +280,7 @@ class TestArtifactOutcomes:
 
 def _write_lines(path: Path, records: list[object]) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"".join(orjson.dumps(r) + b"\n" for r in records))
+    path.write_bytes(b"".join(msgspec.json.encode(r) + b"\n" for r in records))
     return path
 
 

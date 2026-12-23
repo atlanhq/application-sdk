@@ -31,9 +31,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.10"
+          version: "0.13.16"
 
       # No version: — install-pkl resolves the SDK pin from
       # application_sdk/pkl_version.py, the one place it is declared.
@@ -95,9 +95,9 @@ jobs:
         with:
           python-version: "3.14"
 
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.10"
+          version: "0.13.16"
 
       # No version: — install-pkl resolves the SDK pin from
       # application_sdk/pkl_version.py, the one place it is declared.
@@ -111,6 +111,24 @@ jobs:
 
       - name: Test generated input imports against local SDK
         run: uv run --extra workflows python contract-toolkit/scripts/test-sdk-import.py
+
+      # SDK unit tests that render with contract-toolkit/src (FND-6477).
+      # tests/regen_fixtures.py renders the SDK's checked-in fixture contracts
+      # with this checkout's toolkit, so a toolkit-only PR can stale them while
+      # the `sdk` filter keeps SDK Tests from running. Running the comparison
+      # here, where pkl is already installed, catches that on the PR itself
+      # without sending every toolkit PR through the full unit matrix.
+      # SDK_TESTS_REQUIRE_PKL turns a missing pkl into a failure, not a skip.
+      # .github/scripts/tests/test_sdk_gate_filter_coverage.py fails if a test
+      # that reads contract-toolkit/src is missing from this list.
+      - name: Check SDK fixtures rendered by the toolkit are current
+        env:
+          SDK_TESTS_REQUIRE_PKL: "1"
+          ATLAN_ENABLE_OBSERVABILITY_DAPR_SINK: "false"
+        run: >-
+          uv run --frozen pytest --import-mode=importlib
+          --disable-socket --allow-unix-socket --timeout=300
+          tests/unit/test_rendered_fixtures.py
 
   changelog-guard:
     name: Toolkit changelog guard

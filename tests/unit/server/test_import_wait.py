@@ -6,7 +6,6 @@ subprocess test reproduces the wedge that Temporal's deadlock interrupt causes
 and shows ``check_live()`` failing on it, and staying healthy without it.
 """
 
-import json
 import subprocess
 import sys
 import threading
@@ -19,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
 
+import msgspec
 import pytest
 
 from application_sdk.server import _import_wait
@@ -330,7 +330,7 @@ def _run_wedge_script(mode: str, workdir: Path) -> dict:
         check=True,
     )
     # The SDK logger also writes to stdout; the result is the last line.
-    return json.loads(result.stdout.strip().splitlines()[-1])
+    return msgspec.json.decode(result.stdout.strip().splitlines()[-1])
 
 
 class TestDeadlockInterruptWedge:

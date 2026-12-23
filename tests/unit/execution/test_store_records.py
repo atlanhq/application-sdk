@@ -7,10 +7,10 @@ import io
 import subprocess
 import sys
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 
+import msgspec
 import obstore
-import orjson
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pydantic
@@ -39,7 +39,7 @@ ROWS: list[dict[str, Any]] = [
         "is_duplicate": False,
         "column_count": 3,
         "error_code": None,
-        "entity": orjson.dumps(
+        "entity": msgspec.json.encode(
             {"attributes": {"qualifiedName": "q1", "name": "t1"}}
         ).decode(),
         "ars": {"name": "t1", "attributes": {"connectorName": "postgres"}},
@@ -51,7 +51,7 @@ ROWS: list[dict[str, Any]] = [
         "is_duplicate": True,
         "column_count": 1,
         "error_code": "ATLAS-400",
-        "entity": orjson.dumps({"attributes": {"name": "t2"}}).decode(),
+        "entity": msgspec.json.encode({"attributes": {"name": "t2"}}).decode(),
         "ars": {"name": "t2", "attributes": {"connectorName": "postgres"}},
     },
     {
@@ -61,7 +61,7 @@ ROWS: list[dict[str, Any]] = [
         "is_duplicate": False,
         "column_count": 0,
         "error_code": None,
-        "entity": orjson.dumps(
+        "entity": msgspec.json.encode(
             {"attributes": {"qualifiedName": "q3", "name": "c1"}}
         ).decode(),
         "ars": {"name": "c1", "attributes": {"connectorName": "postgres"}},
@@ -76,7 +76,7 @@ def _parquet(rows: list[dict[str, Any]]) -> bytes:
 
 
 def _jsonl(rows: list[dict[str, Any]]) -> bytes:
-    return b"\n".join(orjson.dumps(r) for r in rows) + b"\n"
+    return b"\n".join(msgspec.json.encode(r) for r in rows) + b"\n"
 
 
 _ENCODE = {RecordFormat.PARQUET: _parquet, RecordFormat.JSONL: _jsonl}
@@ -307,7 +307,7 @@ async def test_an_object_that_grew_after_listing_is_not_read(
     monkeypatch.setattr(store_assert, cap, value)
 
     class _Grown:
-        meta = {"size": value + 1}
+        meta: ClassVar[dict[str, int]] = {"size": value + 1}
 
         async def bytes_async(self) -> bytes:
             raise AssertionError("read a body past a cap")

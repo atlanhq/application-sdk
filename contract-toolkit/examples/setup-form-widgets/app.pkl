@@ -1,0 +1,168 @@
+/// Setup-form widgets example: the nested-input widgets and widget settings a
+/// crawler form needs beyond plain fields.
+///
+/// - `AssetSelection`: the include/exclude criteria builder, one branch per
+///   `extraction-method`, with `fieldMappings` renaming a slot to the app's key.
+/// - `CriteriaBuilder`: filter rows grouped by attribute, shown with a `Header`
+///   only when its toggle is on.
+/// - `SqlTree.keepSelectionOnExtraChange`, `APITree.stringDefault`,
+///   `SageV2.cred`, `TagsInput.acceptString`, and `TextBoxInput.autoSize` /
+///   `defaultValue`.
+///
+/// Every nested key is also declared at the top level, hidden: that copy is
+/// what the form saves and what becomes the manifest arg and `_input.py` field.
+amends "../../src/App.pkl"
+
+name = "setup-form-widgets"
+displayName = "Setup Form Widgets Example"
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+hasCredentialConfig = false
+
+local function regexInput(label: String): TextInput = new TextInput {
+  title = label
+  defaultValue = ""
+  placeholderText = ".*_TMP|.*_TEMP"
+  feedbackEnabled = true
+  validationRules { new { type = "regexp" } }
+}
+
+// The copy the form saves: hidden, so it is never drawn on its own.
+local function hiddenCopy(label: String): TextInput = (regexInput(label)) { hide = true }
+
+// The copy AssetSelection draws inside a row, which already names the input.
+local function rowCopy(label: String): TextInput = (regexInput(label)) { emitUiLabel = false }
+
+local function schemaTree(query: String): SqlTree = new SqlTree {
+  title = ""
+  emitUiLabel = false
+  sqlQuery = query
+  includeDefault = false
+  additionalPropertiesToIncludeInCredentialBody { "extraction-method" }
+  keepSelectionOnExtraChange = true
+}
+
+local function filterCopy(label: String): APITree = new APITree {
+  title = label
+  hide = true
+  credentialType = "atlan-connectors-setup-form-widgets"
+  stringDefault = true
+}
+
+local branchInputs: Mapping<String, UIElement> = new {
+  ["include-filter"] = schemaTree("show atlan schemas")
+  ["exclude-filter"] = schemaTree("show atlan schemas")
+  ["catalog-include-regex"] = rowCopy("Include databases")
+  ["include-schema-regex"] = rowCopy("Include schemas")
+  ["temp-table-regex"] = rowCopy("Exclude tables")
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Connection"] {
+      inputs {
+        ["credential-guid"] = new CredentialInput {
+          credType = "atlan-connectors-setup-form-widgets"
+        }
+        ["extraction-method"] = new Radio {
+          title = "Extraction method"
+          possibleValues { ["direct"] = "Direct"; ["agent"] = "Agent" }
+          default = "direct"
+        }
+        ["preflight-check"] = new SageV2 {
+          title = ""
+          emitUiLabel = false
+          checks { new Dynamic { id = 1; name = "databasesCheck"; title = "Access to databases" } }
+          cred = "credential-guid"
+        }
+      }
+    }
+    ["Metadata"] {
+      inputs {
+        ["asset-selection"] = new AssetSelection {
+          title = "Asset selection"
+          helpText = "Select the assets you want to crawl, or filter out the ones you don't."
+          conditions {
+            new { property = "extraction-method"; value = "direct"; inputs = branchInputs }
+            new {
+              property = "extraction-method"
+              value = "agent"
+              inputs = (branchInputs) {
+                ["include-filter"] = new TextInput { emitUiLabel = false; title = ""; placeholderText = #"{"^DB1$": ["^SCHEMA1$"]}"# }
+                ["exclude-filter"] = new TextInput { emitUiLabel = false; title = ""; placeholderText = #"{"^DB1$": ["^SCHEMA1$"]}"# }
+              }
+            }
+          }
+          fieldMappings { ["include-database-regex"] = "catalog-include-regex" }
+        }
+        // The saved copies of the filter trees. Their default seeds the form
+        // value, so `stringDefault` makes an untouched filter `"{}"`.
+        ["include-filter"] = filterCopy("Include filter")
+        ["exclude-filter"] = filterCopy("Exclude filter")
+        ["catalog-include-regex"] = hiddenCopy("Include databases")
+        ["include-schema-regex"] = hiddenCopy("Include schemas")
+        ["temp-table-regex"] = hiddenCopy("Exclude tables")
+        ["exclude-users"] = new TagsInput {
+          title = "Exclude users"
+          acceptString = true
+        }
+      }
+    }
+    ["Sync"] {
+      inputs {
+        ["enable-sync"] = new BooleanInput { title = "Sync descriptions" }
+        ["sync-scope"] = new CriteriaBuilder {
+          title = "Sync scope"
+          helpText = "Only assets that match every row are synced."
+          inputs {
+            ["sync-asset-type-is-one-of"] = new DropDown {
+              title = ""
+              emitUiLabel = false
+              possibleValues { ["Table"] = "Table"; ["View"] = "View" }
+              multiSelect = true
+              // A removed row resets to this; "" reads as empty, "[]" would not.
+              default = ""
+            }
+            ["sync-qualified-name-starts-with"] = new TextInput { title = ""; emitUiLabel = false; defaultValue = "" }
+            ["sync-guid-is-one-of"] = new TextBoxInput {
+              title = ""
+              emitUiLabel = false
+              placeholderText = "One GUID per line"
+              autoSize { minRows = 1; maxRows = 8 }
+              defaultValue = ""
+            }
+          }
+          criteria {
+            new { label = "Asset type"; options { new { label = "Is one of"; field = "sync-asset-type-is-one-of" } } }
+            new { label = "Qualified name"; options { new { label = "Starts with"; field = "sync-qualified-name-starts-with" } } }
+            new { label = "GUID"; options { new { label = "Is one of"; field = "sync-guid-is-one-of" } } }
+          }
+        }
+        // Same kind of widget as the nested copy, so `_input.py` types it list[str].
+        ["sync-asset-type-is-one-of"] = new DropDown {
+          title = "Asset type is one of"
+          hide = true
+          possibleValues { ["Table"] = "Table"; ["View"] = "View" }
+          multiSelect = true
+          default = ""
+        }
+        ["sync-qualified-name-starts-with"] = new TextInput { title = "Qualified name starts with"; hide = true; defaultValue = "" }
+        ["sync-guid-is-one-of"] = new TextInput { title = "GUID is one of"; hide = true; defaultValue = "" }
+        ["sync-audit-trail"] = new Header {
+          title = "Audit trail"
+          uiClass = "text-sm font-bold text-new-gray-800 mb-2"
+        }
+        ["sync-audit-database"] = new TextInput { title = "Audit database"; defaultValue = "" }
+      }
+    }
+  }
+  rules {
+    // `required` here is the show/hide list: the frontend reads `anyOf` only to
+    // reveal these fields when the toggle is on, never to validate them, so the
+    // valueless `sync-scope` and `sync-audit-trail` belong in it too, or they
+    // would show while sync is off.
+    new UIRule {
+      whenInputs { ["enable-sync"] = "true" }
+      required { "sync-scope"; "sync-audit-trail"; "sync-audit-database" }
+    }
+  }
+}

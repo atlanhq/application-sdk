@@ -21,9 +21,9 @@ schedule is asserted directly — no waiting.
 from __future__ import annotations
 
 import base64
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import msgspec
 import pytest
 
 from application_sdk.execution._temporal.auth import (
@@ -40,7 +40,7 @@ def _jwt_response() -> dict:
     """A token whose iat/exp come from the server's (correct) clock."""
     header = base64.urlsafe_b64encode(b'{"alg":"none"}').rstrip(b"=").decode()
     claims = {"iat": _REAL_NOW, "exp": _REAL_NOW + _TOKEN_TTL}
-    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=")
+    payload = base64.urlsafe_b64encode(msgspec.json.encode(claims)).rstrip(b"=")
     return {
         "access_token": f"{header}.{payload.decode()}.sig",
         "expires_in": _TOKEN_TTL,

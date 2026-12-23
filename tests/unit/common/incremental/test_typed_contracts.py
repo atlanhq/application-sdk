@@ -17,7 +17,7 @@ from enum import StrEnum
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-import orjson
+import msgspec
 import pytest
 from pydantic import ValidationError
 
@@ -79,7 +79,7 @@ def test_member_is_interchangeable_with_its_legacy_string(
     assert hash(member) == hash(legacy)
     assert str(member) == legacy
     assert f"{member}" == legacy
-    assert orjson.dumps(member) == orjson.dumps(legacy)
+    assert msgspec.json.encode(member) == msgspec.json.encode(legacy)
     assert {legacy: 1}.get(member) == 1
 
 
@@ -90,16 +90,18 @@ def test_default_state_constant_is_the_no_change_member() -> None:
 def test_column_batch_output_round_trips_like_the_old_string_field() -> None:
     """A payload recorded with the old ``str`` field reads back, and writes the same JSON."""
     for legacy in ("success", "not_found"):
-        recorded = orjson.dumps({"batch_index": 2, "records": 7, "status": legacy})
+        recorded = msgspec.json.encode(
+            {"batch_index": 2, "records": 7, "status": legacy}
+        )
         out = ExecuteColumnBatchOutput.model_validate_json(recorded)
         assert out.status is ColumnBatchStatus(legacy)
         assert out.status == legacy
-        assert orjson.loads(out.model_dump_json())["status"] == legacy
+        assert msgspec.json.decode(out.model_dump_json())["status"] == legacy
 
 
 def test_column_batch_output_reads_a_legacy_unset_status_as_none() -> None:
     """The old default ``""`` meant "not set"; it must still deserialize on replay."""
-    recorded = orjson.dumps({"batch_index": 0, "records": 0, "status": ""})
+    recorded = msgspec.json.encode({"batch_index": 0, "records": 0, "status": ""})
     assert ExecuteColumnBatchOutput.model_validate_json(recorded).status is None
     assert ExecuteColumnBatchOutput().status is None
 
@@ -108,7 +110,7 @@ def test_column_batch_output_writes_an_unset_status_as_empty_string() -> None:
     """Unset is ``None`` in Python but ``""`` on the wire, exactly as before."""
     out = ExecuteColumnBatchOutput()
     assert out.status is None
-    assert orjson.loads(out.model_dump_json())["status"] == ""
+    assert msgspec.json.decode(out.model_dump_json())["status"] == ""
     assert out.model_dump()["status"] == ""
     assert out.model_dump(mode="json")["status"] == ""
     # And a set status still writes its plain string, in every mode.
@@ -129,7 +131,7 @@ async def test_column_batch_status_round_trips_through_the_temporal_converter() 
         (ExecuteColumnBatchOutput(status=ColumnBatchStatus.NOT_FOUND), "not_found"),
     ):
         [payload] = await converter.encode([out])
-        assert orjson.loads(payload.data)["status"] == wire
+        assert msgspec.json.decode(payload.data)["status"] == wire
         [back] = await converter.decode([payload], [ExecuteColumnBatchOutput])
         assert back.status == out.status
 
@@ -259,7 +261,7 @@ class TestLegacyMarkerShims:
 
         # The same keys, values, types and key order as before.
         assert type(result) is dict
-        assert orjson.dumps(result) == orjson.dumps(
+        assert msgspec.json.encode(result) == msgspec.json.encode(
             {
                 "marker_written": True,
                 "marker_timestamp": "2025-01-15T10:00:00Z",
@@ -298,7 +300,7 @@ def test_marker_boundary_round_trips(python: str | None, wire: str) -> None:
 def test_task_contract_still_carries_the_empty_string() -> None:
     """The wire form is unchanged: a task input with no marker holds ``""``."""
     payload = IncrementalTaskInput(marker_timestamp=marker_to_wire(None))
-    assert orjson.loads(payload.model_dump_json())["marker_timestamp"] == ""
+    assert msgspec.json.decode(payload.model_dump_json())["marker_timestamp"] == ""
 
 
 # ---------------------------------------------------------------------------

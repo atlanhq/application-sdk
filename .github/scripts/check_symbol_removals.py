@@ -95,6 +95,13 @@ overrode the method. A deliberate override break passes only when the PR title
 declares it and the PR body's ``Migration`` section names the method (with its
 class) and what changed in it.
 
+The class list is read from the PR's **base revision** (``--override-base-sha``,
+FND-6154), not from the tree under review: a PR that dropped ``BaseClient``
+from the list alongside the 3.63.0 change used to pass. The check covers the
+base's classes plus any the PR adds; a class the PR drops from the list is a
+finding, blocking unless the PR title declares a break; and a config missing at
+either end stops the gate (exit 2).
+
 Why AST and not import
 ----------------------
 
@@ -130,6 +137,12 @@ from typing import cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from _baseline_gate import (  # noqa: E402 — sibling script, path set above
+    GIT_TIMEOUT_S,
+    BaseRevisionError,
+    Runner,
+    read_base_baseline,
+)
 from conventional_breaking import (  # noqa: E402 — sibling script, path set above
     declares_breaking_change,
     squashed_subject,
@@ -474,7 +487,7 @@ def _signature(
     if args.vararg:
         names.append(f"*{args.vararg.arg}")
         kinds.append(VAR_POSITIONAL)
-    for kwarg, default in zip(args.kwonlyargs, args.kw_defaults):
+    for kwarg, default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
         names.append(kwarg.arg)
         kinds.append(KEYWORD_ONLY)
         if default is None:
@@ -530,7 +543,7 @@ def _call_shape(node: ast.FunctionDef | ast.AsyncFunctionDef) -> CallShape:
         len(positional) - len(args.defaults)
     ) + list(args.defaults)
     params: list[ParamShape] = []
-    for index, (arg, default) in enumerate(zip(positional, pos_defaults)):
+    for index, (arg, default) in enumerate(zip(positional, pos_defaults, strict=True)):
         if index == 0 and binding != "static" and arg.arg in ("self", "cls"):
             continue
         params.append(
@@ -553,7 +566,7 @@ def _call_shape(node: ast.FunctionDef | ast.AsyncFunctionDef) -> CallShape:
                 annotation=_source(args.vararg.annotation),
             )
         )
-    for arg, default in zip(args.kwonlyargs, args.kw_defaults):
+    for arg, default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
         params.append(
             ParamShape(
                 name=arg.arg,
@@ -629,11 +642,15 @@ def _param_defaults(
     defaults: dict[str, ast.expr] = {
         a.arg: d
         for a, d in zip(
-            positional[len(positional) - len(args.defaults) :], args.defaults
+            positional[len(positional) - len(args.defaults) :],
+            args.defaults,
+            strict=True,
         )
     }
     defaults.update(
-        (a.arg, d) for a, d in zip(args.kwonlyargs, args.kw_defaults) if d is not None
+        (a.arg, d)
+        for a, d in zip(args.kwonlyargs, args.kw_defaults, strict=True)
+        if d is not None
     )
     return defaults
 
@@ -867,7 +884,7 @@ def _lazy_names(tree: ast.Module) -> dict[str, tuple[str, str]]:
             continue
         if not isinstance(node.value, ast.Dict):
             continue
-        for k, v in zip(node.value.keys, node.value.values):
+        for k, v in zip(node.value.keys, node.value.values, strict=True):
             if (
                 isinstance(k, ast.Constant)
                 and isinstance(k.value, str)
@@ -902,7 +919,7 @@ def _alias_targets(tree: ast.Module, package: str) -> dict[str, tuple[str, str]]
             continue
         if ALIAS_MAPPING_NAME not in names or not isinstance(node.value, ast.Dict):
             continue
-        for k, v in zip(node.value.keys, node.value.values):
+        for k, v in zip(node.value.keys, node.value.values, strict=True):
             if not (isinstance(k, ast.Constant) and isinstance(k.value, str)):
                 continue
             if not (
@@ -1510,7 +1527,7 @@ class Finding:
 
     key: str
     kind: str
-    """``removed`` | ``narrowed`` | ``undeclared`` | ``override``."""
+    """``removed`` | ``narrowed`` | ``undeclared`` | ``override`` | ``unlisted``."""
     blocking: bool
     detail: str
 
@@ -1566,9 +1583,11 @@ def _narrowing(base: Symbol, head: Symbol) -> str | None:
     if dropped:
         return f"parameter(s) {', '.join(dropped)} removed from {base.qualname}()"
 
-    head_kinds = dict(zip(head.params, head.param_kinds))
+    # Not strict: a snapshot recorded before param_kinds existed has none, and
+    # an empty param_kinds skips this check instead of failing it.
+    head_kinds = dict(zip(head.params, head.param_kinds, strict=False))
     tightened = []
-    for name, base_kind in zip(base.params, base.param_kinds):
+    for name, base_kind in zip(base.params, base.param_kinds, strict=False):
         head_kind = head_kinds.get(name)
         if head_kind is None or head_kind == base_kind:
             continue
@@ -1741,7 +1760,7 @@ def _shape_changes(
         and base_params[p.name].kind in _POSITIONAL
     ]
     if old_order != new_order:
-        moved = [a for a, b in zip(old_order, new_order) if a != b]
+        moved = [a for a, b in zip(old_order, new_order, strict=True) if a != b]
         add(
             f"positional parameters reordered: ({', '.join(old_order)}) → "
             f"({', '.join(new_order)})",
@@ -1808,7 +1827,9 @@ def override_changes(base: Symbol, head: Symbol) -> list[tuple[str, tuple[str, .
             )
         )
     else:
-        for index, (old, new) in enumerate(zip(base.overloads, head.overloads), 1):
+        for index, (old, new) in enumerate(
+            zip(base.overloads, head.overloads, strict=True), 1
+        ):
             record(_shape_changes(old, new), f"@overload {index}")
     if not base.overloads and not head.overloads:
         return [*lines, *((c, needs[c]) for c in where)]
@@ -2031,7 +2052,15 @@ def load_override_classes(path: Path) -> dict[str, str]:
     Raises :class:`ValueError` on a malformed file: a config the gate cannot
     read must stop it, not shrink what it covers to nothing.
     """
-    raw: object = json.loads(path.read_text(encoding="utf-8"))
+    return parse_override_classes(path.read_text(encoding="utf-8"), str(path))
+
+
+def parse_override_classes(text: str, path: str) -> dict[str, str]:
+    """:func:`load_override_classes` for config text already read (*path* names it)."""
+    try:
+        raw: object = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path}: not JSON: {exc}") from exc
     classes: object = (
         cast("dict[str, object]", raw).get("classes") if isinstance(raw, dict) else None
     )
@@ -2079,8 +2108,8 @@ def render_report(
 ) -> str:
     """A human report for the job log and the step summary."""
     findings = list(findings)
-    overrides = [f for f in findings if f.kind == "override"]
-    findings = [f for f in findings if f.kind != "override"]
+    overrides = [f for f in findings if f.kind in ("override", "unlisted")]
+    findings = [f for f in findings if f.kind not in ("override", "unlisted")]
     blocking = [f for f in findings if f.blocking]
     undeclared = [f for f in findings if not f.blocking and f.kind == "undeclared"]
     advisory = [f for f in findings if not f.blocking and f.kind != "undeclared"]
@@ -2141,7 +2170,41 @@ def render_report(
     return "\n".join(lines) + "\n"
 
 
-def _render_overrides(overrides: list[Finding]) -> list[str]:
+def _render_overrides(findings: list[Finding]) -> list[str]:
+    """The report sections for override-breaking signature changes and for
+    classes dropped from the override list."""
+    unlisted = [f for f in findings if f.kind == "unlisted"]
+    overrides = [f for f in findings if f.kind == "override"]
+    lines = _render_unlisted(unlisted) if unlisted else []
+    if unlisted and overrides:
+        lines.append("")
+    if overrides:
+        lines += _render_override_breaks(overrides)
+    return lines
+
+
+def _render_unlisted(unlisted: list[Finding]) -> list[str]:
+    """The report section for classes HEAD dropped from the override list."""
+    blocking = [f for f in unlisted if f.blocking]
+    title = (
+        f"### {len(blocking)} blocking override-list removal(s)"
+        if blocking
+        else f"### {len(unlisted)} declared override-list removal(s)"
+    )
+    lines = [title, ""]
+    lines.extend(f.render() for f in unlisted)
+    lines += [
+        "",
+        "The override check reads its class list from the PR's base revision,",
+        "so dropping an entry here does not stop this PR's overrides being",
+        "checked. Dropping it at all needs a declared break in the PR title",
+        "(`feat!:` / `fix!:`): apps that subclass the class lose the guard from",
+        "the next PR on (`docs/standards/symbols.md`).",
+    ]
+    return lines
+
+
+def _render_override_breaks(overrides: list[Finding]) -> list[str]:
     """The report section for override-breaking signature changes."""
     open_ = [f for f in overrides if f.blocking]
     title = (
@@ -2258,25 +2321,124 @@ def snapshot_at_ref(repo: Path, ref: str, package: str = DEFAULT_PACKAGE) -> Sna
         return build_snapshot(base_root, package)
 
 
+def _repo_git(repo: Path) -> Runner:
+    """A ``_baseline_gate`` git runner bound to *repo* rather than this checkout."""
+
+    def run(cmd: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        try:
+            return subprocess.run(
+                ["git", *cmd],
+                cwd=repo,
+                capture_output=True,
+                text=True,
+                timeout=GIT_TIMEOUT_S,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(["git", *cmd], 124, "", "timed out")
+
+    return run
+
+
+def base_override_classes(repo: Path, base_sha: str) -> dict[str, str]:
+    """The override config as committed at *base_sha* (the PR's base revision).
+
+    FND-6154: the class list is the gate's input, so it is read from the base,
+    not from the tree under review. A PR that edits the list to fit its own
+    change would otherwise grade itself, the reason FND-5740 moved the ANN401,
+    complexity and pyright baselines to the base SHA. Fails closed: a base the
+    gate cannot read, or one with no config, raises :class:`ValueError` (exit 2).
+    """
+    rel = OVERRIDE_CONFIG_PATH.as_posix()
+    try:
+        classes = read_base_baseline(
+            base_sha,
+            rel,
+            lambda text: parse_override_classes(text, f"{rel} at {base_sha}"),
+            _repo_git(repo),
+        )
+    except BaseRevisionError as exc:
+        raise ValueError(str(exc)) from exc
+    if classes is None:
+        raise ValueError(
+            f"the base revision {base_sha} has no {rel}: the override check cannot "
+            "tell what it covers"
+        )
+    return classes
+
+
+def unlisted_override_classes(
+    base_classes: Iterable[str], head_classes: Iterable[str], commit_text: str | None
+) -> list[Finding]:
+    """A finding for each class the base lists and HEAD's config dropped.
+
+    Blocking unless the PR title declares a break. Dropping an entry does not
+    take the class out of the check either way: :func:`_compare_with_overrides`
+    still covers every base class that is a class at HEAD.
+    """
+    declared = declares_break(commit_text)
+    return [
+        Finding(
+            key=name,
+            kind="unlisted",
+            blocking=not declared,
+            detail=(
+                f"listed in {OVERRIDE_CONFIG_PATH.name} at the base revision and "
+                "dropped at HEAD"
+            ),
+        )
+        for name in sorted(set(base_classes) - set(head_classes))
+    ]
+
+
 def _compare_with_overrides(
     base: Snapshot, head: Snapshot, args: argparse.Namespace, commit_text: str | None
 ) -> list[Finding]:
     """:func:`compare` with the override config and the event's migration rule.
 
-    ``check`` reads the config from the repo it checks, so a tree without one
-    (a test fixture) has no override check; the SDK repo's own copy is
-    guarded by ``test_the_shipped_config_names_classes_that_exist_at_head``.
+    ``check`` reads the config from the repo it checks. Given
+    ``--override-base-sha`` (CI always passes it) the base revision's list is
+    authoritative: the check covers the base's classes plus any HEAD adds, a
+    class HEAD's list dropped is a finding, and a missing config at either end
+    stops the gate (exit 2). Without it, on a local run, a tree with no config
+    (a test fixture) has no override check; the SDK repo's own copy is guarded
+    by ``test_the_shipped_config_names_classes_that_exist_at_head``.
     ``compare`` uses a config only when given one.
     """
     path = args.override_config
-    if path is None and getattr(args, "repo", None) is not None:
-        in_repo = Path(args.repo) / OVERRIDE_CONFIG_PATH
-        path = in_repo if in_repo.is_file() else None
+    repo = getattr(args, "repo", None)
+    base_sha: str | None = getattr(args, "override_base_sha", None)
+    if repo is not None and base_sha is None and path is None:
+        if args.event_name in ("pull_request", "merge_group"):
+            raise ValueError(
+                f"--event-name {args.event_name} needs --override-base-sha: in CI "
+                f"the override list is read from the base revision, never from "
+                f"the PR's own {OVERRIDE_CONFIG_PATH}"
+            )
+    if path is None and repo is not None:
+        in_repo = Path(repo) / OVERRIDE_CONFIG_PATH
+        if in_repo.is_file():
+            path = in_repo
+        elif base_sha is not None:
+            raise ValueError(
+                f"{OVERRIDE_CONFIG_PATH} is missing at HEAD: to stop covering a "
+                "class, drop its entry, not the file"
+            )
     classes: dict[str, str] = {}
     if path is not None:
         classes = load_override_classes(Path(path))
         verify_override_classes(classes, head)
-    return compare(
+    unlisted: list[Finding] = []
+    if base_sha is not None and repo is not None:
+        base_classes = base_override_classes(Path(repo), base_sha)
+        unlisted = unlisted_override_classes(base_classes, classes, commit_text)
+        for name in base_classes:
+            symbol = head.symbols.get(name)
+            # A base class that is gone at HEAD is a removal the surface check
+            # already reports; there is nothing left to check overrides of.
+            if symbol is not None and symbol.kind == SymbolKind.CLASS:
+                classes.setdefault(name, base_classes[name])
+    return unlisted + compare(
         base,
         head,
         commit_subject=commit_text,
@@ -2365,6 +2527,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Read the commit text from this file instead (CI passes it this way).",
     )
     chk.add_argument("--summary-file", help="Also write the report here (job summary).")
+    chk.add_argument(
+        "--override-base-sha",
+        default=None,
+        help=(
+            "The PR's base revision. The override class list is read from it, "
+            "not from the tree under review (FND-6154). Required with "
+            "--event-name pull_request or merge_group unless --override-config "
+            "is given."
+        ),
+    )
     chk.set_defaults(func=_cmd_check)
 
     for command in (cmp_, chk):

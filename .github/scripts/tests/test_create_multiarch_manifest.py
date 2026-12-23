@@ -44,8 +44,12 @@ def test_every_tag_reaches_the_index(calls: list) -> None:
     tags = [f"{OTHER}:latest", f"{OTHER}:3.1.4", f"{OTHER}:3.1", f"{GHCR}:latest"]
     mod.create_manifests(tags, SOURCES)
 
+    # Each arg, paired with the one before it (so one fewer pair than args).
     tagged = [
-        arg for cmd in calls for arg, flag in zip(cmd[1:], cmd) if flag == "--tag"
+        arg
+        for cmd in calls
+        for arg, flag in zip(cmd[1:], cmd, strict=False)
+        if flag == "--tag"
     ]
     assert sorted(tagged) == sorted(tags)
 

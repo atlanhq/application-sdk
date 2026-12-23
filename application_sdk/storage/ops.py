@@ -50,8 +50,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, ClassVar, TypeVar
 
+import msgspec
 import obstore
-import orjson
 
 # obstore's typed exceptions, under the names this module has always bound
 # them to. The ``obstore>=0.12`` pin guarantees both classes exist.
@@ -167,7 +167,7 @@ class ObjectMeta:
     object; :class:`~application_sdk.storage.batch.DataObject`, from
     :func:`~application_sdk.storage.batch.list_data_objects`, extends it with
     ``has_sidecar``. Read the fields by name. It serialises as a JSON object
-    (orjson, Pydantic, Temporal's data converters).
+    (msgspec, Pydantic, Temporal's data converters).
     """
 
     key: str
@@ -604,7 +604,7 @@ async def upload_file(
         key = normalize_key(key)
 
     path = Path(local_path)
-    file_size = path.stat().st_size
+    file_size = path.stat().st_size  # noqa: ASYNC240 — one stat for the upload size; the bytes stream through _stream_upload
     digest, bytes_sent = await _stream_upload(
         key,
         path,
@@ -628,8 +628,8 @@ async def upload_file(
     )
 
     if not retain_local_copy:
-        resolved_path = path.resolve()
-        staging_root = Path(_env.temporary_path()).resolve()
+        resolved_path = path.resolve()  # noqa: ASYNC240 — one resolve() of the uploaded path for the staging-root containment check
+        staging_root = Path(_env.temporary_path()).resolve()  # noqa: ASYNC240 — one resolve() of the staging root for the containment check
         # Only delete files within the staging directory to prevent path traversal
         if resolved_path.is_relative_to(staging_root):
             try:
@@ -1009,7 +1009,7 @@ async def get_json(
         The parsed JSON value, or ``None`` if the key was not found.
 
     Raises:
-        orjson.JSONDecodeError: If the object is not valid JSON (a
+        msgspec.DecodeError: If the object is not valid JSON (a
             ``ValueError`` subclass).
         StorageObjectTooLargeError: If the object is larger than *max_bytes*;
             raised before the body is read.
@@ -1019,7 +1019,7 @@ async def get_json(
     raw = await get_bytes(key, store=store, normalize=normalize, max_bytes=max_bytes)
     if raw is None:
         return None
-    value: JsonValue = orjson.loads(raw)
+    value: JsonValue = msgspec.json.decode(raw)
     return value
 
 
@@ -1225,7 +1225,7 @@ async def put_json(
         ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
     """
     NonJsonValueError.check(obj, target=key, operation="put_json")
-    await _put(key, orjson.dumps(obj), store, normalize=normalize)
+    await _put(key, msgspec.json.encode(obj), store, normalize=normalize)
 
 
 @keyword_only_after("key")

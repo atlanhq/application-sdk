@@ -39,5 +39,9 @@ class E009Mixin:
             "E009",
             node,
             "except block only assigns a variable — the exception is silently hidden. "
-            "Add logger.warning(..., exc_info=True) before the assignment.",
+            "Log before the assignment: logger.warning(..., exc_info=True), or a "
+            "recognized sanitizer at WARNING on a credential path. Inside a "
+            "preflight_check override or a helper it reaches, where a typed "
+            "PreflightCheck carries the failure, log a sanitized DEBUG instead "
+            "(F005 forbids WARNING there).",
         )

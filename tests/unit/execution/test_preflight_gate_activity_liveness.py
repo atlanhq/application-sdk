@@ -34,6 +34,7 @@ from application_sdk.handler.contracts import (
     PreflightOutput,
     PreflightStatus,
 )
+from application_sdk.preflight.outcome import OutcomeRow, PreflightRowOutcome
 from tests.unit.execution._preflight_gate_activity_support import (
     _GATE,
     _outcome_event,
@@ -415,7 +416,13 @@ class TestTheVerdictIsPersisted:
         with mock.patch(f"{_GATE}.persist_check_result") as persist:
             await gate(self._input())
         assert persist.call_count == 1
-        assert persist.call_args.args[1].status is PreflightStatus.READY
+        # The store is handed the logged row itself, and writes its verdict:
+        # the log row and the store row are two views of one OutcomeRow.
+        row = persist.call_args.args[1]
+        assert isinstance(row, OutcomeRow)
+        assert row.verdict is not None
+        assert row.verdict.status is PreflightStatus.READY
+        assert row.outcome is PreflightRowOutcome.PROCEEDED
 
     async def test_a_soft_mode_block_is_persisted(self) -> None:
         out = PreflightOutput(

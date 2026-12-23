@@ -44,11 +44,12 @@ Example::
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+
+import msgspec
 
 
 def _normalise(key: str) -> str:
@@ -157,7 +158,7 @@ class DataForgeSource:
         blob_keys: set[str] = set()
         if raw:
             try:
-                parsed = json.loads(raw)
+                parsed = msgspec.json.decode(raw)
             except (ValueError, TypeError):
                 parsed = None
             if isinstance(parsed, dict):

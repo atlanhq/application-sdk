@@ -7,8 +7,7 @@ the autouse fixture applies to its tests.
 
 from __future__ import annotations
 
-import json
-
+import msgspec
 import pytest
 
 from application_sdk.testing.mocks import MockSecretStore
@@ -36,7 +35,7 @@ def _no_bundle_fetch_retry(monkeypatch):
 #: The literal agent_json string carried on the v3 workflow payload for
 #: a cloudsql-postgres agent-extraction run. Mirrors the real shape
 #: emitted by the Argo marketplace template as of dbbi-331.
-CLOUDSQL_POSTGRES_AGENT_JSON = json.dumps(
+CLOUDSQL_POSTGRES_AGENT_JSON = msgspec.json.encode(
     {
         "connectBy": "host",
         "agent-name": "cloudsql-postgres-agent",
@@ -53,12 +52,12 @@ CLOUDSQL_POSTGRES_AGENT_JSON = json.dumps(
         "basic.password": "password",
         "extra.database": "database",
     }
-)
+).decode()
 
 
 def _bundle(**values: str) -> str:
     """Helper: serialize a dict as the JSON string a SecretStore returns."""
-    return json.dumps(values)
+    return msgspec.json.encode(values).decode()
 
 
 def _store_with(**bundles: str) -> MockSecretStore:

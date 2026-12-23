@@ -34,9 +34,9 @@ non-SDR skip path for each rule.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite.checks.sdr import discover, scan_all
@@ -50,7 +50,12 @@ from tests._helpers import uv_lock
 _SDR_ATLAN_YAML = "self_deployed_runtime: true\nname: my-connector\n"
 _NON_SDR_ATLAN_YAML = "self_deployed_runtime: false\nname: my-connector\n"
 
-_MANIFEST_WITH_AGENT_JSON = json.dumps(
+
+def _manifest(data: dict[str, object]) -> str:
+    return msgspec.json.format(msgspec.json.encode(data), indent=2).decode()
+
+
+_MANIFEST_WITH_AGENT_JSON = _manifest(
     {
         "dag": {
             "extract": {
@@ -63,13 +68,12 @@ _MANIFEST_WITH_AGENT_JSON = json.dumps(
                 }
             }
         }
-    },
-    indent=2,
+    }
 )
 
 # Agent-capable (carries the {{agent-json}} placeholder) but the routing fields
 # are nested ONLY under args.metadata — the atlan-tableau-app / snowflake shape.
-_MANIFEST_AGENT_NESTED_ONLY = json.dumps(
+_MANIFEST_AGENT_NESTED_ONLY = _manifest(
     {
         "dag": {
             "extract": {
@@ -84,24 +88,22 @@ _MANIFEST_AGENT_NESTED_ONLY = json.dumps(
                 }
             }
         }
-    },
-    indent=2,
+    }
 )
 
 # Agent-capable, agent_json at top level, but extraction_method missing (partial).
-_MANIFEST_MISSING_EXTRACTION_METHOD = json.dumps(
+_MANIFEST_MISSING_EXTRACTION_METHOD = _manifest(
     {
         "dag": {
             "extract": {
                 "inputs": {"args": {"agent_json": "{{agent-json}}", "host": "{{host}}"}}
             }
         }
-    },
-    indent=2,
+    }
 )
 
 # A non-agent entrypoint (miner/QI, clean): no {{agent-json}} placeholder → exempt.
-_MANIFEST_NON_AGENT = json.dumps(
+_MANIFEST_NON_AGENT = _manifest(
     {
         "dag": {
             "extract": {
@@ -113,11 +115,10 @@ _MANIFEST_NON_AGENT = json.dumps(
                 }
             }
         }
-    },
-    indent=2,
+    }
 )
 
-_MANIFEST_WITHOUT_AGENT_JSON = json.dumps(
+_MANIFEST_WITHOUT_AGENT_JSON = _manifest(
     {
         "dag": {
             "extract": {
@@ -129,38 +130,29 @@ _MANIFEST_WITHOUT_AGENT_JSON = json.dumps(
                 }
             }
         }
-    },
-    indent=2,
+    }
 )
 
-_MANIFEST_NO_ARGS = json.dumps(
-    {"dag": {"extract": {"inputs": {}}}},
-    indent=2,
-)
+_MANIFEST_NO_ARGS = _manifest({"dag": {"extract": {"inputs": {}}}})
 
-_MANIFEST_NO_INPUTS = json.dumps(
-    {"dag": {"extract": {}}},
-    indent=2,
-)
+_MANIFEST_NO_INPUTS = _manifest({"dag": {"extract": {}}})
 
 _AGENT_ARGS = {
     "agent_json": "{{agent-json}}",
     "extraction_method": "{{extraction-method}}",
 }
 
-_MANIFEST_NO_PUBLISH = json.dumps(
-    {"dag": {"extract": {"inputs": {"args": _AGENT_ARGS}}}},
-    indent=2,
+_MANIFEST_NO_PUBLISH = _manifest(
+    {"dag": {"extract": {"inputs": {"args": _AGENT_ARGS}}}}
 )
 
-_MANIFEST_WITH_PUBLISH = json.dumps(
+_MANIFEST_WITH_PUBLISH = _manifest(
     {
         "dag": {
             "extract": {"inputs": {"args": _AGENT_ARGS}},
             "publish": {"activity_name": "publish_assets"},
         }
-    },
-    indent=2,
+    }
 )
 
 

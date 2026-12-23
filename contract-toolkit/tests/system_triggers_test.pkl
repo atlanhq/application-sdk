@@ -67,9 +67,17 @@ facts {
     }
   }
 
-  ["A sub-contract taskQueuePrefix is replaced by the system bundle's"] {
-    bundleOf(new Listing {
+  // ADR-0026: a sub-contract's queue is the bundle's. One that hand-sets another
+  // is refused, naming the `legacy` entry; one that hand-sets the bundle's still generates.
+  ["A sub-contract taskQueuePrefix that differs from the system bundle's is ignored, with a warning"] {
+    let (b = bundleOf(new Listing {
       (nightlyEp) { contract = (Rollup) { taskQueuePrefix = "atlan-elsewhere" } }
+    }))
+      b.output.files["app/generated/rollup/manifest.json"].text.contains("\"task_queue\": \"atlan-system-triggers-{deployment_name}\"")
+        && (b.entrypointContracts["rollup"].getProperty("namesWarnings") as List<String>).single
+          .contains("`taskQueuePrefix = \"atlan-elsewhere\"` on a bundle entrypoint's `contract` is ignored")
+    bundleOf(new Listing {
+      (nightlyEp) { contract = (Rollup) { taskQueuePrefix = "atlan-system-triggers" } }
     }).output.files["app/generated/rollup/manifest.json"].text
       .contains("\"task_queue\": \"atlan-system-triggers-{deployment_name}\"")
   }
@@ -84,11 +92,6 @@ facts {
       .contains("emitGeneratedArtifacts = false, but entrypoint(s) List(\"rollup\", \"feed\") declare schedules or events")
   }
 
-  ["Refuses emitEntrypoints = false with trigger-bearing entrypoints"] {
-    module.catch(() -> (systemTriggers) { emitEntrypoints = false }.output.files)
-      .contains("emitEntrypoints = false, but entrypoint(s) List(\"rollup\", \"feed\") declare schedules or events")
-  }
-
   ["A mixed system bundle lists only its trigger-bearing entrypoints"] {
     let (yaml = bundleOf(new Listing {
       nightlyEp
@@ -100,9 +103,10 @@ facts {
   }
 
   ["A non-system sub-contract with triggers in a system bundle is listed as a non-card"] {
-    let (yaml = bundleOf(new Listing {
+    // `Scheduled` names itself "scheduled", which the root keeps as a legacy step name.
+    let (yaml = (bundleOf(new Listing {
       new App.Entrypoint { name = "scheduled"; type = "utility"; contract = Scheduled }
-    }).output.files["atlan.yaml"].text)
+    })) { legacy { entrypoints { ["scheduled"] { stepName = "scheduled" } } } }.output.files["atlan.yaml"].text)
       yaml.contains("\nentrypoints:\n- name: scheduled\n")
         && yaml.contains("  marketplace_card: false\n")
         && !yaml.contains("marketplace_card: true")

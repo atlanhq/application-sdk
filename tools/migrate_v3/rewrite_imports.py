@@ -79,7 +79,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import libcst as cst
-import orjson
+import msgspec
 from libcst.metadata import GlobalScope, MetadataWrapper, ScopeProvider
 
 from application_sdk.observability.logger_adaptor import get_logger
@@ -407,7 +407,7 @@ class V3ImportRewriter(cst.CSTTransformer):
         assert not isinstance(original_aliases, cst.ImportStar)
         self._current_planned = {
             updated
-            for original, updated in zip(original_aliases, aliases)
+            for original, updated in zip(original_aliases, aliases, strict=True)
             if original in self._planned_aliases
         }
 
@@ -588,7 +588,7 @@ class V3ImportRewriter(cst.CSTTransformer):
         statements = list(line.body)
         assert len(statements) == len(later_notes) + 1  # one per target module
         lines = [line.with_changes(body=[statements[0]], leading_lines=first_leading)]
-        for statement, note in zip(statements[1:], later_notes):
+        for statement, note in zip(statements[1:], later_notes, strict=True):
             leading = (
                 [
                     cst.EmptyLine(
@@ -951,7 +951,7 @@ def main(argv: list[str] | None = None) -> int:
     mapping: dict[str, str] | None = None
     if args.internal_map is not None:
         try:
-            mapping = orjson.loads(args.internal_map)
+            mapping = msgspec.json.decode(args.internal_map)
         except ValueError as exc:
             logger.error("--internal-map is not valid JSON: %s", exc, exc_info=True)
             return 2

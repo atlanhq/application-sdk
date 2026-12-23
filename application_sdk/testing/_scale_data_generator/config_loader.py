@@ -34,8 +34,10 @@ class ConfigLoader:
             with open(self.config_path, encoding="utf-8") as file:
                 self.config = yaml.safe_load(file)
             self._validate_config()
-        except FileNotFoundError:
-            raise FileNotFoundError(f"Config file not found at: {self.config_path}")
+        except FileNotFoundError as e:
+            raise FileNotFoundError(
+                f"Config file not found at: {self.config_path}"
+            ) from e
         except yaml.YAMLError as e:
             raise ScaleDataConfigError(
                 message="Invalid YAML format",

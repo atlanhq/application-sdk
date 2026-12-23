@@ -59,17 +59,17 @@ re-resolve, and a bump that cannot regenerate is held, never merged:
     ruff hiccup leaves valid-but-unformatted generated output rather than
     blocking the commit.
 
-Both contract families are supported: ``App.pkl`` (output keys prefixed
-``app/generated/``) and ``NativeApp.pkl`` / ``NativeAppBundle.pkl`` (unprefixed
-keys, relative to the generated dir). Placement for each lives in
-``pkl_contract_layout.py`` — see that module for why they differ and what makes
-a swap refuse. A refusal degrades this sync to lock-only and says so; it is
-never silent, because a silent refusal is exactly how the native family came to
-merge toolkit bumps with stale artifacts and a green check.
+One contract shape is regenerated: a single ``contract/app.pkl`` root that
+amends ``App.pkl`` (output keys prefixed ``app/generated/``). Placement lives in
+``pkl_contract_layout.py``, which refuses the unprefixed output of a legacy
+``NativeApp.pkl`` / ``NativeAppBundle.pkl`` contract. A refusal holds the bump
+and says so; it is never silent.
 
-Scope: assumes the contract lives in ``contract/`` with ``PklProject`` +
-``app.pkl`` beside each other. Other layouts (``app/contract/``, monorepo
-``apps/*/contract/``) self-skip regeneration when ``contract/app.pkl`` is absent.
+Scope: the contract lives in ``contract/`` with ``PklProject`` + ``app.pkl``
+beside each other. A Pkl project there with no ``app.pkl`` (the retired
+one-root-per-entrypoint layout) is an error, not a skip: toolkit 1.0.0 only
+regenerates ``contract/app.pkl`` (FND-5565). A repo with no ``contract/PklProject``
+has nothing to sync and is skipped.
 """
 
 from __future__ import annotations
@@ -162,30 +162,21 @@ def resolve(contract_dir: str) -> None:
 
 
 def eval_roots(contract_dir: str) -> list[Path]:
-    """The contract's pkl EVAL ROOTS, newest-convention first.
+    """The contract's pkl eval root: ``[<contract_dir>/app.pkl]``, or ``[]``
+    when *contract_dir* holds no Pkl contract at all.
 
-    A root is a ``.pkl`` that ``amends`` a toolkit template — that is what
-    makes it evaluable on its own. Files the roots merely ``import``
-    (``credentials.pkl`` is the common one) are modules, not roots, and
-    evaluating them is meaningless.
-
-    ``app.pkl`` is returned alone when present: it is the single-root
-    convention and its outputs land at the generated dir itself.
+    ``app.pkl`` is the only root since toolkit 1.0.0. It is returned even when
+    it is missing from a dir that is a Pkl project (``PklProject`` present), so
+    the freshness gate and certify's contract-drift check do not read "no
+    app.pkl" as "nothing to check": they call ``regenerate``, which reports the
+    missing root as an error (``regenerate_tree``). Only a dir with neither
+    file is contract-less.
     """
     d = Path(contract_dir)
-    if not d.is_dir():
-        return []
-    if (d / "app.pkl").is_file():
-        return [d / "app.pkl"]
-    roots: list[Path] = []
-    for f in sorted(d.glob("*.pkl")):
-        try:
-            text = f.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        if any(ln.startswith("amends ") for ln in text.splitlines()):
-            roots.append(f)
-    return roots
+    app_pkl = d / "app.pkl"
+    if app_pkl.is_file() or (d / "PklProject").is_file():
+        return [app_pkl]
+    return []
 
 
 Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
@@ -212,66 +203,13 @@ def _eval_root(
     return result.returncode == 0
 
 
-def regenerate_multi_root(
-    contract_dir: str,
-    roots: list[Path],
-    run_cmd: Runner | None = None,
-) -> tuple[RegenerationStatus, tuple[str, ...]]:
-    """Regenerate an app whose contract has ONE ROOT PER ENTRYPOINT.
-
-    Some apps (synapse: ``crawler.pkl`` + ``miner.pkl``) have no single
-    ``app.pkl``; each root generates its own tree under
-    ``<generated>/<root stem>/``. They CANNOT share one ``pkl eval -m`` base:
-    every root emits the same unprefixed key names (``_input.py``,
-    ``manifest.json``, ``__init__.py``, the connectors JSON), so a shared base
-    silently lets the last root clobber the others — measured on synapse,
-    4 of 5 filenames collide. Each root therefore gets its own eval base and
-    its own swap target.
-
-    Root files (``atlan.yaml``/``app.yaml``) are deliberately NOT written from
-    here: no per-entrypoint root emits them, so anything at the repo root is
-    hand-authored and must survive (a prior incident clobbered exactly that).
-
-    Returns ``(status, failed_roots)``. The status is "ok" iff at least one
-    root regenerated. A root that fails eval or whose swap refuses the layout
-    is warned about, skipped and named in *failed_roots*: its siblings' fresh
-    output is still placed, but the caller must not treat the tree as fully
-    regenerated (``Regeneration.complete``). A failed
-    ``contract/post-generate.sh`` rolls every root back.
-    """
-    snapshot = dirty_tree()
-    placed = False
-    failed: list[str] = []
-    for root in roots:
-        tmp = Path(tempfile.mkdtemp())
-        try:
-            if not _eval_root(root, contract_dir, tmp, run_cmd):
-                print(
-                    f"::warning::pkl eval failed after {EVAL_MAX_ATTEMPTS} attempts "
-                    f"for {root.name} — its artifacts are left unchanged."
-                )
-                failed.append(root.name)
-                continue
-            target = f"{GENERATED_DIR}/{root.stem}"
-            if swap_outputs(tmp, generated_dir=target):
-                placed = True
-                print(f"Regenerated {target} from {root.name}.")
-            else:
-                print(f"::warning::swap refused the output layout for {root.name}.")
-                failed.append(root.name)
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-    if not placed:
-        return "eval-failed", tuple(failed)
-    if not run_post_generate(contract_dir):
-        restore_tree(snapshot)
-        return "post-generate-failed", tuple(failed)
-    _format_generated(run_cmd)
-    return "ok", tuple(failed)
-
-
 RegenerationStatus = Literal[
-    "ok", "no-contract", "eval-failed", "swap-refused", "post-generate-failed"
+    "ok",
+    "no-contract",
+    "no-app-pkl",
+    "eval-failed",
+    "swap-refused",
+    "post-generate-failed",
 ]
 
 
@@ -281,26 +219,17 @@ class Regeneration:
 
     ``placed`` is True only when fresh artifacts are in the working tree.
     ``missing_root_files`` lists the root YAMLs the tree carries but this eval
-    did not emit (single-root contracts only; see
-    ``pkl_contract_layout.root_files_not_emitted``). ``formatted`` is False when
-    no ruff was available, so the generated Python is raw pkl output.
-    ``failed_roots`` names the per-entrypoint roots of a multi-root contract
-    that did not regenerate while others did: ``placed`` is still True (the
-    siblings' output is in the tree), but ``complete`` is False."""
+    did not emit (see ``pkl_contract_layout.root_files_not_emitted``).
+    ``formatted`` is False when no ruff was available, so the generated Python
+    is raw pkl output."""
 
     status: RegenerationStatus
     missing_root_files: tuple[str, ...] = ()
     formatted: bool = True
-    failed_roots: tuple[str, ...] = ()
 
     @property
     def placed(self) -> bool:
         return self.status == "ok"
-
-    @property
-    def complete(self) -> bool:
-        """Every root regenerated: placed, with no root left stale."""
-        return self.placed and not self.failed_roots
 
 
 def regenerate_tree(
@@ -336,26 +265,33 @@ def regenerate_tree(
     runs here, so the result is exactly what certify checks once it
     regenerates through this function (FND-4244).
 
-    Never raises on a bad contract: a missing contract, a failed eval and a
-    refused swap are all reported in the result. How to degrade (lock-only sync,
-    a red gate, tests on the committed manifest) is the caller's decision.
+    Never raises on a bad contract: a missing contract, a missing ``app.pkl``,
+    a failed eval and a refused swap are all reported in the result. How to
+    degrade (lock-only sync, a red gate, tests on the committed manifest) is the
+    caller's decision.
     """
     run_cmd = run_cmd or run
     app_pkl = Path(contract_dir) / "app.pkl"
-    if not app_pkl.exists():
-        roots = eval_roots(contract_dir)
-        if not roots:
+    if not app_pkl.is_file():
+        if not eval_roots(contract_dir):
             print(
                 f"::notice::No {app_pkl} — skipping artifact regeneration "
                 "(re-resolve only)."
             )
             return Regeneration("no-contract")
+        # A Pkl project without the root. Per-entrypoint roots (one .pkl per
+        # entrypoint, no app.pkl) were regenerated by a second code path until
+        # toolkit 1.0.0 made app.pkl the only root (FND-5565).
+        others = sorted(p.name for p in Path(contract_dir).glob("*.pkl"))
         print(
-            f"::notice::No {app_pkl}; regenerating {len(roots)} per-entrypoint "
-            f"root(s): {', '.join(r.name for r in roots)}."
+            f"::error::{contract_dir}/ is a Pkl project but has no app.pkl"
+            + (f" (found: {', '.join(others)})" if others else "")
+            + ". app-contract-toolkit regenerates a single contract/app.pkl "
+            'root that amends "@app-contract-toolkit/App.pkl"; per-entrypoint '
+            "roots are not regenerated. Fold the roots into contract/app.pkl "
+            "(App.pkl `entrypoints`)."
         )
-        status, failed_roots = regenerate_multi_root(contract_dir, roots, run_cmd)
-        return Regeneration(status, failed_roots=failed_roots)
+        return Regeneration("no-app-pkl")
 
     tmp = Path(tempfile.mkdtemp())
     try:
@@ -393,12 +329,10 @@ def regenerate_tree(
 
 def regenerate(contract_dir: str) -> bool:
     """``regenerate_tree`` with Renovate's settings, as a bool: True only when
-    every root's artifacts in the working tree are fresh. A multi-root contract
-    with a root that did not regenerate is False even though its siblings'
-    output was placed, so the freshness gate fails red instead of diffing a
-    stale root as clean. Kept as the stable entry point that the freshness gate
-    imports, and that certify's contract-drift check imports from FND-4244."""
-    return regenerate_tree(contract_dir).complete
+    fresh artifacts are in the working tree. Kept as the stable entry point
+    that the freshness gate imports, and that certify's contract-drift check
+    imports from FND-4244."""
+    return regenerate_tree(contract_dir).placed
 
 
 def _format_generated(run_cmd: Runner | None = None) -> bool:
@@ -651,15 +585,13 @@ def _hold_if_not_regenerated(regeneration: Regeneration | None) -> int:
     merged it past a red, non-required freshness check.
 
     ``no-contract`` (nothing to regenerate) and ``--regenerate false`` (opted
-    out) are not failures. A multi-root contract where some roots regenerated
-    and others did not is one: the failed roots' artifacts are stale."""
+    out) are not failures. ``no-app-pkl`` (a Pkl project without the root) is
+    one."""
     if regeneration is None or regeneration.status == "no-contract":
         return 0
-    if regeneration.complete:
+    if regeneration.placed:
         return 0
     reason = regeneration.status
-    if regeneration.failed_roots:
-        reason = f"{reason}; not regenerated: {', '.join(regeneration.failed_roots)}"
     print(
         f"::error::Contract regeneration did not complete ({reason}): "
         "the contract does not regenerate against the bumped app-contract-toolkit, "

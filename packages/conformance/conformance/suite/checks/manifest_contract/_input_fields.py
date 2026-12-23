@@ -70,9 +70,10 @@ from __future__ import annotations
 
 import ast
 import dataclasses
-import json
 from pathlib import Path
 from typing import Any, cast
+
+import msgspec
 
 from conformance.suite.checks._ast_common import (
     _IgnoreDirective,
@@ -176,8 +177,8 @@ def _non_value_form_keys(manifest_dir: Path) -> set[str]:
     value: set[str] = set()
     for path in sorted(manifest_dir.glob("*.json")):
         try:
-            data: object = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            data: object = msgspec.json.decode(path.read_text(encoding="utf-8"))
+        except (OSError, msgspec.DecodeError, UnicodeDecodeError):
             continue
         doc = _json_object(data)
         config = _json_object(doc.get("config")) if doc is not None else None
@@ -235,7 +236,7 @@ def _is_extra_allow_mapping(node: ast.expr) -> bool:
         and k.value == "extra"
         and isinstance(v, ast.Constant)
         and v.value == "allow"
-        for k, v in zip(node.keys, node.values)
+        for k, v in zip(node.keys, node.values, strict=True)
         if k is not None
     )
 

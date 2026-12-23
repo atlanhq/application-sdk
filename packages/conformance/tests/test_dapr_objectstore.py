@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from conformance.suite.checks.dapr_objectstore import discover, scan_all
 from conformance.suite.rules import get_rule
 from conformance.suite.schema.disposition import EnforcementTier, RuleScope
@@ -82,6 +84,16 @@ def test_generated_objectstore_false_is_flagged_on_atlan_yaml(tmp_path: Path) ->
     assert "deploy.dapr.objectstore" in findings[0].message
 
 
+@pytest.mark.parametrize(
+    "spelling", ["false", "False", "FALSE", "no", "No", "NO", "off", "Off"]
+)
+def test_every_yaml_false_spelling_is_flagged(tmp_path: Path, spelling: str) -> None:
+    """YAML 1.1 reads each spelling as false, so each disables the store."""
+    findings = _active(_scan(tmp_path, atlan=_atlan(spelling)))
+
+    assert [(f.file, f.line) for f in findings] == [("atlan.yaml", 7)]
+
+
 def test_generated_objectstore_true_is_not_flagged(tmp_path: Path) -> None:
     assert _active(_scan(tmp_path, atlan=_atlan("true"))) == []
 
@@ -145,7 +157,7 @@ def test_runner_exclude_drops_findings_anchored_under_the_prefix(
     K029 discovers the repo root, which no prefix excludes, so the runner must
     filter at the finding level for ``--exclude`` to apply to every check.
     """
-    import json
+    import msgspec
 
     from conformance.suite.runner import main as runner_main
 
@@ -163,7 +175,7 @@ def test_runner_exclude_drops_findings_anchored_under_the_prefix(
         runner_main(
             ["--repo", str(tmp_path), "--rule", _RULE, "--output", str(out), *extra]
         )
-        results = json.loads(out.read_text())["runs"][0]["results"]
+        results = msgspec.json.decode(out.read_text())["runs"][0]["results"]
         return {
             r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
             for r in results

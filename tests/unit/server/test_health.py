@@ -9,6 +9,7 @@ tests/integration/server/test_health.py.
 import math
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import ClassVar
 from unittest.mock import patch
 
 import pytest
@@ -220,8 +221,8 @@ class TestPollDiagnostics:
 class TestLivePollLoopChecks:
     """``/live`` fails on a confirmed-dead poll loop (FND-4641)."""
 
-    _ZERO = {"workflow_task": 0.0, "activity_task": 0.0}
-    _POLLING = {"workflow_task": 2.0, "activity_task": 0.0}
+    _ZERO: ClassVar[dict[str, float]] = {"workflow_task": 0.0, "activity_task": 0.0}
+    _POLLING: ClassVar[dict[str, float]] = {"workflow_task": 2.0, "activity_task": 0.0}
 
     async def test_zero_readings_trip_live_at_threshold(self):
         server = WorkerHealthServer(

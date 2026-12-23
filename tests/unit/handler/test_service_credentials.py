@@ -264,15 +264,23 @@ class TestProvisionLocalVault:
 
         Returns (client, restore_dict) so the caller can restore module state.
         """
+        import os
+
         from application_sdk.handler import service as svc_module
 
+        original_dep = svc_module.DEPLOYMENT_NAME
+        original_local = svc_module.LOCAL_ENVIRONMENT
+        # The route is registered only on the opt-in and a local deployment
+        # name (FND-6129); the unit conftest restores os.environ after the test.
+        # deployment_name is applied after construction, so the request-time
+        # 403 gate is what a non-local value exercises.
+        os.environ["ATLAN_ENABLE_DEV_LOCAL_VAULT"] = "true"
+        svc_module.DEPLOYMENT_NAME = svc_module.LOCAL_ENVIRONMENT
         handler = _TestHandler()
         app = create_app_handler_service(
             handler, app_name="vault-test", storage=storage
         )
 
-        original_dep = svc_module.DEPLOYMENT_NAME
-        original_local = svc_module.LOCAL_ENVIRONMENT
         svc_module.DEPLOYMENT_NAME = deployment_name
         svc_module.LOCAL_ENVIRONMENT = local_environment
         client = TestClient(app, raise_server_exceptions=False)
@@ -317,11 +325,11 @@ class TestProvisionLocalVault:
             int(guid, 16)  # raises ValueError if not valid hex
 
             # Verify secrets.json was written with sensitive fields
-            import orjson
+            import msgspec
 
             secrets_file = tmp_path / "local" / "dapr" / "secrets" / "secrets.json"
             assert secrets_file.exists()
-            all_secrets = orjson.loads(secrets_file.read_bytes())
+            all_secrets = msgspec.json.decode(secrets_file.read_bytes())
             assert guid in all_secrets
             stored_sensitive = all_secrets[guid]
             assert stored_sensitive["username"] == "admin"
@@ -386,10 +394,10 @@ class TestProvisionLocalVault:
             guid = response.json()["data"]["credential_guid"]
 
             # Check secrets.json for sensitive fields
-            import orjson
+            import msgspec
 
             secrets_file = tmp_path / "local" / "dapr" / "secrets" / "secrets.json"
-            all_secrets = orjson.loads(secrets_file.read_bytes())
+            all_secrets = msgspec.json.decode(secrets_file.read_bytes())
             sensitive = all_secrets[guid]
             assert set(sensitive.keys()) == {
                 "username",
@@ -446,10 +454,10 @@ class TestProvisionLocalVault:
             guid = response.json()["data"]["credential_guid"]
 
             # secrets.json should exist with empty sensitive dict
-            import orjson
+            import msgspec
 
             secrets_file = tmp_path / "local" / "dapr" / "secrets" / "secrets.json"
-            all_secrets = orjson.loads(secrets_file.read_bytes())
+            all_secrets = msgspec.json.decode(secrets_file.read_bytes())
             assert all_secrets[guid] == {}
         finally:
             self._restore(restore)
@@ -472,10 +480,10 @@ class TestProvisionLocalVault:
             assert response.status_code == 200
             guid = response.json()["data"]["credential_guid"]
 
-            import orjson
+            import msgspec
 
             secrets_file = tmp_path / "local" / "dapr" / "secrets" / "secrets.json"
-            all_secrets = orjson.loads(secrets_file.read_bytes())
+            all_secrets = msgspec.json.decode(secrets_file.read_bytes())
             assert all_secrets[guid] == {"username": "u"}
         finally:
             self._restore(restore)

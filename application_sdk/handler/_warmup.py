@@ -21,6 +21,7 @@ from application_sdk.handler.contracts import (
     PreflightOutput,
     WarmupObservation,
 )
+from application_sdk.preflight import policy as _policy
 
 #: ``App.preflight_warmup_ceiling_seconds``: how long the gate waits, from gate
 #: start, for the warmup to report ``READY``. Floored, never capped: any cap is
@@ -42,10 +43,9 @@ WARMUP_POLL_MAX_BACKOFF_SECONDS = 30
 WARMUP_POLL_HINT_FLOOR_SECONDS = 5
 
 #: Categories a warmup probe can raise that end the wait at once: no amount of
-#: waiting fixes a wrong password, a missing grant or a missing object.
-WARMUP_TERMINAL_CATEGORIES: frozenset[FailureCategory] = frozenset(
-    {FailureCategory.AUTH, FailureCategory.PERMISSION, FailureCategory.NOT_FOUND}
-)
+#: waiting fixes a wrong password, a missing grant or a missing object. Defined
+#: in the gate's policy (application_sdk/preflight/policy.py).
+WARMUP_TERMINAL_CATEGORIES: frozenset[FailureCategory] = _policy.WARMUP_TERMINAL
 
 
 def clamp_declared_int(

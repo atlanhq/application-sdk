@@ -1,0 +1,34 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "compute": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Compute",
+      "app_name": "dag-required-nodes-compute",
+      "inputs": {
+        "workflow_type": "dag-required-nodes:compute",
+        "app_name": "dag-required-nodes-compute",
+        "task_queue": "atlan-dag-required-nodes-{deployment_name}",
+        "args": {
+          "metadata": {
+            "target": "{{target}}"
+          },
+          "app_name": "dag-required-nodes-compute"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    }
+  },
+  "names": {
+    "app": "dag-required-nodes",
+    "registered_app_name": "dag-required-nodes",
+    "entrypoint": "compute",
+    "step_name": "dag-required-nodes-compute",
+    "workflow_type": "dag-required-nodes:compute",
+    "task_queue_prefix": "atlan-dag-required-nodes",
+    "connector_config_name": "atlan-connectors-dag-required-nodes",
+    "persistent_name": "dag-required-nodes"
+  }
+}

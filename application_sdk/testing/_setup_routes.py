@@ -142,7 +142,6 @@ under ``.github/`` and leaves the wheel.
 
 from __future__ import annotations
 
-import json
 import time
 import urllib.error
 import urllib.parse
@@ -151,6 +150,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
+
+import msgspec
 
 from application_sdk.common._generated_tree import form_configmap, generated_layout
 
@@ -640,8 +641,8 @@ def read_entrypoints(
                 "Regenerate the contract."
             )
         try:
-            payload = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError) as exc:
+            payload = msgspec.json.decode(path.read_text())
+        except (OSError, msgspec.DecodeError) as exc:
             raise SetupRouteError(f"cannot read {path}: {exc}") from exc
         if not isinstance(payload, dict) or not payload.get("id"):
             raise SetupRouteError(
@@ -1195,8 +1196,8 @@ def served_form(body: dict[str, Any]) -> ServedForm:
             f"{type(raw).__name__}. The endpoint's response shape has changed."
         )
     try:
-        schema = json.loads(raw)
-    except json.JSONDecodeError as exc:
+        schema = msgspec.json.decode(raw)
+    except msgspec.DecodeError as exc:
         raise SetupRouteError(f"data.config is not valid JSON: {exc}") from exc
     if not isinstance(schema, dict):
         return ServedForm()
@@ -1375,8 +1376,8 @@ class TenantRoutes:
 
 def _parse(raw: bytes) -> object:
     try:
-        return json.loads(raw)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+        return msgspec.json.decode(raw)
+    except (msgspec.DecodeError, UnicodeDecodeError):
         return raw.decode(errors="replace")
 
 

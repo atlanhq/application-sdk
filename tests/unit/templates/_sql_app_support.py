@@ -7,10 +7,10 @@ live in its own file.
 
 from __future__ import annotations
 
-import json
 from typing import Any, ClassVar
 from unittest.mock import AsyncMock
 
+import msgspec
 import pytest
 
 from application_sdk.templates.contracts.sql_metadata import (
@@ -134,4 +134,6 @@ def _seed_raw(tmp_path, entity_type: str, records: list[dict]) -> None:
     raw_dir = tmp_path / "raw" / entity_type
     raw_dir.mkdir(parents=True)
     raw_file = raw_dir / "records.json"
-    raw_file.write_text("\n".join(json.dumps(r) for r in records) + "\n")
+    raw_file.write_text(
+        "\n".join(msgspec.json.encode(r).decode() for r in records) + "\n"
+    )

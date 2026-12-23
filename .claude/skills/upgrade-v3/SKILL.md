@@ -106,7 +106,7 @@ Log a short summary of what the codemods changed and what FAILs remain.
 uv run python -m tools.migrate_v3.extract_context <target-path>
 ```
 
-The output lists: connector type and confidence, difficulty estimate, classes with their roles and method inventories, infrastructure usage patterns, and any warnings about complex entry points or dynamic dispatch. Include this summary at the start of your Phase 2b analysis.
+The output lists: connector type and confidence (plus every other connector type detected, e.g. a v2 app with both a metadata and a query workflow), difficulty estimate, classes with their roles and method inventories, infrastructure usage patterns, and any warnings about complex entry points or dynamic dispatch. Include this summary at the start of your Phase 2b analysis.
 
 ---
 
@@ -839,9 +839,11 @@ Read the findings, but check these first — each is something this skill's earl
 | `P001 UnboundedContractFields` | **block** | `allow_unbounded_fields=True` used as the escape hatch while typing contracts (Phase 2b). |
 | `F001 ReservedPreflightActivityName` | **block** | The v2 connector had a `preflight` activity and the codemod carried the name over. The SDK now reserves `{app_name}:preflight` for its injected gate; worker boot fails with `WorkerActivityNameCollisionError`. Rename it, or fold it into `Handler.preflight_check` — which the gate already calls. |
 | `P016 EntryPointContractCodeDrift` | **block** | Multi-workflow consolidation (§2a′) renamed an `@entrypoint` but `app/generated/` still carries the old contract dirs — or vice versa. Re-run `poe generate`. |
-| `P025 AppNameContractCodeDrift` | **block** | The App class was renamed during consolidation, so the SDK-derived name (`cls.name`, else the kebab-cased class name) no longer matches `atlan.yaml` or `.env.example`. |
+| `P074 AppNameNotDerived` (formerly `P025`) | **block** | The App class was renamed during consolidation, so the SDK-derived name (`cls.name`, else the kebab-cased class name) no longer matches the marketplace name in `atlan.yaml`. P074 checks every other name against ADR-0026's derivation table too. |
 | `P022 UnawaitedCoroutine` | **block** | An `execute_activity` call rewritten to a direct method call in Phase 1b, with the `await` dropped. Silent in tests, wrong at runtime. |
 | `D001` / `D005` / `D011` | **block** | The dependency work from Phase 0. |
+| `O007` / `O008` / `D019` | **block** | v2 code carried over still calling or importing `orjson`, or `orjson` declared in `pyproject.toml`. The SDK no longer ships it; use `msgspec.json`, which it does. |
+| `D020` | **block** | `orjson` still resolved in `uv.lock`: an SDK below 3.68.0, another library, or the app's own declaration (D019). The finding names each parent and its fix; bump the SDK and run `uv lock`. |
 | `I001`–`I005` | **block** | The Dockerfile — see the Dockerfile gotcha below. |
 | `P030 SdrUploadNotCalled` | **block** | SDR app (`self_deployed_runtime: true` in `atlan.yaml`) whose `run()` never calls `self.upload()` / `self.upload_refs()`. This is the silent-failure rule: the DAG goes green and nothing lands in Atlan's bucket. |
 | `P008 FrameworkTransferInsideTask` | warn | `self.upload()` called from inside a `@task` rather than from `run()`. |
@@ -1549,10 +1551,12 @@ All blocking DB calls inside the loop must be wrapped in `self.run_in_thread()` 
 
 ### Use `[sql]` or no extra, not the deprecated extras
 
-`orjson`, `temporalio`, `boto3`, `azure-identity` and `rocksdict` are core dependencies. Do not add `[workflows]`, `[storage]`, `[iam_auth]` or `[azure]` for them. Those extras, and `[sqlalchemy]`, `[pandas]` and `[daft]`, are deprecated and removed in v4.0.0 (conformance rule D017). A SQL connector uses `[sql]`. Other supported extras still install real packages and stay as they are, e.g. `[distributed_lock]` (redis, for `RedisClient`), `[mcp]` and `[tests]`:
+`temporalio`, `boto3`, `azure-identity` and `rocksdict` are core dependencies. Do not add `[workflows]`, `[storage]`, `[iam_auth]` or `[azure]` for them. Those extras, and `[sqlalchemy]`, `[pandas]` and `[daft]`, are deprecated and removed in v4.0.0 (conformance rule D017). A SQL connector uses `[sql]`. Other supported extras still install real packages and stay as they are, e.g. `[distributed_lock]` (redis, for `RedisClient`), `[mcp]` and `[tests]`:
 ```toml
 "atlan-application-sdk[sql]"
 ```
+
+The SDK no longer depends on `orjson` (removed in v3.68.0, FND-6484). Use `msgspec.json`, which the SDK ships; an app that still imports `orjson` must declare it itself (conformance rules O007, O008, D019).
 
 ### Seeding credentials for local dev
 
@@ -1614,7 +1618,7 @@ iterating directly:
 ```python
 rows = transformer.transform_metadata(...)
 for entity in rows or []:
-    f.write(orjson.dumps(entity) + b"\n")
+    f.write(msgspec.json.encode(entity) + b"\n")
 ```
 If upgrading an app whose lock resolved SDK <3.20.0, run `/migrate-off-daft`
 first — it owns the daft-removal breakage taxonomy.

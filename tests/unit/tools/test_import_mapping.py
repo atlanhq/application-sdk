@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import orjson
+import msgspec
 
 from tools.migrate_v3 import SDK_APP_BASE_NAMES
 from tools.migrate_v3.import_mapping import (
@@ -36,7 +36,7 @@ _KNOWN_DEPRECATED_TARGETS = frozenset(
 
 
 def _deprecated_symbols() -> list[dict[str, object]]:
-    return orjson.loads(_MANIFEST.read_bytes())["symbols"]
+    return msgspec.json.decode(_MANIFEST.read_bytes())["symbols"]
 
 
 def _under(module: str, roots: tuple[str, ...]) -> bool:

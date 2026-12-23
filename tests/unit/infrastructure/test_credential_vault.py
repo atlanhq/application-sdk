@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
+import msgspec
 import pytest
 
-from application_sdk.errors.leaves import ColdStartRaceError
+from application_sdk.errors.leaves import ColdStartRaceError, InvalidInputError
 from application_sdk.infrastructure._dapr.credential_vault import (
     DaprCredentialVault,
     _resolve_credentials,
@@ -22,6 +22,7 @@ from application_sdk.infrastructure.credential_vault import (
     CredentialConfigNotFoundError,
     CredentialVaultError,
 )
+from application_sdk.infrastructure.secrets import SecretStoreError
 from tests.unit.infrastructure._credential_vault_fakes import (
     binding_500 as _binding_500,
 )
@@ -42,7 +43,7 @@ class TestProcessSecretData:
 
     def test_single_key_with_json_dict_value_is_unwrapped(self) -> None:
         nested = {"username": "u", "password": "p"}
-        result = _process_secret_data({"data": json.dumps(nested)})
+        result = _process_secret_data({"data": msgspec.json.encode(nested).decode()})
         assert result == nested
 
     def test_single_key_plain_value_returned_as_is(self) -> None:
@@ -143,7 +144,7 @@ class TestDaprCredentialVaultGetCredentials:
         """DIRECT source + multi-key bundle → bundle merged into config."""
         config = {"credentialSource": "direct", "host": "db.example.com"}
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(),
+            config_bytes=msgspec.json.encode(config),
             secret_data={"password": "secret_pass"},
         )
         with patch("application_sdk.constants.DEPLOYMENT_NAME", "production"):
@@ -171,7 +172,7 @@ class TestDaprCredentialVaultGetCredentials:
         """In LOCAL_ENVIRONMENT, _get_secret returns {} so no Dapr secret call is made."""
         config = {"credentialSource": "direct", "user": "admin"}
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(),
+            config_bytes=msgspec.json.encode(config),
             secret_data={"password": "should_not_appear"},
         )
         with patch("application_sdk.constants.DEPLOYMENT_NAME", "local"):
@@ -187,7 +188,7 @@ class TestDaprCredentialVaultGetCredentials:
         captured: list[str] = []
         config = {"credentialSource": "direct"}
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(),
+            config_bytes=msgspec.json.encode(config),
             secret_data={},
         )
         original_fetch = DaprCredentialVault._fetch_credential_config
@@ -226,7 +227,7 @@ class TestDaprCredentialVaultGetCredentials:
             "host": "host_ref",
         }
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(),
+            config_bytes=msgspec.json.encode(config),
             secret_data={"host_ref": "db.example.com"},
         )
         with patch("application_sdk.constants.DEPLOYMENT_NAME", "production"):
@@ -257,7 +258,7 @@ class TestDaprCredentialVaultGetCredentials:
         # Secret is stored as {"secret_key_ref": "actual_password"} so that
         # _resolve_credentials can match config["password"] == "secret_key_ref".
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(),
+            config_bytes=msgspec.json.encode(config),
             secret_data={"secret_key_ref": "actual_password"},
         )
         with patch("application_sdk.constants.DEPLOYMENT_NAME", "production"):
@@ -280,7 +281,7 @@ class TestDaprCredentialVaultGetCredentials:
             "password": "secret_key_ref",
         }
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
         mock_client.get_secret = AsyncMock(
             side_effect=httpx.ConnectError("all connection attempts failed")
@@ -310,7 +311,7 @@ class TestDaprCredentialVaultGetCredentials:
         req = httpx.Request("GET", "http://localhost/secret")
         resp = httpx.Response(403, request=req)
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
         mock_client.get_secret = AsyncMock(
             side_effect=httpx.HTTPStatusError("forbidden", request=req, response=resp)
@@ -334,19 +335,24 @@ class TestDaprCredentialVaultGetCredentials:
         assert f"sha256:{expected_hash}" in logged
 
     async def test_guid_validation_rejects_path_traversal(self) -> None:
-        """GUIDs with unsafe characters (e.g. '../') raise CredentialVaultError immediately."""
+        """GUIDs with unsafe characters (e.g. '../') raise a non-retryable
+        InvalidInputError immediately, not a retryable vault outage."""
         mock_client = _make_mock_dapr_client(config_bytes=b"", secret_data={})
         vault = self._make_vault(mock_client)
 
-        with pytest.raises(CredentialVaultError, match="Invalid credential GUID"):
+        with pytest.raises(InvalidInputError, match="Invalid credential GUID") as exc:
             await vault.get_credentials("../../etc/passwd")
+
+        assert not isinstance(exc.value, CredentialVaultError)
+        assert exc.value.effective_retryable is False
+        assert exc.value.field == "credential_guid"
 
     async def test_guid_validation_rejects_slash(self) -> None:
         """Slashes in GUIDs are rejected before any network call."""
         mock_client = _make_mock_dapr_client(config_bytes=b"", secret_data={})
         vault = self._make_vault(mock_client)
 
-        with pytest.raises(CredentialVaultError, match="Invalid credential GUID"):
+        with pytest.raises(InvalidInputError, match="Invalid credential GUID"):
             await vault.get_credentials("valid-prefix/injected")
 
         mock_client.invoke_binding.assert_not_called()
@@ -444,7 +450,7 @@ class TestDaprCredentialVaultColdStartRetry:
         # Config-fetch (binding) succeeds immediately — this alone must not
         # arm the secret store's cold-start gate.
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
         mock_client.get_secret = AsyncMock(side_effect=_cold_then_ready)
 
@@ -460,7 +466,7 @@ class TestDaprCredentialVaultColdStartRetry:
     ) -> None:
         config = {"credentialSource": "direct", "host": "db.example.com"}
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
         mock_client.get_secret = AsyncMock(
             side_effect=httpx.ConnectError("all connection attempts failed")
@@ -489,17 +495,21 @@ class TestDaprCredentialVaultColdStartRetry:
             raise httpx.HTTPStatusError("forbidden", request=req, response=resp)
 
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
         mock_client.get_secret = AsyncMock(side_effect=_forbidden)
 
         with patch("application_sdk.constants.DEPLOYMENT_NAME", "production"):
             vault = self._make_vault(mock_client)
-            with pytest.raises(CredentialVaultError):
+            with pytest.raises(SecretStoreError) as exc_info:
                 await vault.get_credentials("my-guid")
 
-        # A definitive rejection fails fast — never retried.
+        # A definitive rejection fails fast — never retried — and leaves the
+        # vault as the classifier's non-retryable rejection, not as a
+        # retryable CredentialVaultError outage (FND-6192).
         assert calls["n"] == 1
+        assert not isinstance(exc_info.value, CredentialVaultError)
+        assert exc_info.value.effective_retryable is False
 
     async def test_definitively_absent_bundle_proceeds_with_empty_secrets(
         self,
@@ -507,7 +517,7 @@ class TestDaprCredentialVaultColdStartRetry:
         """An empty-but-200 response is a genuine "no secret" — not an error."""
         config = {"credentialSource": "direct", "host": "db.example.com"}
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
 
         with patch("application_sdk.constants.DEPLOYMENT_NAME", "production"):
@@ -545,7 +555,7 @@ class TestDaprCredentialVaultColdStartRetry:
             },
         )
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
         mock_client.get_secret = AsyncMock(
             side_effect=httpx.HTTPStatusError(
@@ -578,7 +588,7 @@ class TestDaprCredentialVaultColdStartRetry:
             },
         )
         mock_client = _make_mock_dapr_client(
-            config_bytes=json.dumps(config).encode(), secret_data={}
+            config_bytes=msgspec.json.encode(config), secret_data={}
         )
         mock_client.get_secret = AsyncMock(
             side_effect=httpx.HTTPStatusError(
@@ -642,7 +652,7 @@ class TestFetchCredentialConfigColdStartRetry:
             calls["n"] += 1
             if calls["n"] < 3:
                 raise httpx.ConnectError("all connection attempts failed")
-            return BindingResult(data=json.dumps(config).encode(), metadata={})
+            return BindingResult(data=msgspec.json.encode(config), metadata={})
 
         mock_client = _make_mock_dapr_client(config_bytes=b"{}", secret_data={})
         mock_client.invoke_binding = AsyncMock(side_effect=_cold_then_ready)
@@ -780,7 +790,7 @@ class TestGetLocalSecret:
             "my-guid": {"username": "admin", "password": "secret"},
             "other-guid": {"api_key": "xyz"},
         }
-        secrets_file.write_text(json.dumps(secrets_data))
+        secrets_file.write_text(msgspec.json.encode(secrets_data).decode())
 
         vault = self._make_vault()
         monkeypatch.chdir(tmp_path)
@@ -793,7 +803,9 @@ class TestGetLocalSecret:
         secrets_dir = tmp_path / "local" / "dapr" / "secrets"
         secrets_dir.mkdir(parents=True)
         secrets_file = secrets_dir / "secrets.json"
-        secrets_file.write_text(json.dumps({"other-guid": {"key": "val"}}))
+        secrets_file.write_text(
+            msgspec.json.encode({"other-guid": {"key": "val"}}).decode()
+        )
 
         vault = self._make_vault()
         monkeypatch.chdir(tmp_path)
@@ -830,9 +842,9 @@ class TestGetLocalSecret:
         secrets_dir.mkdir(parents=True)
         secrets_file = secrets_dir / "secrets.json"
         secrets_file.write_text(
-            json.dumps(
+            msgspec.json.encode(
                 {"my-guid": {"username": "local-user", "password": "local-pass"}}
-            )
+            ).decode()
         )
 
         vault = self._make_vault()
@@ -1098,6 +1110,14 @@ class TestDaprCredentialVaultMissingConfigBlob:
             # The AWS S3 binding maps NoSuchKey to this text before it
             # reaches the sidecar's error body.
             "error invoking output binding upstream-objectstore: object not found",
+            # Older daprd GCP bucket bindings wrap the Go client's
+            # storage.ErrObjectNotExist instead of mapping the 404.
+            "error invoking output binding upstream-objectstore: gcp bucketgcp "
+            "bucket binding error while downloading object: storage: object "
+            "doesn't exist",
+            # Raw GCS JSON API 404 text.
+            "error invoking output binding upstream-objectstore: googleapi: "
+            "Error 404: No such object: example-bucket/example-key, notFound",
         ],
     )
     async def test_missing_credential_config_blob_is_not_retried_as_cold_start(
@@ -1122,6 +1142,23 @@ class TestDaprCredentialVaultMissingConfigBlob:
         assert len(delays) == 3
         for delay, step in zip(delays, (2.0, 5.0, 10.0), strict=True):
             assert 0.5 * step <= delay <= 1.5 * step
+
+    @pytest.mark.parametrize(
+        "dapr_message",
+        [
+            # A missing bucket or container is a misconfigured binding, not a
+            # missing credential: it must not be reported as "no config".
+            "gcp bucketgcp bucket binding error while downloading object: "
+            "storage: bucket doesn't exist",
+            "error downloading az blob: ContainerNotFound: The specified "
+            "container does not exist.",
+            "s3 binding error: error downloading S3 object: NoSuchBucket",
+        ],
+    )
+    def test_missing_bucket_is_not_a_missing_object(self, dapr_message: str) -> None:
+        from application_sdk.infrastructure._dapr import credential_vault
+
+        assert credential_vault._MISSING_OBJECT_RE.search(dapr_message) is None
 
     async def test_missing_config_ladder_is_jittered_through_backoff(
         self, deterministic_dapr_cold_start_deadline
@@ -1163,7 +1200,7 @@ class TestDaprCredentialVaultMissingConfigBlob:
             side_effect=[
                 _binding_500("error invoking output binding: object not found"),
                 _binding_500("error invoking output binding: object not found"),
-                BindingResult(data=json.dumps(config).encode(), metadata={}),
+                BindingResult(data=msgspec.json.encode(config), metadata={}),
             ]
         )
 

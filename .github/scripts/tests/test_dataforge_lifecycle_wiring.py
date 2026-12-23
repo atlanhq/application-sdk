@@ -14,7 +14,9 @@ import re
 from pathlib import Path
 from typing import Any, cast
 
+import install_twingate
 import pytest
+import twingate_await_online
 from _bump_skip import without_bump_skip
 from _workflows import ACTIONS, WORKFLOWS, load_workflow, tier_jobs, tier_text, triggers
 
@@ -396,16 +398,19 @@ def test_twingate_inner_limits_fit_the_step_limit(jobs: dict) -> None:
         int(n) + int(k or 0)
         for k, n in re.findall(r"timeout (?:-k (\d+) )?(\d+) ", script)
     )
-    # A retried curl can spend --max-time on every attempt plus the delays. The
-    # probe curl (`-w`) is excluded here: probe_attempts below already counts it.
+    # A retried curl can spend --max-time on every attempt plus the delays.
     for flags in re.findall(r"curl (?![^\n]*-w )([^\n]*--max-time \d+)", script):
         max_time = int(re.search(r"--max-time (\d+)", flags).group(1))
         retries = re.search(r"--retry (\d+)", flags)
         delay = re.search(r"--retry-delay (\d+)", flags)
         n = int(retries.group(1)) if retries else 0
         bounded += max_time * (n + 1) + n * (int(delay.group(1)) if delay else 1)
-    probe_attempts = int(action["inputs"]["probe-attempts"]["default"])
-    bounded += probe_attempts * (10 + 3)
+    # The jitter, the wait for the client and the probe (FND-6539).
+    assert "twingate_await_online.py" in script
+    bounded += twingate_await_online.WORST_CASE_S
+    # The install, with its retry window for a package-host outage (FND-6223).
+    assert "install_twingate.py" in script
+    bounded += install_twingate.WORST_CASE_S
     assert "timeout " in script and "-k " in script
     for job in (
         "wake-dataforge-source",
@@ -417,6 +422,24 @@ def test_twingate_inner_limits_fit_the_step_limit(jobs: dict) -> None:
             s for s in jobs[job]["steps"] if "twingate-connect" in s.get("uses", "")
         )
         assert bounded < step["timeout-minutes"] * 60, (job, bounded)
+    # Every other caller too: the publish job and the e2e tenant prepare.
+    for name in ("build-and-publish-app.yaml", "e2e-tests-reusable.yaml"):
+        workflow_jobs = cast(
+            "dict[str, dict[str, Any]]", load_workflow(WORKFLOWS / name)["jobs"]
+        )
+        for job_id, job in workflow_jobs.items():
+            steps = cast("list[dict[str, Any]]", job.get("steps") or [])
+            for step in steps:
+                if "twingate-connect" in str(step.get("uses", "")):
+                    assert bounded < step["timeout-minutes"] * 60, (job_id, bounded)
+
+
+def test_publish_job_leaves_room_after_the_twingate_step() -> None:
+    """The publish job outlives its Twingate step by the same margin it had
+    before the install's retry window grew the step (FND-6223)."""
+    job = load_workflow(WORKFLOWS / "build-and-publish-app.yaml")["jobs"]["publish"]
+    step = next(s for s in job["steps"] if "twingate-connect" in str(s.get("uses")))
+    assert job["timeout-minutes"] - step["timeout-minutes"] >= 7
 
 
 def test_docker_resubnet_is_not_copy_pasted_back(workflow: dict, jobs: dict) -> None:

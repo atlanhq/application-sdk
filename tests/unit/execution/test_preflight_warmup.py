@@ -12,12 +12,12 @@ and collision guard. The check and poll activities live in
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest import mock
 
+import msgspec
 import pytest
 
 from application_sdk.app.base import App, _run_preflight_gate
@@ -81,6 +81,8 @@ from application_sdk.observability.logger_adaptor import (
     _KNOWN_EXTRA_KEYS,
     CHECK_MATRIX_KEY,
     GATE_CLASSIFICATION_KEY,
+    GATE_DECISION_KEY,
+    GATE_DECISION_REASON_KEY,
     GATE_MODE_KEY,
     GATE_TIER_KEY,
     WARMUP_DURATION_KEY,
@@ -379,7 +381,7 @@ class TestTheFirstProbe:
         assert row[GATE_MODE_KEY] == gate_mode.value
         assert row[GATE_TIER_KEY] == "warmup"
         assert row[WARMUP_OUTCOME_KEY] == "failed"
-        assert json.loads(row[WARMUP_TRANSITIONS_KEY]) == [
+        assert msgspec.json.decode(row[WARMUP_TRANSITIONS_KEY]) == [
             {"state": "warming", "at_ms": 0.0}
         ]
 
@@ -650,6 +652,10 @@ class TestUnavailable:
         assert row[GATE_TIER_KEY] == "warmup"
         assert row[WARMUP_OUTCOME_KEY] == "unavailable"
         assert "SUSPENDED" in row[FAILURE_MESSAGE_KEY]
+        assert row[GATE_DECISION_KEY] == (
+            "blocked" if outcome == "blocked" else "proceeded"
+        )
+        assert row[GATE_DECISION_REASON_KEY] == "warmup_posture"
         assert activities.tiers == [_PREFLIGHT_ONLY]
 
     async def test_an_unavailable_first_probe_runs_preflight_then_ends(
@@ -663,7 +669,7 @@ class TestUnavailable:
         (row,) = _rows(safe_log)
         assert row["outcome"] == "would_block"
         assert row[WARMUP_OUTCOME_KEY] == "unavailable"
-        assert json.loads(row[WARMUP_TRANSITIONS_KEY]) == [
+        assert msgspec.json.decode(row[WARMUP_TRANSITIONS_KEY]) == [
             {"state": "unavailable", "at_ms": 0.0}
         ]
 
@@ -715,6 +721,10 @@ class TestTheCeiling:
         assert row[FAILURE_MESSAGE_KEY] == (
             "Source wasn't ready within 30s; last reported: RESUMING"
         )
+        # warmup_exhausted alone does not say whether the run stopped; the
+        # decision does, with no need to know the app's warmup posture.
+        assert row[GATE_DECISION_KEY] == ("blocked" if raises else "proceeded")
+        assert row[GATE_DECISION_REASON_KEY] == "warmup_posture"
         assert clock.slept == [5.0, 10.0, 15.0]
         assert activities.tiers == [_PREFLIGHT_ONLY]
         health.assert_called_with("")
@@ -794,7 +804,7 @@ class TestTheCeiling:
         await _run(activities, warmup_ceiling_seconds=600)
         assert len(activities.polls) == 121
         (row,) = _rows(safe_log)
-        transitions = json.loads(row[WARMUP_TRANSITIONS_KEY])
+        transitions = msgspec.json.decode(row[WARMUP_TRANSITIONS_KEY])
         assert len(transitions) == WARMUP_TRANSITIONS_MAX
         # Oldest first: the cap keeps the start of the wait.
         assert transitions[:2] == [
@@ -877,7 +887,7 @@ class TestThePollsOwnBreakageFailsOpen:
         assert row[GATE_CLASSIFICATION_KEY] == "gate_broken"
         assert row[GATE_TIER_KEY] == "warmup"
         assert row[WARMUP_OUTCOME_KEY] == "broken"
-        assert json.loads(row[WARMUP_TRANSITIONS_KEY]) == [
+        assert msgspec.json.decode(row[WARMUP_TRANSITIONS_KEY]) == [
             {"state": "cold", "at_ms": 0.0}
         ]
         health.assert_called_with("")
@@ -1008,6 +1018,7 @@ def _row(**kwargs: Any) -> dict[str, Any]:
         duration_ms=1.0,
         budget_seconds=150,
         attempt=1,
+        decision=kwargs.pop("decision", None),
         **kwargs,
     )
 
@@ -1039,11 +1050,14 @@ class TestTheWarmupRowFields:
                 ],
             )
         )
-        assert len(json.loads(row[WARMUP_TRANSITIONS_KEY])) == WARMUP_TRANSITIONS_MAX
+        assert (
+            len(msgspec.json.decode(row[WARMUP_TRANSITIONS_KEY]))
+            == WARMUP_TRANSITIONS_MAX
+        )
 
     def test_a_preflight_tier_check_has_no_tier_in_the_matrix(self) -> None:
         row = _row(checks=[PreflightCheck(name="reachable", passed=True)])
-        (matrix_row,) = json.loads(row[CHECK_MATRIX_KEY])
+        (matrix_row,) = msgspec.json.decode(row[CHECK_MATRIX_KEY])
         assert "tier" not in matrix_row
 
     def test_every_warmup_key_reaches_otlp(self) -> None:

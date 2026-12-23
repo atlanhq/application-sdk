@@ -21,17 +21,18 @@ excluded by the regex.
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import msgspec
+
 from conformance.suite.checks._ast_common import iter_strings
 
 
-def manifest_paths_for_contract(root: Path, contract) -> list[Path]:  # noqa: ANN001
+def manifest_paths_for_contract(root: Path, contract) -> list[Path]:
     """Return the ``manifest.json`` paths implied by the P016 contract-scan mode."""
     generated = root / "app" / "generated"
     if contract.mode == "single":
@@ -98,8 +99,8 @@ def read_manifest(path: Path, root: Path) -> ManifestDag | None:
     partially-generated or unexpected manifest shape).
     """
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        data = msgspec.json.decode(path.read_text(encoding="utf-8"))
+    except (OSError, msgspec.DecodeError, UnicodeDecodeError):
         return None
     dag = data.get("dag")
     if not isinstance(dag, dict):

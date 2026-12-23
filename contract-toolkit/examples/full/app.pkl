@@ -18,7 +18,6 @@ import "../../src/Connectors.pkl"
 name = "full-featured"
 displayName = "Full-Featured Example"
 connector = Connectors.POSTGRES
-workflowType = "FullFeaturedExampleWorkflow"
 icon = "https://assets.atlan.com/assets/fullscreen-open.svg"
 docsUrl = "https://docs.example.com/apps/full-featured"
 shortDescription = "Reference contract that exercises every App.pkl property."
@@ -37,20 +36,29 @@ tags = new Listing {
 credentialConnectorType = "jdbc"
 notifications = true
 
-// Inbound-only aliases for the pre-migration workflow types callers still dispatch.
-// The SDK App must declare the same pairs in `legacy_workflow_types`; conformance K015
-// fails the app on any disagreement.
-legacyWorkflowTypes {
-  new LegacyWorkflowTypeSpec {
-    alias = "FullFeaturedWorkflow"
-    entrypoint = "full-featured"
+
+// ADR-0026: this app's names are derived from `name`, except the extract node's
+// workflow type, which it registered before the naming rule. `legacy` is the one
+// place a non-derived name may be declared; a hand-set `workflowType` that differs
+// is deprecated (generation warns) and refused in a later major. The generated
+// output keeps the declared name.
+legacy {
+  workflowType = "FullFeaturedExampleWorkflow"
+  // Inbound-only aliases for the pre-migration workflow types callers still dispatch.
+  // The SDK App must declare the same pairs in `legacy_workflow_types`; conformance K015
+  // fails the app on any disagreement.
+  workflowTypeAliases {
+    new LegacyWorkflowTypeSpec {
+      alias = "FullFeaturedWorkflow"
+      entrypoint = "full-featured"
+    }
+    new LegacyWorkflowTypeSpec {
+      alias = "legacy-app:full-featured"
+      entrypoint = "full-featured"
+    }
   }
-  new LegacyWorkflowTypeSpec {
-    alias = "legacy-app:full-featured"
-    entrypoint = "full-featured"
-  }
+  workflowTypeAliasesRemovalVersion = "4.2.0"
 }
-legacyWorkflowTypesRemovalVersion = "4.2.0"
 
 pipeline {
   extract {
@@ -82,6 +90,9 @@ pipeline {
 credentialUrlGroup = new AdvancedJDBCUrlGroup {
   protocol = ""
   urlAddonBefore = "jdbc:postgresql://"
+  // Save what the user types in URL mode with the prefix in front of it
+  // (`ui.shouldOmitAddOnBeforeFromValue`).
+  urlAddonBeforeInValue = true
   hostField = new FieldSpec {
     name = "host"
     displayName = "Host"

@@ -39,7 +39,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal, TypeAlias, final, get_args
 
-import orjson
+import msgspec
 
 from application_sdk.constants import ARTIFACT_VALIDATION_MAX_ITEMS_PER_AXIS
 from application_sdk.observability.events import ARTIFACT_VALIDATION_EVENT
@@ -178,7 +178,7 @@ ARTIFACT_FIELD_TYPES_EXTENDED: Final[frozenset[str]] = ARTIFACT_FIELD_TYPES | fr
 # unreadable.
 
 FORMAT_NDJSON: Final = "ndjson"
-"""Line-delimited JSON. Streamed line by line; stdlib and ``orjson`` only."""
+"""Line-delimited JSON. Streamed line by line; stdlib and ``msgspec`` only."""
 
 FORMAT_PARQUET: Final = "parquet"
 """Columnar. Checked by reading the file footer — no row is ever read."""
@@ -930,7 +930,7 @@ def artifact_validation_matrix_json(
         }
         for f in report.failures[:max_items]
     ]
-    return orjson.dumps(rows).decode()
+    return msgspec.json.encode(rows).decode()
 
 
 def artifact_validation_event_fields(

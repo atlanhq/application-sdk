@@ -5,7 +5,7 @@
 
 # Prescription Rules (P-series)
 
-**64 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_name_alignment` (P025), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
+**66 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_identity` (P074, folding in P025, K009, K013 and O005), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051, P075), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -87,6 +87,8 @@ reassigned.
 | [P071](#p071) | `CatalogStoreOutsideJoeStar` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 | [P072](#p072) | `JoeStarInternalImport` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 | [P073](#p073) | `ConnectionCacheReference` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
+| [P074](#p074) | `AppNameNotDerived` | `block` | `app` | `app-name-alignment` | — | 0.68.0 |
+| [P075](#p075) | `SdrInteractiveSetupWidgetsHidden` | `warn` | `app` | `sdr-readiness` | — | 0.69.0 |
 
 ---
 
@@ -824,12 +826,10 @@ route around it.
 
 ### What correct looks like
 
-- **Compliant example:** atlan-metabase-app app/connector.py — its two @entrypoints, `extract_metadata` and
-  `extract_lineage`, are exactly the routes the manifest DAG declares, and the comment
-  above them names the DAG nodes in contract/app.pkl they correspond to; a third,
-  bespoke @entrypoint would be a route the DAG never dispatches. atlan-openapi-app
-  app/connector.py is the single-entrypoint form: no @entrypoint at all, just the
-  implicit `run()`.
+- **Compliant example:** atlan-metabase-app app/connector.py — its one @entrypoint, `extract_metadata`, is
+  exactly the route the manifest DAG declares; a second, bespoke @entrypoint would be a
+  route the DAG never dispatches. atlan-openapi-app app/connector.py is the
+  single-entrypoint form: no @entrypoint at all, just the implicit `run()`.
 - **Migrate with:** [`programs/areas/contract-toolkit.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/contract-toolkit.prose.md)
 - **Already correct when:** A temporary migration entrypoint is not a reason to widen the contract. Remove it once
   its job is done — and check the DAG node, the module, the ledger (sunset, never
@@ -1068,10 +1068,9 @@ replay is faithful.
 ### What correct looks like
 
 - **Compliant example:** atlan-metabase-app app/connector.py — `transform_data` stamps
-  `last_sync_run_at_ms=int(time.time() * 1000)` inside the @task; neither
-  `extract_metadata` nor `extract_lineage` reads the clock, uuid or the RNG. Workflow
-  code is replayed, so a non-deterministic call there produces a different history on
-  every replay.
+  `last_sync_run_at_ms=int(time.time() * 1000)` inside the @task; the `extract_metadata`
+  entrypoint never reads the clock, uuid or the RNG. Workflow code is replayed, so a
+  non-deterministic call there produces a different history on every replay.
 - **Fix by:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
 
 Inside an `App` subclass's workflow-context method (`run`, an `@entrypoint` method, or a
@@ -1215,9 +1214,8 @@ bridge async with a sync workaround.
 - **Compliant example:** atlan-metabase-app app/connector.py — the `extract_collections` @task hands its blocking
   JSONL write to `await self.run_in_thread(write_jsonl, out, records)`, passing the
   callable rather than writing the file inline in the async def, as its sibling extract
-  tasks do. Where the blocking work is a sync generator, `build_lineage_records`
-  offloads `_build_process_records` in one call, and that helper's docstring records why
-  the loop has to be materialised first.
+  tasks do. `build_lineage_input` offloads its whole read-and-write pass the same way,
+  as one `self.run_in_thread` call.
 - **Fix by:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
 
 Inside an `async def`, code either re-enters the event loop (`asyncio.run(...)` or
@@ -1356,7 +1354,7 @@ suppress with `# conformance: ignore[P024] <reason>`.
 
 **Tier:** `block` · **Scope:** `app` · **Category:** `app-name-alignment` · **Autofixable:** — · **Since:** 0.9.0
 
-> App name in code, atlan.yaml, or .env.example do not agree
+> Superseded by P074: app name in code, atlan.yaml, or .env.example do not agree
 
 **Rationale:** Three independent sources declare an app's name: the App subclass (code, authoritative),
 atlan.yaml top-level name: (contract), and ATLAN_APPLICATION_NAME in .env.example (env).
@@ -1375,6 +1373,11 @@ reports progress, the same silent-zero-asset class P030 polices at the upload se
   listening on.
 - **Decision:** app owner decides — align the contract and .env.example to the code name, or rename
   App.name with a legacy_workflow_types alias
+
+**Superseded by P074 AppNameNotDerived.** This check now runs inside P074, which
+compares every App class, `ATLAN_APPLICATION_NAME` and generated name with the
+marketplace name, bundles included. P025 no longer reports findings; the ID is kept so
+existing links resolve. Suppress P074, not P025.
 
 Three independent sources declare an app's name:
 
@@ -1426,8 +1429,9 @@ The code-derived name is the source of truth (mirrors
 
 3. Update `ATLAN_APPLICATION_NAME` in `.env.example` to match the code name.
 
-Suppress with `# conformance: ignore[P025] <reason>` on the App class definition line
-(or the comment-only line directly above it) when a deliberate mismatch is justified.
+P074 now reports this, so `ignore[P025]` suppresses nothing. An existing outlier
+suppresses with `# conformance: ignore[P074] <M5 issue> <reason>` on the App class
+definition line (or the comment-only line directly above it).
 
 ---
 
@@ -1844,14 +1848,15 @@ in review.
   deadlock the worker.
 - **Fix by:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
 - **Interacts with:** Applied together with F011 on preflight paths. run_in_thread moves the work to the SDK's
-  pool but carries no deadline, so F011 treats the swapped call exactly as it treated
-  asyncio.to_thread: an executor wait that must sit under an enclosing deadline. When
-  the flagged offload is on a preflight path, add the deadline in the same edit, using
-  the module-level application_sdk.execution.heartbeat.run_in_thread (preflight runs on
-  Handler, and App.run_in_thread raises outside a @task):
-  asyncio.wait_for(run_in_thread(fn, arg), timeout=...) or async with
-  asyncio.timeout(...) sized from the remaining preflight budget. A swap that keeps an
-  existing deadline must keep it around the new call.
+  pool but waits as long as the call runs unless given a deadline, so F011 treats a bare
+  swapped call exactly as it treated asyncio.to_thread. When the flagged offload is on a
+  preflight path, add the deadline in the same edit, using the module-level
+  application_sdk.execution.heartbeat.run_in_thread (preflight runs on Handler, and
+  App.run_in_thread raises outside a @task): run_in_thread(fn, arg, offload_timeout=...)
+  sized from the remaining preflight budget, or, on an SDK without offload_timeout,
+  asyncio.wait_for(run_in_thread(fn, arg), timeout=...). The deadline frees the caller,
+  not the thread, so fn keeps its driver-level timeout. A swap that keeps an existing
+  deadline must keep it around the new call.
 
 A call offloads blocking work onto asyncio's **shared default** executor instead of the
 SDK's dedicated `run_in_thread()` pool: `asyncio.to_thread(...)`, or
@@ -1934,10 +1939,9 @@ for a table-format connector in fleet testing).
 ### What correct looks like
 
 - **Compliant example:** atlan-metabase-app app/connector.py — `extract_metadata` calls the SDK's
-  `route_credentials(input)` once, which goes through `CredentialRef.resolve` and so
-  covers direct (credential_guid) and agent (agent_json) modes from one call. Resolving
-  by credential_guid alone works in direct mode and silently ignores agent_json in SDR
-  mode.
+  `route_credentials(input)` once, which covers direct (credential_guid) and agent
+  (agent_json) modes from one call. Resolving by credential_guid alone works in direct
+  mode and silently ignores agent_json in SDR mode.
 - **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
 
 For apps declaring `self_deployed_runtime: true` in `atlan.yaml`, credential resolution
@@ -2481,7 +2485,7 @@ explicit encoding is only as portable as the characters that happen to be in it.
 
 Fix it one of two ways, and the right one depends on what the text is for:
 
-* The value is parsed as JSON — `orjson.loads(path.read_text())` or
+* The value is parsed as JSON — `msgspec.json.decode(path.read_text())` or
   `json.loads(path.read_text())`.  Both parsers accept `bytes` natively, so use
   `path.read_bytes()`: the decode step is a wasted round trip *and* is the entire source
   of the locale dependency. Adding `encoding="utf-8"` here papers over a conversion that
@@ -2785,6 +2789,9 @@ platform reads the version off the running worker.
   the interactive metadata picker; below it (or when the version can't be read) the
   picker falls back to a plain text box. This follows the same floor gate automatically
   — no per-connector change beyond declaring the filter widget.
+
+P075 (WARN) checks the contract side of all three: that the generated form actually
+renders them in agent mode.
 
 ---
 
@@ -3257,9 +3264,9 @@ A field on an `Input`/`Output` contract typed `str` or a list/set of `str` (bare
 bounded with `MaxItems`, or optional) whose value app code under the scanned tree (tests
 excluded) writes as JSON or reads back as JSON:
 
-* written: `Contract(FIELD=json.dumps(...))` (also `orjson.dumps(...)` with or without
-  `.decode()`, and `.model_dump_json()`), a list or set comprehension of those, `x.FIELD
-  = json.dumps(...)`, or a `field_validator` naming `FIELD` that returns
+* written: `Contract(FIELD=json.dumps(...))` (also `msgspec.json.encode(...)` with or
+  without `.decode()`, and `.model_dump_json()`), a list or set comprehension of those,
+  `x.FIELD = json.dumps(...)`, or a `field_validator` naming `FIELD` that returns
   `json.dumps(...)`;
 * read: `json.loads(x.FIELD)` (also `x.FIELD or default` and `getattr(x, 'FIELD')`),
   `json.loads(s) for s in x.FIELD`, `map(json.loads, x.FIELD)`,
@@ -3656,9 +3663,9 @@ unrelated modules still work.
 
 ### What correct looks like
 
-- **Compliant example:** atlan-metabase-app app/connector.py — every `app.*` module the `extract_metadata` and
-  `extract_lineage` entrypoints use is imported at the top of the file, so neither
-  entrypoint, nor any helper they call, imports anything while the workflow runs.
+- **Compliant example:** atlan-metabase-app app/connector.py — every `app.*` module the `extract_metadata`
+  entrypoint uses is imported at the top of the file, so neither the entrypoint nor any
+  helper it calls imports anything while the workflow runs.
 - **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
 
 Inside an `App` subclass's workflow-context method (`run`, an `@entrypoint` method, or a
@@ -3894,5 +3901,206 @@ stays visible in SARIF.
 
 Temporary: once the connection cache is retired, any app still reading it breaks and
 must migrate, and this rule has nothing left to catch.  It is removed then (FND-5996).
+
+---
+
+## P074 — `AppNameNotDerived` {#p074}
+
+**Tier:** `block` · **Scope:** `app` · **Category:** `app-name-alignment` · **Autofixable:** — · **Since:** 0.68.0
+
+> An app name is not the value derived from the marketplace name (ADR-0026)
+
+**Rationale:** One app went by several names (Power BI: `powerbi`, `power-bi-app`, `powerbi-crawler`),
+and every reader kept its own hand-written map between them. When a map fell behind,
+something broke without an error: the run page showed 'No error logs available' for a
+blocked run (FND-6315), bundle apps' logs went missing (CNCT-129), and extract and
+publish read different object-store prefixes (BLDX-1491). ADR-0026 makes the marketplace
+name the one name an app declares and derives the rest. This rule blocks any name that
+is not the derived value, so no new divergence lands while the existing outliers switch
+over. Customer impact: a divergent name hides a run's logs from the customer, or
+publishes nothing while the run reports success.
+
+### What correct looks like
+
+- **Compliant example:** atlan-metabase-app contract/app.pkl — `name = "metabase"` is the marketplace name, and
+  every name it generates is derived from it: app/generated/manifest.json runs
+  `metabase:extract-metadata` and `metabase:extract-lineage` under step name `metabase`
+  on queue `atlan-metabase-{deployment_name}`, and `MetabaseApp` registers `metabase`.
+- **Decision:** app owner decides — set every name to the value ADR-0026 derives from the marketplace
+  name; an existing app renames in one pinned switch-over release and is suppressed
+  (naming FND-6331 or FND-6332) until then
+- **Interacts with:** P016 (blocking) keeps each tile equal to its `@entrypoint`, the other half of the tile
+  rule. P074 replaces P025, K009, K013 and O005, which stay in the catalog as pointers.
+  T016, T017, T024 and T025 check the e2e side of the same table.
+- **Already correct when:** Zero findings. The only accepted suppressions are on the existing outliers ADR-0026
+  lists, each naming its switch-over issue (FND-6331 for Power BI, FND-6332 for the
+  rest), and each removed in the release that switches the app over.
+
+`app` is the marketplace name: the top-level `name` in `contract/app.pkl`, or
+`atlan.yaml`'s `name` when there is no contract (or it sets no literal name).
+`atlan.yaml` is generated from the contract, so a stale one never decides the
+comparison. Every other app name is derived from it
+([ADR-0026](https://github.com/atlanhq/application-sdk/blob/main/docs/adr/0026-app-names-derive-from-the-marketplace-name.md)).
+This rule checks every name the repo commits against that table:
+
+| Name | Must be | Read from | | --- | --- | --- | | Marketplace name | plain
+lowercase-hyphenated, no `atlan-` prefix, no `-app` suffix | `contract/app.pkl`, else
+`atlan.yaml` | | `atlan.yaml` `name` | the contract's name, when there is a contract |
+`atlan.yaml` (it is generated from the contract) | | Registered App name | `{app}` |
+every leaf App class (`name`, or the kebab-cased class name when unset) | | Workflow
+type | `{app}` or `{app}:{entrypoint}`, or one of the seven system types | the app's own
+nodes in `app/generated/**/manifest.json` | | Step name (`app_name`) | `{app}` in a
+one-tile app; `{app}-{tile}` in a multi-tile app, or `{app}` for a tile named after the
+app | the app's own nodes | | Task queue | `atlan-{app}-{deployment}` | the app's own
+nodes | | `ATLAN_APPLICATION_NAME` | unset, or `{app}` | `.env.example`, `Dockerfile`,
+`.github/workflows/tests.yaml` | | Tests workflow `app-name` | `{app}` |
+`.github/workflows/tests.yaml` |
+
+A node is another app's when it runs on a system app's queue (`atlan-publish-…`,
+`atlan-query-intelligence-…`, `atlan-bridge-…`, …), runs a toolkit-owned workflow, or is
+an Automation Engine node. Its names are that app's, so only its step name is checked:
+it must be the app that runs it (formerly K013).
+
+The system workflow types `PublishWorkflow`, `QueryIntelligenceWorkflow`,
+`LineageWorkflow`, `KeifuWorkflow`, `NotificationWorkflow`, `PowerQueryParserApp` and
+`PopularityWorkflow` are the only fixed exemptions (ADR-0026 rule 5), each for the
+system app that owns it.
+
+It also fails:
+
+* a single-brace placeholder (`{app_name}`, `{name}`, …) left unrendered in a generated
+  artifact (formerly K009);
+* a plain Python string literal that freezes `{app_name}` (formerly O005);
+* a log call that passes `app_name` itself, as a keyword, in `extra=`, or through
+  `bind()`: the framework stamps it (ADR-0026 rule 3).
+
+Every message names the canonical value.
+
+**Where it reports.** Contract-derived names (the marketplace name and every manifest
+finding) are reported on `contract/app.pkl`'s top-level `name =` line, because the
+manifest is a `pkl eval` output and JSON has no comment syntax. The others are reported
+on the line that sets the value.
+
+**Not checked yet.** Names built by hand in app code (`f"atlan-{app}-…"`,
+`artifacts/apps/<name>/` literals) are left to FND-6319, which adds the SDK module that
+derives them. Until then a literal check cannot tell another app's legitimate prefix
+(publish's state prefix, a per-connector configmap) from drift. A previous name declared
+for a switch-over release (FND-6317) is not recognised yet; an app switching over keeps
+its suppression until that release.
+
+**Fix.** Set the name in `contract/app.pkl` (or the App class, or the env file) to the
+derived value and regenerate with `pkl eval -m . contract/app.pkl`. An existing app
+renames in one pinned switch-over release (ADR-0026 rule 6).
+
+**Suppression.** Only the existing outliers may suppress this rule, with a reason that
+names their switch-over issue: FND-6331 for Power BI, FND-6332 for every other outlier.
+On the contract: `// conformance: ignore[P074] FND-6332 <reason>` above the `name =`
+line. Elsewhere: `# conformance: ignore[P074] FND-6332 <reason>` above the line. A new
+app, or a new divergent name, never gets a suppression.
+
+---
+
+## P075 — `SdrInteractiveSetupWidgetsHidden` {#p075}
+
+**Tier:** `warn` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `sdr-readiness` · **Autofixable:** — · **Since:** 0.69.0
+
+> SDR setup form must render Test Authentication, a preflight check and the metadata filter trees in agent mode
+
+**Rationale:** Direct-mode setup gives the customer three ways to prove a connection before saving it:
+Test Authentication on the credential, a preflight check that probes connectivity and
+permissions, and include/exclude filters they pick from a tree browsed off the live
+source. The SDK serves all three for a self-deployed runtime (sdr:test_auth,
+sdr:preflight_check, sdr:fetch_metadata, dispatched to the customer's worker), but the
+frontend renders only what the app's generated setup form declares for the
+extraction-method "agent" branch. Most SDR connector forms leave
+ui.showTestAuthentication unset on the agent credential widget, leave the preflight
+widget out of the agent branch, and swap the filter trees for plain text inputs in agent
+mode. Customer impact: a customer onboarding a self-deployed runtime saves credentials
+they cannot test, gets no preflight result, and hand-types a regex filter with no way to
+see what it selects. A wrong credential, a missing grant or a filter that matches
+nothing surfaces only when the first scheduled run fails on their infrastructure, or
+worse completes with the wrong set of assets, which is the slowest and most
+support-heavy place to find it.
+
+### What correct looks like
+
+- **Compliant example:** application_sdk contract-toolkit/src/Widgets.pkl — `AgentSelector` emits
+  ui.showTestAuthentication only from `allowTestAuthentication`, so the agent credential
+  widget sets it to true; the preflight input is a `SageV2` listed in the `UIRule` whose
+  whenInputs pins extraction-method to agent; and each include/exclude filter
+  `ConditionalInput` keeps its tree baseWidgetType with no extraction-method agent
+  `Condition` replacing it.
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+- **Interacts with:** P051 is the worker-side floor for the same three surfaces (the SDK that serves
+  sdr:test_auth / sdr:preflight_check / sdr:fetch_metadata); P075 is the form side. An
+  app needs both: clearing P051 with a form that hides the widgets still shows the
+  customer nothing, and a P075-clean form on a worker below the floor has its widgets
+  hidden by the frontend's floor gate. The fix is always in the contract
+  (`contract/*.pkl`) followed by the repo's own generate task; the generated-freshness
+  rules keep the committed JSON in step with the contract, so never hand-edit
+  app/generated/.
+
+For apps declaring `self_deployed_runtime: true` in `atlan.yaml`, every generated setup
+form under `app/generated/` that has an `extraction-method: "agent"` branch (an `anyOf`
+entry pinning `extraction-method` to `agent`) must render, in agent mode:
+
+* **Test Authentication** — the agent credential widget (`ui.widget: "agent"`, contract
+  `AgentSelector`) sets `ui.showTestAuthentication: true`. Contract fix: set
+  `allowTestAuthentication = true` on the `AgentSelector`.
+* **A preflight check** — a `sageV2` (or legacy `sage`) widget that the agent branch
+  renders. Contract fix: add the preflight input's name (usually `"preflight-check"`) to
+  the `required` list of the `UIRule` whose `whenInputs` is `{ ["extraction-method"] =
+  "agent" }`; declare a `SageV2` input first if the form has none. Miner forms (a path
+  under `app/generated/` that names a miner) are exempt from this part: the agent
+  miner's preflight is not yet proven to run the miner's checks rather than the
+  crawler's over the SDR dispatch.
+* **The metadata filter trees** — every `sqltree` / `apitree` / `apiTreeSelect` /
+  `TableauTreeSelector` filter that a non-agent mode renders is also rendered in agent
+  mode, still as one of those widgets. Contract fix: delete the `Condition { property =
+  "extraction-method"; value = "agent" }` that overrides the filter's widget with a text
+  input, and list the filter in the agent `UIRule.required` if it is gated there. A form
+  whose non-agent modes render no filter tree (a miner, a connector filtered by text
+  inputs) has nothing to keep and passes.
+
+Visibility follows the frontend's form rules: a property listed in any `anyOf`
+`required` set renders only in a branch that lists it, and a `type: "conditional"`
+property takes the first condition that matches and renders that condition's `ui`. Only
+the `extraction-method` value is known statically; a condition on any other property may
+match, so the rule keeps every rendering it allows and counts a widget as rendered when
+some form state renders it. The composite `AssetSelection` widget is not evaluated: its
+nested filters' default rendering lives in the frontend component, not the form.
+
+The rule reads the generated JSON because that is what the app serves and the frontend
+renders; the generated-freshness rules keep it in step with the contract. One finding
+per form per missing widget, anchored at the property it names.
+
+**Tier: WARN for now, BLOCK later.** The widgets are the customer's only way to validate
+an SDR connection before the first scheduled run, and every SDR app on the SDK floor
+(P051) can serve them, so hiding them is a contract omission with a direct,
+contract-only fix. The rule ships as WARN so the fleet backlog below can be worked down
+first; it will be promoted to BLOCK in a later release.
+
+**Fleet census at introduction** (the shipped detector over the 119 connector-pulse
+fleet repos plus the app template, default branches of 2026-12-13..15): 66 declare
+`self_deployed_runtime: true`, 54 of them ship a setup form with an agent branch, and 51
+of those fail P075 with 157 findings (68 Test Authentication, 55 preflight, 34 metadata
+filter tree). Three pass. As a WARN the rule fails no CI run; the findings show in the
+SARIF output and on the dashboard. Once promoted, the backlog still fails no pull
+request: on `pull_request` and `merge_group` the Conformance Gate grades only the
+blocking findings a change introduces over its merge-base (`CONFORMANCE_SINCE`).
+
+**Suppression.** The findings anchor on generated JSON, which can hold no comment. A
+deliberate exception goes in the contract instead: a line of its own in any
+`contract/*.pkl` reading `// conformance: ignore[P075] <reason>` suppresses every P075
+finding of the app. It must name P075 and carry a reason.
+
+A compliant shape in the fleet: the mssql connector's crawler contract sets
+`allowTestAuthentication = true` on `agent-json`, keeps `include-filter` /
+`exclude-filter` as `sqltree` with no agent `Condition`, and requires `agent-json`, both
+filters and `preflight-check` in the agent `UIRule`.
+
+**Remediation:** edit the entrypoint's contract (`contract/*.pkl`) as the finding says,
+run the repo's own generate task (for example `uv run poe generate`), commit the
+regenerated `app/generated/`, and republish the app so the platform serves the new form.
 
 ---

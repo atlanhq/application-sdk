@@ -23,10 +23,10 @@ is in ``test_assets.py`` (the walk) and ``test_ndjson_validator.py`` (the dispat
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from unittest.mock import patch
 
+import msgspec
 import pytest
 from pyatlan_v9.model.assets import Column
 
@@ -234,7 +234,7 @@ def test_matrix_is_bounded_to_max_rows_per_axis() -> None:
         orphans=[_orphan(i) for i in range(n)],
     )
 
-    matrix = json.loads(asset_validation_matrix_json(report))
+    matrix = msgspec.json.decode(asset_validation_matrix_json(report))
 
     assert len([r for r in matrix if r["kind"] == "invalid"]) == cap
     assert len([r for r in matrix if r["kind"] == "orphan"]) == cap
@@ -252,7 +252,7 @@ def test_matrix_marks_undeserializable_rows() -> None:
         total=1, passed=0, failures=[_failure(0, deserialize_error=True)]
     )
 
-    matrix = json.loads(asset_validation_matrix_json(report))
+    matrix = msgspec.json.decode(asset_validation_matrix_json(report))
 
     assert [r["kind"] for r in matrix] == ["undeserializable"]
 
@@ -266,7 +266,7 @@ def test_matrix_truncates_long_error_to_maxlen() -> None:
         total=1, passed=0, failures=[_failure(0, error="x" * (maxlen + 50))]
     )
 
-    matrix = json.loads(asset_validation_matrix_json(report))
+    matrix = msgspec.json.decode(asset_validation_matrix_json(report))
 
     assert len(matrix[0]["error"]) == maxlen
 
@@ -284,7 +284,9 @@ def test_the_matrix_cap_is_honoured_per_axis(max_items: int) -> None:
 
     fields = asset_validation_event_fields(report, app_name=APP, max_items=max_items)
 
-    assert len(json.loads(fields[ASSET_VALIDATION_MATRIX_KEY])) == 2 * max_items
+    assert (
+        len(msgspec.json.decode(fields[ASSET_VALIDATION_MATRIX_KEY])) == 2 * max_items
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -293,7 +295,7 @@ def test_the_matrix_cap_is_honoured_per_axis(max_items: int) -> None:
 
 
 def _summary(report: AssetValidationReport, **kwargs: int) -> list[dict[str, object]]:
-    return json.loads(asset_validation_summary_json(report, **kwargs))
+    return msgspec.json.decode(asset_validation_summary_json(report, **kwargs))
 
 
 def _real_column_errors(qualified_name: str) -> list[str]:

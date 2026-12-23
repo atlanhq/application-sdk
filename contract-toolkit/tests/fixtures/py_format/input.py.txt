@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal, Any
 
-import orjson
+import msgspec
 from pydantic import Field, BaseModel, ConfigDict
 
 from application_sdk.contracts.types import TreeSelection, MaxItems, ConnectionRef, FileReference

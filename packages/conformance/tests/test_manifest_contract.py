@@ -18,10 +18,10 @@ since K006 needs real ``inputs.args`` JSONPath strings.
 from __future__ import annotations
 
 import ast
-import json
 import re
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite.checks._entrypoint_contract_classes import (
@@ -56,7 +56,7 @@ from tests._helpers import active_ids, write_py
 
 def _write_manifest(path: Path, dag: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"dag": dag}), encoding="utf-8")
+    path.write_text(msgspec.json.encode({"dag": dag}).decode(), encoding="utf-8")
 
 
 def _extract_node(app_name: str = "myapp") -> dict:

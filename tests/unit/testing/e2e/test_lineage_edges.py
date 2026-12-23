@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import dataclasses
 from datetime import timedelta
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -46,15 +46,15 @@ class _Sigma(BaseE2ETest):
     connector_short_name = "sigma"
     argo_package_name = "@atlan/sigma"
     argo_template_name = "atlan-sigma"
-    expected_min_asset_counts = {"SigmaDataElementField": 1}
-    expected_lineage_edges = {_EDGE_KEY: 2}
+    expected_min_asset_counts: ClassVar[dict[str, int]] = {"SigmaDataElementField": 1}
+    expected_lineage_edges: ClassVar[dict[str, int]] = {_EDGE_KEY: 2}
 
 
 class _NoEdges(BaseE2ETest):
     connector_short_name = "sigma"
     argo_package_name = "@atlan/sigma"
     argo_template_name = "atlan-sigma"
-    expected_min_asset_counts = {"SigmaDataElementField": 1}
+    expected_min_asset_counts: ClassVar[dict[str, int]] = {"SigmaDataElementField": 1}
 
 
 def _suite(cls: type[BaseE2ETest] = _Sigma) -> BaseE2ETest:

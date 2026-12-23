@@ -7,12 +7,11 @@ prefix derivation, deprecated re-exports and the per-entity engine names.
 
 from __future__ import annotations
 
-import json
 from decimal import Decimal
 from typing import Any, ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.contracts.storage import VerifyRefsOutput
@@ -21,6 +20,7 @@ from application_sdk.contracts.types import (
     ConnectionRef,
     FileReference,
 )
+from application_sdk.credentials.errors import CredentialRoutingError
 from application_sdk.credentials.ref import CredentialRef
 from application_sdk.templates.contracts.sql_metadata import (
     ExtractionInput,
@@ -176,7 +176,7 @@ class TestExtractTasks:
         lines = raw_file.read_text().strip().split("\n")
         assert len(lines) == 2
         # Raw JSONL contains the verbatim SQL row dicts — no asset wrapping
-        assert json.loads(lines[0]) == {"database_name": "db1"}
+        assert msgspec.json.decode(lines[0]) == {"database_name": "db1"}
 
     async def test_extract_keeps_decimal_digits_and_non_finite_values(
         self, app, tmp_path
@@ -198,7 +198,7 @@ class TestExtractTasks:
             await app.extract_databases(input_)
 
         raw_file = tmp_path / "raw" / "database" / "records.json"
-        record = orjson.loads(raw_file.read_bytes().splitlines()[0])
+        record = msgspec.json.decode(raw_file.read_bytes().splitlines()[0])
         assert record == {
             "database_name": "db1",
             "big": 9007199254740993,
@@ -209,7 +209,7 @@ class TestExtractTasks:
     async def test_extract_writes_non_finite_floats_as_text_not_null(
         self, app, tmp_path
     ):
-        # DOUBLE, FLOAT and REAL columns arrive as native floats, which orjson
+        # DOUBLE, FLOAT and REAL columns arrive as native floats, which msgspec
         # writes as null without calling default= — the same bytes as SQL
         # NULL. They must get the text a non-finite Decimal gets.
         rows = [
@@ -229,7 +229,7 @@ class TestExtractTasks:
         raw = (tmp_path / "raw" / "database" / "records.json").read_bytes()
         assert b'"nan":"NaN"' in raw
         assert b'"neg_inf":"-Infinity"' in raw
-        assert orjson.loads(raw.splitlines()[0]) == {
+        assert msgspec.json.decode(raw.splitlines()[0]) == {
             "database_name": "db1",
             "nan": "NaN",
             "neg_inf": "-Infinity",
@@ -334,7 +334,7 @@ class TestTransformTasks:
         assert result.total_record_count == 1
         assert result.typename == "database"
         out = (tmp_path / "transformed" / "database" / "entities.json").read_text()
-        entity = json.loads(out.strip())
+        entity = msgspec.json.decode(out.strip())
         assert entity["typeName"] == "Database"
         assert entity["qualifiedName"].endswith("/db1")
 
@@ -357,7 +357,7 @@ class TestTransformTasks:
         )
         assert len(lines) == 3
         for line in lines:
-            assert json.loads(line)["typeName"] == "Table"
+            assert msgspec.json.decode(line)["typeName"] == "Table"
 
     async def test_transform_views_uses_map_table(self, app, tmp_path):
         """Views go through map_table — Atlan models View as a Table specialisation."""
@@ -368,7 +368,7 @@ class TestTransformTasks:
 
         assert result.total_record_count == 2
         out = (tmp_path / "transformed" / "view" / "entities.json").read_text()
-        assert json.loads(out.split("\n")[0])["typeName"] == "Table"
+        assert msgspec.json.decode(out.split("\n")[0])["typeName"] == "Table"
 
     async def test_transform_no_raw_file_returns_zero(self, app, tmp_path):
         """When extract didn't run (no raw file), transform is a no-op."""
@@ -1128,7 +1128,7 @@ class TestResolveCredentialRefConnectionFallback:
         assert ref is not None
         assert ref.credential_guid == "explicit"
 
-    def test_agent_mode_is_not_sent_to_the_vault(self) -> None:
+    def test_agent_mode_without_spec_is_refused_not_sent_to_the_vault(self) -> None:
         from types import SimpleNamespace  # noqa: PLC0415
 
         agent_mode = SimpleNamespace(
@@ -1138,11 +1138,16 @@ class TestResolveCredentialRefConnectionFallback:
             credential_ref=None,
             connection=self._input().connection,
         )
-        assert SqlApp().resolve_credential_ref(agent_mode) is None  # type: ignore[arg-type]
+        # Refused, as route_credentials refuses it: neither None (a run with no
+        # credential) nor the connection's vault GUID (FND-6133).
+        with pytest.raises(CredentialRoutingError):
+            SqlApp().resolve_credential_ref(agent_mode)  # type: ignore[arg-type]
 
-    def test_agent_spec_without_agent_method_is_not_sent_to_the_vault(self) -> None:
+    def test_agent_spec_without_agent_method_is_refused_not_sent_to_the_vault(
+        self,
+    ) -> None:
         # A populated agent spec with no extraction_method: the gate skips the
-        # fallback, so the task path must too.
+        # connection fallback, so the task path must too.
         from types import SimpleNamespace  # noqa: PLC0415
 
         from application_sdk.credentials.ingress import (  # noqa: PLC0415
@@ -1158,7 +1163,10 @@ class TestResolveCredentialRefConnectionFallback:
             credential_ref=None,
             connection=self._input().connection,
         )
-        assert SqlApp().resolve_credential_ref(inp) is None  # type: ignore[arg-type]
+        # A spec on a direct-mode input with no GUID is refused, as
+        # route_credentials refuses it (FND-6133).
+        with pytest.raises(CredentialRoutingError):
+            SqlApp().resolve_credential_ref(inp)  # type: ignore[arg-type]
 
     def test_declared_named_refs_skip_the_fallback(self) -> None:
         from application_sdk.templates.contracts.sql_query import (  # noqa: PLC0415

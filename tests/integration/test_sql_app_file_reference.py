@@ -24,10 +24,10 @@ risks the same silent-archive incident this PR was filed to fix.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, ClassVar
 
+import msgspec
 import pytest
 
 from application_sdk.clients.sql import BaseSQLClient
@@ -209,7 +209,7 @@ async def test_extract_persist_materialize_transform_round_trip(store, tmp_path)
     # Inspect entities.json contents — both rows must be mapped, regardless
     # of which worker pod the transform happened to run on.
     out = Path(transform_result.transformed_file.local_path).read_text()
-    rendered = [json.loads(line) for line in out.strip().split("\n")]
+    rendered = [msgspec.json.decode(line) for line in out.strip().split("\n")]
     assert {r["attributes"]["name"] for r in rendered} == {"prod", "stage"}
 
     # ── Step 6: persist transformed_file ref → downstream consumes durable ─
@@ -243,7 +243,7 @@ async def test_materialize_after_extract_pod_local_path_stale(store, tmp_path):
     # Set up a raw file + persist to store.
     raw_local = tmp_path / "raw" / "database" / "records.json"
     raw_local.parent.mkdir(parents=True, exist_ok=True)
-    raw_local.write_text(json.dumps({"database_name": "x"}) + "\n")
+    raw_local.write_text(msgspec.json.encode({"database_name": "x"}).decode() + "\n")
 
     ephemeral = FileReference(local_path=str(raw_local))
     durable = await persist_file_reference(store, ephemeral)
@@ -261,7 +261,9 @@ async def test_materialize_after_extract_pod_local_path_stale(store, tmp_path):
     assert materialized.local_path is not None
     assert Path(materialized.local_path).exists()
     assert (
-        json.loads(Path(materialized.local_path).read_text().strip())["database_name"]
+        msgspec.json.decode(Path(materialized.local_path).read_text().strip())[
+            "database_name"
+        ]
         == "x"
     )
 
@@ -313,7 +315,10 @@ async def test_prod_regression_cross_worker_transform_recovers(store, tmp_path):
     raw_dir.mkdir(parents=True)
     raw_local = raw_dir / "records.json"
     raw_local.write_text(
-        "\n".join(json.dumps({"schema_name": name}) for name in schema_names) + "\n"
+        "\n".join(
+            msgspec.json.encode({"schema_name": name}).decode() for name in schema_names
+        )
+        + "\n"
     )
 
     # The extract activity already finished and persisted the raw file —
@@ -380,7 +385,8 @@ async def test_prod_regression_cross_worker_transform_recovers(store, tmp_path):
     entities_path = pod_b_dir / "transformed" / "schema" / "entities.json"
     assert entities_path.exists()
     rendered = [
-        json.loads(line) for line in entities_path.read_text().strip().split("\n")
+        msgspec.json.decode(line)
+        for line in entities_path.read_text().strip().split("\n")
     ]
     assert {e["attributes"]["name"] for e in rendered} == set(schema_names), (
         "post-fix: every schema name from the extract pod must surface "

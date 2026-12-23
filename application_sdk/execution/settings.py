@@ -144,7 +144,12 @@ class InterceptorSettings:
     """
 
     enable_output_interceptor: bool = True
-    """Enable structured output collection interceptor (metrics/artifacts)."""
+    """Merge collected ``get_outputs()`` metrics and artifacts into the workflow result.
+
+    Only that merge: the output interceptor itself is always registered, so
+    skipped-record and fetch-failure files, the ``partial_success`` status and
+    the activity result decode check do not depend on this setting.
+    """
 
     enable_sizing_telemetry: bool = False
     """Collect per-activity peak memory and CPU throttling. Off by default, and
@@ -158,7 +163,8 @@ class InterceptorSettings:
 
     sizing_telemetry_poll_seconds: float = 1.0
     """Poll interval when the kernel watermark is unusable. Two file reads a tick,
-    no RPC; ``0`` disables polling and collects no peak on kernels before 6.8.
+    no RPC; ``0`` disables polling and, on cgroup v2 kernels before 6.12, collects
+    no usage peak for a block that starts with a stale one.
     """
 
     enable_cleanup_interceptor: bool = False
@@ -170,8 +176,9 @@ class InterceptorSettings:
         This setting (``APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR``) still
         decides whether ``App.on_complete()`` runs cleanup: the worker reads it
         once at start and pins it on each run it starts, and ``on_complete``
-        reads the run's pinned value. The interceptor itself is no longer added
-        to the worker.
+        reads the run's pinned value, as does each worker that releases a
+        closed run's tracked local files and scratch directory. The
+        interceptor itself is no longer added to the worker.
     """
 
 

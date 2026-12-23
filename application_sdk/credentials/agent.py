@@ -45,9 +45,10 @@ import traceback
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-import orjson
+import msgspec
 
 from application_sdk.common.transforms import transform_agent_credentials
+from application_sdk.credentials.envelope import open_agent_spec
 from application_sdk.credentials.errors import (
     CredentialError,
     CredentialNotFoundError,
@@ -60,7 +61,10 @@ from application_sdk.errors import (
     DaprSidecarUnreachableError,
     redact_secrets,
 )
-from application_sdk.errors.leaves import DependencyUnavailableError
+from application_sdk.errors.leaves import (
+    DependencyUnavailableError,
+    InvalidInputError,
+)
 from application_sdk.infrastructure import (
     DAPR_SECRET_STORE_COMPONENT,
     retry_past_dapr_cold_start,
@@ -183,7 +187,11 @@ async def resolve_agent_credential(
           returns False without a fetch anchor (``secret-path`` or
           ``key-type: single-key``) and routing falls through to
           ``credential_guid`` instead.
+
+        A sealed spec (``agent-json-envelope``) is opened first, here in the
+        activity, so the configuration exists in the clear only in memory.
     """
+    spec = open_agent_spec(spec)
     raw = spec.to_raw_dict()
 
     if spec.value_sources is not None:
@@ -314,9 +322,9 @@ def _pick_key(secret: Any, name: str, key: str, field: str) -> Any:
     bundle: Any = secret
     if isinstance(secret, str):
         try:
-            bundle = orjson.loads(secret)
+            bundle = msgspec.json.decode(secret)
         except (
-            orjson.JSONDecodeError
+            msgspec.DecodeError
         ):  # conformance: ignore[E002] not JSON: a single-value secret, handled below
             bundle = None
     if isinstance(bundle, dict) and key in bundle:
@@ -434,8 +442,8 @@ async def _fetch_bundle(secret_store: SecretStore, secret_path: str) -> dict[str
         # Some SecretStore backends may return a dict directly; accept it.
         return raw
     try:
-        bundle = orjson.loads(raw)
-    except orjson.JSONDecodeError as exc:
+        bundle = msgspec.json.decode(raw)
+    except msgspec.DecodeError as exc:
         raise CredentialParseError(
             f"Agent secret bundle at '{secret_path}' is not valid JSON: {exc}",
             credential_name=secret_path,
@@ -759,6 +767,8 @@ async def check_secret_store_access(
        contacted.
     3. **Secret-path not found** (``fatal`` only) — the store is reachable but the
        configured ``secret-path`` doesn't exist, so credentials can't resolve.
+       The same holds when the secret at ``secret-path`` exists but is not a
+       JSON object: the store answered, so it is the user's config to fix.
     4. **Nothing resolved** (neither flag) — the store is reachable but not a
        single ref-key was substituted, so every credential field falls back to
        its literal value. A likely misconfiguration (surfaced as a failed row),
@@ -767,7 +777,17 @@ async def check_secret_store_access(
 
     On any non-fatal outcome ``resolved`` carries the substituted credential dict
     so the caller can build credentials without a second store fetch.
+
+    A sealed spec is opened here, whether or not the caller already did (an
+    opened spec is not opened twice). That is the one way this raises: an
+    envelope that does not open is not a verdict on the store.
+
+    Raises:
+        AgentJsonKeyMismatchError: *spec* is sealed for a key this worker does
+            not hold (retryable).
+        CredentialParseError: *spec* is sealed and the envelope does not open.
     """
+    spec = open_agent_spec(spec)
     if spec.value_sources is not None and (
         secret_store is not None or not spec.value_sources
     ):
@@ -822,6 +842,26 @@ async def check_secret_store_access(
             substituted=0,
             message="Configured secret store is accessible, but secret-path is not found.",
             suggested_action="Check that secret-path matches where the secrets are stored.",
+        )
+    except InvalidInputError:
+        # Store reachable and the secret is there, but it is not a JSON object
+        # (a plain string, key=value text): CredentialParseError. Matched before
+        # the outage tuple below, which it would otherwise hit as a
+        # CredentialError. The store is fine, so this is the user's config
+        # (PRECONDITION), not a retryable outage.
+        return SecretStoreCheckResult(
+            passed=False,
+            store_down=False,
+            fatal=True,
+            substituted=0,
+            message=(
+                "Configured secret store is accessible, but the secret at "
+                "secret-path is not a JSON object."
+            ),
+            suggested_action=(
+                "Store the secret at secret-path as a JSON object of secret "
+                'keys to values, such as {"key": "value"}.'
+            ),
         )
     except (
         DependencyUnavailableError,

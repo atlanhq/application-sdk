@@ -6,14 +6,21 @@ call time."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import gc
 import warnings
+import weakref
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from application_sdk.dev import _runner
 from application_sdk.main import run_dev_combined
 from tests.unit.private_stdlib import private_stdlib
+
+_TIMEOUT = 5.0
 
 
 def _fake_app_class() -> mock.MagicMock:
@@ -446,6 +453,117 @@ class TestRunDevCombinedProvisioning:
         assert "Workflow started" not in capsys.readouterr().out
 
 
+class TestRunDevCombinedProvisionTaskIsHeld:
+    """The provisioning task is held strongly until done, and its failure is logged.
+
+    The event loop references a task only weakly. A fire-and-forget task that
+    awaits a future nothing else holds is a garbage cycle, and ``gc.collect()``
+    destroys it mid-await: provisioning would silently never finish.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _stub_daemons(self, _stub_embedded_daemons):
+        """Stub the embedded daprd + Temporal context managers for every test in this class."""
+
+    @pytest.fixture(autouse=True)
+    def _fresh_task_set(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Other tests stub ``create_task`` with mocks that never finish; start empty."""
+        monkeypatch.setattr(_runner, "_PROVISION_TASKS", set())
+
+    @staticmethod
+    def _patches(fake_client: AsyncMock) -> contextlib.ExitStack:
+        stack = contextlib.ExitStack()
+        stack.enter_context(
+            patch(
+                "application_sdk.dev._runner._create_infrastructure",
+                new_callable=AsyncMock,
+                return_value=MagicMock(),
+            )
+        )
+        stack.enter_context(
+            patch("application_sdk.infrastructure.context.set_infrastructure")
+        )
+        stack.enter_context(
+            patch("application_sdk.main.run_combined_mode", new_callable=AsyncMock)
+        )
+        stack.enter_context(patch("httpx.AsyncClient", return_value=fake_client))
+        return stack
+
+    @staticmethod
+    def _fake_client() -> AsyncMock:
+        fake_client = AsyncMock()
+        fake_client.__aenter__.return_value = fake_client
+        fake_client.__aexit__.return_value = None
+        cred = MagicMock(status_code=200, is_success=True)
+        cred.json = MagicMock(return_value={"credential_guid": "g1"})
+        started = MagicMock(status_code=200, is_success=True)
+        started.json = MagicMock(
+            return_value={"data": {"workflow_id": "wf-1", "run_id": "run-1"}}
+        )
+        fake_client.post = AsyncMock(side_effect=[cred, started])
+        return fake_client
+
+    async def test_provisioning_survives_garbage_collection(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DAPR_HTTP_PORT", "3500")
+        fake_client = self._fake_client()
+        # The /health poll awaits a future only the task itself references, so
+        # the task is collectable unless something holds it.
+        health_future: list[weakref.ref[asyncio.Future[MagicMock]]] = []
+
+        async def _health(*_args: object, **_kwargs: object) -> MagicMock:
+            future: asyncio.Future[MagicMock] = (
+                asyncio.get_running_loop().create_future()
+            )
+            health_future.append(weakref.ref(future))
+            return await future
+
+        fake_client.get = _health
+
+        with self._patches(fake_client), patch("application_sdk.dev._runner.logger"):
+            await run_dev_combined(_fake_app_class(), credentials={"host": "h"})
+            async with asyncio.timeout(_TIMEOUT):
+                while not health_future:
+                    await asyncio.sleep(0)
+
+            gc.collect()
+
+            future = health_future[0]()
+            assert future is not None, (
+                "the provisioning task was garbage-collected mid-await"
+            )
+            future.set_result(MagicMock(status_code=200))
+            async with asyncio.timeout(_TIMEOUT):
+                while fake_client.post.await_count < 2 or _runner._PROVISION_TASKS:
+                    await asyncio.sleep(0)
+
+        assert fake_client.post.call_args_list[1].kwargs["json"] == {
+            "credential_guid": "g1"
+        }
+
+    async def test_a_provisioning_crash_is_logged(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DAPR_HTTP_PORT", "3500")
+        fake_client = self._fake_client()
+        fake_client.get = AsyncMock(return_value=MagicMock(status_code=200))
+        boom = RuntimeError("boom")
+        fake_client.post = AsyncMock(side_effect=boom)
+
+        with (
+            self._patches(fake_client),
+            patch("application_sdk.dev._runner.logger") as log,
+        ):
+            await run_dev_combined(_fake_app_class(), credentials={"host": "h"})
+            async with asyncio.timeout(_TIMEOUT):
+                while _runner._PROVISION_TASKS:
+                    await asyncio.sleep(0)
+
+        log.error.assert_called_once()
+        assert log.error.call_args.kwargs["exc_info"] is boom
+
+
 class TestRunDevCombinedNamespace:
     """The embedded runtime boots in the namespace AppConfig would resolve."""
 
@@ -508,3 +626,53 @@ class TestRunDevCombinedNamespace:
             await run_dev_combined(_fake_app_class(), temporal_namespace="kwarg")
 
         assert _stub_embedded_daemons[-1]["namespace"] == "kwarg"
+
+
+class TestRunDevCombinedLocalVaultOptIn:
+    """run_dev_combined opts the handler in to the dev-only local-vault route (FND-6129)."""
+
+    @pytest.fixture(autouse=True)
+    def _stub_daemons(self, _stub_embedded_daemons):
+        """Stub the embedded daprd + Temporal context managers for every test in this class."""
+
+    async def _run(self, monkeypatch: pytest.MonkeyPatch) -> str | None:
+        """Run run_dev_combined; return the opt-in as run_combined_mode saw it."""
+        import os
+
+        monkeypatch.setenv("DAPR_HTTP_PORT", "3500")
+        seen: list[str | None] = []
+
+        async def _record(_config: object) -> None:
+            seen.append(os.environ.get("ATLAN_ENABLE_DEV_LOCAL_VAULT"))
+
+        with (
+            patch(
+                "application_sdk.dev._runner._create_infrastructure",
+                new_callable=AsyncMock,
+                return_value=MagicMock(),
+            ),
+            patch("application_sdk.infrastructure.context.set_infrastructure"),
+            patch("application_sdk.main.run_combined_mode", side_effect=_record),
+        ):
+            await run_dev_combined(_fake_app_class(), host="127.0.0.1", port=8000)
+        assert len(seen) == 1
+        return seen[0]
+
+    @pytest.mark.parametrize(
+        "preset", [None, "", "  "], ids=["unset", "empty", "blank"]
+    )
+    async def test_sets_the_opt_in_before_the_service_starts(
+        self, monkeypatch: pytest.MonkeyPatch, preset: str | None
+    ) -> None:
+        """An empty value is not an opt-out: the SDK reads it as unset."""
+        if preset is None:
+            monkeypatch.delenv("ATLAN_ENABLE_DEV_LOCAL_VAULT", raising=False)
+        else:
+            monkeypatch.setenv("ATLAN_ENABLE_DEV_LOCAL_VAULT", preset)
+        assert await self._run(monkeypatch) == "true"
+
+    async def test_keeps_an_explicit_opt_out(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ATLAN_ENABLE_DEV_LOCAL_VAULT", "false")
+        assert await self._run(monkeypatch) == "false"

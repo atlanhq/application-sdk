@@ -6,5 +6,5 @@ from application_sdk.testing.e2e.substitutions import MustacheSubstitutions
 from pydantic import Field
 
 
-class RollupMustacheSubstitutions(MustacheSubstitutions):
+class SystemTriggersRollupMustacheSubstitutions(MustacheSubstitutions):
     window_days: int = Field(default=1, alias="{{window-days}}")

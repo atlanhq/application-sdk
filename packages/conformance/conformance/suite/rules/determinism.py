@@ -39,9 +39,8 @@ RULES: tuple[RuleDefinition, ...] = (
         id="P020",
         canonical_reference=(
             "atlan-metabase-app app/connector.py — `transform_data` stamps "
-            "`last_sync_run_at_ms=int(time.time() * 1000)` inside the @task; neither "
-            "`extract_metadata` nor `extract_lineage` reads the clock, uuid or the "
-            "RNG. Workflow code is replayed, so a non-deterministic call there "
+            "`last_sync_run_at_ms=int(time.time() * 1000)` inside the @task; the "
+            "`extract_metadata` entrypoint never reads the clock, uuid or the RNG. Workflow code is replayed, so a non-deterministic call there "
             "produces a different history on every replay."
         ),
         scope=RuleScope.BOTH,
@@ -220,10 +219,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "atlan-metabase-app app/connector.py — the `extract_collections` @task hands "
             "its blocking JSONL write to `await self.run_in_thread(write_jsonl, out, "
             "records)`, passing the callable rather than writing the file inline in the "
-            "async def, as its sibling extract tasks do. Where the blocking work is a sync "
-            "generator, `build_lineage_records` offloads `_build_process_records` in one "
-            "call, and that helper's docstring records why the loop has to be materialised "
-            "first."
+            "async def, as its sibling extract tasks do. `build_lineage_input` offloads its "
+            "whole read-and-write pass the same way, as one `self.run_in_thread` call."
         ),
         scope=RuleScope.BOTH,
         name="BlockingCallInAsyncDef",
@@ -484,17 +481,18 @@ RULES: tuple[RuleDefinition, ...] = (
         ),
         rule_interactions=(
             "Applied together with F011 on preflight paths. run_in_thread moves "
-            "the work to the SDK's pool but carries no deadline, so F011 treats "
-            "the swapped call exactly as it treated asyncio.to_thread: an "
-            "executor wait that must sit under an enclosing deadline. When the "
-            "flagged offload is on a preflight path, add the deadline in the "
-            "same edit, using the module-level "
-            "application_sdk.execution.heartbeat.run_in_thread (preflight runs on "
-            "Handler, and App.run_in_thread raises outside a @task): "
-            "asyncio.wait_for(run_in_thread(fn, arg), "
-            "timeout=...) or async with asyncio.timeout(...) sized from the "
-            "remaining preflight budget. A swap that keeps an existing deadline "
-            "must keep it around the new call."
+            "the work to the SDK's pool but waits as long as the call runs unless "
+            "given a deadline, so F011 treats a bare swapped call exactly as it "
+            "treated asyncio.to_thread. When the flagged offload is on a "
+            "preflight path, add the deadline in the same edit, using the "
+            "module-level application_sdk.execution.heartbeat.run_in_thread "
+            "(preflight runs on Handler, and App.run_in_thread raises outside a "
+            "@task): run_in_thread(fn, arg, offload_timeout=...) sized from the "
+            "remaining preflight budget, or, on an SDK without offload_timeout, "
+            "asyncio.wait_for(run_in_thread(fn, arg), timeout=...). The deadline "
+            "frees the caller, not the thread, so fn keeps its driver-level "
+            "timeout. A swap that keeps an existing deadline must keep it around "
+            "the new call."
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.PRESCRIPTION,
@@ -632,9 +630,9 @@ RULES: tuple[RuleDefinition, ...] = (
         id="P069",
         canonical_reference=(
             "atlan-metabase-app app/connector.py — every `app.*` module the "
-            "`extract_metadata` and `extract_lineage` entrypoints use is imported at "
-            "the top of the file, so neither entrypoint, nor any helper they call, "
-            "imports anything while the workflow runs."
+            "`extract_metadata` entrypoint uses is imported at the top of the file, so "
+            "neither the entrypoint nor any helper it calls imports anything while the "
+            "workflow runs."
         ),
         scope=RuleScope.BOTH,
         name="ImportInWorkflow",

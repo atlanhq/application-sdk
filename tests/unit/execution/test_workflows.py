@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import ClassVar
+
 import pytest
 
 from application_sdk.app.base import App
@@ -107,14 +110,18 @@ class TestGetAllAppWorkflows:
         )
 
         class FirstApp(App):
-            legacy_workflow_types = {"SharedWorkflow": "extract"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                "SharedWorkflow": "extract"
+            }
 
             @entrypoint
             async def extract(self, input: _WfInput) -> _WfOutput:
                 return _WfOutput()
 
         class SecondApp(App):
-            legacy_workflow_types = {"SharedWorkflow": "extract"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                "SharedWorkflow": "extract"
+            }
 
             @entrypoint
             async def extract(self, input: _WfInput) -> _WfOutput:
@@ -130,14 +137,18 @@ class TestGetAllAppWorkflows:
         )
 
         class ColonApp(App):
-            legacy_workflow_types = {"shared:type": "extract"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                "shared:type": "extract"
+            }
 
             @entrypoint
             async def extract(self, input: _WfInput) -> _WfOutput:
                 return _WfOutput()
 
         class HyphenApp(App):
-            legacy_workflow_types = {"shared-type": "extract"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                "shared-type": "extract"
+            }
 
             @entrypoint
             async def extract(self, input: _WfInput) -> _WfOutput:
@@ -153,7 +164,9 @@ class TestGetAllAppWorkflows:
         )
 
         class ReservedApp(App):
-            legacy_workflow_types = {"sdr:test_auth": "extract"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                "sdr:test_auth": "extract"
+            }
 
             @entrypoint
             async def extract(self, input: _WfInput) -> _WfOutput:
@@ -169,7 +182,9 @@ class TestGetAllAppWorkflows:
         )
 
         class ReservedApp(App):
-            legacy_workflow_types = {"sdk:store-assert": "extract"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                "sdk:store-assert": "extract"
+            }
 
             @entrypoint
             async def extract(self, input: _WfInput) -> _WfOutput:
@@ -206,7 +221,9 @@ class TestGetAllAppWorkflows:
         )
 
         class MutatedDeclarationApp(App):
-            legacy_workflow_types = {"MutatedWorkflow": "extract"}
+            legacy_workflow_types: ClassVar[Mapping[str, str]] = {
+                "MutatedWorkflow": "extract"
+            }
 
             @entrypoint
             async def extract(self, input: _WfInput) -> _WfOutput:

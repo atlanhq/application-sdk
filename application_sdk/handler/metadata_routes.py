@@ -27,7 +27,6 @@ from __future__ import annotations
 
 import functools
 import importlib
-import json
 import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -35,12 +34,13 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
-import orjson
+import msgspec
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ValidationError
 
 from application_sdk._logging import SdkLogger, get_logger
+from application_sdk._runtime.offload import run_in_thread
 from application_sdk.common._generated_tree import (
     MANIFEST_STEM,
     choose_form_configmap,
@@ -73,7 +73,11 @@ from application_sdk.handler.context import (
     SecretStore,
     bind_handler_context,
 )
-from application_sdk.handler.contracts import ManifestInput, normalize_credentials
+from application_sdk.handler.contracts import (
+    ManifestInput,
+    _pop_inline_credentials,
+    normalize_credentials,
+)
 from application_sdk.handler.request_contract import (
     RequestContractError,
     read_json_object,
@@ -133,9 +137,8 @@ def decode_fe_inputs(
             detail=f"fe_inputs exceeds the {max_bytes}-byte limit",
         )
     try:
-        # orjson.JSONDecodeError subclasses json.JSONDecodeError.
-        parsed = orjson.loads(raw)
-    except json.JSONDecodeError as exc:
+        parsed = msgspec.json.decode(raw)
+    except msgspec.DecodeError as exc:
         # A fixed message: no parser or exception text in a response body.
         raise HTTPException(
             status_code=400, detail="fe_inputs is not valid JSON"
@@ -200,9 +203,12 @@ def tree_input_contract(
 ) -> type[BaseModel]:
     """The generated ``AppInputContract`` for *entrypoint*, resolved from disk.
 
-    Looks where the contract toolkit writes it: ``generated/<ep>/_input.py``
-    (or the bundle relocation ``<package>/<ep>/_input.py``) for a nested entry
-    point, ``generated/_input.py`` for the app-level one. Raises
+    Looks where the contract toolkit writes it:
+    ``generated/<ep_snake>/_input.py`` for a nested entry point,
+    ``generated/_input.py`` for the app-level one. ``<package>/<ep_snake>/_input.py``
+    is the legacy fallback: an older toolkit wrote a hyphenated entry point's file
+    under its kebab-case dir, which Python cannot import, so apps copied it
+    there. Raises
     ``HTTPException(404)`` when there is none.
     """
     default = tree_default_entrypoint(generated_dir)
@@ -336,7 +342,9 @@ def _redacted(exc: HTTPException) -> HTTPException:
     status and message; its detail is scrubbed as an ``AppError`` message is on
     the other handler routes. A non-string detail is scrubbed as JSON text.
     """
-    detail = exc.detail if isinstance(exc.detail, str) else orjson.dumps(exc.detail)
+    detail = (
+        exc.detail if isinstance(exc.detail, str) else msgspec.json.encode(exc.detail)
+    )
     if isinstance(detail, bytes):
         detail = detail.decode()
     return HTTPException(
@@ -492,6 +500,10 @@ def credential_gaps(
     method = (getattr(input_data, "extraction_method", "") or "direct").strip().lower()
     if method == "agent":
         spec = getattr(input_data, "agent_json", None)
+        if spec is not None and spec.sealed is not None and spec.agent_name:
+            # Its fields are inside the envelope, which only the activity that
+            # connects opens; nothing here can check them.
+            return gaps
         if spec is None or not spec.is_populated():
             gaps.append(("agent_json",))
             return gaps
@@ -563,6 +575,37 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
             )
         return target
 
+    def _direct_configmap(
+        generated_dir: Path, config_map_id: str, entrypoint: str | None
+    ) -> tuple[list[str], Path | None]:
+        """The generated file whose stem is *config_map_id*, and every stem seen.
+
+        A stem can exist under several entry-point directories, so the one
+        under the entry point the caller named wins, then the flat root, then
+        the first in sorted path order: never directory-listing order, which
+        can differ between the worker image and the API host. *entrypoint* is
+        only joined onto the path when the tree has it, so a query value never
+        names a directory outside ``generated_dir``.
+        """
+        if not generated_dir.exists():
+            return [], None
+        files = sorted(
+            p for p in generated_dir.rglob("*.json") if p.stem != MANIFEST_STEM
+        )
+        available = sorted({p.stem for p in files})
+        name = f"{config_map_id}.json"
+        preferred: list[Path] = []
+        if entrypoint and entrypoint in tree_entrypoints(generated_dir):
+            preferred.append(generated_dir / entrypoint / name)
+        preferred.append(generated_dir / name)
+        for candidate in preferred:
+            if candidate in files:
+                return available, candidate
+        for json_file in files:
+            if json_file.stem == config_map_id:
+                return available, json_file
+        return available, None
+
     def _explicit_entrypoints() -> list[str]:
         if source.explicit_entrypoints is not None:
             return source.explicit_entrypoints()
@@ -571,6 +614,51 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
     # ------------------------------------------------------------------
     # ConfigMaps
     # ------------------------------------------------------------------
+
+    def _resolve_configmap(
+        log: SdkLogger, generated_dir: Path, config_map_id: str, entrypoint: str | None
+    ) -> tuple[list[str], str, dict[str, Any] | None]:
+        """Find the configmap the route serves and read it; runs in a thread.
+
+        Returns every stem seen, the name to serve it under, and the parsed
+        file, or ``None`` when no file matches. The directory scan and the
+        read both touch the disk, so the route runs all of it off the event
+        loop.
+        """
+        # 1. Direct match against a generated configmap file stem. The setup
+        #    form normally requests the form file by its stem.
+        available_configmaps, target = _direct_configmap(
+            generated_dir, config_map_id, entrypoint
+        )
+
+        # 2. The entry point the caller named: Heracles forwards the card's own,
+        #    whose id may not match its form stem (FND-5759).
+        served_name = config_map_id
+        if target is None and entrypoint:
+            for ep_name in tree_entrypoints(generated_dir):
+                if ep_name == entrypoint:
+                    target = _entrypoint_form_logged(log, generated_dir, ep_name)
+                    if target is not None:
+                        served_name = target.stem
+                    break
+
+        # 3. Default-entrypoint fallback. The marketplace UI sometimes builds
+        #    the configmap URL from the app/marketplace id (e.g.
+        #    "atlan-snowflake") rather than the form stem. Resolve to the app's
+        #    default entrypoint and serve its form. When there is none, or it
+        #    has no eligible form, target stays None and the route 404s.
+        if target is None:
+            ep_name = _default_entrypoint(
+                log, "No default entrypoint for app %s; serving configmap 404"
+            )
+            if ep_name is not None:
+                target = _entrypoint_form_logged(log, generated_dir, ep_name)
+
+        if target is None:
+            return available_configmaps, served_name, None
+        with open(target, encoding="utf-8") as f:
+            raw: dict[str, Any] = msgspec.json.decode(f.read())
+        return available_configmaps, served_name, raw
 
     @app.get("/workflows/v1/configmap/{config_map_id}")
     async def get_configmap(
@@ -607,7 +695,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
                             # is a JSON string — with the parsed keys repeated
                             # alongside it for a client that wants them.
                             "data": {
-                                "config": orjson.dumps(identity).decode(),
+                                "config": msgspec.json.encode(identity).decode(),
                                 **identity,
                             },
                         },
@@ -616,45 +704,30 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
                 )
             )
 
-        # 1. Direct match against any generated configmap file stem. The setup
-        #    form normally requests the form file by its stem.
-        available_configmaps: list[str] = []
-        target: Path | None = None
-        if generated_dir.exists():
-            for json_file in generated_dir.rglob("*.json"):
-                available_configmaps.append(json_file.stem)
-                if json_file.stem == config_map_id:
-                    target = json_file
-                    break
-
-        # 2. The entry point the caller named: Heracles forwards the card's own,
-        #    whose id may not match its form stem (FND-5759).
-        served_name = config_map_id
-        if target is None and entrypoint:
-            for ep_name in tree_entrypoints(generated_dir):
-                if ep_name == entrypoint:
-                    target = _entrypoint_form_logged(log, generated_dir, ep_name)
-                    if target is not None:
-                        served_name = target.stem
-                    break
-
-        # 3. Default-entrypoint fallback. The marketplace UI sometimes builds
-        #    the configmap URL from the app/marketplace id (e.g.
-        #    "atlan-snowflake") rather than the form stem. Resolve to the app's
-        #    default entrypoint and serve its form. When there is none, or it
-        #    has no eligible form, target stays None and the route 404s.
-        if target is None:
-            ep_name = _default_entrypoint(
-                log, "No default entrypoint for app %s; serving configmap 404"
+        # The DAG manifest is not a configmap: `/workflows/v1/manifest` owns it
+        # and stamps its task queue, and the list route never offers it. Served
+        # here it would be the raw, unstamped file, and on the fallbacks below
+        # an entry point's form under the name "manifest".
+        if config_map_id == MANIFEST_STEM:
+            log.warning(
+                "ConfigMap %s requested; the manifest is served by "
+                "/workflows/v1/manifest",
+                config_map_id,
             )
-            if ep_name is not None:
-                target = _entrypoint_form_logged(log, generated_dir, ep_name)
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    f"ConfigMap '{config_map_id}' not found; "
+                    "the manifest is served at /workflows/v1/manifest"
+                ),
+            )
 
-        if target is not None:
-            with open(target, encoding="utf-8") as f:
-                raw = json.load(f)
+        available_configmaps, served_name, raw = await run_in_thread(
+            _resolve_configmap, log, generated_dir, config_map_id, entrypoint
+        )
+        if raw is not None:
             data: dict[str, Any] = {
-                "config": orjson.dumps(raw.get("config", raw)).decode()
+                "config": msgspec.json.encode(raw.get("config", raw)).decode()
             }
             # Some configmaps (e.g., connector apps) carry a top-level
             # `defaultConnectorType`; surface it alongside `config` when present.
@@ -806,7 +879,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
                 if isinstance(fe_inputs, dict)
                 else decode_fe_inputs(fe_inputs, source.max_fe_inputs_bytes())
             )
-            manifest_dict = orjson.loads(raw)
+            manifest_dict = msgspec.json.decode(raw)
             # The other handler routes' boundary: an HTTPException is the
             # hook's own answer, a typed AppError answers with its category's
             # status and message, and anything else is a generic 500 whose
@@ -828,7 +901,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
             # wholesale, so a token it re-introduced would otherwise be served
             # unreconciled. Idempotent, so a no-op unless the hook added one.
             raw = _resolve_manifest_placeholders(
-                orjson.dumps(computed),
+                msgspec.json.encode(computed),
                 f"entrypoint {entrypoint_name!r} (compute_manifest output)",
             )
 
@@ -974,7 +1047,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
         """
         contract = _resolve_input_contract(entrypoint)
         return Response(
-            content=orjson.dumps(contract.model_json_schema()),
+            content=msgspec.json.encode(contract.model_json_schema()),
             media_type="application/json",
         )
 
@@ -1021,17 +1094,11 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
         contract = _resolve_input_contract(entrypoint)
         raw_body = await read_json_object(request)
         body = source.normalize_body(raw_body)
-        inline_credentials = body.pop("credentials", None)
-        if "credentials" not in raw_body and isinstance(inline_credentials, list):
-            # A flat v2 credential: the normaliser lifted these top-level keys
-            # into ``credentials`` but leaves them in the body. Take them out
-            # of the configuration too, so no credential value reaches the
-            # contract's verdict. The pair keys are the normaliser's own
-            # choice, so connector-extended credential keys go as well.
-            for pair in inline_credentials:
-                key = pair.get("key") if isinstance(pair, dict) else None
-                if isinstance(key, str):
-                    body.pop(key.split(".", 1)[0], None)
+        # No credential value reaches the contract's verdict, including the
+        # flat v2 keys the normaliser lifted but left in the body.
+        inline_credentials = _pop_inline_credentials(
+            body, sent_flat=raw_body.get("credentials") is None
+        )
         for key in ("workflow_id", "workflow_type"):
             body.pop(key, None)
         resolved = entrypoint or _default_entrypoint(

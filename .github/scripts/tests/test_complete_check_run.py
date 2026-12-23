@@ -86,7 +86,7 @@ def test_list_check_runs_raises_on_failure(monkeypatch):
 
     try:
         mod.list_check_runs(REPO, SHA)
-        assert False, "expected SystemExit"
+        raise AssertionError("expected SystemExit")
     except SystemExit as e:
         assert "rate limited" in str(e)
 
@@ -147,7 +147,7 @@ def test_complete_check_run_raises_on_patch_failure(monkeypatch):
 
     try:
         mod.complete_check_run(REPO, SHA, NAME, "success", "x")
-        assert False, "expected SystemExit"
+        raise AssertionError("expected SystemExit")
     except SystemExit as e:
         assert "nope" in str(e)
 
@@ -200,6 +200,6 @@ def test_main_missing_summary_file_errors(monkeypatch):
                 "/no/such/file",
             ]
         )
-        assert False, "expected SystemExit"
+        raise AssertionError("expected SystemExit")
     except SystemExit as e:
         assert "could not read" in str(e)

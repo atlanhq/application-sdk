@@ -24,6 +24,10 @@ What a suite declares:
   the connector manifest that declares the node.
 * ``required_dag_nodes`` — the nodes that must succeed. The default names a
   connector's ``extract`` / ``publish`` and will not match a system app's DAG.
+  It must name at least one node: with ``expect_connection`` False nothing in
+  Atlas is checked after the DAG gate, so an empty tuple would grade a DAG that
+  never ran as green, and setup rejects it
+  (:class:`~application_sdk.testing.e2e._errors.EmptyRequiredDAGNodesError`).
 * Run-scoped arguments go through :meth:`BaseE2ETest._mustache_substitutions`
   exactly as for a connector: the seed DAG's exact-match ``{{...}}`` strings are
   replaced from the model it returns. Subclass the substitutions model with an
@@ -47,7 +51,8 @@ the same pod and store binding the app used — and grades the verdict that node
 returns. Every SDK worker serves that workflow, but it reads nothing unless the
 app's pod has ``ATLAN_STORE_ASSERT_ENABLED=true``, which the SDK's e2e install
 sets for the leased tenant. It only LISTs, only under ``artifacts/apps/``,
-``persistent-artifacts/`` and ``connection-cache/``, and returns counts::
+``persistent-artifacts/``, ``connection-cache/`` and ``system_apps/``, and
+returns counts::
 
     class TestPurge(SystemAppE2ETest):
         def store_expectations(self):
@@ -176,8 +181,8 @@ class SystemAppE2ETest(BaseE2ETest):
         Returns:
             At most
             :data:`~application_sdk.execution._temporal.store_assert.MAX_STORE_EXPECTATIONS`
-            claims; each prefix must sit strictly below ``artifacts/apps/``,
-            ``persistent-artifacts/`` or ``connection-cache/``.
+            claims; each prefix must sit strictly below one of
+            :data:`~application_sdk.execution._temporal.store_assert.STORE_ASSERT_ROOTS`.
         """
         return ()
 

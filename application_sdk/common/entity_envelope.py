@@ -45,7 +45,7 @@ than the nested encoder the SDK uses today — ``to_nested_bytes`` builds a whol
 ``Column``, 5000 iterations::
 
     to_nested_bytes                :  11.0 us/call
-    to_atlas_format + orjson.dumps :   3.0 us/call
+    to_atlas_format + msgspec.json.encode :   3.0 us/call
 
 So the v9 path delegates, and :func:`flatten_envelope` exists only for the
 shapes ``to_atlas_format`` cannot take: plain dicts and pyatlan v1 models.

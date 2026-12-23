@@ -248,7 +248,7 @@ it is read instead of listing the prefix.
 |---|---|
 | **Produced by** | `skip_record` and `merge_run_skips` in `application_sdk/outputs/skipped.py`; scheduled by `App.merge_skipped_records` ([ADR-0022](../adr/0022-skipped-record-capture.md)) |
 | **Layout** | `{run prefix}/skipped-records.ndjson` (merged, one per run) and `{run prefix}/skipped-records/parts/{activity_id}.ndjson`, where the run prefix is `WORKFLOW_OUTPUT_PATH_TEMPLATE` |
-| **Line shape** | `{"record_id", "entity_type", "reason", "detail", "record"}`; `reason` is a `SkipReason` value (`blank_identity`, `missing_required_field`, `malformed_record`, `unsupported_type`) |
+| **Line shape** | `{"record_id", "entity_type", "reason", "detail", "record"}`; `reason` is a `SkipReason` value (`blank_identity`, `missing_required_field`, `malformed_record`, `unsupported_type`); `detail` is a string or `null`, at most 2 KB of UTF-8, and a longer one is cut on a character boundary and ends with `…[truncated N bytes]` |
 | **Run outputs** | artifact `skipped-records`; metrics `skipped-records`, `skipped-records-<reason>` (kebab-case), `skipped-records-truncated`, `skipped-records-unpersisted`; status `partial_success` |
 | **Read by** | Run-output consumers (the Automation Engine UI) and anyone aggregating skips across the fleet |
 | **Pinned by** | `tests/unit/outputs/test_skipped.py`, `TestSkippedRecordsThroughInterceptors` in `tests/unit/execution/_temporal/interceptors/test_output_interceptor.py`, `tests/unit/app/test_merge_skipped_records.py` |
@@ -264,11 +264,11 @@ renaming existing ones.
 | | |
 |---|---|
 | **Produced by** | `record_fetch_failure` and `persist_activity_fetch_failures` in `application_sdk/outputs/fetch_failures.py`, merged by `merge_run_log`; scheduled by `App.merge_fetch_failures` ([ADR-0022](../adr/0022-skipped-record-capture.md)) |
-| **Layout** | `{run prefix}/fetch-failures.ndjson` (merged, one per run) and `{run prefix}/fetch-failures/parts/{activity_id}.ndjson`, where the run prefix is `WORKFLOW_OUTPUT_PATH_TEMPLATE` |
-| **Line shape** | `{"record_id", "entity_type", "reason", "endpoint", "http_status", "detail"}`; `reason` is a `FetchFailureReason` value (`source_unavailable`, `not_found`, `forbidden`, `rate_limited`) |
-| **Run outputs** | artifact `fetch-failures`; metrics `fetch-failures`, `fetch-failures-<reason>` (kebab-case), `fetch-failures-truncated`, `fetch-failures-unpersisted`; status `partial_success` |
-| **Read by** | Run-output consumers (the Automation Engine UI) and anyone aggregating extraction gaps across the fleet |
-| **Pinned by** | `tests/unit/outputs/test_fetch_failures.py`, `TestFetchFailuresThroughInterceptors` in `tests/unit/execution/_temporal/interceptors/test_output_interceptor.py`, `tests/unit/app/test_merge_fetch_failures.py` |
+| **Layout** | `{run prefix}/fetch-failures.ndjson` (merged, one per run), `{run prefix}/fetch-failures/parts/{activity_id}.ndjson`, and `{run prefix}/fetch-failures.incomplete.json`, written as `{"pending": true}` (plus `"unpersisted"`) before the merge, overwritten with `{"truncated": N, "unpersisted": M}` (scoped lines; plus `"missing_runs"` when an earlier run of a `continue_with` chain has fewer scoped lines in its parts than it uploaded) when a scoped line may be missing, and deleted otherwise (a present marker means "incomplete"; lost unscoped lines are metrics only); the run prefix is `WORKFLOW_OUTPUT_PATH_TEMPLATE`. the workflow sets `PublishInputMixin.fetch_failures_path` (the merged file's key) and `fetch_failure_count` (the run's `fetch-failures` count; `-1` unknown) on the result. Across `continue_with`, the counts, earlier run IDs and each run's uploaded scoped-line count (`lines`, required) travel in the memo key `fetch_failures_carry`, and the final run's merged file and `fetch_failure_count` cover the whole chain (chain-wide, not per run) |
+| **Line shape** | `{"record_id", "entity_type", "reason", "endpoint", "http_status", "detail", "scope"}`; `reason` is a `FetchFailureReason` value (`source_unavailable`, `not_found`, `forbidden`, `rate_limited`, `invalid_request`); `scope` is `null` or `{"prefix": <qualified-name prefix>, "types": null \| [<type name>, ...]}` (`FetchFailureScope`; spaces allowed; `types` sorted and deduplicated), kept once per (prefix, types, reason) outside the line cap; `detail` is capped as for skipped records (2 KB of UTF-8, `…[truncated N bytes]` marker) |
+| **Run outputs** | artifact `fetch-failures`; metrics `fetch-failures`, `fetch-failures-<reason>` (kebab-case), `fetch-failures-truncated`, `fetch-failures-unpersisted`, `fetch-failures-scoped-truncated`, `fetch-failures-scoped-unpersisted`, `fetch-failures-scoped-duplicates`; status `partial_success` |
+| **Read by** | Run-output consumers (the Automation Engine UI), anyone aggregating extraction gaps across the fleet, and the Publish App (through `fetch_failures_path`, once a connector's AE manifest maps it), which keeps cached assets inside a line's `scope` and skips deletes when the incomplete marker exists |
+| **Pinned by** | `tests/unit/outputs/test_fetch_failures.py`, `TestFetchFailuresThroughInterceptors` in `tests/unit/execution/_temporal/interceptors/test_output_interceptor.py`, `tests/unit/app/test_merge_fetch_failures.py`, `tests/unit/contracts/test_sdr_egress_publish_path_contract.py` |
 
 **Absence means zero**, as for skipped records: a run that recorded no fetch failure has no
 artifact, metric or file. Add `FetchFailureReason` members rather than renaming existing ones.
@@ -384,14 +384,15 @@ than the handler's list, and it is empty on the `frame_lost` block the workflow 
 a killed attempt that left no evidence. A consumer must attribute from `details[0]` and
 treat `checks` as supplementary, never index `checks[0]`.
 
-`details[0]` is `_primary_failure()` in `application_sdk/handler/_preflight_outcome.py`: the
-verdict's aggregate `result.error` when set, else the most decisive failed check (a deterministic
-blocking category such as `AUTH` first, then the first `SOURCE_UNAVAILABLE` or `RATE_LIMITED`
-check, then the first typed error).
+`details[0]` is `_primary_failure()` in `application_sdk/preflight/outcome.py` (re-exported from `application_sdk/handler/_preflight_outcome.py`): the
+verdict's aggregate `result.error` when set, else the most decisive failed check (the first in
+<!-- gate-policy:deterministic-blocking -->`AUTH`, `PERMISSION`, `NOT_FOUND`, `INVALID_INPUT`, `PRECONDITION`<!-- /gate-policy -->, then the first in
+<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->, then the first typed error;
+the sets are `application_sdk.preflight.policy`).
 Before FND-3774 it was the first failed check, so a verdict mixing an unreachable or timed-out row
 with a later `AUTH` row now names the `AUTH` row. Since FND-3774 a hard gate also raises
-`PreflightNoVerdict` on a non-final attempt whose `details[0]` is `SOURCE_UNAVAILABLE` or
-`RATE_LIMITED`, so that
+`PreflightNoVerdict` on a non-final attempt whose `details[0]` is in
+<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->, so that
 marker now appears on ordinary runs, not only with storage verification opted in.
 
 ## Submission-time validation: `/workflows/v1/validate` and `/start`'s 422
@@ -418,7 +419,7 @@ producer. It holds another repo's address, route path and request shape.
 
 | | |
 |---|---|
-| **Produced by** | `PREFLIGHT_RESULTS_ENDPOINT` in `application_sdk/constants.py`; the row is built by `build_check_result()` and sent by `post_check_result()` in `application_sdk/execution/_temporal/preflight_persist.py`, from the injected preflight gate |
+| **Produced by** | `PREFLIGHT_RESULTS_ENDPOINT` in `application_sdk/constants.py`; the row is built by `build_check_result()` from the `verdict` of the gate's `OutcomeRow` (`application_sdk/preflight/outcome.py`), the same object the gate logs, and sent by `post_check_result()` in `application_sdk/execution/_temporal/preflight_persist.py`, from the injected preflight gate |
 | **Sent to** | `POST http://system-workflows.system-workflows-app.svc.cluster.local:8000/continuous-preflight/check-results` — the **whole URL is one constant**, never composed from a base plus a path |
 | **Body** | `PreflightCheckResult`: `workflow_slug`, `origin`, `payload`, `extraction_method`, `connection_qualified_name`, `app_id`, `app_version`. Field names must match the receiver's request model exactly; `origin` and `extraction_method` are validated server-side against closed enums |
 | **Read by** | The `system-workflows` app (`atlanhq/atlan-system-workflows-app`, `app/continuous_preflight/api.py`), which holds the only writer principal for the tenant's `apps.system-workflows` Iceberg namespace and derives the table's own columns from `payload` |
@@ -517,6 +518,34 @@ pass or a failure, and must not branch on `source_state`, which is the
 source's own display label. The strings are shipped values: renaming one is a
 breaking change for the UI and the dashboards, adding one is not.
 
+## The gate row's decision (`gate_decision`, `gate_decision_reason`)
+
+| | |
+|---|---|
+| **Produced by** | `gate_outcome_row()` in `application_sdk/execution/_temporal/preflight_gate.py` (the log view of the gate's `OutcomeRow`; the keys are written by `GateFields` in `application_sdk/preflight/outcome.py`), from the `GateAction` that `gate_action()` returns and the gate enforces (the activity and the workflow frame each call it once per decision); the vocabularies are `GateDecision` and `GateReason` in `application_sdk/preflight/policy.py` |
+| **Shape** | Two keys on the `Preflight gate outcome` log row. `gate_decision` is `blocked` / `proceeded` (`deferred` is in the vocabulary, but a deferring attempt emits no row). `gate_decision_reason` is the `GateReason` value of the `gate_action()` table row that decided: `ready`, `soft_posture`, `blocking_category`, `non_blocking_category`, `unidentifiable_connection`, `duplicate_workflow`, `gate_broken`, `deprecated_fail_open`, `warmup_posture` (`retried_category` and `storage_retry` are deferrals, so no row carries them). Present on every row the worker gate decided on; absent on a `skipped` row, which ran no gate |
+| **Read by** | Dashboards built on the gate row (connector-pulse's preflight boards). Additive: a reader that ignores the keys sees the row it always did |
+| **Pinned by** | `TestTheVocabulary`, `TestTheActivityRow` and `TestTheWorkflowFrameRow` in `tests/unit/execution/test_preflight_gate_decision.py`; the warmup rows in `TestUnavailable` and `TestTheCeiling` in `tests/unit/execution/test_preflight_warmup.py` |
+
+A NOT_READY verdict reads the same whether the gate stopped the run or let it
+go on: soft mode, a hard gate on a category it does not block on, and a
+`warmup_exhausted` row under either warmup posture all carry it. `outcome`
+already says `blocked` or `would_block` for a verdict, but not for
+`warmup_exhausted`, and reading it as a decision needs the category policy.
+`gate_decision` states the decision directly, and `gate_decision_reason` names
+why, so a reader never re-derives the policy.
+
+Only the worker gate writes these keys. The interactive surfaces, HTTP
+`/workflows/v1/check` (including the hosted `/check`) and the SDR
+`sdr:preflight_check` activity, return the handler's verdict and decide no run,
+so their `Preflight check outcome` rows and the `/check` response never carry
+them. The host's SDK version can also differ from the worker's, so a decision
+reported there could disagree with the one the run got.
+
+The strings are shipped values: renaming one is a breaking change for the
+dashboards, adding one is not. The persisted preflight-results row
+(`payload.preflight`, above) does not carry the decision.
+
 ## The streaming event-trigger contract (`trigger_config` keys ↔ `$.event.*` args)
 
 This one runs **both ways**, which is why it is here rather than only in the
@@ -525,7 +554,7 @@ produces the event shape an app's DAG reads through paths the toolkit renders.
 
 | | |
 |---|---|
-| **Produced by (toolkit → AE)** | The `triggers.events[].trigger_config` block rendered by `contract-toolkit/src/App.pkl` and `NativeApp.pkl` from `EventTriggerConfig` |
+| **Produced by (toolkit → AE)** | The `triggers.events[].trigger_config` block rendered by `contract-toolkit/src/App.pkl` from `EventTriggerConfig` |
 | **Produced by (AE → app)** | `event_context` in `automation_engine/workflows/streaming_batch.py`, constructed there and nowhere else; `workflows/executor.py` forwards it unchanged into `$.event.*` |
 | **Key (toolkit → AE)** | `streaming_enabled`, `ack_paths`; `max_retries` is deliberately **not** rendered under streaming |
 | **Key (AE → app)** | Exactly four: `batch_key` (always set), `batch` (the events inline, or `null` above AE's inline cap), `event_count`, `topic` |
@@ -590,6 +619,68 @@ separately:
 - **A legacy payload is unchanged on the wire**, and its serialized form gains
   no key. Legacy probing, and the FND-4407 single-key fallback that keeps a
   value the store rejects, are removed only once no legacy payload remains.
+
+## The sealed `agent_json` (`agent-json-envelope`) and the worker's public key
+
+| | |
+|---|---|
+| **Produced by** | The worker: `agent_json_public_key` on `worker_start` (`WorkerStartEventData`) and the same key as flat strings `agent_json_key_alg` / `_kid` / `_pub` / `_kem_kid` / `_kem_pub` / `_since` on every `token_refresh` (`WorkerTokenRefreshEventData`), both from `application_sdk/credentials/envelope.py`. Heracles (interactive `sdr:*` dispatch) and the Automation Engine (`resolve_agent_json`): the envelope |
+| **Read by** | event-ingress, which copies a valid key into the agent's Heracles `specs` as the same six flat strings; Heracles and the Automation Engine, which seal for that key; `AgentCredentialSpec.sealed` and `open_agent_spec` here |
+| **Key** | `agent_json` = `{"agent-name", "agent-type", "agent-json-envelope": <envelope>}`. v2 envelope = `{"v": 2, "alg": "X25519-MLKEM768-HKDF-SHA256-A256GCM", "kid": <kem_kid>, "epk", "kem_ct", "iv", "ct"}`; v1 envelope = `{"v": 1, "alg": "X25519-HKDF-SHA256-A256GCM", "kid", "epk", "iv", "ct"}`. Public key (`worker_start`) = `{"v": 2, "alg": "X25519-MLKEM768-HKDF-SHA256-A256GCM", "kid", "pub", "kem_kid", "kem_pub", "since"}`, where `kid`/`pub` are the v1 X25519 values. `token_refresh`: `agent_json_key_alg` = `X25519-HKDF-SHA256-A256GCM` (v1, unchanged), `agent_json_key_kid`, `agent_json_key_pub`, `agent_json_key_kem_kid`, `agent_json_key_kem_pub`, `agent_json_key_since` (unix seconds, decimal string); all strings, all empty without a key. Byte-level format in the `envelope.py` module docstring |
+| **Pinned by** | `tests/unit/credentials/test_envelope.py`, including the cross-language vectors in `tests/unit/credentials/data/agent_json_envelope_vectors.json` (`vectors`: v1; `v2_vectors`: v2), which Heracles and the Automation Engine test against too |
+
+Every SDR worker of a deployment derives the same keys from its OAuth client
+secret (or `ATLAN_SDR_AGENT_JSON_KEY_SEED`), and only the public halves leave
+it, so sealing needs no stored key and no new route to Atlan.
+
+**Threat model.** Sealing protects the configuration from anyone who can read
+Temporal history or the event payloads that carry it. It does not protect it
+from someone with access to Atlan's identity provider, which holds the OAuth
+client secret the keys derive from, unless the customer sets
+`ATLAN_SDR_AGENT_JSON_KEY_SEED`. v2 adds ML-KEM-768 to X25519, so a recorded
+history stays sealed unless both are broken.
+
+Rollout rules, because the producers and the reader ship separately:
+
+- **Seal only for a worker that reported a key.** No `agent_json_key_*`
+  in the agent's `specs` means no usable key was reported: an SDK without
+  this reader, or a current SDK that holds no secret or could not derive its
+  key. Either way that worker gets the plaintext `agent_json`, as before. Heracles replaces `specs` on
+  every registration, so a downgraded worker drops back to plaintext by
+  itself.
+- **Seal with the strongest suite the specs allow.** `kem_pub` and `kem_kid`
+  present, and `kem_kid` equal to the first 16 characters of unpadded
+  base64url(SHA-256(`pub` || `kem_pub`)): v2. Otherwise the v1 fields: v1.
+  Otherwise plaintext, counted and logged by the sender. Never drop the v1
+  fields: released senders read only them.
+- **The routing keys stay in the clear.** Heracles routes on `agent-name`,
+  and the Automation Engine's preflight checks `agent-type`. Workflow code here
+  routes a sealed spec to the agent path without opening it: `is_populated()`
+  is True for a named sealed spec, so app code that routes on it keeps
+  working once the sender seals. Resolution decides on the opened spec, so a
+  sealed name-only placeholder is treated like a plaintext one.
+- **Open only in activity code.** The workflow input, every activity input the
+  SDK copies it into (`credential_ref`), and the preflight snapshot carry
+  ciphertext; the opened spec stays in the activity's memory.
+- **`token_refresh` keeps the key current.** `worker_start` is sent once per
+  boot and never retried, so event-ingress syncs the agent's key `specs` to
+  what each `token_refresh` reports: a lost `worker_start`, a rotated client
+  secret or a downgrade (no key reported) heals within one refresh. The six
+  fields are empty strings, never absent, on an SDK that has them, so the
+  payload stays all strings. During a rolling rotation old and new replicas
+  report different keys: event-ingress applies a report whose kids differ
+  from the stored ones only if its `since` is not older than the stored one.
+- **A changed key is retryable; a damaged envelope is not.** A run sealed for
+  a `kid` the worker does not hold (current, or previous via
+  `ATLAN_SDR_AGENT_JSON_PREVIOUS_KEY_SEED`) fails with the retryable
+  `AgentJsonKeyMismatchError` (`application_sdk.credentials.errors`, code
+  `AUTH_AGENT_JSON_KEY_MISMATCH`, a `CredentialError`), so a retry can reach a
+  replica that holds the key. A malformed or tampered envelope fails with the
+  non-retryable `CredentialParseError`.
+- **A worker that holds a key and receives plaintext says so**: a warning and
+  the counter `sdr_agent_json_plaintext_received_total`.
+- **Changing the format means a new `v`.** Keep accepting the previous one
+  until no producer emits it.
 
 ## The worker's activity-slot limit gauge (`temporal_worker_activity_slots_limit`)
 
@@ -670,3 +761,20 @@ LM refuses any value but `common-api-server-e2e`. Renaming the key on one side
 is silent: LM sees no key, treats the release as an ordinary canary and serves
 the app from its own pods, which tests the PR code but not on a host. The
 contract test above is what guards the key.
+
+## The resolved app names (`names`, `previous_names`)
+
+| | |
+|---|---|
+| **Produced by** | The contract toolkit (`contract-toolkit/src/App.pkl`: `renderNames`, `atlanYamlNames`, `previousNamesOf`), from the marketplace `name`, the tile names and the root contract's `legacy` block (ADR-0026) |
+| **Served at** | `app/generated/[<ep>/]manifest.json` → `names` (and `previous_names`); `atlan.yaml` → `names` (with `by_entrypoint` on a bundle) and `previous_names` |
+| **Key** | `names`: `app`, `registered_app_name`, `entrypoint` (bundle only), `step_name`, `workflow_type`, `task_queue_prefix`, `connector_config_name`, `persistent_name`, and `streaming_workflow_type` on a streaming entrypoint. Each is the name the app runs on: its `legacy` entry, else a deprecated hand-set value, else the derived one. `previous_names`: only in a switch-over release (`legacy { switchOver = true }`), generated, never declared: each `names` key whose value the `legacy` block changed, plus `node_app_names`; `atlan.yaml` nests the per-entrypoint ones under `by_entrypoint` |
+| **Read by** | The SDK (FND-6319), which reads the names it runs on from the manifest; the platform's switch-over migration hooks (FND-6317), which read `previous_names`; the marketplace reads `atlan.yaml` and ignores the keys today |
+| **Pinned by** | `contract-toolkit/tests/legacy_names_test.pkl` and the committed example outputs under `contract-toolkit/examples/` |
+
+`names` holds resolved values: each is the `legacy` entry where there is one, else the
+derived value, so a reader never re-derives a name. `registered_app_name` is the
+registered App name, not a step name; the DAG nodes' `app_name` keeps meaning the
+step name. The SDK's `AppManifest` ignores unknown keys, so an older SDK reading a
+manifest with `names` is unaffected. Renaming a key, or changing a value from resolved to
+derived-only, breaks every reader above.

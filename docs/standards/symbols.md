@@ -134,7 +134,7 @@ A decorator cannot reach a member: it is an assignment in a class body.
 
 ```python
 class DataframeType(str, Enum):
-    __deprecated_members__ = {
+    __deprecated_members__: ClassVar[dict[str, str]] = {
         "daft": "DataframeType.daft is deprecated; use DataframeType.pandas — "
                 "will be removed in v4.0.0.",
     }
@@ -143,7 +143,8 @@ class DataframeType(str, Enum):
     daft = "daft"
 ```
 
-The dunder name keeps `EnumMeta` from reading the mapping as a member. See
+The dunder name keeps `EnumMeta` from reading the mapping as a member, and the
+`ClassVar` annotation marks it as class metadata for ruff's RUF012. See
 `application_sdk/common/types.py`.
 
 ### A module-level constant → `_DEPRECATED_CONSTANTS` + `deprecated_module_getattr`
@@ -205,6 +206,35 @@ Four constraints make this readable by the tooling, and all four matter:
 
 `tests/unit/test_deprecation.py` fails if a module next to a
 `_DEPRECATED_CONSTANTS` table defines `def __getattr__` itself.
+
+#### Two removal versions in one module
+
+A module has one table and one `remove_in`. When it already serves aliases
+with one horizon and you deprecate more names with another, do not move
+`remove_in`: that changes the date on every name already in the table. Write
+each new entry as one complete notice string that names its own version:
+
+```python
+_DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
+    "GATE_RETRY": (  # takes remove_in below
+        "gate_retry_policy(GATE_ATTEMPTS_DEFAULT)",
+        "the policy built from an app's declared attempts",
+    ),
+    "GATE_BLOCKING_CATEGORIES": (  # one string, not a tuple
+        "GATE_BLOCKING_CATEGORIES is deprecated; use "
+        "application_sdk.preflight.policy.BLOCKING instead — the gate's "
+        "published category policy (FND-4100). Will be removed in v4.0.0."
+    ),
+}
+```
+
+`gen-deprecations` keeps a notice's own removal version and adds `remove_in`
+only to a notice that has none. A string entry has no dotted replacement, so
+the factory cannot import the value from it: list each such name in a `_LAZY`
+map of `(module, attribute)` and resolve it with
+`_deprecation.lazy_resolver(_LAZY)`. The symbol gate reads the same map to
+follow each name to its definition. `execution/_temporal/preflight_gate.py`
+does both (FND-4122).
 
 ### A deprecated parameter, default or mode → `warn_deprecated`
 

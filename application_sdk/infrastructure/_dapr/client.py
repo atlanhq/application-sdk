@@ -5,7 +5,7 @@ import warnings
 from typing import Any
 
 import httpx
-import orjson
+import msgspec
 from typing_extensions import deprecated
 
 from application_sdk import _deprecation
@@ -129,7 +129,7 @@ class DaprStateStore:
                 key=key,
             )
             if data:
-                return orjson.loads(data)
+                return msgspec.json.decode(data)
             return None
         # conformance: ignore[E004] re-raises as typed StateStoreUnavailableError with cause chain; traceback preserved
         except Exception as e:
@@ -157,6 +157,13 @@ class DaprStateStore:
                 cause=e,
             ) from e
 
+    @deprecated(
+        "DaprStateStore.list_keys is deprecated and will be removed in v4.0.0. A Dapr "
+        "state store cannot list keys, so DaprStateStore.list_keys always raises "
+        "DaprListKeysUnsupportedError. Track the keys you need explicitly in a "
+        "saved state document instead: save() one key whose value lists them, "
+        "and load() it back."
+    )
     async def list_keys(self, prefix: str = "") -> list[str]:
         """List keys via Dapr.
 
@@ -213,8 +220,8 @@ def dapr_error_detail(exc: Exception) -> str | None:
     if not text:
         return None
     try:
-        body = orjson.loads(text)
-    except orjson.JSONDecodeError:
+        body = msgspec.json.decode(text)
+    except (msgspec.DecodeError, UnicodeDecodeError):
         body = None  # a non-JSON body is returned verbatim below
     if isinstance(body, dict) and (body.get("errorCode") or body.get("message")):
         code = body.get("errorCode") or "unknown"
@@ -371,6 +378,45 @@ def _backend_error(name: str, message: object) -> str:
     return re.sub(rf"(?<![\w-]){re.escape(name)}(?![\w-])", "", backend_error)
 
 
+def _keyless_status_error(exc: httpx.HTTPStatusError) -> httpx.HTTPStatusError:
+    """*exc* with text that names only the status, for a classified error's cause.
+
+    A cause's ``str()`` reaches the classified error's ``str()``, a wrapping
+    error's ``cause_repr`` and the wire, and the redactor does not mask a URL
+    path. httpx's text carries the request URL, whose path ends in the secret
+    key. The request and response stay attached; callers still chain the
+    original with ``raise ... from``.
+    """
+    return httpx.HTTPStatusError(
+        f"HTTP {exc.response.status_code}", request=exc.request, response=exc.response
+    )
+
+
+def _secret_error_detail(name: str, exc: Exception) -> str:
+    """What a failed secret fetch said, without the secret key.
+
+    Becomes the classified error's message, which reaches ``str()``, logs and
+    a wrapping error's ``cause_repr``, none of which redact a key in free text.
+    So Dapr's ``failed getting secret with key <k> ...`` wrapper and the key
+    are removed (:func:`_backend_error`), and an httpx error is reduced to its
+    status code: its text carries the request URL, whose path ends in the key.
+    Any other exception is named by type only, since its text is unknown.
+    """
+    if not isinstance(exc, httpx.HTTPStatusError):
+        return type(exc).__name__
+    status = exc.response.status_code
+    try:
+        body = msgspec.json.decode(exc.response.content)
+    # conformance: ignore[E009] a non-JSON body is reported by status only; its text may carry the key
+    except (msgspec.DecodeError, UnicodeDecodeError):
+        body = None
+    if not isinstance(body, dict):
+        return f"HTTP {status}"
+    code = body.get("errorCode") or "unknown"
+    backend = _backend_error(name, body.get("message")).strip()
+    return f"HTTP {status}, dapr errorCode={code}: {backend}".rstrip(": ")
+
+
 def _is_secret_absent_message(name: str, message: object) -> bool:
     """Whether an ``ERR_SECRET_GET`` message says the key *name* doesn't exist."""
     return _SECRET_ABSENT_MESSAGE_RE.search(_backend_error(name, message)) is not None
@@ -386,9 +432,9 @@ def is_secret_absent_response(name: str, response: httpx.Response) -> bool:
     if response.status_code < 500:
         return False
     try:
-        body = orjson.loads(response.content)
+        body = msgspec.json.decode(response.content)
     # conformance: ignore[E009] a non-JSON body is not a not-found answer; the caller replays it
-    except orjson.JSONDecodeError:
+    except (msgspec.DecodeError, UnicodeDecodeError):
         return False
     return (
         isinstance(body, dict)
@@ -464,28 +510,30 @@ def classify_secret_fetch_error(name: str, exc: Exception) -> SecretStoreError:
             body = _dapr_secrets_error_body(exc) or {}
             code = body.get("errorCode")
             if code == _ERR_SECRET_STORES_NOT_CONFIGURED:
-                return SecretStoreUnavailableError(name, cause=exc)
+                return SecretStoreUnavailableError(
+                    name, cause=_keyless_status_error(exc)
+                )
             if code == _ERR_SECRET_GET:
                 if _is_secret_absent_message(name, body.get("message")):
                     return SecretNotFoundError(name)
                 if _is_secret_transient_message(name, body.get("message")):
                     return SecretStoreTransientError(
-                        f"Secret store failed to return the secret: {dapr_error_detail(exc)}",
+                        f"Secret store failed to return the secret: {_secret_error_detail(name, exc)}",
                         secret_name=name,
-                        cause=exc,
+                        cause=_keyless_status_error(exc),
                         retryable=True,
                     )
                 if _is_secret_denied_message(name, body.get("message")):
                     return SecretStoreAccessDeniedError(
-                        f"Secret store denied access to the secret: {dapr_error_detail(exc)}",
+                        f"Secret store denied access to the secret: {_secret_error_detail(name, exc)}",
                         secret_name=name,
-                        cause=exc,
+                        cause=_keyless_status_error(exc),
                         retryable=False,
                     )
                 return SecretStoreError(
-                    f"Secret store failed to return the secret: {dapr_error_detail(exc)}",
+                    f"Secret store failed to return the secret: {_secret_error_detail(name, exc)}",
                     secret_name=name,
-                    cause=exc,
+                    cause=_keyless_status_error(exc),
                     retryable=True,
                 )
         # A 4xx, or a 5xx that isn't either recognized code, is a definitive
@@ -497,12 +545,16 @@ def classify_secret_fetch_error(name: str, exc: Exception) -> SecretStoreError:
         # retry_past_dapr_cold_start — which dispatches on ColdStartRaceError
         # type, not this flag.
         return SecretStoreError(
-            f"Failed to get secret: {exc}",
+            f"Failed to get secret: {_secret_error_detail(name, exc)}",
             secret_name=name,
-            cause=exc,
+            cause=_keyless_status_error(exc),
             retryable=False,
         )
-    return SecretStoreError(f"Failed to get secret: {exc}", secret_name=name, cause=exc)
+    return SecretStoreError(
+        f"Failed to get secret: {_secret_error_detail(name, exc)}",
+        secret_name=name,
+        cause=exc,
+    )
 
 
 class DaprSecretStore:
@@ -531,7 +583,7 @@ class DaprSecretStore:
           — returns the JSON string value directly.
         * **Multi-key** (``multiValued: true`` in Dapr component config):
           ``{"user": "u", "pass": "p"}`` — serialises the dict as a JSON
-          string so callers can ``json.loads`` it uniformly.
+          string so callers can ``msgspec.json.decode`` it uniformly.
 
         This mirrors v2's ``SecretStore._process_secret_data`` which
         handled both formats transparently.
@@ -550,7 +602,7 @@ class DaprSecretStore:
             # Multi-key: Dapr returned individual key-value pairs
             # (e.g. {"username": "real", "password": "pw"}).
             # Serialise as JSON so the caller can parse uniformly.
-            return orjson.dumps(result).decode()
+            return msgspec.json.encode(result).decode()
         except SecretNotFoundError:
             raise
         # conformance: ignore[E004] re-raises as typed SecretStore(Unavailable)Error via the shared classifier; cause chain preserved
@@ -643,7 +695,7 @@ class DaprPubSub:
         """
         # Outside the try: a caller's bad value is not a broker outage (FND-5458).
         NonJsonValueError.check(data, target=topic, operation="publish")
-        body = orjson.dumps(data).decode()
+        body = msgspec.json.encode(data).decode()
         try:
             await self._client.publish_event(
                 pubsub_name=self._pubsub_name,

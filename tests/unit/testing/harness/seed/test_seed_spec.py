@@ -151,10 +151,10 @@ class TestNdjsonShape:
     """What publish and the validator actually decode."""
 
     def test_records_are_flattened_into_attributes_with_no_guid(self) -> None:
-        import orjson
+        import msgspec
 
         lines = ndjson_bytes(skeleton_assets(_resolved())).splitlines()
-        record = orjson.loads(lines[0])
+        record = msgspec.json.decode(lines[0])
         assert record["typeName"] == "Database"
         assert "guid" not in record
         assert record["attributes"]["qualifiedName"] == (
@@ -165,10 +165,10 @@ class TestNdjsonShape:
         """Where connector ``serialize_entity`` puts them, and where
         ``from_atlas_json`` looks — the strict decoder reads only
         ``relationshipAttributes`` and would drop them."""
-        import orjson
+        import msgspec
 
         lines = ndjson_bytes(skeleton_assets(_resolved())).splitlines()
-        schema = orjson.loads(lines[1])
+        schema = msgspec.json.decode(lines[1])
         assert schema["attributes"]["database"]["uniqueAttributes"] == {
             "qualifiedName": "default/snowflake/1787587123106596/ANALYTICS"
         }

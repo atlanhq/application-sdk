@@ -16,7 +16,7 @@ class CrawlerAppInputContract(ExtractionInput):
         "publish_dry_run",
     }
 
-    crawler_credential: CredentialRef | None = None
+    bundle_crawler_credential: CredentialRef | None = None
     output_dir: str = ""
     """Directory for output JSONL files."""
     checkpoint_dir: str = ""

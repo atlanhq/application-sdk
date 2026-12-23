@@ -20,7 +20,7 @@ from application_sdk.app.base import (
 from application_sdk.app.entrypoint import (
     EntryPointMetadata,
 )
-from application_sdk.contracts.base import Input
+from application_sdk.contracts.base import Input, Output, PublishInputMixin
 from application_sdk.execution._temporal.app_workflow import (
     _validate_workflow_input,
     generate_workflow_class,
@@ -39,6 +39,10 @@ class _GateEligibleInput(Input, allow_unbounded_fields=True):
     extraction_method: str = ""
     credential_guid: str = ""
     agent_json: _Any = None
+
+
+class _PubOut(PublishInputMixin, Output):
+    pass
 
 
 # =============================================================================
@@ -165,6 +169,47 @@ class TestGenerateWorkflowClass:
         assert results == ["ran:hi"]
         on_complete.assert_awaited_once()
 
+    async def test_run_restores_a_continue_with_carry(self) -> None:
+        """Fetch failures carried across a hop reach the merge and the stamped count."""
+
+        class CarryApp(App):
+            async def run(self, input: _BLDXInput) -> _PubOut:
+                return _PubOut()
+
+        ep = self._make_ep(_BLDXInput, _PubOut)
+        with (
+            mock.patch(
+                "application_sdk.app.base.workflow.run", side_effect=lambda f: f
+            ),
+            mock.patch(
+                "application_sdk.app.base.workflow.defn",
+                side_effect=lambda **_: lambda c: c,
+            ),
+        ):
+            wf_cls = generate_workflow_class(CarryApp, ep)
+
+        info_mock = mock.MagicMock(run_id="run-2", workflow_id="wf-1")
+        carry = {"runs": ["run-1"], "metrics": {"fetch-failures": 3}, "lines": [3]}
+        with (
+            self._patched_workflow_layer(info_mock),
+            mock.patch(
+                "application_sdk.app.base.workflow.memo_value", return_value=carry
+            ),
+            mock.patch.object(CarryApp, "on_complete", new_callable=mock.AsyncMock),
+            mock.patch(
+                "application_sdk.execution._temporal.app_workflow._merge_fetch_failures"
+            ) as merge,
+            mock.patch(
+                "application_sdk.observability.correlation.get_correlation_context",
+                return_value=None,
+            ),
+        ):
+            out = await wf_cls.run(mock.MagicMock(), _BLDXInput(value="hi"))
+
+        assert merge.await_args.args[1].runs == ("run-1",)
+        assert merge.await_args.args[1].lines == (3,)
+        assert out.fetch_failure_count == 3
+
     async def test_run_raw_dict_payload_is_validated_into_typed_model(self) -> None:
         """A raw wire payload (dict) is validated into the typed contract before the
         entry method runs — the entry point still receives a typed model, so the
@@ -275,6 +320,12 @@ class TestGenerateWorkflowClass:
         stack.enter_context(
             mock.patch("application_sdk.app.base.workflow.info", return_value=info_mock)
         )
+        # No fetch failures carried in from a continue_with hop.
+        stack.enter_context(
+            mock.patch(
+                "application_sdk.app.base.workflow.memo_value", return_value=None
+            )
+        )
         # Preflight gate (HYP-1883) runs at the head of _run; these tests target
         # the entry-method path, so disable the gate via the unpatched branch.
         stack.enter_context(
@@ -330,9 +381,111 @@ class TestGenerateWorkflowClass:
         ):
             await wf_cls.run(mock.MagicMock(), _BLDXInput())
 
-        assert exc.value.__cause__ is not None
-        assert isinstance(exc.value.__cause__, ValueError)
+        # FND-6125: the cause is the redacted mirror of the original, keeping
+        # its class name as the wire type, never the original exception.
+        assert isinstance(exc.value.__cause__, ApplicationError)
+        assert exc.value.__cause__.type == "ValueError"
         assert getattr(exc.value, "non_retryable", None) is True
+
+    async def _run_raising(self, err: Exception) -> BaseException:
+        """Fail a generated workflow's ``run()`` with ``err``; return what ``_run`` raises."""
+        from application_sdk.execution.errors import ApplicationError
+
+        class _FailingApp(App):
+            async def run(self, input: _BLDXInput) -> _BLDXOutput:
+                raise err
+
+        ep = self._make_ep(_BLDXInput, _BLDXOutput)
+        with (
+            mock.patch(
+                "application_sdk.app.base.workflow.run", side_effect=lambda f: f
+            ),
+            mock.patch(
+                "application_sdk.app.base.workflow.defn",
+                side_effect=lambda **_: lambda c: c,
+            ),
+        ):
+            wf_cls = generate_workflow_class(_FailingApp, ep)
+
+        info_mock = mock.MagicMock(run_id="rid", workflow_id="wfid")
+        with (
+            self._patched_workflow_layer(info_mock),
+            mock.patch.object(_FailingApp, "on_complete", new_callable=mock.AsyncMock),
+            mock.patch(
+                "application_sdk.observability.correlation.get_correlation_context",
+                return_value=None,
+            ),
+            pytest.raises(ApplicationError) as exc,
+        ):
+            await wf_cls.run(mock.MagicMock(), _BLDXInput())
+        return exc.value
+
+    @pytest.mark.parametrize("kind", ["app_error", "plain"])
+    async def test_run_failure_is_redacted_and_capped_on_every_link(
+        self, kind: str
+    ) -> None:
+        """FND-6125: a failure escaping ``run()`` reaches history redacted.
+
+        The workflow-side translation used to build its ``ApplicationError``
+        from ``str(e)`` verbatim and chain the original exception, so a DSN in
+        an error escaping ``run()`` landed in workflow history and the
+        Temporal UI in full, while the same error raised in a ``@task`` was
+        redacted at the activity boundary.
+        """
+        from application_sdk.errors.leaves import InvalidInputError
+        from application_sdk.execution.errors import ApplicationError
+
+        dsn = "postgres://svc:hunter2@db/x?password=abc123"
+        padding = "x" * 20_000
+        driver_error = RuntimeError(f"driver could not connect to {dsn}")
+        err: Exception
+        if kind == "app_error":
+            err = InvalidInputError(message=f"bad source {dsn} {padding}")
+            wire_type = "InvalidInputError"
+        else:
+            err = ValueError(f"bad source {dsn} {padding}")
+            wire_type = "ValueError"
+        err.__cause__ = driver_error
+
+        raised = await self._run_raising(err)
+
+        assert isinstance(raised, ApplicationError)
+        assert raised.type == wire_type
+        assert raised.non_retryable is True
+        links: list[BaseException] = []
+        link: BaseException | None = raised
+        while link is not None:
+            links.append(link)
+            link = link.__cause__
+        # Non-vacuous: the driver error's link is there, as its mirror.
+        assert [getattr(x, "type", None) for x in links][-1] == "RuntimeError"
+        for link in links:
+            assert isinstance(link, ApplicationError), link
+            assert "hunter2" not in link.message
+            assert "abc123" not in link.message
+            assert len(link.message) < 4_000
+        assert "chars elided]" in raised.message
+
+    async def test_run_failure_whose_details_raise_keeps_its_own_type(self) -> None:
+        """FND-6125: a broken ``to_failure_details()`` costs the details, not the run.
+
+        Unguarded, the secondary error escaped the workflow as a non-Temporal
+        exception, which fails the workflow task, and Temporal retries the task
+        instead of failing the run.
+        """
+        from application_sdk.errors.leaves import InvalidInputError
+        from application_sdk.execution.errors import ApplicationError
+
+        class _BrokenDetailsError(InvalidInputError):
+            def to_failure_details(self):  # type: ignore[no-untyped-def]
+                raise TypeError("evidence is not serialisable")
+
+        raised = await self._run_raising(_BrokenDetailsError(message="bad input"))
+
+        assert isinstance(raised, ApplicationError)
+        assert raised.type == "_BrokenDetailsError"
+        assert raised.details == ()
+        assert raised.non_retryable is True
 
     async def test_run_reuses_binding_from_wf_init(self) -> None:
         """When __init__ already bound the instance to the run, _run does not

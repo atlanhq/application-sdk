@@ -23,7 +23,8 @@ it (see :class:`RecordSkipped`).
 Each call:
 
 * appends one NDJSON line ``{record_id, entity_type, reason, detail, record}``
-  to the activity's local skipped-records file (written off the event loop);
+  to the activity's local skipped-records file (written off the event loop),
+  with ``detail`` cut to 2 KB of UTF-8 (see :func:`skip_record`);
 * adds ``skipped-records`` and ``skipped-records-<reason>`` to the run metrics;
 * logs one warning naming only ``record_id``, ``entity_type`` and ``reason`` —
   never the record, which is customer source data.
@@ -55,13 +56,13 @@ import hashlib
 import re
 import tempfile
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import ClassVar, Final
 
-import orjson
+import msgspec
 from pydantic import BaseModel
 
 from application_sdk._logging import get_logger
@@ -120,6 +121,42 @@ SKIPPED_RECORDS_FILE: Final = "skipped-records.ndjson"
 # burst of skips costs one thread hop per chunk rather than one per record.
 _FLUSH_BYTES: Final = 64 * 1024
 _UNSAFE_KEY_CHARS = re.compile(r"[^A-Za-z0-9._-]")
+
+#: Caps the UTF-8 size of one line's ``detail``, marker included. The line
+#: *count* is capped by :data:`MAX_SKIPPED_RECORDS`; this caps the free text
+#: in each line, so one ``detail=str(exc)`` holding a whole HTTP error body
+#: cannot inflate a sink's memory or the merged file.
+_MAX_DETAIL_BYTES: Final = 2048
+
+
+def _truncation_marker(dropped: int) -> str:
+    return f"…[truncated {dropped} bytes]"
+
+
+def _cap_detail(detail: str | None) -> str | None:
+    """``detail`` cut to at most :data:`_MAX_DETAIL_BYTES` of UTF-8. Never raises.
+
+    A ``detail`` within the cap is returned unchanged. A longer one is cut on a
+    character boundary and ends with ``…[truncated N bytes]``, N being the
+    UTF-8 bytes cut; the result, marker included, fits the cap. Recording the
+    item matters more than its text, so a long ``detail`` is never an error.
+    """
+    if not isinstance(detail, str) or len(detail) * 4 <= _MAX_DETAIL_BYTES:
+        # None, a caller's non-str (serialised as before), or too few
+        # characters to exceed the cap even at 4 bytes each.
+        return detail
+    # surrogatepass: a lone surrogate must not make the cap itself raise.
+    encoded = detail.encode("utf-8", "surrogatepass")
+    total = len(encoded)
+    if total <= _MAX_DETAIL_BYTES:
+        return detail
+    # Reserve room for the widest marker: ``dropped`` never exceeds ``total``.
+    room = _MAX_DETAIL_BYTES - len(_truncation_marker(total).encode())
+    # "ignore" drops only the codepoint split at the cut (and any surrogate,
+    # which is not valid UTF-8), so the head stays valid text.
+    head = encoded[:room].decode("utf-8", "ignore")
+    dropped = total - len(head.encode())
+    return head + _truncation_marker(dropped)
 
 
 class SkipReason(StrEnum):
@@ -205,7 +242,8 @@ class RecordSkipped(Exception):
         reason: Why the record was skipped. Fixed per leaf.
         record_id: A non-sensitive identifier for the record.
         entity_type: The entity the record would have become, e.g. ``"Table"``.
-        detail: Optional specifics for the reviewer; reaches the file only.
+        detail: Optional specifics for the reviewer; reaches the file only,
+            capped there like :func:`skip_record`'s ``detail``.
     """
 
     reason: ClassVar[SkipReason]
@@ -507,6 +545,17 @@ def _new_sink() -> SkippedRecordSink:
     )
 
 
+def _readable_record(value: object) -> object:
+    """Keep skipped binary fields readable instead of base64 encoding them."""
+    if isinstance(value, (bytes, bytearray)):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _readable_record(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_readable_record(v) for v in value]
+    return value
+
+
 def _serialize(
     record: SkippableRecord,
     reason: SkipReason,
@@ -519,18 +568,20 @@ def _serialize(
         if isinstance(record, BaseModel)
         else dict(record)
     )
-    return orjson.dumps(
-        {
-            "record_id": record_id,
-            "entity_type": entity_type,
-            "reason": reason.value,
-            "detail": detail,
-            "record": payload,
-        },
-        # Source rows carry driver types orjson does not know (Decimal, bytes):
-        # the file is for a person to read, so their string form is enough.
-        default=str,
-        option=orjson.OPT_APPEND_NEWLINE | orjson.OPT_NON_STR_KEYS,
+    return (
+        msgspec.json.encode(
+            {
+                "record_id": record_id,
+                "entity_type": entity_type,
+                "reason": reason.value,
+                "detail": _cap_detail(detail),
+                "record": _readable_record(payload),
+            },
+            # Source rows can also carry other driver-specific types.
+            # the file is for a person to read, so their string form is enough.
+            enc_hook=str,
+        )
+        + b"\n"
     )
 
 
@@ -554,7 +605,9 @@ async def skip_record(
         record_id: A non-sensitive identifier for the record (a source key or
             name), used in the warning log and the file.
         entity_type: The entity the record would have become, e.g. ``"Table"``.
-        detail: Optional specifics for the reviewer. Written to the file only.
+        detail: Optional specifics for the reviewer. Written to the file only,
+            cut to 2 KB of UTF-8 with a ``…[truncated N bytes]`` marker when
+            longer; a long ``detail`` never raises.
 
     Raises:
         TypeError: If ``reason`` is not a :class:`SkipReason`.
@@ -645,10 +698,20 @@ def _append_capped(part: Path, merged: Path, room: int) -> int:
 
 @dataclass(frozen=True)
 class MergeResult:
-    """What :func:`merge_run_skips` (or the fetch-failure merge) produced."""
+    """What :func:`merge_run_skips` (or the fetch-failure merge) produced.
+
+    ``earlier_outside`` is the lines outside the cap (scoped fetch-failure
+    lines, kept or not) the appender read from each of the
+    ``earlier_run_prefixes``' parts, in order.
+    """
 
     key: str | None
     kept: int
+    earlier_outside: tuple[int, ...] = ()
+
+
+#: Object-store listings ``merge_run_log`` runs at once for a long chain.
+_LIST_CONCURRENCY: Final = 16
 
 
 @dataclass(frozen=True)
@@ -691,14 +754,39 @@ async def merge_run_skips(run_prefix: str, scratch_dir: str) -> MergeResult:
     return await merge_run_log(run_prefix, scratch_dir, SKIPPED_RECORDS_LAYOUT)
 
 
+#: Appends one downloaded part to the merged file: ``(part, merged file, room)``
+#: -> (lines in the cap, lines kept outside it[, lines outside it read]).
+#: The third value is optional so a two-value appender written against 3.65
+#: keeps working; without it, the lines kept outside the cap count as read.
+_PartAppender = Callable[[Path, Path, int], "tuple[int, int] | tuple[int, int, int]"]
+
+
+def _capped_only(part: Path, merged: Path, room: int) -> tuple[int, int, int]:
+    return _append_capped(part, merged, room), 0, 0
+
+
 async def merge_run_log(
-    run_prefix: str, scratch_dir: str, layout: RunLogLayout
+    run_prefix: str,
+    scratch_dir: str,
+    layout: RunLogLayout,
+    append: _PartAppender | None = None,
+    earlier_run_prefixes: Sequence[str] = (),
 ) -> MergeResult:
     """Concatenate one run log's parts into one capped file and register the artifact.
 
     Parts are merged in key order. At most :data:`MAX_SKIPPED_RECORDS` lines
     are kept. Returns ``key=None`` when there were no parts to merge, in which
     case no artifact is added.
+
+    ``append`` replaces the default per-part copy when a log keeps some lines
+    outside the cap (the fetch-failures log keeps every scoped line). It is
+    then called for every part, even once the cap is full.
+
+    ``earlier_run_prefixes`` are the prefixes of earlier runs of the same
+    workflow (a ``continue_with`` chain). Their parts are merged first, in
+    the given order, then this run's; the merged file is written under
+    ``run_prefix`` only. The prefixes are listed at most
+    :data:`_LIST_CONCURRENCY` at a time.
     """
     from application_sdk._runtime.offload import (  # noqa: PLC0415 — keep the workflow sandbox import set small
         run_in_thread,
@@ -709,27 +797,44 @@ async def merge_run_log(
         upload_file,
     )
 
-    parts = sorted(await list_data_keys(f"{run_prefix}/{layout.parts_dir}/"))
+    gate = asyncio.Semaphore(_LIST_CONCURRENCY)
+
+    async def _list(prefix: str) -> list[str]:
+        async with gate:
+            return sorted(await list_data_keys(f"{prefix}/{layout.parts_dir}/"))
+
+    # gather returns in argument order: earlier runs first, in chain order.
+    listed = await asyncio.gather(
+        *(_list(prefix) for prefix in (*earlier_run_prefixes, run_prefix))
+    )
+    earlier = len(earlier_run_prefixes)
+    earlier_outside = [0] * earlier
+    parts = [(owner, key) for owner, found in enumerate(listed) for key in found]
     if not parts:
-        return MergeResult(key=None, kept=0)
+        return MergeResult(key=None, kept=0, earlier_outside=tuple(earlier_outside))
 
     work = Path(scratch_dir) / f"{layout.artifact}-merge"
     merged = work / layout.file_name
     await run_in_thread(work.mkdir, parents=True, exist_ok=True)
     await run_in_thread(merged.write_bytes, b"")  # truncate a retried attempt's file
 
-    kept = 0
-    for index, part_key in enumerate(parts):
-        room = MAX_SKIPPED_RECORDS - kept
-        if room <= 0:
+    kept = capped = 0
+    for index, (owner, part_key) in enumerate(parts):
+        room = MAX_SKIPPED_RECORDS - capped
+        if room <= 0 and append is None:
             break
         local_part = work / f"part-{index}.ndjson"
         await download_file(part_key, local_path=local_part)
-        kept += await run_in_thread(_append_capped, local_part, merged, room)
+        counts = await run_in_thread(append or _capped_only, local_part, merged, room)
+        in_cap, outside = counts[0], counts[1]
+        read = counts[2] if len(counts) > 2 else outside
+        if owner < earlier:
+            earlier_outside[owner] += read
+        capped, kept = capped + in_cap, kept + in_cap + outside
 
     key = f"{run_prefix}/{layout.file_name}"
     await upload_file(key, local_path=merged)
     get_outputs().add_artifact(
         Artifact(name=layout.artifact, path=key, display_name=layout.display_name)
     )
-    return MergeResult(key=key, kept=kept)
+    return MergeResult(key=key, kept=kept, earlier_outside=tuple(earlier_outside))

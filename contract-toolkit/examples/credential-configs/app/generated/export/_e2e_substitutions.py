@@ -6,7 +6,7 @@ from application_sdk.testing.e2e.substitutions import MustacheSubstitutions
 from pydantic import Field
 
 
-class ExportMustacheSubstitutions(MustacheSubstitutions):
+class CredentialConfigsExportMustacheSubstitutions(MustacheSubstitutions):
     delivery_credential_guid: str = Field(
         default="",
         alias="{{delivery-credential-guid}}",

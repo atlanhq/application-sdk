@@ -1,0 +1,46 @@
+/// Hyphenated-entrypoint example — a bundle whose entrypoint name has a hyphen.
+///
+/// `usage-stats` is the entrypoint's wire name: the SDK routes on it and reads
+/// its manifest and setup form under `app/generated/usage-stats/`. A kebab-case
+/// directory is not a Python package, so the input package (`_input.py` and its
+/// `__init__.py`) is written to `app/generated/usage_stats/` instead, and
+/// `from app.generated.usage_stats._input import UsageStatsAppInputContract`
+/// imports. The app copies or moves nothing.
+///
+/// `lineage` has no hyphen, so its two directories are the same one.
+///
+/// Generated layout:
+///   atlan.yaml
+///   app.yaml
+///   app/generated/usage-stats/hyphenated-entrypoint-usage-stats.json  ← setup form, wire-name dir
+///   app/generated/usage-stats/manifest.json
+///   app/generated/usage-stats/_e2e_base.py
+///   app/generated/usage_stats/__init__.py        ← importable input package
+///   app/generated/usage_stats/_input.py
+///   app/generated/lineage/hyphenated-entrypoint-lineage.json
+///   app/generated/lineage/manifest.json
+///   app/generated/lineage/_e2e_base.py
+///   app/generated/lineage/__init__.py
+///   app/generated/lineage/_input.py
+amends "../../src/App.pkl"
+
+import "usage-stats.pkl" as UsageStats
+import "lineage.pkl" as Lineage
+
+name = "hyphenated-entrypoint"
+displayName = "Hyphenated Entrypoint Example"
+icon = "https://assets.atlan.com/assets/fullscreen-open.svg"
+hasCredentialConfig = false
+
+entrypoints {
+  new Entrypoint {
+    name = "usage-stats"
+    displayName = "Usage Stats"
+    contract = UsageStats
+  }
+  new Entrypoint {
+    name = "lineage"
+    displayName = "Lineage"
+    contract = Lineage
+  }
+}

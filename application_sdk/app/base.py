@@ -34,7 +34,11 @@ from application_sdk._context_errors import (  # re-exported; defined in the api
 )
 from application_sdk._runtime import run_holds
 from application_sdk._runtime.offload import run_in_thread
-from application_sdk.app._app_config_validation import validate_app_config
+from application_sdk._storage_keys import has_unsafe_segment
+from application_sdk.app._app_config_validation import (
+    resolve_preflight_posture,
+    validate_app_config,
+)
 from application_sdk.app._ep_registration import (
     _apply_app_registration,
     _build_entry_points,
@@ -112,9 +116,18 @@ from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.observability.observability import AtlanObservability
 from application_sdk.outputs import Metric, get_outputs
 from application_sdk.outputs.fetch_failures import (
+    _FETCH_FAILURES_CARRY_MEMO,
     FETCH_FAILURES_LAYOUT,
+    FETCH_FAILURES_SCOPED_TRUNCATED_METRIC,
+    FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC,
     FETCH_FAILURES_TRUNCATED_METRIC,
+    FETCH_FAILURES_UNPERSISTED_METRIC,
+    _clear_incomplete_marker,
+    _FetchFailureCarry,
+    _ScopedFirst,
+    _write_incomplete_marker,
 )
+from application_sdk.preflight.policy import Posture
 from application_sdk.storage import _app_tasks
 from application_sdk.storage._app_tasks import _cleanup_ref_key
 from application_sdk.version import __version__ as _SDK_VERSION
@@ -251,6 +264,35 @@ def _format_build_identity() -> str:
 #: can change for the life of the container, so the workflow-side call sites
 #: below do no work and stay sandbox-safe.
 _BUILD_IDENTITY = _format_build_identity()
+
+
+def _is_run_id_segment(value: str) -> bool:
+    """Whether *value* can name one run directory under a workflow's prefix."""
+    return (
+        bool(value)
+        and "/" not in value
+        and "\\" not in value
+        and not has_unsafe_segment(value)
+    )
+
+
+def _earlier_run_losses(
+    prefixes: list[str], expected: list[int], read: dict[str, int]
+) -> tuple[int, int]:
+    """Compare the scoped lines each earlier run uploaded with those the merge read.
+
+    Returns (scoped lines missing, runs that differ). A run whose prefix was
+    not read (an unsafe or repeated ID) read nothing. Unscoped lines are not
+    compared: a lost one protects nothing. Raises ``ValueError`` when the
+    lists differ in length, which leaves the pending marker.
+    """
+    short = missing_runs = 0
+    for prefix, lines in zip(prefixes, expected, strict=True):
+        got = read.pop(prefix, 0)
+        if got != lines:
+            short += max(0, lines - got)
+            missing_runs += 1
+    return short, missing_runs
 
 
 def _safe_log(level: str, message: str, **attrs: object) -> None:
@@ -459,9 +501,13 @@ class _RunOnWorker:
     app_name: str
     """The App the run's tasks ran under, which names its scratch directory."""
 
-    keep_scratch_dir: bool = False
+    keep_local_files: bool = False
     """Whether some task of the run here ran with the run's cleanup off, so
-    its scratch directory stays, as ``cleanup_files`` would leave it."""
+    the run's local files on this worker stay when it is released: its
+    scratch directory, as ``cleanup_files`` would leave it, and the local
+    files of the ``FileReference`` objects it tracked. The run's pinned flag
+    decides, not this worker's ``APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR``:
+    a pool-queue worker is its own deployment with its own environment."""
 
 
 #: Every run a task of which started on this worker and that has not been
@@ -506,14 +552,15 @@ def _note_run_on_worker(run: tuple[str, str], app_name: str, *, cleanup: bool) -
         run: ``(workflow_id, run_id)`` of the run.
         app_name: The App the task runs under.
         cleanup: The run's end-of-run cleanup flag, as pinned on the run.
-            ``False`` keeps the run's scratch directory here.
+            ``False`` keeps the run's scratch directory and tracked local
+            files here.
     """
     with _app_state_lock:
         known = _runs_on_worker.get(run)
         if known is None:
-            _runs_on_worker[run] = _RunOnWorker(app_name, keep_scratch_dir=not cleanup)
+            _runs_on_worker[run] = _RunOnWorker(app_name, keep_local_files=not cleanup)
         elif not cleanup:
-            known.keep_scratch_dir = True
+            known.keep_local_files = True
 
 
 async def _drop_run_if_nothing_to_release(run: tuple[str, str]) -> bool:
@@ -542,7 +589,7 @@ async def _drop_run_if_nothing_to_release(run: tuple[str, str]) -> bool:
             return False
         path = (
             None
-            if known.keep_scratch_dir
+            if known.keep_local_files
             else _checked_run_scratch_dir(run, known.app_name)
         )
     if path is not None and await run_in_thread(os.path.lexists, path):
@@ -641,9 +688,8 @@ async def _release_run_state(
     """Release *run*'s state on this worker.
 
     Removes the run's app-state slot, deletes the local files of the
-    ``FileReference`` objects it tracked (when cleanup is enabled, as for
-    ``cleanup_files``) and the run's scratch directory on this worker (unless
-    the run's pinned cleanup was off), and closes every value that has
+    ``FileReference`` objects it tracked and the run's scratch directory on
+    this worker (unless the run's pinned cleanup was off), and closes every value that has
     ``aclose()`` or ``close()`` — a cached client, a connection pool. Called
     by the worker's run-state sweeper once Temporal reports the run closed,
     and for every remaining run at worker shutdown. Each failure is logged and
@@ -678,11 +724,23 @@ async def _release_run_state(
         return
     scratch_owner = (
         None
-        if keep_scratch_dir or held or known is None or known.keep_scratch_dir
+        if keep_scratch_dir or held or known is None or known.keep_local_files
         else known.app_name
     )
+    # A slot no task here recorded a run for (app state set outside a task's
+    # start) has no pinned flag to go by: this worker's env decides.
+    delete_tracked_files = (
+        env_bool("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR", True)
+        if known is None
+        else not known.keep_local_files
+    )
     release = asyncio.create_task(
-        _release_slot(run, slot or {}, scratch_owner=scratch_owner),
+        _release_slot(
+            run,
+            slot or {},
+            scratch_owner=scratch_owner,
+            delete_tracked_files=delete_tracked_files,
+        ),
         name="app-state-release",
     )
     _releases_in_flight.add(release)
@@ -750,12 +808,37 @@ async def _remove_run_scratch_dir(run: tuple[str, str], app_name: object) -> Non
         )
 
 
+def _remove_tracked_paths(paths: list[str]) -> None:
+    """Delete each tracked local file or directory that exists; runs in a thread.
+
+    The checks run in the same thread as the deletes, so the event loop makes
+    one hop for the batch and touches the disk not at all. A path that cannot
+    be removed is logged and the rest are still removed.
+    """
+    for path in paths:
+        try:
+            if os.path.isdir(path):
+                shutil.rmtree(path)
+            elif os.path.lexists(path):
+                os.remove(path)
+        except OSError:
+            _task_logger.warning(
+                "Failed to delete a tracked local path of a closed run",
+                exc_info=True,
+            )
+
+
 async def _release_slot(
-    run: tuple[str, str], slot: dict[str, Any], *, scratch_owner: str | None
+    run: tuple[str, str],
+    slot: dict[str, Any],
+    *,
+    scratch_owner: str | None,
+    delete_tracked_files: bool,
 ) -> None:
     """Delete a removed slot's local files and close its values.
 
-    The local files are the ``FileReference`` paths the slot tracked and, when
+    The local files are the ``FileReference`` paths the slot tracked, when
+    *delete_tracked_files* (the run's pinned cleanup flag), and, when
     *scratch_owner* names the run's App, the run's scratch directory on this
     worker.
     """
@@ -763,24 +846,19 @@ async def _release_slot(
         TRACKED_FILE_REFS_KEY,
     )
 
-    cleanup_enabled = env_bool("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR", True)
     tracked_refs = slot.get(TRACKED_FILE_REFS_KEY) or ()
-    if tracked_refs and cleanup_enabled:
-        for ref in tracked_refs:
-            local_path: str | None = getattr(ref, "local_path", None)
-            if not local_path:
-                continue
-            for path in (local_path, local_path + ".sha256"):
-                try:
-                    if os.path.isdir(path):
-                        await run_in_thread(shutil.rmtree, path)
-                    elif os.path.lexists(path):
-                        await run_in_thread(os.remove, path)
-                except OSError:
-                    _task_logger.warning(
-                        "Failed to delete a tracked local path of a closed run",
-                        exc_info=True,
-                    )
+    if tracked_refs and delete_tracked_files:
+        paths = [
+            path
+            for ref in tracked_refs
+            if (local_path := getattr(ref, "local_path", None))
+            for path in (local_path, local_path + ".sha256")
+        ]
+        if paths:
+            # One thread call for the whole batch: a run can track thousands
+            # of refs, most already gone, and a hop per path would cost a
+            # pool round trip each.
+            await run_in_thread(_remove_tracked_paths, paths)
 
     if scratch_owner is not None:
         await _remove_run_scratch_dir(run, scratch_owner)
@@ -1122,10 +1200,41 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     The expiry is app-level, not per-alias. A contract-carrying app declares the
     same value as the manifest block's ``removal_version``; K015 compares them."""
 
+    preflight_posture: ClassVar[Posture] = Posture()
+    """The app's preflight posture: every per-app preflight setting, in one value.
+
+    A :class:`~application_sdk.preflight.policy.Posture`. Every field defaults
+    to the SDK default, so declare only what changes::
+
+        preflight_posture = Posture(gate_mode=PreflightGateMode.HARD)
+
+        preflight_posture = Posture(
+            gate_mode=PreflightGateMode.HARD,
+            gate_timeout_seconds=250,
+            gate_max_attempts=1,
+        )
+
+    It replaces the seven ``preflight_*`` ClassVars below, which still work
+    until v4.0.0: a class that sets one gets its posture built from them, on top
+    of the posture it inherits, and a DeprecationWarning. A class that declares
+    this gets those seven names set from it, so code reading
+    ``MyApp.preflight_gate_mode`` keeps seeing the declared value. Declare one
+    or the other on a class, not both; when both are declared this one wins.
+    Inherited like any ClassVar: a subclass that declares nothing keeps its
+    parent's posture.
+
+    :attr:`one_workflow_per_connection` is a separate setting: it guards a
+    connection's saved state in every posture, so it is not part of the
+    posture."""
+
     preflight_gate_mode: ClassVar["PreflightGateMode | Literal['hard', 'soft']"] = (
         "soft"
     )
     """Preflight gate posture, a :class:`~application_sdk.handler.contracts.PreflightGateMode`.
+
+    .. deprecated:: 3.64
+        Use ``preflight_posture = Posture(gate_mode=...)``. Will be removed in
+        v4.0.0.
 
     Soft (default) never blocks — a ``NOT_READY`` verdict lets the run proceed
     and is emitted as ``outcome="would_block"`` on the gate outcome event so it
@@ -1150,12 +1259,19 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     or the deprecated fail-open categories: a probe that
     overruns :attr:`preflight_gate_timeout_seconds` and an untyped handler crash
     (``INTERNAL``) are reported, a missing credential typed ``NOT_FOUND`` blocks.
-    Failures of the gate's own plumbing (secret
+    A hard gate that proceeds on a ``NOT_READY`` verdict because of its
+    category logs a warning once per entrypoint (``INTERNAL`` aside, which is
+    the intended fallback for an unclassified failure); conformance F021 flags
+    the same check statically. Failures of the gate's own plumbing (secret
     store outage, rate limit, worker unavailable) always fail open, in both
     postures — a platform blip must not fail a healthy run."""
 
     preflight_gate_timeout_seconds: ClassVar[int] = 150
     """Seconds the preflight handler gets to run all its checks.
+
+    .. deprecated:: 3.64
+        Use ``preflight_posture = Posture(gate_timeout_seconds=...)``. Will be removed in
+        v4.0.0.
 
     Clamped to 5-300s. Note this bounds the *whole* handler call, not each check —
     one slow probe can consume the budget and leave the rest unrun. The SDK
@@ -1177,6 +1293,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     preflight_gate_max_attempts: ClassVar[int] = 2
     """Attempts the gate activity may take. Clamped to 1-3.
 
+    .. deprecated:: 3.64
+        Use ``preflight_posture = Posture(gate_max_attempts=...)``. Will be removed in
+        v4.0.0.
+
     In hard mode a ``SOURCE_UNAVAILABLE`` or ``RATE_LIMITED`` failure is
     retried: it blocks only on the final attempt, so a source unreachable or
     rate-limited for a moment gets the next attempt to answer. Every other source fault, handler crash and budget
@@ -1190,6 +1310,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
 
     preflight_warmup_ceiling_seconds: ClassVar[int] = 600
     """How long the gate waits, from gate start, for the source's warmup.
+
+    .. deprecated:: 3.64
+        Use ``preflight_posture = Posture(warmup_ceiling_seconds=...)``. Will be removed in
+        v4.0.0.
 
     Read only when a run's first :meth:`Handler.warmup
     <application_sdk.handler.base.Handler.warmup>` probe is not ``READY`` —
@@ -1207,6 +1331,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     preflight_warmup_probe_timeout_seconds: ClassVar[int] = 10
     """How long one ``warmup`` probe should take on warm compute.
 
+    .. deprecated:: 3.64
+        Use ``preflight_posture = Posture(warmup_probe_timeout_seconds=...)``. Will be removed in
+        v4.0.0.
+
     Passed to the handler as ``WarmupInput.probe_timeout_seconds`` and enforced
     around each probe; it also sizes each poll activity. Floor 1s, at most the
     ceiling."""
@@ -1214,6 +1342,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     preflight_warmup_mode = PreflightGateMode.SOFT
     """Whether a warmup that never got ready blocks the run, independent of
     :attr:`preflight_gate_mode`.
+
+    .. deprecated:: 3.64
+        Use ``preflight_posture = Posture(warmup_mode=...)``. Will be removed in
+        v4.0.0.
 
     Applies to the two outcomes the gate attributes to the source's compute:
     ``UNAVAILABLE`` and the ceiling. ``SOFT`` (default) reports them and lets
@@ -1251,6 +1383,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
 
     preflight_verify_storage: ClassVar[bool] = False
     """Also verify the run's artifact object store(s) in the preflight gate.
+
+    .. deprecated:: 3.64
+        Use ``preflight_posture = Posture(verify_storage=...)``. Will be removed in
+        v4.0.0.
 
     ``False`` (default) keeps the gate source-only. ``True`` opts in to probing
     every store the run will upload artifacts to — a write, a HEAD, and a
@@ -1338,6 +1474,9 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     # Set by the generated workflow for each run: the stored refs read off
     # every task's input and result, for cleanup_storage. None outside one.
     _run_stored_refs: "_RunStoredRefs | None" = None
+    # Set by the generated workflow for each run: the fetch-failure state
+    # earlier runs of a continue_with chain carried in. Empty outside one.
+    _fetch_failures_carried: _FetchFailureCarry = _FetchFailureCarry()
     # BLDX-878: inter-app calls deactivated pending review.
     # _client: "WorkflowAppClient | None" = None
     _task_context: "TaskExecutionContext | None" = None
@@ -1361,8 +1500,12 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         # Before the registered-skip: a template or abstract base reports its
         # own bad declarations too. Warn-only until v4.0.0. Not in the
         # workflow sandbox, which re-imports app modules on every run.
-        if not workflow.unsafe.in_sandbox():
+        in_sandbox = workflow.unsafe.in_sandbox()
+        if not in_sandbox:
             validate_app_config(cls)
+        # Always, the sandbox included: the workflow reads the posture there.
+        # Only the deprecation warning is skipped in the sandbox.
+        resolve_preflight_posture(cls, warn=not in_sandbox)
 
         # Skip if already registered (check own __dict__ only, not inherited)
         if cls.__dict__.get("_app_registered", False):
@@ -1577,6 +1720,13 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
             async with self.holding_progress("full table scan", timeout=7200):
                 rows = await self.run_in_thread(cursor.execute, sql)
 
+        Every keyword reaches ``func``, so this method takes no deadline of its
+        own. To stop waiting after a deadline, call the module-level
+        :func:`~application_sdk.execution.heartbeat.run_in_thread` with
+        ``offload_timeout=``: on expiry it fires the call's cancel handle, counts
+        the call stranded, and raises ``TimeoutError``. A deadline frees the
+        caller, not the thread, so ``func`` still needs a driver-level timeout.
+
         Args:
             func: Blocking function to run. Bind a
                 :class:`~application_sdk.execution.heartbeat.CancelHandle` to it
@@ -1762,6 +1912,11 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         beginning with the provided input. Useful for long-running Apps that
         process data incrementally to avoid Temporal history size limits.
 
+        Fetch failures recorded so far cross the hop in the memo (see
+        :class:`~application_sdk.outputs.fetch_failures._FetchFailureCarry`), so
+        the final run's ``fetch_failure_count`` and merged file cover every
+        run of the chain. Call this, not ``workflow.continue_as_new``.
+
         This method does not return — it signals the framework to restart
         execution as a new workflow run with a clean history.
 
@@ -1784,10 +1939,12 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
             correlation_id=self.correlation_id,
         )
 
-        workflow.continue_as_new(
-            args=[input],
-            memo={"correlation_id": self.correlation_id},
-        )
+        memo: dict[str, object] = {"correlation_id": self.correlation_id}
+        # Memo only, no new command: replay-safe without a patch marker.
+        carry = self._fetch_failures_carried.next_memo(self.run_id, get_outputs())
+        if carry is not None:
+            memo[_FETCH_FAILURES_CARRY_MEMO] = carry
+        workflow.continue_as_new(args=[input], memo=memo)
 
     # =========================================================================
     # Framework-provided storage tasks
@@ -2227,11 +2384,16 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         Scheduled by the workflow after ``run()`` returns, and only when the
         run's ``fetch-failures`` metric is above zero. Concatenates the
         per-activity parts under ``{run prefix}/fetch-failures/parts/`` into
-        ``{run prefix}/fetch-failures.ndjson`` (capped at
-        ``MAX_SKIPPED_RECORDS`` lines), adds it as the run artifact
-        ``fetch-failures``, and records ``fetch-failures-truncated`` for every
-        failure that was counted but neither kept nor lost to a storage
-        failure. See ``application_sdk.outputs.fetch_failures``.
+        ``{run prefix}/fetch-failures.ndjson`` (every distinct scoped line, up
+        to ``MAX_SCOPED_FETCH_FAILURES``, plus at most ``MAX_SKIPPED_RECORDS``
+        unscoped ones), adds it as the run artifact ``fetch-failures``, and
+        records ``fetch-failures-truncated`` for every failure that was counted
+        but neither kept nor lost to a storage failure.
+        ``{run prefix}/fetch-failures.incomplete.json`` is written before the
+        merge (``pending``), overwritten with the missing *scoped* counts when
+        a scoped line may be missing, and deleted otherwise: a lost unscoped
+        line protects nothing, so it is a metric only. See
+        ``application_sdk.outputs.fetch_failures``.
         """
         from application_sdk.execution import (  # noqa: PLC0415 — circular: execution/__init__.py loads _temporal which imports app.base
             build_output_path,
@@ -2241,14 +2403,85 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         )
         from application_sdk.outputs.skipped import merge_run_log  # noqa: PLC0415
 
+        run_prefix, scratch_dir = build_output_path(), run_temp_dir()
+        # Earlier runs of a continue_with chain sit beside this one under the
+        # workflow's prefix (the run ID is the last segment of
+        # WORKFLOW_OUTPUT_PATH_TEMPLATE). A run ID that is not one safe key segment (the
+        # memo it came from is client-settable) is not read: its scoped lines
+        # count as lost.
+        workflow_prefix, _, run_id = run_prefix.rpartition("/")
+        ids = input.earlier_run_ids
+        earlier = [
+            f"{workflow_prefix}/{earlier_id}"
+            for earlier_id in dict.fromkeys(ids)
+            if _is_run_id_segment(earlier_id) and earlier_id != run_id
+        ]
+        # Pessimistic first: if the merge or anything after it fails, the
+        # marker stays and readers treat the file as incomplete.
+        pending: dict[str, object] = {"pending": True}
+        if input.scoped_unpersisted_count:
+            pending["unpersisted"] = input.scoped_unpersisted_count
+        await _write_incomplete_marker(run_prefix, scratch_dir, pending)
+        scoped = _ScopedFirst()
         merged = await merge_run_log(
-            build_output_path(), run_temp_dir(), FETCH_FAILURES_LAYOUT
+            run_prefix,
+            scratch_dir,
+            FETCH_FAILURES_LAYOUT,
+            append=scoped,
+            earlier_run_prefixes=earlier,
         )
-        truncated = max(0, input.failure_count - input.unpersisted_count - merged.kept)
+        short, missing_runs = _earlier_run_losses(
+            [f"{workflow_prefix}/{earlier_id}" for earlier_id in ids],
+            input.earlier_run_lines,
+            dict(zip(earlier, merged.earlier_outside, strict=True)),
+        )
+        # Lost to the line cap only: duplicate and over-bound scoped calls are
+        # not in the file either, but are counted on their own.
+        residual = max(
+            0,
+            input.failure_count
+            - input.unpersisted_count
+            - merged.kept
+            - input.scoped_duplicate_count
+            - input.scoped_truncated_count
+            - scoped.duplicates
+            - scoped.dropped,
+        )
+        # Scoped lines an earlier run uploaded but the merge did not read are
+        # unpersisted; the rest of the residual is classified as in a single
+        # run (truncated), including unscoped lines an earlier run lost.
+        lost = min(short, residual)
+        truncated = residual - lost
+        scoped_dropped = scoped.dropped
         if truncated:
             get_outputs().add_metric(
                 Metric(name=FETCH_FAILURES_TRUNCATED_METRIC, value=truncated)
             )
+        if lost:
+            # Scoped lines, as in a part that failed to upload.
+            for name in (
+                FETCH_FAILURES_UNPERSISTED_METRIC,
+                FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC,
+            ):
+                get_outputs().add_metric(Metric(name=name, value=lost))
+        if scoped_dropped:
+            get_outputs().add_metric(
+                Metric(
+                    name=FETCH_FAILURES_SCOPED_TRUNCATED_METRIC, value=scoped_dropped
+                )
+            )
+        scoped_truncated = input.scoped_truncated_count + scoped_dropped
+        scoped_unpersisted = input.scoped_unpersisted_count + lost
+        if scoped_truncated or scoped_unpersisted or missing_runs:
+            body: dict[str, object] = {
+                "truncated": scoped_truncated,
+                "unpersisted": scoped_unpersisted,
+            }
+            if missing_runs:
+                body["missing_runs"] = missing_runs
+            await _write_incomplete_marker(run_prefix, scratch_dir, body)
+        else:
+            await _clear_incomplete_marker(run_prefix)
         return MergeFetchFailuresOutput(
             key=merged.key, kept=merged.kept, truncated=truncated
         )
@@ -2420,6 +2653,7 @@ async def _run_preflight_gate(
         )
         from application_sdk.errors.categories import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
             Audience,
+            FailureCategory,
         )
         from application_sdk.errors.wire import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
             FailureDetails,
@@ -2429,7 +2663,6 @@ async def _run_preflight_gate(
             WARMUP_TRANSITIONS_MAX,
             PreflightClassification,
             PreflightGateInput,
-            PreflightRowOutcome,
             WarmupOutcome,
             WarmupPoll,
             WarmupTransition,
@@ -2438,7 +2671,6 @@ async def _run_preflight_gate(
             classify_gate_failure,
             coerce_gate_mode,
             frame_death_details,
-            gate_blocks,
             gate_budget_seconds,
             gate_heartbeat_timings,
             gate_outcome_level,
@@ -2455,6 +2687,9 @@ async def _run_preflight_gate(
             warmup_unavailable_details,
             warmup_waiting_details,
         )
+        from application_sdk.handler._preflight_outcome import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
+            PreflightRowOutcome,
+        )
         from application_sdk.handler._warmup import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
             warmup_ceiling_seconds as _warmup_ceiling_seconds,
         )
@@ -2470,10 +2705,33 @@ async def _run_preflight_gate(
             WarmupObservation,
             WarmupState,
         )
+        from application_sdk.preflight.policy import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
+            Attempt,
+            GateAction,
+            GateActionKind,
+            GateVerdict,
+            Posture,
+            VerdictKind,
+            gate_action,
+        )
 
     entry = entrypoint or "<implicit>"
     mode = coerce_gate_mode(gate_mode)
+    warmup_posture = coerce_gate_mode(warmup_mode)
     budget, _ = gate_budget_seconds(budget_seconds)
+    # Every decision this frame makes about the run is gate_action(verdict,
+    # posture, attempt), the same call the gate activity makes: the frame only
+    # classifies what it saw into a GateVerdict, so a category follows one
+    # policy whichever frame sees it (FND-4102). The frame decides after the
+    # activity's retries are spent and the warmup phase has none, so its
+    # attempt is always the final one.
+    posture = Posture(gate_mode=mode, warmup_mode=warmup_posture)
+    final_attempt = Attempt(final=True)
+
+    def _decide(
+        kind: VerdictKind, category: FailureCategory | None = None
+    ) -> GateAction:
+        return gate_action(GateVerdict(kind, category), posture, final_attempt)
 
     def _emit_row(
         outcome: PreflightRowOutcome,
@@ -2482,6 +2740,7 @@ async def _run_preflight_gate(
         duration_ms: float,
         *,
         attempt: int,
+        decision: GateAction | None,
         checks: list[PreflightCheck] | None = None,
         audience: str | None = None,
         primary: FailureDetails | None = None,
@@ -2502,6 +2761,7 @@ async def _run_preflight_gate(
             duration_ms=duration_ms,
             budget_seconds=budget,
             attempt=attempt,
+            decision=decision,
             audience=audience,
             primary=primary,
             tier=tier,
@@ -2522,6 +2782,7 @@ async def _run_preflight_gate(
             PreflightClassification.NOT_RUN,
             0.0,
             attempt=0,
+            decision=None,
         )
 
     if not workflow.patched("preflight-gate"):
@@ -2545,7 +2806,7 @@ async def _run_preflight_gate(
         Re-raises the activity's deliberate block unchanged; otherwise
         classifies from the chain, fails open on the gate's own plumbing, and
         blocks or reports anything attributed to the source, as
-        ``gate_blocks`` decides from the posture and the evidence's category.
+        :func:`gate_action` decides from the posture and the evidence's category.
         """
         # The activity emits the blocked outcome event before it raises; the
         # workflow re-raises the deliberate block unchanged.
@@ -2559,6 +2820,7 @@ async def _run_preflight_gate(
                 failure.classification,
                 _elapsed_ms(),
                 attempt=failure.attempt,
+                decision=_decide(VerdictKind.GATE_BROKEN),
                 audience=Audience.APP_OWNER.value,
                 # The plumbing error's own details[0], read off the chain by
                 # classify_gate_failure when it can be parsed — _plumbing_error
@@ -2572,13 +2834,15 @@ async def _run_preflight_gate(
             )
             return
         evidence = failure.evidence or frame_death_details(e, app_name, budget)
-        blocks = gate_blocks(mode, evidence.category)
+        decision = _decide(VerdictKind.NOT_READY, evidence.category)
+        blocks = decision.action is GateActionKind.BLOCK
         _emit_row(
             PreflightRowOutcome.BLOCKED if blocks else PreflightRowOutcome.WOULD_BLOCK,
             evidence.code,
             failure.classification,
             _elapsed_ms(),
             attempt=failure.attempt,
+            decision=decision,
             checks=failure.checks,
             audience=evidence.audience.value,
             primary=evidence,
@@ -2596,7 +2860,6 @@ async def _run_preflight_gate(
         warmup_probe_timeout_seconds, ceiling
     )
     dispatched_at = workflow.now()
-    warmup_posture = coerce_gate_mode(warmup_mode)
     deadline = dispatched_at + timedelta(seconds=ceiling)
     transitions: list[WarmupTransition] = []
     warmup_s2c, warmup_sc2 = warmup_activity_timeouts(probe_timeout)
@@ -2634,13 +2897,15 @@ async def _run_preflight_gate(
         on the source like any handler raise, so category gating under the
         gate posture."""
         _set_health_line("")
-        blocks = gate_blocks(mode, error.category)
+        decision = _decide(VerdictKind.NOT_READY, error.category)
+        blocks = decision.action is GateActionKind.BLOCK
         _emit_row(
             PreflightRowOutcome.BLOCKED if blocks else PreflightRowOutcome.WOULD_BLOCK,
             error.code,
             PreflightClassification.SOURCE_UNVERIFIABLE,
             _elapsed_ms(),
             attempt=0,
+            decision=decision,
             audience=error.audience.value,
             primary=error,
             tier=CheckTier.WARMUP,
@@ -2768,6 +3033,7 @@ async def _run_preflight_gate(
             PreflightClassification.GATE_BROKEN,
             _elapsed_ms(),
             attempt=0,
+            decision=_decide(VerdictKind.GATE_BROKEN),
             audience=Audience.APP_OWNER.value,
             exc_info=True,
             tier=CheckTier.WARMUP,
@@ -2790,10 +3056,15 @@ async def _run_preflight_gate(
 
     # UNAVAILABLE, or still warming at the ceiling: the WARMUP checks cannot
     # run, and the reason is the source's compute. The warmup posture alone
-    # decides here, not gate_blocks: both are SOURCE_UNAVAILABLE, which
-    # gate_blocks would block on, and waiting for compute is the warmup
+    # decides here, never the category: both are SOURCE_UNAVAILABLE, which a
+    # hard gate would block on, and waiting for compute is the warmup
     # posture's call (FND-3036, FND-3774).
-    blocks = warmup_posture.enforces
+    decision = _decide(
+        VerdictKind.WARMUP_UNAVAILABLE
+        if seen.state is WarmupState.UNAVAILABLE
+        else VerdictKind.WARMUP_EXHAUSTED
+    )
+    blocks = decision.action is GateActionKind.BLOCK
     if seen.state is WarmupState.UNAVAILABLE:
         evidence = warmup_unavailable_details(seen, app_name)
         _emit_row(
@@ -2802,6 +3073,7 @@ async def _run_preflight_gate(
             PreflightClassification.SOURCE_UNVERIFIABLE,
             _elapsed_ms(),
             attempt=0,
+            decision=decision,
             audience=evidence.audience.value,
             primary=evidence,
             tier=CheckTier.WARMUP,
@@ -2816,6 +3088,7 @@ async def _run_preflight_gate(
             PreflightClassification.SOURCE_UNVERIFIABLE,
             _elapsed_ms(),
             attempt=0,
+            decision=decision,
             audience=evidence.audience.value,
             primary=evidence,
             tier=CheckTier.WARMUP,

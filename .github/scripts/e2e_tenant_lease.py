@@ -235,9 +235,10 @@ DEFAULT_POLL_SECONDS = 30
 DEFAULT_TTL_SECONDS = 16800
 # A hosted api app also waits up to 40 min for the common-app-server lease while
 # it holds its own, and its prepare-tenant installs the e2e host (FND-5377): a
-# 40+105+120 min hold. Every waiter on a hosted ref is hosted too, so the TTL
-# stays consistent per ref.
-HOSTED_TTL_SECONDS = 24000
+# 40+109+120 min hold (109 since the Twingate connect grew to 12 min, FND-6223).
+# Every waiter on a hosted ref is hosted too, so the TTL stays consistent per
+# ref.
+HOSTED_TTL_SECONDS = 24300
 
 
 def lease_ref(app: str, cloud: str) -> str:

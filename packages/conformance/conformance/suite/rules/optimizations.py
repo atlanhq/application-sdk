@@ -22,94 +22,25 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="O001",
         canonical_reference=(
-            "atlan-metabase-app app/utils.py — `write_jsonl` and `read_jsonl` "
-            "serialise with `orjson.dumps` / `orjson.loads`, and the stdlib json "
-            "module is imported nowhere under app/. orjson is a core SDK dependency, "
-            "so there is no install cost to paying for the speed."
+            "atlan-metabase-app app/utils.py — write_jsonl and read_jsonl process JSON lines as UTF-8 bytes."
         ),
         scope=RuleScope.BOTH,
-        name="OrjsonOverStdlibJson",
+        name="MsgspecOverStdlibJson",
         tier=EnforcementTier.WARN,
         category="canonical-dependency",
         autofixable=True,
         orthogonal_gate="tests",
         since="0.3.0",
-        rationale=(
-            "orjson is already a core SDK dependency — zero incremental cost — and on hot "
-            "paths the ~10x throughput advantage compounds at fleet scale. WARN (not block) "
-            "because orjson returns bytes not str and has a different option API, and rejects "
-            "deeply nested values and integers above 64 bits, so each "
-            "site needs human judgment before migrating."
-        ),
-        short_description="json.dumps()/json.loads() — prefer orjson (a core SDK dependency, ~10x faster)",
-        full_description=(
-            "``orjson`` is already a core dependency of the application SDK, so it is\n"
-            "available to every app, and it is generally *at least* 10x faster than the\n"
-            "stdlib ``json`` module.  Prefer ``orjson.dumps`` / ``orjson.loads`` for\n"
-            "serialisation on any hot path.\n"
-            "\n"
-            "Only ``json.dumps`` and ``json.loads`` call sites are flagged, and only\n"
-            "when ``json`` resolves to the stdlib module (an ``import json`` /\n"
-            "``import json as …`` / ``from json import dumps|loads`` binding).  Bare\n"
-            "``.json()`` attribute calls (e.g. ``response.json()``) are never flagged.\n"
-            "``json.JSONDecodeError`` handling, ``json.dump``/``json.load`` (file-object\n"
-            "APIs orjson does not provide), and custom ``JSONEncoder`` subclasses are\n"
-            "out of scope.\n"
-            "Python build hooks under ``contract/templates/`` are also out of scope: they\n"
-            "run with system Python before the app's SDK environment is installed, so they\n"
-            "cannot rely on the SDK-provided ``orjson`` dependency.\n"
-            "\n"
-            "Autofixable per-site, not mechanically: ``orjson`` is not a drop-in\n"
-            "replacement.  ``orjson.dumps``\n"
-            "returns ``bytes`` (not ``str``) and has no ``indent=`` / ``sort_keys=``\n"
-            "keyword surface (use ``option=orjson.OPT_INDENT_2 |\n"
-            "orjson.OPT_SORT_KEYS`` for those); ``default=`` may be passed by keyword\n"
-            "or positionally.  It rejects some inputs stdlib accepts, and unit tests\n"
-            "with small values rarely reach them: a value nested 254 or more levels\n"
-            "deep raises ``TypeError: Recursion limit reached``, and an integer above\n"
-            "64 bits cannot be serialized.  A blind\n"
-            "``json.``→``orjson.`` swap silently changes\n"
-            "``str``→``bytes`` and breaks callers — each site needs human judgement.\n"
-            "The encoded bytes also change on any call that does not already pass\n"
-            '``separators=(",", ":")`` and ``ensure_ascii=False``: orjson is always\n'
-            "compact and always writes non-ASCII as UTF-8, with no option for\n"
-            "either.  The parsed value is identical, so tests that compare parsed\n"
-            "JSON pass; a consumer that hashes, commits or byte-compares the output\n"
-            "sees the difference.\n"
-            "\n"
-            "Before swapping a call that serializes source-system or API payloads,\n"
-            "check whether the value can reach those limits.  If it can, do not keep\n"
-            "stdlib ``json`` as a fallback by default.  First ask whether the app\n"
-            "needs the deeply nested part at all.  Source payloads often carry\n"
-            "subtrees the app never reads (for example formula expression trees in a\n"
-            "BI tool's metadata), and dropping them before serialization removes the\n"
-            "limit, shrinks the stored output and keeps the orjson path.  In a prior\n"
-            "incident, a bare swap on such a path turned a successful extract into a\n"
-            "failure on every retry, and the only field in that payload that grows\n"
-            "without bound was a subtree the app stored but never read.  If the app genuinely needs the deeply nested value, or\n"
-            "must carry integers above 64 bits, the site may have to stay on stdlib\n"
-            "``json``.  That is a design decision for a human reviewer, not a\n"
-            "remediated end state: it does not meet *Already correct when*, so the\n"
-            "finding stays open unless the reviewer chooses to suppress it.\n"
-            "\n"
-            "No orjson call reproduces stdlib's default bytes: there is no separators\n"
-            "option, no ``ensure_ascii`` option, ``orjson.dumps`` cannot serialize an\n"
-            "integer above 64 bits, and\n"
-            'rewriting orjson\'s text corrupts string values that contain ``", "``.\n'
-            "So a ``json.dumps`` whose output orjson cannot reproduce, and whose\n"
-            "string is stored as one attribute or field value and hashed or\n"
-            "byte-compared as text outside the app, stays on stdlib ``json`` behind\n"
-            "a directive naming that attribute and where it is compared; see\n"
-            "*Already correct when*.  A ``dumps`` that serializes a whole entity or\n"
-            "document does not qualify.\n"
-        ),
+        rationale="The SDK provides msgspec for fast JSON handling. Check text and binary boundaries before changing an existing consumer.",
+        short_description="Prefer msgspec.json.encode and msgspec.json.decode on hot paths",
+        full_description="Use msgspec.json for runtime JSON. The encoder returns compact UTF-8 bytes. Verify the consumer, custom serialization and exact output before migrating. File APIs and system-Python contract build hooks are excluded. FND-6481.",
         terminal_state=(
             "A justified inline `# conformance: ignore[O001] <reason>` IS the correct "
-            "end state for a `json.dumps` only when all three hold. (1) orjson cannot "
-            "reproduce the call's output: the call does not already pass both "
-            '`separators=(",", ":")` and `ensure_ascii=False`, or its input can hold an '
-            "integer above 64 bits. A call that passes both on 64-bit-safe input is "
-            "byte-identical to `orjson.dumps(...).decode()` and makes the swap. (2) The "
+            "end state for a `json.dumps` only when all three hold. (1) msgspec cannot "
+            "reproduce the call's bytes. Check compact separators and UTF-8 "
+            '(`separators=(",", ":")` and `ensure_ascii=False`), float formatting and any '
+            "integer above 64 bits. A call verified against its actual input is "
+            "byte-identical to `msgspec.json.encode(...).decode()` and makes the swap. (2) The "
             "encoded string is stored as one attribute or field value, and a consumer "
             "outside the app hashes or byte-compares that value as text. (3) The reason "
             "names the attribute key or field and the location (repo and file:line) "
@@ -368,6 +299,7 @@ RULES: tuple[RuleDefinition, ...] = (
         autofixable=True,
         orthogonal_gate="tests",
         since="0.18.0",
+        superseded_by="P074",
         rationale=(
             "A plain string literal carrying an unsubstituted '{app_name}' token "
             "freezes the literal token into whatever it's assigned to instead of the "
@@ -387,9 +319,11 @@ RULES: tuple[RuleDefinition, ...] = (
             "each hit needs a human glance rather than an automatic fail."
         ),
         short_description=(
-            "Hardcoded '{app_name}' left unsubstituted in a plain string literal"
+            "Superseded by P074: Hardcoded '{app_name}' left unsubstituted in a plain string literal"
         ),
         full_description=(
+            "**Superseded by P074 AppNameNotDerived.** A frozen `{app_name}` literal is a name that is not the derived value. P074 reports it now, blocking; O005 no longer reports findings and the ID is kept so existing links resolve. Suppress P074, not O005.\n"
+            "\n"
             "Flags a string ``ast.Constant`` containing the literal substring\n"
             "``{app_name}`` when the token can actually **reach a value** — including\n"
             'the pieces of an escaped-brace f-string: ``f"atlan-{{app_name}}-prod"``\n'
@@ -434,9 +368,61 @@ RULES: tuple[RuleDefinition, ...] = (
             "``app_name`` is\n"
             "actually available in scope — sometimes an f-string is right, sometimes\n"
             "the value needs threading in from a caller first. Suppress with\n"
-            "``# conformance: ignore[O005] <reason>`` for a template resolved by a\n"
+            "``# conformance: ignore[P074] <reason>`` (P074 reports this now;\n"
+            "``ignore[O005]`` suppresses nothing) for a template resolved by a\n"
             "caller in a different file than the one being scanned.\n"
         ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.PRESCRIPTION,
+            target="programs/areas/optimizations.prose.md",
+        ),
+    ),
+    RuleDefinition(
+        id="O007",
+        name="ReplaceOrjson",
+        tier=EnforcementTier.BLOCK,
+        scope=RuleScope.BOTH,
+        orthogonal_gate="tests",
+        canonical_reference="atlan-metabase-app app/utils.py — JSON lines are written as bytes and read one line at a time.",
+        category="canonical-dependency",
+        autofixable=True,
+        since="0.68.0",
+        rationale=(
+            "Downstream applications must run when the SDK removes orjson. The SDK "
+            "provides msgspec.json for JSON input and output. "
+            "Customer impact: once the SDK release that drops orjson is installed, an app "
+            "that still calls orjson and does not declare it itself raises "
+            "ModuleNotFoundError when the module loads, so the worker fails to start and "
+            "every workflow run in the customer's tenant fails before it extracts anything."
+        ),
+        short_description="Replace orjson calls with msgspec.json",
+        full_description="Use msgspec.json.encode and msgspec.json.decode. Review native handling of bytes, Decimal and datetime, exception handling, hooks, flags and raw fragments before changing wire formats. FND-6481.",
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.PRESCRIPTION,
+            target="programs/areas/optimizations.prose.md",
+        ),
+    ),
+    RuleDefinition(
+        id="O008",
+        name="OrjsonImport",
+        tier=EnforcementTier.BLOCK,
+        scope=RuleScope.BOTH,
+        orthogonal_gate="tests",
+        canonical_reference="atlan-metabase-app app/utils.py — the JSONL helpers share a module-level JSON import.",
+        category="canonical-dependency",
+        autofixable=True,
+        since="0.68.0",
+        rationale=(
+            "Downstream applications must run when the SDK removes orjson. The SDK "
+            "provides msgspec.json for JSON input and output. "
+            "Customer impact: once the SDK release that drops orjson is installed, a "
+            "leftover orjson import in an app that does not declare orjson itself fails "
+            "at module load even when nothing calls it, so the worker fails to start and "
+            "every workflow run in the customer's tenant fails. An app that does declare "
+            "it is caught by D019."
+        ),
+        short_description="Remove orjson imports",
+        full_description="Replace uses first (O007), then remove stale imports including aliases and from-imports. The SDK is retiring this dependency. FND-6481.",
         remediation_reference=RemediationReference(
             kind=RemediationKind.PRESCRIPTION,
             target="programs/areas/optimizations.prose.md",

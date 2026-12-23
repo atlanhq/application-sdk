@@ -546,9 +546,9 @@ class WorkerHealthServer:
             status: HTTP status code.
             body: JSON body to send.
         """
-        import orjson  # noqa: PLC0415 — orjson; lazy use only on health metrics
+        import msgspec  # noqa: PLC0415 — msgspec; lazy use only on health metrics
 
-        body_bytes = orjson.dumps(body)
+        body_bytes = msgspec.json.encode(body)
         response = (
             f"HTTP/1.1 {status.value} {status.phrase}\r\n"
             f"Content-Type: application/json\r\n"

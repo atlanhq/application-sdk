@@ -85,27 +85,37 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@v4.9.1
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.7.13"
-          cache: true
+          version: "0.13.10"
 
       - name: Install dependencies
         run: uv sync --all-extras
 
       - name: Run unit tests with coverage
-        run: |
-          uv run coverage run -m pytest tests/unit
-          uv run coverage report --fail-under=0
+        run: uv run pytest --cov --cov-report=term tests/unit
 ```
+
+The step needs `pytest-cov` in the app's dev dependencies (the `dev` group
+`uv sync` installs by default, e.g. `uv add --dev pytest-cov`); without it
+pytest stops with `unrecognized arguments: --cov` before running a test.
+The SDK lists `pytest-cov` only in its own groups, so an app does not get it
+from the SDK. The coverage floor is the app's own: `pytest --cov` reads `source` from
+`[tool.coverage.run]` and fails the run below `fail_under` in
+`[tool.coverage.report]` in the app's `pyproject.toml`.
+Use `pytest --cov`, not `coverage run -m pytest`: `coverage run` traces only
+the parent process, so the coverage of `pytest-xdist` workers is lost. The
+action pins are full commit SHAs, as conformance rule
+[C001](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/docs/rules/ci.md#c001) requires
+(it blocks a mutable tag such as `@v4`).
 
 > The job name and check name don't matter — the gate keys on the run, not
 > on a check label.

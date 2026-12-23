@@ -2,6 +2,267 @@
 
 Releases from earlier major versions are archived in [docs/changelog/](https://github.com/atlanhq/application-sdk/tree/main/docs/changelog), one file per major.
 
+## v3.68.0 (December 22, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.67.0...v3.68.0
+
+### Features
+
+- log an outcome row for every /auth and /metadata call (#5762) (by @Divyanshu-Patel in [91560c3](https://github.com/atlanhq/application-sdk/commit/91560c3))
+- allow store checks under system_apps/ (#5799) (by @mitshah-atlan in [69b3c27](https://github.com/atlanhq/application-sdk/commit/69b3c27))
+
+### Bug Fixes
+
+- count a sealed agent_json spec as populated [FND-6543] (#5766) (by @vaibhavatlan in [9554b4f](https://github.com/atlanhq/application-sdk/commit/9554b4f))
+- keep fetch failures recorded before a continue_with hop [FND-6231] (#5764) (by @chetanchoudhary-atlan in [46d9a0e](https://github.com/atlanhq/application-sdk/commit/46d9a0e))
+
+### Refactoring
+
+- remove the deprecated orjson hooks and drop orjson from the SDK [FND-6527] (#5805) (by @vaibhavatlan in [88ef945](https://github.com/atlanhq/application-sdk/commit/88ef945))
+
+### Chores
+
+- update github-actions (#5741) (by @renovate[bot] in [643d705](https://github.com/atlanhq/application-sdk/commit/643d705))
+- update google-github-actions/auth digest to 9f73408 (#5743) (by @renovate[bot] in [fe443e5](https://github.com/atlanhq/application-sdk/commit/fe443e5))
+- update postgres:19.0 docker digest to d11f64f (#5744) (by @renovate[bot] in [4ec62b1](https://github.com/atlanhq/application-sdk/commit/4ec62b1))
+- update postgres:19.0 docker digest to 063f4a7 (#5745) (by @renovate[bot] in [3cd9fa3](https://github.com/atlanhq/application-sdk/commit/3cd9fa3))
+- update postgres:19.0 docker digest to f8f9045 (#5746) (by @renovate[bot] in [f0ddac1](https://github.com/atlanhq/application-sdk/commit/f0ddac1))
+- update the pinned pkl toolchain to v0.33.2 (#5753) (by @renovate[bot] in [c8d5891](https://github.com/atlanhq/application-sdk/commit/c8d5891))
+- update github-actions (#5748) (by @renovate[bot] in [e036c68](https://github.com/atlanhq/application-sdk/commit/e036c68))
+- update nginx docker tag to v1.31.11 (#5751) (by @renovate[bot] in [eb28947](https://github.com/atlanhq/application-sdk/commit/eb28947))
+- update azure/login digest to dd104cc (#5756) (by @renovate[bot] in [cbff01f](https://github.com/atlanhq/application-sdk/commit/cbff01f))
+- clear 4 vulnerabilities (starlette) (#5755) (by @connectivity-ai[bot] in [a082057](https://github.com/atlanhq/application-sdk/commit/a082057))
+- update linear/linear-release-action action to v0.18.6 (#5761) (by @renovate[bot] in [7000197](https://github.com/atlanhq/application-sdk/commit/7000197))
+- lock file maintenance (#5797) (by @renovate[bot] in [5096cc7](https://github.com/atlanhq/application-sdk/commit/5096cc7))
+- update ruff to v0.17.8 (#5752) (by @renovate[bot] in [a8ae610](https://github.com/atlanhq/application-sdk/commit/a8ae610))
+- update dependency pandera to >=0.37.1,<0.38.0 (#5754) (by @renovate[bot] in [9f69f0b](https://github.com/atlanhq/application-sdk/commit/9f69f0b))
+- update dependency pyatlan to >=11.11.2,<12 (#5803) (by @renovate[bot] in [340d869](https://github.com/atlanhq/application-sdk/commit/340d869))
+
+
+## v3.67.0 (December 18, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.66.0...v3.67.0
+
+### Features
+
+- add list_folders, a one-level listing of the folder names under a prefix [SYSAPPS-1314] (#5733) (by @fyzanshaik-atlan in [60636d6](https://github.com/atlanhq/application-sdk/commit/60636d6))
+- seal SDR agent_json for the worker that opens it (#5701) (by @Lalit3716-atlan in [abfe62a](https://github.com/atlanhq/application-sdk/commit/abfe62a))
+- deprecate the orjson SQL hooks in favour of raw_record_bytes [FND-6483] (#5740) (by @vaibhavatlan in [161124c](https://github.com/atlanhq/application-sdk/commit/161124c))
+
+### Refactoring
+
+- migrate SDK and conformance to msgspec.json [FND-6467] (#5717) (by @vaibhavatlan in [7fe6c24](https://github.com/atlanhq/application-sdk/commit/7fe6c24))
+
+### Documentation
+
+- accept objectstore:// for sensitive files the secret store can't hold (#5732) (by @avinash-ganta in [082f3cb](https://github.com/atlanhq/application-sdk/commit/082f3cb))
+
+### Chores
+
+- update dependency pyatlan to >=11.11.0,<12 (#5716) (by @renovate[bot] in [226f70b](https://github.com/atlanhq/application-sdk/commit/226f70b))
+- update dependency pyatlan to >=11.11.1,<12 (#5727) (by @renovate[bot] in [869cb21](https://github.com/atlanhq/application-sdk/commit/869cb21))
+- update marocchino/sticky-pull-request-comment action to v4 (#5731) (by @renovate[bot] in [8bc6276](https://github.com/atlanhq/application-sdk/commit/8bc6276))
+- update dependency astral-sh/uv to v0.13.14 (#5734) (by @renovate[bot] in [d80f7ff](https://github.com/atlanhq/application-sdk/commit/d80f7ff))
+- update pre-commit hook pyyaml to v6.0.5 (#5735) (by @renovate[bot] in [215ce7d](https://github.com/atlanhq/application-sdk/commit/215ce7d))
+
+
+## v3.66.0 (December 16, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.65.0...v3.66.0
+
+### Features
+
+- RouteE2ETest signs with a scoped OAuth token and checks which build answers [FND-6348] (#5671) (by @hritika-atlan in [75b99cc](https://github.com/atlanhq/application-sdk/commit/75b99cc))
+
+### Bug Fixes
+
+- hold a reference to the background provisioning task so it cannot be garbage-collected [FND-4187] (#5681) (by @cmgrote in [6046f32](https://github.com/atlanhq/application-sdk/commit/6046f32))
+- give every zip() an explicit strict= and keep Pkl code lines aligned after a form feed in a string [FND-4184] (#5685) (by @cmgrote in [bc86b61](https://github.com/atlanhq/application-sdk/commit/bc86b61))
+- read file content off the event loop in the configmap, UI and config-fallback routes [FND-4185] (#5696) (by @cmgrote in [16803be](https://github.com/atlanhq/application-sdk/commit/16803be))
+- publish CVE floors for anyio and urllib3, raise python-multipart to 0.0.31 (#5670) (by @hritika-atlan in [280182d](https://github.com/atlanhq/application-sdk/commit/280182d))
+
+### Chores
+
+- lock file maintenance (#5655) (by @renovate[bot] in [6ddef16](https://github.com/atlanhq/application-sdk/commit/6ddef16))
+- remove 1 resolved allowlist entry (#5661) (by @atlan-app-fleet[bot] in [4535e03](https://github.com/atlanhq/application-sdk/commit/4535e03))
+- remove 1 resolved allowlist entry (#5659) (by @atlan-app-fleet[bot] in [69c6fc3](https://github.com/atlanhq/application-sdk/commit/69c6fc3))
+- lock file maintenance (#5662) (by @renovate[bot] in [b395677](https://github.com/atlanhq/application-sdk/commit/b395677))
+- lock file maintenance (#5664) (by @renovate[bot] in [ace5ab0](https://github.com/atlanhq/application-sdk/commit/ace5ab0))
+- lock file maintenance (#5665) (by @renovate[bot] in [5862cbd](https://github.com/atlanhq/application-sdk/commit/5862cbd))
+- update ruff to v0.17.7 (#5673) (by @cmgrote in [df07c5e](https://github.com/atlanhq/application-sdk/commit/df07c5e))
+- lock file maintenance (#5669) (by @renovate[bot] in [9591149](https://github.com/atlanhq/application-sdk/commit/9591149))
+- lock file maintenance (#5676) (by @renovate[bot] in [b6402ef](https://github.com/atlanhq/application-sdk/commit/b6402ef))
+- bump opentelemetry to 1.46.1/0.67b1 and fastapi to 0.167, migrating off the deprecated otel _logs modules [FND-6358] (#5674) (by @cmgrote in [318a656](https://github.com/atlanhq/application-sdk/commit/318a656))
+- every app name is derived from the marketplace name, superseding ADR-0025 [FND-6316] (#5678) (by @cmgrote in [8cc64b7](https://github.com/atlanhq/application-sdk/commit/8cc64b7))
+- let the crash guard accept pytest-xdist 3.9 counting the crash twice [FND-6366] (#5679) (by @cmgrote in [4d8b185](https://github.com/atlanhq/application-sdk/commit/4d8b185))
+- lock file maintenance (#5677) (by @renovate[bot] in [ab16067](https://github.com/atlanhq/application-sdk/commit/ab16067))
+- enable ruff bugbear (B) rules in application-sdk and the conformance package [FND-4191] (#5688) (by @cmgrote in [f111812](https://github.com/atlanhq/application-sdk/commit/f111812))
+- clear the in-scope RUF findings (stale noqa, and/or precedence, raises patterns) [FND-4189] (#5689) (by @cmgrote in [ac61705](https://github.com/atlanhq/application-sdk/commit/ac61705))
+- resolve every RUF012 mutable class attribute default [FND-4188] (#5691) (by @cmgrote in [0b45290](https://github.com/atlanhq/application-sdk/commit/0b45290))
+- lock file maintenance (#5693) (by @renovate[bot] in [c01c8cb](https://github.com/atlanhq/application-sdk/commit/c01c8cb))
+- lock file maintenance (#5695) (by @renovate[bot] in [e754562](https://github.com/atlanhq/application-sdk/commit/e754562))
+- clear 1 vulnerability (pyyaml) (#5699) (by @connectivity-ai[bot] in [9b4e480](https://github.com/atlanhq/application-sdk/commit/9b4e480))
+- enable ruff ASYNC, with a reasoned noqa on each remaining one-off [FND-4192] (#5697) (by @cmgrote in [4e51d0f](https://github.com/atlanhq/application-sdk/commit/4e51d0f))
+- update dependency fastapi to >=0.168.0,<0.169.0 (#5698) (by @renovate[bot] in [d9709ff](https://github.com/atlanhq/application-sdk/commit/d9709ff))
+- update github-actions (#5708) (by @cmgrote in [309be92](https://github.com/atlanhq/application-sdk/commit/309be92))
+- update postgres:19.0 docker digest to ffa9a69 (#5714) (by @renovate[bot] in [2ffd766](https://github.com/atlanhq/application-sdk/commit/2ffd766))
+- lock file maintenance (#5709) (by @renovate[bot] in [f615fdb](https://github.com/atlanhq/application-sdk/commit/f615fdb))
+- clear 3 vulnerabilities (urllib3) (#5713) (by @connectivity-ai[bot] in [163e94b](https://github.com/atlanhq/application-sdk/commit/163e94b))
+
+
+## v3.65.0 (December 13, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.64.0...v3.65.0
+
+### Features
+
+- run the Temporal gate's handler call through one shared preflight runner [FND-4113] (#5529) (by @cmgrote in [8f2dfdb](https://github.com/atlanhq/application-sdk/commit/8f2dfdb))
+- serve POST /workflows/v1/start in combined mode only [FND-6203] (#5538) (by @cmgrote in [9d31981](https://github.com/atlanhq/application-sdk/commit/9d31981))
+- surface plugins for the runner, with one storage rule, one credential source per surface and per-call app identity [FND-4116] (#5540) (by @cmgrote in [df6392d](https://github.com/atlanhq/application-sdk/commit/df6392d))
+- run HTTP /check and SDR test-connection on the shared preflight runner [FND-4114] (#5564) (by @cmgrote in [dd33708](https://github.com/atlanhq/application-sdk/commit/dd33708))
+- add AEClient.scan_workflow_slugs and deprecate list_workflow_slugs, which no longer returns a cut-off listing as complete [FND-6187] (#5575) (by @cmgrote in [665907a](https://github.com/atlanhq/application-sdk/commit/665907a))
+- give run_in_thread a caller deadline so F011 has an SDK-native fix [FND-4109] (#5583) (by @cmgrote in [6c080be](https://github.com/atlanhq/application-sdk/commit/6c080be))
+- run the standard preflight scenarios against an app's handler on the gate and the hosted app [FND-4105] (#5584) (by @cmgrote in [ba5bffd](https://github.com/atlanhq/application-sdk/commit/ba5bffd))
+- make the blocking-pool width configurable and warn when it is below the per-app cap [FND-6222] (#5595) (by @cmgrote in [137df78](https://github.com/atlanhq/application-sdk/commit/137df78))
+- record fetch-failure scope and mark incomplete files [FND-6231] (#5598) (by @chetanchoudhary-atlan in [006457a](https://github.com/atlanhq/application-sdk/commit/006457a))
+
+### Bug Fixes
+
+- refuse a download of the store root instead of pulling the whole bucket [FND-6122] (#5531) (by @cmgrote in [953d48c](https://github.com/atlanhq/application-sdk/commit/953d48c))
+- answer a failing MCP tool with its error code, never its raw exception text [FND-6188] (#5532) (by @cmgrote in [caca78d](https://github.com/atlanhq/application-sdk/commit/caca78d))
+- redact and cap a failure escaping run() or a @task before it reaches workflow history [FND-6125] (#5536) (by @cmgrote in [f097889](https://github.com/atlanhq/application-sdk/commit/f097889))
+- treat an empty upload storage_path as unset and refuse the store root [FND-6123] (#5539) (by @cmgrote in [5f5ab28](https://github.com/atlanhq/application-sdk/commit/5f5ab28))
+- serve the dev-only local-vault route only on an explicit opt-in [FND-6129] (#5535) (by @cmgrote in [576743e](https://github.com/atlanhq/application-sdk/commit/576743e))
+- redact every AppError evidence value where the wire envelope is built [FND-6127] (#5534) (by @cmgrote in [75175f1](https://github.com/atlanhq/application-sdk/commit/75175f1))
+- strip a flat v2 body's lifted credential keys on /start, not only credentials [FND-6128] (#5533) (by @cmgrote in [5182bdf](https://github.com/atlanhq/application-sdk/commit/5182bdf))
+- fail the SDR activities with the typed, redacted ApplicationError a @task raises [FND-6126] (#5542) (by @cmgrote in [cd96bab](https://github.com/atlanhq/application-sdk/commit/cd96bab))
+- keep ssh_key and other key-bearing fields out of Input._log_summary [FND-6130] (#5541) (by @cmgrote in [cfb192d](https://github.com/atlanhq/application-sdk/commit/cfb192d))
+- refuse a store-root ref in run cleanup instead of deleting the whole deployment store [FND-6120] (#5543) (by @cmgrote in [25d78ad](https://github.com/atlanhq/application-sdk/commit/25d78ad))
+- read FileReference.storage_path the way upload and download do in persist and materialize [FND-6124] (#5548) (by @cmgrote in [80fa13f](https://github.com/atlanhq/application-sdk/commit/80fa13f))
+- refuse a delete_prefix of the store root instead of wiping the whole bucket [FND-6121] (#5558) (by @cmgrote in [fc95696](https://github.com/atlanhq/application-sdk/commit/fc95696))
+- redact every SDK secret name in e2e evidence [FND-6164] (#5560) (by @cmgrote in [57c6dcb](https://github.com/atlanhq/application-sdk/commit/57c6dcb))
+- fail strict asset validation when no assets were found [FND-6163] (#5559) (by @cmgrote in [eddd3fd](https://github.com/atlanhq/application-sdk/commit/eddd3fd))
+- make assert_matches_golden compare null vs absent and bool/int/float strictly [FND-6160] (#5565) (by @cmgrote in [2938938](https://github.com/atlanhq/application-sdk/commit/2938938))
+- read an AE run listing without a data list as unanswered [FND-6186] (#5562) (by @cmgrote in [251aeb6](https://github.com/atlanhq/application-sdk/commit/251aeb6))
+- reject empty required_dag_nodes and fail the DAG gate on an unwatched run [FND-6185] (#5563) (by @cmgrote in [8b3a8a9](https://github.com/atlanhq/application-sdk/commit/8b3a8a9))
+- make MockStateStore answer like DaprStateStore [FND-6162] (#5561) (by @cmgrote in [532dfc1](https://github.com/atlanhq/application-sdk/commit/532dfc1))
+- make the harness Exactly matcher compare bool/int/float strictly inside lists and structs [FND-6161] (#5576) (by @cmgrote in [3cc160f](https://github.com/atlanhq/application-sdk/commit/3cc160f))
+- persist, materialise and demote FileReferences in sets, dataclasses and model extras [FND-6194] (#5577) (by @cmgrote in [0775f0a](https://github.com/atlanhq/application-sdk/commit/0775f0a))
+- report a non-JSON secret-path bundle as a config gap, not a store outage [FND-6135] (#5579) (by @cmgrote in [ce6aaea](https://github.com/atlanhq/application-sdk/commit/ce6aaea))
+- refuse a misrouted run in the preflight gate and SqlApp instead of sending it to the vault GUID [FND-6133] (#5581) (by @cmgrote in [7f08154](https://github.com/atlanhq/application-sdk/commit/7f08154))
+- report an Azure DNS failure, connection reset or timeout as retryable source-unavailable, not an auth error [FND-6193] (#5585) (by @cmgrote in [b6f7584](https://github.com/atlanhq/application-sdk/commit/b6f7584))
+- honour Lazy on list, dict and nested-model FileReference fields [FND-6195] (#5587) (by @cmgrote in [348d7d4](https://github.com/atlanhq/application-sdk/commit/348d7d4))
+- answer a bad config body 422 and a store failure 503 the same on worker and host [FND-6131] (#5586) (by @cmgrote in [3a8bda5](https://github.com/atlanhq/application-sdk/commit/3a8bda5))
+- drop an event that can never start a workflow instead of asking Dapr to retry it [FND-6134] (#5580) (by @cmgrote in [953c5a2](https://github.com/atlanhq/application-sdk/commit/953c5a2))
+- classify a secret-store access denial as PERMISSION and the SDR storage preflight as PRECONDITION [FND-6136] (#5582) (by @cmgrote in [5618a80](https://github.com/atlanhq/application-sdk/commit/5618a80))
+- refuse two result refs pinned to one storage_path with different files [FND-6196] (#5589) (by @cmgrote in [8186f93](https://github.com/atlanhq/application-sdk/commit/8186f93))
+- keep the secret classifier's retryability and audience through the credential vault and resolver [FND-6192] (#5594) (by @cmgrote in [dfb58b1](https://github.com/atlanhq/application-sdk/commit/dfb58b1))
+- answer a raise on /auth and /metadata with the typed failure envelope /check uses [FND-6132] (#5603) (by @cmgrote in [3648a0f](https://github.com/atlanhq/application-sdk/commit/3648a0f))
+- resolve /configmap/{id} under ?entrypoint= first and never serve the manifest through it [FND-6137] (#5606) (by @cmgrote in [9e1eac2](https://github.com/atlanhq/application-sdk/commit/9e1eac2))
+- delete a closed run's tracked files by the run's pinned cleanup flag, not the releasing pod's env [FND-6141] (#5609) (by @cmgrote in [ffdc3e8](https://github.com/atlanhq/application-sdk/commit/ffdc3e8))
+- keep skipped-record and fetch-failure files and the result decode check when the output interceptor setting is off [FND-6140] (#5612) (by @cmgrote in [2a813c5](https://github.com/atlanhq/application-sdk/commit/2a813c5))
+- reject @task timing values that cannot work at decoration [FND-6138] (#5611) (by @cmgrote in [54672c5](https://github.com/atlanhq/application-sdk/commit/54672c5))
+- warn that --service-name and ATLAN_SERVICE_NAME never reached telemetry, and label --log-level as Uvicorn's [FND-6142] (#5608) (by @cmgrote in [1cd2fd5](https://github.com/atlanhq/application-sdk/commit/1cd2fd5))
+- read Dapr component files the way the sidecar does, so a .yml, multi-document or malformed sibling file no longer breaks the object-store lookup [FND-6202] (#5610) (by @cmgrote in [edd009c](https://github.com/atlanhq/application-sdk/commit/edd009c))
+- bind an app and task context for each MCP tool call [FND-6190] (#5614) (by @cmgrote in [37c2d3b](https://github.com/atlanhq/application-sdk/commit/37c2d3b))
+- read ATLAN_LOG_LEVEL=WARN as WARNING and fall back to INFO on an unknown level instead of crashing the import [FND-6143] (#5615) (by @cmgrote in [0c1152d](https://github.com/atlanhq/application-sdk/commit/0c1152d))
+- raise when run()'s annotations do not resolve instead of dropping it and letting the alphabetically first @entrypoint become the default [FND-6139] (#5620) (by @cmgrote in [13ec83c](https://github.com/atlanhq/application-sdk/commit/13ec83c))
+- keep a bounded sample of asset-model failures, so a drift that fails every record no longer holds and pickles each failure twice [FND-6146] (#5617) (by @cmgrote in [23b6a2a](https://github.com/atlanhq/application-sdk/commit/23b6a2a))
+- deprecate @mcp_tool's positional extras and check its keywords at decoration, so a stray argument no longer stops the handler at startup [FND-6191] (#5623) (by @cmgrote in [b3945b5](https://github.com/atlanhq/application-sdk/commit/b3945b5))
+- rerun an isolated call once when another caller's cancel or timeout discards its pool, so one activity's cancel no longer turns every concurrent validation scan into "validator broken" [FND-6144] (#5622) (by @cmgrote in [46b04f2](https://github.com/atlanhq/application-sdk/commit/46b04f2))
+- treat GCS "object doesn't exist" as a missing credential config, not a sidecar outage [FND-6232] (#5631) (by @vaibhavatlan in [4e8467b](https://github.com/atlanhq/application-sdk/commit/4e8467b))
+- bound each MCP tool call by its task's timeout, so a hung tool no longer holds the handler forever [FND-6189] (#5627) (by @cmgrote in [452a08d](https://github.com/atlanhq/application-sdk/commit/452a08d))
+- coalesce logger.error() flushes from async code into one requested flush, so an error burst no longer starts one upload per line [FND-6145] (#5637) (by @cmgrote in [fa7ca66](https://github.com/atlanhq/application-sdk/commit/fa7ca66))
+- cap a skipped-record or fetch-failure detail at 2 KB, so one detail=str(exc) holding an error body no longer inflates every kept line [FND-6247] (#5639) (by @cmgrote in [d0402a1](https://github.com/atlanhq/application-sdk/commit/d0402a1))
+- raise BrokenProcessPool, not OSError('handle is closed'), when a peer's native crash breaks the pool during a submit [FND-6248] (#5649) (by @cmgrote in [f07ab30](https://github.com/atlanhq/application-sdk/commit/f07ab30))
+- attribute each log record to the code that logged it, not to logging's callHandlers or the adapter's level method [FND-6152] (#5642) (by @cmgrote in [692d04c](https://github.com/atlanhq/application-sdk/commit/692d04c))
+- record the working-set peak beside the usage peak, so an activity that writes large local files no longer looks like an OOM risk [FND-6200] (#5646) (by @cmgrote in [607500c](https://github.com/atlanhq/application-sdk/commit/607500c))
+- run the Pushgateway stale-group sweep in the background, so a degraded gateway no longer delays the worker's first poll [FND-6201] (#5644) (by @cmgrote in [abafda6](https://github.com/atlanhq/application-sdk/commit/abafda6))
+- build the event binding when its component YAML is on disk, so a failed or early Dapr metadata read no longer turns lifecycle events off for the life of the pod [FND-6197] (#5645) (by @cmgrote in [63834a5](https://github.com/atlanhq/application-sdk/commit/63834a5))
+- route self.logger in a @task through the SDK logger so its records carry the workflow id, activity type, attempt and entry-point app_name [FND-6151] (#5650) (by @cmgrote in [e6764d6](https://github.com/atlanhq/application-sdk/commit/e6764d6))
+- count a lifecycle event in Segment only after it is published, so retries and failed publishes no longer inflate workflow and activity counts [FND-6153] (#5651) (by @cmgrote in [bd2e4f2](https://github.com/atlanhq/application-sdk/commit/bd2e4f2))
+- record a capped input walk as truncated, and cap the walk per activity rather than per reference [FND-6198] (#5652) (by @cmgrote in [2e34f2f](https://github.com/atlanhq/application-sdk/commit/2e34f2f))
+- read the cgroup v2 memory.peak through the descriptor that reset it, so sizing keeps the watermark after a pod's first activity [FND-6199] (#5656) (by @cmgrote in [fbc9bb3](https://github.com/atlanhq/application-sdk/commit/fbc9bb3))
+- stamp the run's app_name over a caller's, so blocked runs show their reason on the run page [FND-6315] (#5657) (by @vaibhavatlan in [b1d5543](https://github.com/atlanhq/application-sdk/commit/b1d5543))
+
+### Refactoring
+
+- deprecate POST /workflows/v1/start for removal in v4.0.0 [FND-6204] (#5537) (by @cmgrote in [25486a3](https://github.com/atlanhq/application-sdk/commit/25486a3))
+- one OutcomeRow schema for every preflight surface [FND-4115] (#5551) (by @cmgrote in [1205599](https://github.com/atlanhq/application-sdk/commit/1205599))
+- build the failure envelope once, so the degraded and reconstruction paths cannot drift from to_failure_details on evidence [FND-6178] (#5626) (by @cmgrote in [f8caade](https://github.com/atlanhq/application-sdk/commit/f8caade))
+
+### Chores
+
+- lock file maintenance (#5472) (by @renovate[bot] in [7c17f9f](https://github.com/atlanhq/application-sdk/commit/7c17f9f))
+- describe App.pkl as the only contract base after toolkit 1.0.0 [FND-5570] (#5477) (by @vaibhavatlan in [cba4d28](https://github.com/atlanhq/application-sdk/commit/cba4d28))
+- lock file maintenance (#5508) (by @renovate[bot] in [cfbc4b0](https://github.com/atlanhq/application-sdk/commit/cfbc4b0))
+- pin gate_action() as a literal table and drop the policy-restating gate tests [FND-4103] (#5488) (by @cmgrote in [ccf529a](https://github.com/atlanhq/application-sdk/commit/ccf529a))
+- wait for the requested flush, not an empty buffer, before counting uploads [FND-6055] (#5497) (by @cmgrote in [8bfcc35](https://github.com/atlanhq/application-sdk/commit/8bfcc35))
+- check the DNS cut-off by the stalled lookup, not elapsed time [FND-6054] (#5496) (by @cmgrote in [3f84b72](https://github.com/atlanhq/application-sdk/commit/3f84b72))
+- lock file maintenance (#5528) (by @renovate[bot] in [c804e25](https://github.com/atlanhq/application-sdk/commit/c804e25))
+- lock file maintenance (#5544) (by @renovate[bot] in [f3deb60](https://github.com/atlanhq/application-sdk/commit/f3deb60))
+- resolve run_codemods connector type per file from each class's v2 base [FND-6167] (#5546) (by @cmgrote in [65cb5fa](https://github.com/atlanhq/application-sdk/commit/65cb5fa))
+- pin C003 required .gitignore entries independently of the check [FND-6179] (#5553) (by @cmgrote in [29e5898](https://github.com/atlanhq/application-sdk/commit/29e5898))
+- pin every P021 exact-match I/O call and P023's time.sleep [FND-6181] (#5557) (by @cmgrote in [d1602d1](https://github.com/atlanhq/application-sdk/commit/d1602d1))
+- pin P024 against sync AtlanClient from pyatlan_v9 [FND-6180] (#5556) (by @cmgrote in [b2a4c5f](https://github.com/atlanhq/application-sdk/commit/b2a4c5f))
+- cover second spellings in K029, T014 and T018 readers [FND-6183] (#5554) (by @cmgrote in [477b2ac](https://github.com/atlanhq/application-sdk/commit/477b2ac))
+- pin L010 on credential attribute arguments [FND-6182] (#5555) (by @cmgrote in [9637994](https://github.com/atlanhq/application-sdk/commit/9637994))
+- classify v2 Application subclasses as apps and report every connector type in extract_context [FND-6168] (#5552) (by @cmgrote in [7a0cb20](https://github.com/atlanhq/application-sdk/commit/7a0cb20))
+- raise temporalio floor to 1.38.0 [FND-6215] (#5571) (by @vaibhavatlan in [218e7e8](https://github.com/atlanhq/application-sdk/commit/218e7e8))
+- drop unread connector-type tables and build fingerprint v2 patterns from the mapping table [FND-6169] (#5566) (by @cmgrote in [81c7f77](https://github.com/atlanhq/application-sdk/commit/81c7f77))
+- lock file maintenance (#5547) (by @renovate[bot] in [f2569ff](https://github.com/atlanhq/application-sdk/commit/f2569ff))
+- lock file maintenance (#5599) (by @renovate[bot] in [eca378b](https://github.com/atlanhq/application-sdk/commit/eca378b))
+- lock file maintenance (#5601) (by @renovate[bot] in [9f8d87b](https://github.com/atlanhq/application-sdk/commit/9f8d87b))
+- lock file maintenance (#5613) (by @renovate[bot] in [2d21475](https://github.com/atlanhq/application-sdk/commit/2d21475))
+- lock file maintenance (#5616) (by @renovate[bot] in [0a13719](https://github.com/atlanhq/application-sdk/commit/0a13719))
+- stop the capability manifest offering deprecated methods and properties as module imports [FND-6170] (#5643) (by @cmgrote in [6c15e38](https://github.com/atlanhq/application-sdk/commit/6c15e38))
+- lock file maintenance (#5621) (by @renovate[bot] in [d4beef2](https://github.com/atlanhq/application-sdk/commit/d4beef2))
+- say which contracts are frozen, since Input and Output are mutable and the framework assigns to Input after construction [FND-6172] (#5641) (by @cmgrote in [b0a04f4](https://github.com/atlanhq/application-sdk/commit/b0a04f4))
+- list only rules a hook enforces under "Key Rules Enforced by Pre-commit", name each one's hook or ruff code, and test that each one exists [FND-6173] (#5640) (by @cmgrote in [5804124](https://github.com/atlanhq/application-sdk/commit/5804124))
+
+
+## v3.64.0 (December 09, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.63.1...v3.64.0
+
+### Features
+
+- publish the gate policy as data and generate the doc tables from it [FND-4100] (#5458) (by @cmgrote in [6b47d87](https://github.com/atlanhq/application-sdk/commit/6b47d87))
+- catch a hard gate that can never block on a NOT_READY's category [FND-4121] (#5465) (by @cmgrote in [c53675a](https://github.com/atlanhq/application-sdk/commit/c53675a))
+- decide a started run in one pure gate_action() [FND-4101] (#5471) (by @cmgrote in [a6a8db5](https://github.com/atlanhq/application-sdk/commit/a6a8db5))
+- declare every preflight setting in one App.preflight_posture [FND-4123] (#5473) (by @cmgrote in [be7dead](https://github.com/atlanhq/application-sdk/commit/be7dead))
+- record the gate's decision on every outcome row [FND-4104] (#5474) (by @cmgrote in [ecf58cc](https://github.com/atlanhq/application-sdk/commit/ecf58cc))
+
+### Bug Fixes
+
+- give network paths the UNC form in convert_to_extended_path (#5435) (by @dharmareddy06 in [aa6e300](https://github.com/atlanhq/application-sdk/commit/aa6e300))
+- bound a failure's traceback bytes so its typed details survive the server's size limit (#5468) (by @connectivity-ai[bot] in [ab1dd93](https://github.com/atlanhq/application-sdk/commit/ab1dd93))
+
+### Refactoring
+
+- deprecate the _preflight_outcome re-exports in preflight_gate [FND-4122] (#5455) (by @cmgrote in [75e85ba](https://github.com/atlanhq/application-sdk/commit/75e85ba))
+- remove the four unused 3.40.0 gate aliases and F015's env-var half [FND-4111] (#5470) (by @cmgrote in [a99fcd1](https://github.com/atlanhq/application-sdk/commit/a99fcd1))
+- route the gate activity and workflow frame through one gate_action() call [FND-4102] (#5475) (by @cmgrote in [1345815](https://github.com/atlanhq/application-sdk/commit/1345815))
+
+### Chores
+
+- lock file maintenance (#5431) (by @renovate[bot] in [7608e0b](https://github.com/atlanhq/application-sdk/commit/7608e0b))
+- update softprops/action-gh-release action to v3.0.5 (#5437) (by @renovate[bot] in [bad0f2f](https://github.com/atlanhq/application-sdk/commit/bad0f2f))
+- lock file maintenance (#5434) (by @renovate[bot] in [5bf1fde](https://github.com/atlanhq/application-sdk/commit/5bf1fde))
+- clear 4 vulnerabilities (httpx2) (#5436) (by @connectivity-ai[bot] in [fc6b8f5](https://github.com/atlanhq/application-sdk/commit/fc6b8f5))
+- lock file maintenance (#5439) (by @renovate[bot] in [cbc418e](https://github.com/atlanhq/application-sdk/commit/cbc418e))
+- lock file maintenance (#5448) (by @renovate[bot] in [75ae6a5](https://github.com/atlanhq/application-sdk/commit/75ae6a5))
+- lock file maintenance (#5449) (by @renovate[bot] in [94964ab](https://github.com/atlanhq/application-sdk/commit/94964ab))
+- lock file maintenance (#5450) (by @renovate[bot] in [5986f5d](https://github.com/atlanhq/application-sdk/commit/5986f5d))
+- describe legacy contract bases as removed in toolkit 1.0.0 [FND-5548] (#5210) (by @vaibhavatlan in [2588110](https://github.com/atlanhq/application-sdk/commit/2588110))
+- lock file maintenance (#5453) (by @renovate[bot] in [9370567](https://github.com/atlanhq/application-sdk/commit/9370567))
+- lock file maintenance (#5466) (by @renovate[bot] in [6987dc2](https://github.com/atlanhq/application-sdk/commit/6987dc2))
+
+### Other Changes
+
+- test(preflight): pin F015's symbol list and the gate's restated categories to the SDK [FND-4099] (#5467) (by @cmgrote in [44fe477](https://github.com/atlanhq/application-sdk/commit/44fe477))
+
+
 ## v3.63.1 (December 05, 2026)
 
 Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.63.0...v3.63.1

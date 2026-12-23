@@ -34,10 +34,8 @@ These `contract-toolkit/...`, `git ls-files`, and `git tag` lookups only resolve
 from an `atlanhq/application-sdk` checkout — run them there (or `git -C
 <sdk-repo>`). From a consuming app repo they return nothing, silently.
 
-**`contract-toolkit/AGENTS.md` is stale** (still describes the pre-consolidation
-`NativeApp.pkl` world and references examples that no longer exist). Do not use
-it as the source of truth; trust `README.md` + `CLAUDE.md` + `CHANGELOG.md` +
-`src/App.pkl`.
+`contract-toolkit/AGENTS.md` is a generated pointer to `contract-toolkit/CLAUDE.md`;
+read `CLAUDE.md` itself.
 
 ## Hard Rules
 
@@ -46,10 +44,12 @@ it as the source of truth; trust `README.md` + `CLAUDE.md` + `CHANGELOG.md` +
   `.agents/skills/make-contract` is a symlink to it, so edit only the
   `.claude` copy. Do not add nested `make-contract` copies under
   `contract-toolkit/` or app repos.
-- **`App.pkl` is the canonical template. `NativeApp.pkl` and
-  `NativeAppBundle.pkl` are frozen legacy.** Author every new contract by
-  amending `App.pkl`. Only touch the legacy modules when reading an app that
-  still uses them (to migrate it, or to preserve it when the user declines).
+- **`App.pkl` is the only base for a contract.** Toolkit 1.0.0 removed the
+  legacy modules (`NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`,
+  `Credential.pkl`, `Renderers.pkl`) and the `emitEntrypoints` property; a
+  contract that still uses one fails `pkl eval` on 1.0.0 or later. They exist
+  only in an app still pinned to a 0.x toolkit — read them there solely to move
+  the app onto `App.pkl` (see `contract-toolkit/README.md` § Removed in 1.0.0).
 - Author, validate, and generate with `pkl` from the app repo root — this repo
   guarantees the pkl toolchain, not any external CLI. See Contract Commands.
 - Do not hand-edit generated files under `app/generated/` except to inspect or
@@ -117,10 +117,12 @@ your-app/
 - **Multi-entrypoint / bundle:** each entrypoint's artifacts render under
   `app/generated/{entrypoint-name}/`; the root `atlan.yaml` / `app.yaml` own the
   bundle. See the `bundle` and `card-split` examples.
-- An app may ship extra `contract/*.pkl` files (e.g. a reusable credential
-  contract amending `Credential.pkl`) that generate their own
-  `app/generated/*.json`, plus e2e codegen files (`_e2e_*.py`) for agent-mode
-  apps. `app/generated/frontend/static/` (playground dist) is gitignored.
+- An extra credential config is declared with `additionalCredentialConfigs`,
+  not in a second contract amending `Credential.pkl` (removed in toolkit
+  1.0.0): in `contract/app.pkl` for a single-entrypoint app; for a
+  multi-entrypoint bundle, on the `contract` of each entrypoint whose form
+  selects it (declaring it on the bundle root fails `pkl eval`). Agent-mode apps also get
+  e2e codegen files (`_e2e_*.py`). `app/generated/frontend/static/` (playground dist) is gitignored.
 
 `contract-toolkit/README.md` (§ App Repo Structure) is the live source if this
 tree drifts.
@@ -177,11 +179,9 @@ pkl eval --project-dir contract -m . contract/app.pkl
   in `contract/PklProject`, then re-run resolve + generate.
 
 **Capture the commands in the app's `pyproject.toml`** so they are repeatable and
-don't live only in the author's head. The SDK certify gate depends on this
-wiring: for an app with `contract/app.pkl` it runs `uv sync --all-extras
---frozen`, then `uv run poe --help` and `uv run poe generate`, then checks the
-regenerated output for drift. Add
-(or verify) the toolkit's recommended `poe` task:
+don't live only in the author's head. Add (or verify) exactly this `poe` task.
+It is the one in `docs/guides/pkl-contracts.md` § Step 3 and
+`contract-toolkit/README.md` § Recommended poe task:
 
 ```toml
 [project.optional-dependencies]
@@ -190,33 +190,51 @@ dev = [
 ]
 
 [tool.poe.tasks]
-generate.shell = "pkl project resolve contract && pkl eval --project-dir contract -m . contract/app.pkl"
-generate-contract.ref = "generate"
+generate.shell = """
+  set -e
+  PKL="$(python -m application_sdk.dev.pkl path)"
+  "$PKL" eval --project-dir contract -m . contract/app.pkl
+  uvx ruff==0.17.8 check --fix --quiet --force-exclude app/generated
+  uvx ruff==0.17.8 format --force-exclude app/generated
+"""
 ```
 
-Then `uv run poe generate` resolves and regenerates in one step. This is the
-canonical wrapper (`contract-toolkit/README.md` § Recommended poe task) — prefer
-it over any older per-app variant that evals into a subfolder and copies the
-output up. That variant only refreshes the files it copies, so outputs it skips
-(`_input.py`, `atlan.yaml`, nested entrypoint dirs) go stale without a diff.
+Then `uv run poe generate` regenerates in one step, with the Pkl build the SDK
+pins and the same ruff pass the SDK's checks apply. Replace any other variant
+with it: a task that calls a bare `pkl`, one that evals into a subfolder and
+copies the output up, or one that runs any script after the eval other than
+the app's existing `contract/post-generate.sh`. A copying
+variant only refreshes the files it copies, so outputs it skips (`_input.py`,
+`atlan.yaml`, nested entrypoint dirs) go stale without a diff.
 
-- **The task must be named `generate`.** Certify calls `poe generate`; an app
-  that only defines `generate-contract` fails the gate. Keep
-  `generate-contract` as an alias only if existing scripts call it.
+- **No SDK check runs this task.** The `Generated Artifact Freshness` gate,
+  Renovate's toolkit bump and certify all regenerate through the SDK's own
+  function: the pinned `pkl eval`, then ruff on the generated Python. The task
+  exists so a developer's local output is what those checks produce. A task
+  that does anything else yields output they report as stale.
+- **`set -e`, pinned ruff, the whole folder.** `set -e` makes a failed eval
+  fail the task instead of being hidden by the ruff commands after it. Ruff is
+  pinned to the SDK's `GENERATED_RUFF_VERSION`. It is given `app/generated`,
+  not `app/generated/*.py`, because a bundle writes its Python in
+  per-entrypoint subfolders and an unmatched pattern makes ruff fail.
+- **Nothing after the eval.** Do not copy, move, patch or delete what the eval
+  wrote. A step the SDK's regeneration does not run is dropped from every
+  artifact CI builds and tests. The one step it does run is
+  `contract/post-generate.sh`, after the eval and before ruff: an app that
+  still has one adds `sh contract/post-generate.sh` after the eval line until
+  the hook is removed. Never add one; move the step into the contract instead.
+- **The task is named `generate`.** Keep a `generate-contract` alias only if
+  existing scripts call it.
+- **No resolve step in the task.** It evaluates against the committed
+  `contract/PklProject.deps.json`, as the checks do. Run
+  `pkl project resolve contract` only after changing `contract/PklProject`,
+  and commit the lock.
 - **`poethepoet` goes in an extra under `[project.optional-dependencies]`**
-  (`dev` above), not in a `[dependency-groups]` group. Certify installs with
-  `uv sync --all-extras`, which always installs every extra. Of the dependency
-  groups it installs only uv's default groups (just `dev`, unless the app sets
-  `[tool.uv] default-groups`), so poe in any other group, such as `tools` or
-  `lint`, is missing in CI and the drift check can't run. An extra doesn't depend on that
-  setting. Re-lock (`uv lock`) after adding it so `--frozen` succeeds.
+  (`dev` above), not in a `[dependency-groups]` group, so `uv sync --all-extras`
+  installs it. Re-lock (`uv lock`) after adding it so `--frozen` succeeds.
 - Commit everything `poe generate` writes, and check `git status --short` is
-  empty after running it locally. Certify's drift check may not cover every
-  output (for example the root `atlan.yaml` and `app.yaml`), so a stale file
-  it doesn't check can still ship.
-- The task calls `pkl` from `PATH`. Run
-  `python -m application_sdk.dev.pkl check` to confirm your `PATH` pkl matches
-  the pinned version CI uses.
+  empty after running it locally. Certify fails on any modified or untracked
+  file its regeneration leaves, anywhere in the tree.
 
 ## Discovery
 
@@ -250,8 +268,17 @@ Route the app by what Discovery found:
 
 - **Fresh** — no contract yet, or already amends `App.pkl` on a current toolkit
   and clears the version floor. Author/edit directly; no migration.
-- **Legacy primitive** — `contract/app.pkl` amends `NativeApp.pkl` or
-  `NativeAppBundle.pkl`. Propose migration to `App.pkl` (see Migrations).
+- **On a removed module** — a contract file is built on, or imports, any of
+  the five modules toolkit 1.0.0 removed (`NativeApp.pkl`,
+  `NativeAppBundle.pkl`, `Config.pkl`, `Credential.pkl`, `Renderers.pkl`).
+  That covers every form conformance flags (K001 / K002): `amends` or
+  `extends` any of the five directly; `import` one (bare, or `as X`) and then
+  amend it with `(X) { … }` or instantiate it with `new X { … }`; or just
+  `import` one. The app is stuck on a 0.x pin until it moves to `App.pkl`
+  (see Migrations).
+- **Sets `emitEntrypoints`** — the property was removed in toolkit 1.0.0.
+  Propose deleting the line and accepting the generated `entrypoints:` block
+  (see Primitive Model).
 - **Archived toolkit source** — `PklProject` points at the old standalone
   toolkit URL (`package://atlanhq.github.io/app-contract-toolkit/...`) instead
   of the SDK-hosted one. Propose switching the URL and bumping the version.
@@ -347,7 +374,15 @@ rewrites `PklProject.deps.json`. Get the bare-semver `<LATEST>` (from the SDK
 checkout) with
 `git tag --list 'contract-toolkit-v*' | sort -V | tail -1 | sed 's/^contract-toolkit-v//'`.
 
-### `NativeApp.pkl` / `NativeAppBundle.pkl` -> `App.pkl`
+### Moving off a removed module (`NativeApp.pkl` / `NativeAppBundle.pkl` -> `App.pkl`)
+
+Toolkit 1.0.0 removed `NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`,
+`Credential.pkl` and `Renderers.pkl`; `contract-toolkit/README.md` § Removed in
+1.0.0 is the reference. An app still on one of them is pinned to a 0.x toolkit
+and cannot take a 1.0.0 bump until it moves to `App.pkl`. Render the
+pre-migration artifacts on that current 0.x pin first — on 1.0.0 the old
+contract no longer evaluates, so that render is the only baseline to diff the
+migrated output against. Migrate on the 0.x pin, then bump.
 
 - Change the amend line to `amends "@app-contract-toolkit/App.pkl"`.
 - Credential field primitives (`FieldSpec`, `AuthOption`, `ConditionalFieldSpec`,
@@ -384,12 +419,18 @@ invariant checks.
   only to keep a legacy package ID. Never use entrypoint `metadata` or
   `atlanYamlOverrides["entrypoints"]` for either; both are refused. See
   "Marketplace Tiles" in `contract-toolkit/docs/reference.md`.
-- `emitEntrypoints` is **deprecated** and slated for removal — do not adopt it in
-  new work; use `marketplaceCard = false` instead. (An existing app that sets it
-  is a pattern to migrate off, not to copy.)
-- Keep `flatManifestArgs = true` unless an existing app intentionally reads
-  metadata-wrapped args; changing it changes the runtime payload shape — call it
-  out.
+- `emitEntrypoints` was removed in toolkit 1.0.0 — setting it fails `pkl eval`.
+  An app on a 0.x pin that still sets `emitEntrypoints = false`: delete the line. On a
+  non-system app, or a system bundle with trigger-bearing entrypoints, the
+  toolkit generates the `entrypoints:` block; set `packageId` /
+  `marketplaceCard` only to keep the tile's current ID / visibility (see
+  "Marketplace Tiles" in `contract-toolkit/docs/reference.md`). The generated
+  `atlan.yaml` then gains that block, so show the user the regenerated diff and
+  confirm the tile ID and visibility before committing. A `type = "system"` app
+  with no trigger-bearing entrypoint renders no block either way, so deleting
+  the line changes nothing there and there is no tile to preserve. Do not suppress the
+  block with `atlanYamlOverrides { ["entrypoints"] = null }`: it is refused at
+  `pkl eval` since toolkit 0.40.0.
 
 Prefer typed toolkit APIs over raw JSON: typed widgets from `Widgets.*`, typed
 credential primitives from `App.pkl`, `Connectors.pkl` constants, SQL/JDBC
@@ -450,22 +491,22 @@ Node-specific coverage (popularity, query-intelligence placeholders) lives in
 ## Canonical Apps (public first-party references)
 
 When you need a real, end-to-end reference, inspect these public connector apps.
-Note each one's caveat — they are pattern references, not version references
-(none is on the current floor yet):
+All three amend `App.pkl` from the canonical
+`package://atlanhq.github.io/application-sdk/contracts/app-contract-toolkit`
+package. They are pattern references, not version references — read their
+`contract/PklProject` on `main` for the current pin rather than trusting a
+version written here:
 
 - **`atlanhq/atlan-mysql-app`** — canonical SQL/JDBC single-entrypoint with
   multi-mode auth (basic + IAM user + IAM role) and a full lineage-publish DAG.
-  Caveat: still on legacy `NativeApp.pkl` and the archived toolkit URL — it is
-  itself a migration candidate, so read it for the SQL/DAG patterns, not the
-  primitive or the dependency URL.
-- **`atlanhq/atlan-metabase-app`** — best modern `App.pkl` reference: REST auth,
-  a rich multi-node DAG, and the correct "two code `@entrypoint`s, one marketplace
-  card" shape via single-entrypoint contract mode (no `entrypoints` listing, so
-  the `marketplaceCard` default applies). It has already migrated off the
-  deprecated `emitEntrypoints = false` workaround — copy this pattern, not that.
-- **`atlanhq/atlan-openapi-app`** — URL-vs-cloud import modes plus an app-owned
-  external object-store credential contract (a `Credential.pkl` amend). Caveat:
-  task-only (no DAG/publish) and on an older toolkit.
+- **`atlanhq/atlan-metabase-app`** — REST auth, a rich multi-node DAG, and the
+  "two code `@entrypoint`s, one marketplace card" shape via single-entrypoint
+  contract mode (no `entrypoints` listing, so the `marketplaceCard` default
+  applies), with the toolkit-generated `entrypoints:` block.
+- **`atlanhq/atlan-openapi-app`** — URL-vs-cloud import modes, an app-owned
+  object-store credential declared in `contract/app.pkl` (credential auth
+  options, not a separate `Credential.pkl` contract), and a replaced `publish`
+  node via `extraNodes`.
 
 ## Validation
 
@@ -473,10 +514,10 @@ Validate and generate with `pkl` from the app root (see Contract Commands) — a
 clean `pkl eval` is the validation and writes the artifacts in one step:
 
 ```bash
-uv run poe generate
-# equivalent to:
+# after a change to contract/PklProject only:
 pkl project resolve contract
-pkl eval --project-dir contract -m . contract/app.pkl
+# always:
+uv run poe generate
 ```
 
 Then verify generated output and invariants:

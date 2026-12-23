@@ -8,7 +8,8 @@ Routes:
     POST /workflows/v1/check - Run preflight checks (optionally only some ``tiers``)
     POST /workflows/v1/warmup - Probe the source's compute once (stateless)
     POST /workflows/v1/metadata - Fetch metadata
-    POST /workflows/v1/start - Start workflow execution
+    POST /workflows/v1/start - Start workflow execution (only with
+        ``serve_workflow_start=True``: combined mode, never handler mode)
     POST /workflows/v1/stop/{workflow_id}/{run_id:path} - Stop workflow
     GET  /workflows/v1/result/{workflow_id} - Get workflow result
     GET  /workflows/v1/status/{workflow_id}/{run_id:path} - Get workflow status
@@ -31,7 +32,6 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
-import json
 import os
 import shutil
 import tempfile
@@ -42,14 +42,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
-import orjson
+import msgspec
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel as PydanticBaseModel
 
 from application_sdk import _deprecation
-from application_sdk._runtime.offload import (  # noqa: F401 — re-exported (served here before object_routes)
+from application_sdk._env import dev_local_vault_enabled as _dev_local_vault_enabled
+from application_sdk._runtime.offload import (  # also re-exported (served here before object_routes)
     run_in_thread,
 )
 from application_sdk.app.entrypoint import (
@@ -64,6 +65,7 @@ from application_sdk.common._generated_tree import (  # noqa: F401 — MANIFEST_
     names_entrypoint,
 )
 from application_sdk.common.build_identity import (  # noqa: F401 — re-exported (served here before metadata_routes)
+    BUILD_ID_ENV,
     BUILD_IDENTITY_CONFIGMAP_ID,
     build_identity,
 )
@@ -172,7 +174,7 @@ from application_sdk.handler.request_contract import ModelT  # noqa: E402,F401
 from application_sdk.handler.request_contract import (  # noqa: E402,F401 — re-exported
     RequestContractError as _RequestContractError,
 )
-from application_sdk.handler.request_contract import (  # noqa: E402,F401 — re-exported
+from application_sdk.handler.request_contract import (  # noqa: E402 — re-exported
     read_json_object as _read_json_object,
 )
 from application_sdk.handler.request_contract import (  # noqa: E402,F401 — re-exported
@@ -573,7 +575,7 @@ def warn_on_warmup_flag_drift(
         if target is None:
             continue
         with open(target, encoding="utf-8") as f:
-            form = json.load(f)
+            form = msgspec.json.decode(f.read())
         declared = sagev2_warmup_flag(form) if isinstance(form, dict) else None
         if declared is None:
             continue
@@ -634,6 +636,7 @@ from application_sdk.handler.metadata_routes import (  # noqa: E402,F401
 )
 from application_sdk.handler.object_routes import (  # noqa: E402
     ObjectRoutesSource,
+    _store_failure,
     register_object_routes,
     validated_temp_path,
 )
@@ -852,11 +855,11 @@ def _marketplace_entrypoint_contract(
     fine. This gives the input-contract route the same filesystem authority.
 
     The contract toolkit emits each bundle entry point's ``AppInputContract``
-    as ``_input.py``; because the kebab-named generated dir is not a Python
-    package, the bundle regen convention relocates it to
-    ``app/<entrypoint_snake>/_input.py``. Check the in-place generated path
-    first (parity with ``_published_input_contract``), then the relocation
-    path.
+    as ``app/generated/<entrypoint_snake>/_input.py``, which imports. An older
+    toolkit wrote it under the kebab-named generated dir, which is not a Python
+    package, so apps relocated it to ``app/<entrypoint_snake>/_input.py``.
+    Check the generated path first (parity with ``_published_input_contract``),
+    then that legacy relocation path.
 
     Returns ``None`` when the entry point has no generated contract dir or no
     ``AppInputContract`` module — callers fall back to their existing
@@ -926,6 +929,19 @@ def _config_objectstore_key(config_id: str, config_type: str = "workflows") -> s
     return config_key(APPLICATION_NAME, config_id, config_type)
 
 
+def _read_json_file(path: str) -> dict[str, Any]:
+    """Read and parse the JSON file at *path*; runs in a thread."""
+    return msgspec.json.decode(Path(path).read_bytes())
+
+
+def _read_frontend_html(frontend_assets_path: str) -> str | None:
+    """The UI's ``index.html``, or ``None`` when the image ships none; runs in a thread."""
+    index_html = Path(frontend_assets_path, "index.html")
+    if not index_html.is_file():
+        return None
+    return index_html.read_text(encoding="utf-8")
+
+
 async def _config_load_from_objectstore(
     storage: ObjectStore | None, config_id: str, config_type: str = "workflows"
 ) -> dict[str, Any] | None:
@@ -944,7 +960,7 @@ async def _config_load_from_objectstore(
 
     try:
         await download_file(key, local_path=safe_tmp, store=storage)
-        return orjson.loads(Path(safe_tmp).read_bytes())
+        return await run_in_thread(_read_json_file, safe_tmp)
     except (StorageNotFoundError, FileNotFoundError):
         # A missing key is the ordinary 404. Any other failure propagates: the
         # route answers 503, since the store could not answer.
@@ -993,11 +1009,11 @@ async def _provision_local_vault(
     # All secrets are stored in a single JSON file keyed by guid
     # (avoids user input in filenames — CodeQL path-traversal).
     secrets_dir = Path(".", "local", "dapr", "secrets")
-    secrets_dir.mkdir(parents=True, exist_ok=True)
+    secrets_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 — one mkdir in _provision_local_vault, which returns 403 outside local dev
     secrets_file = secrets_dir / "secrets.json"
     all_secrets: dict[str, Any] = {}
     if secrets_file.exists():
-        all_secrets = orjson.loads(secrets_file.read_bytes())
+        all_secrets = msgspec.json.decode(secrets_file.read_bytes())
     all_secrets[guid] = sensitive
 
     # Atomic write: stage to a sibling temp file, then rename. This avoids
@@ -1010,12 +1026,12 @@ async def _provision_local_vault(
             mode="wb",
             suffix=".json.tmp",
         ) as tmp:
-            tmp.write(orjson.dumps(all_secrets))
+            tmp.write(msgspec.json.encode(all_secrets))
             tmp_path = tmp.name
         os.replace(tmp_path, str(secrets_file))
         tmp_path = None  # ownership transferred to secrets_file
     finally:
-        if tmp_path is not None and os.path.exists(tmp_path):
+        if tmp_path is not None and os.path.exists(tmp_path):  # noqa: ASYNC240 — one exists() in _provision_local_vault's cleanup, which returns 403 outside local dev
             try:
                 os.unlink(tmp_path)
             except OSError:  # conformance: ignore[E002] best-effort temp secrets-file cleanup; leftover file is non-fatal
@@ -1064,23 +1080,57 @@ def _service_temporal_client(
 
 
 def _worker_object_routes_source(state: _HandlerServiceState) -> ObjectRoutesSource:
-    """The config and file-upload routes over *state*'s object store."""
+    """The config and file-upload routes over *state*'s object store.
+
+    A failed read or write answers the host's classified 503
+    (:func:`~application_sdk.handler.object_routes._store_failure`), so a store
+    failure gets the same status and detail on the worker and the host.
+    """
+
+    def _app_name() -> str:
+        from application_sdk.constants import (  # noqa: PLC0415 — cold path: only on a failed write
+            APPLICATION_NAME,
+        )
+
+        return APPLICATION_NAME
+
+    async def load_config(config_id: str, config_type: str) -> dict[str, Any] | None:
+        key = _config_objectstore_key(config_id, config_type)
+        try:
+            # A missing key loads as None (the route's 404).
+            return await _config_load_from_objectstore(
+                state.storage, config_id, config_type=config_type
+            )
+        except Exception as exc:
+            raise _store_failure(exc, "config read", _app_name(), key) from exc
+
+    async def save_config(
+        config_id: str, body: dict[str, Any], config_type: str
+    ) -> bool:
+        # The key first, outside the store boundary: an invalid id or type is
+        # the caller's error, not the store's.
+        key = _config_objectstore_key(config_id, config_type)
+        try:
+            return await _config_save_to_objectstore(
+                state.storage, config_id, body, config_type=config_type
+            )
+        except Exception as exc:
+            raise _store_failure(exc, "config write", _app_name(), key) from exc
 
     async def upload_file(key: str, local_path: str) -> None:
         from application_sdk.storage.ops import (  # noqa: PLC0415 — circular: storage.ops imports execution-related
             upload_file as _upload_file,
         )
 
-        await _upload_file(key, local_path=local_path, store=state.storage)
+        try:
+            await _upload_file(key, local_path=local_path, store=state.storage)
+        except Exception as exc:
+            raise _store_failure(exc, "file upload", _app_name(), key) from exc
 
     return ObjectRoutesSource(
         configured=lambda: state.storage is not None,
-        load_config=lambda config_id, config_type: _config_load_from_objectstore(
-            state.storage, config_id, config_type=config_type
-        ),
-        save_config=lambda config_id, body, config_type: _config_save_to_objectstore(
-            state.storage, config_id, body, config_type=config_type
-        ),
+        load_config=load_config,
+        save_config=save_config,
         upload_file=upload_file,
         stored_key=normalize_key,
     )
@@ -1172,13 +1222,28 @@ def _worker_metadata_source(
     )
 
 
+def _local_vault_route_enabled() -> bool:
+    """Whether to serve the dev-only local-vault route on this worker.
+
+    Both an explicit opt-in (``ATLAN_ENABLE_DEV_LOCAL_VAULT``, set by
+    ``run_dev_combined``) and a local deployment name. The deployment name
+    alone is not enough: it defaults to ``"local"`` when
+    ``ATLAN_DEPLOYMENT_NAME`` is unset or empty, which a deployed worker can be.
+    """
+    return _dev_local_vault_enabled() and DEPLOYMENT_NAME == LOCAL_ENVIRONMENT
+
+
 def _register_local_vault_route(app: FastAPI, state: _HandlerServiceState) -> None:
-    """The dev-only ``/workflows/v1/dev/local-vault`` credential provisioning route."""
+    """The dev-only ``/workflows/v1/dev/local-vault`` credential provisioning route.
+
+    Registered only when :func:`_local_vault_route_enabled`; elsewhere the
+    path answers 404.
+    """
 
     @app.post("/workflows/v1/dev/local-vault")
     async def provision_local_vault(request: Request) -> JSONResponse:
         """Provision credentials for local development (auto-generates GUID)."""
-        body: dict[str, Any] = await request.json()
+        body = await _read_json_object(request)
         guid = uuid4().hex
         return await _provision_local_vault(state.storage, guid, body)
 
@@ -1193,6 +1258,7 @@ def _register_worker_routes(
     event_triggers: list[EventTriggerConfig],
     subscriptions: list[SubscriptionConfig],
     normalize: _RequestNormalizer,
+    serve_workflow_start: bool,
 ) -> None:
     """Register the workflow, config/file, event, metadata and dev routes on *app*.
 
@@ -1209,6 +1275,7 @@ def _register_worker_routes(
             temporal_client=temporal_client,
             normalize=normalize,
         ),
+        include_start=serve_workflow_start,
     )
     register_object_routes(app, _worker_object_routes_source(state))
     register_event_routes(
@@ -1233,7 +1300,8 @@ def _register_worker_routes(
             normalize=normalize,
         ),
     )
-    _register_local_vault_route(app, state)
+    if _local_vault_route_enabled():
+        _register_local_vault_route(app, state)
 
 
 # ---------------------------------------------------------------------------
@@ -1281,6 +1349,7 @@ def create_app_handler_service(
     prometheus_bind_address: str = "",
     workflow_max_timeout_hours: int | None = None,
     worker_health: WorkerHealthServer | None = None,
+    serve_workflow_start: bool = False,
 ) -> FastAPI:
     """Create a FastAPI app for a single handler.
 
@@ -1324,6 +1393,11 @@ def create_app_handler_service(
             readiness (:meth:`WorkerHealthServer.check_ready`, 503 when not
             ready), so both ports give one answer about the pod. ``None`` (the
             default, handler-only mode) keeps the static ``{"status": "ok"}``.
+        serve_workflow_start: Register ``POST /workflows/v1/start``. Off by
+            default: the route is unauthenticated, and production starts runs
+            through Automation Engine, which submits to Temporal by task queue.
+            ``application_sdk.main`` turns it on in combined mode only (local
+            dev and tests), so a handler-mode service answers 404 for it.
 
     Returns:
         Configured FastAPI application.
@@ -1440,6 +1514,7 @@ def create_app_handler_service(
 
     from application_sdk.server.middleware import (  # noqa: PLC0415 — cold path: middleware setup at app creation
         EXCLUDED_LOG_PATHS,
+        BuildIdentityHeaderMiddleware,
         LogMiddleware,
     )
 
@@ -1465,6 +1540,14 @@ def create_app_handler_service(
         excluded_urls=",".join(sorted(EXCLUDED_LOG_PATHS)),
     )
     app.add_middleware(LogMiddleware)
+
+    # An e2e image answers every request with its build identity, so a route
+    # suite can check which build served it through the tenant ingress
+    # (FND-6348). The ENV is the e2e carrier only: released images, which carry
+    # the identity in the baked file instead, send no header.
+    stamped_build_id = os.environ.get(BUILD_ID_ENV, "").strip()
+    if stamped_build_id:
+        app.add_middleware(BuildIdentityHeaderMiddleware, build_id=stamped_build_id)
 
     # One request normalization for every route that reads a body (/start,
     # /validate and the shared routes), built from the handler once.
@@ -1501,6 +1584,7 @@ def create_app_handler_service(
         event_triggers=list(event_triggers or []),
         subscriptions=list(subscriptions or []),
         normalize=normalize,
+        serve_workflow_start=serve_workflow_start,
     )
 
     # ------------------------------------------------------------------
@@ -1610,10 +1694,12 @@ def create_app_handler_service(
 
     @app.get("/")
     async def frontend_home() -> HTMLResponse:
-        frontend_html_path = os.path.join(frontend_assets_path, "index.html")
-        if os.path.exists(frontend_html_path):
-            with open(frontend_html_path, encoding="utf-8") as f:
-                return HTMLResponse(content=f.read())
+        # Read per request, so a replaced asset is served without a restart,
+        # and in a thread: the read must not block the event loop. Not read
+        # once here either: in combined mode this factory runs on the loop.
+        frontend_html = await run_in_thread(_read_frontend_html, frontend_assets_path)
+        if frontend_html is not None:
+            return HTMLResponse(content=frontend_html)
         return HTMLResponse(
             content="<html><body><h1>UI not available</h1></body></html>",
             status_code=404,

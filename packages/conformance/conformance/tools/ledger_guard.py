@@ -31,10 +31,11 @@ Called from CI after ``fetch-depth: 0`` so the full git history is available:
 from __future__ import annotations
 
 import argparse
-import json
 import subprocess
 import sys
 from pathlib import Path
+
+import msgspec
 
 from conformance.suite.checks._ast_common import detect_scope
 from conformance.suite.checks.deprecation._ledger_schema import regen_command
@@ -50,16 +51,16 @@ def _load_json_from_git(ref: str, path: str) -> dict | None:
     if result.returncode != 0:
         return None
     try:
-        return json.loads(result.stdout)
-    except json.JSONDecodeError:
+        return msgspec.json.decode(result.stdout)
+    except msgspec.DecodeError:
         return None
 
 
 def _load_json_from_disk(path: Path) -> dict | None:
     """Return parsed JSON from *path* on disk, or None if absent/malformed."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        return msgspec.json.decode(path.read_text(encoding="utf-8"))
+    except (OSError, msgspec.DecodeError):
         return None
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from unittest import mock
 
 import pytest
@@ -20,6 +21,7 @@ from application_sdk.execution._temporal.sdr import (
     _secret_store_check_row,
     build_sdr_activities,
 )
+from application_sdk.execution.errors import ApplicationError
 from application_sdk.handler.base import Handler
 from application_sdk.handler.contracts import (
     AuthInput,
@@ -160,10 +162,17 @@ class TestSdrTimeoutsAndRetries:
         )
 
     def test_auth_retry_is_fail_fast(self) -> None:
+        from datetime import timedelta
+
+        from application_sdk.errors.leaves import AuthError
         from application_sdk.execution._temporal import sdr
 
-        # test_auth must not retry on bad credentials -- one attempt, period.
-        assert sdr._AUTH_RETRY.maximum_attempts == 1
+        # One quick extra attempt for a retryable error (a transient network
+        # error, an agent_json key mismatch during a rotation). Bad
+        # credentials never retry: AuthError is non-retryable.
+        assert sdr._AUTH_RETRY.maximum_attempts == 2
+        assert sdr._AUTH_RETRY.initial_interval == timedelta(seconds=1)
+        assert AuthError.default_retryable is False
 
     def test_default_retry_is_bounded(self) -> None:
         from application_sdk.execution._temporal import sdr
@@ -217,7 +226,15 @@ class TestBuildSdrActivities:
         result = await preflight(input_obj)
 
         assert result.status == PreflightStatus.READY
-        assert handler.preflight_input is input_obj
+        # FND-4114: on the runner the handler gets the request's own input,
+        # told what is left of the run's budget (the request's 60s default,
+        # floored to whole seconds by the runner).
+        seen = handler.preflight_input
+        assert seen is not None
+        assert seen.model_dump(exclude={"timeout_seconds"}) == input_obj.model_dump(
+            exclude={"timeout_seconds"}
+        )
+        assert seen.timeout_seconds in (59, 60)
         with pytest.raises(AppContextError):
             _ = handler.context
 
@@ -301,9 +318,11 @@ class TestBuildSdrActivities:
         preflight = by_name[SDR_PREFLIGHT_ACTIVITY]
         with (
             mock.patch("application_sdk.execution._temporal.sdr.logger") as ml,
-            pytest.raises(RuntimeError, match="boom"),
+            pytest.raises(ApplicationError, match="boom") as exc_info,
         ):
             await preflight(PreflightInput(credentials=[]))
+        # FND-6126: the crash leaves as the redacted ApplicationError, not raw.
+        assert exc_info.value.type == "RuntimeError"
         event = next(
             c.kwargs
             for c in ml.error.call_args_list
@@ -329,9 +348,10 @@ class TestBuildSdrActivities:
         }
         with (
             mock.patch("application_sdk.execution._temporal.sdr.logger") as ml,
-            pytest.raises(AuthError),
+            pytest.raises(ApplicationError) as exc_info,
         ):
             await by_name[SDR_PREFLIGHT_ACTIVITY](PreflightInput(credentials=[]))
+        assert exc_info.value.type == "AuthError"
         event = next(
             c.kwargs
             for c in ml.error.call_args_list
@@ -354,11 +374,12 @@ class TestBuildSdrActivities:
                 side_effect=RuntimeError("store probe exploded"),
             ),
             mock.patch("application_sdk.execution._temporal.sdr.logger") as ml,
-            pytest.raises(RuntimeError, match="store probe exploded"),
+            pytest.raises(ApplicationError, match="store probe exploded") as exc_info,
         ):
             await by_name[SDR_PREFLIGHT_ACTIVITY](
                 PreflightInput(agent_json={"agent-name": "acme", "secret-path": "p"})
             )
+        assert exc_info.value.type == "RuntimeError"
         event = next(
             c.kwargs
             for c in ml.error.call_args_list
@@ -446,8 +467,9 @@ class TestBuildSdrActivities:
         }
         test_auth = by_name[SDR_TEST_AUTH_ACTIVITY]
 
-        with pytest.raises(RuntimeError, match="boom"):
+        with pytest.raises(ApplicationError, match="boom") as exc_info:
             await test_auth(AuthInput(credentials=[]))
+        assert exc_info.value.type == "RuntimeError"
 
         with pytest.raises(AppContextError):
             _ = handler.context
@@ -623,6 +645,156 @@ class TestSdrAgentJsonResolution:
             assert captured is not None
             assert captured.get_credential("username") == "u"  # type: ignore[attr-defined]
 
+    async def test_sealed_agent_json_opens_in_the_activity(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The input stays ciphertext; the probe and the resolver get the opened
+        # config, inside the activity.
+        from application_sdk.credentials.envelope import (
+            ENVELOPE_KEY,
+            KEY_SEED_ENV,
+            derive_key_pair,
+            seal,
+        )
+
+        monkeypatch.delenv(KEY_SEED_ENV, raising=False)
+        monkeypatch.setenv("ATLAN_AUTH_CLIENT_ID", "oauth-client-test")
+        monkeypatch.setenv("ATLAN_AUTH_CLIENT_SECRET", "test-secret")
+        pair = derive_key_pair("test-secret", client_id="oauth-client-test")
+        sealed = {
+            "agent-name": "acme",
+            ENVELOPE_KEY: seal(
+                json.dumps({"agent-name": "acme", "secret-path": "p"}),
+                public_key=pair.advert()["pub"],
+                kid=pair.kid,
+                agent_name="acme",
+            ),
+        }
+
+        resolver = mock.MagicMock()
+        resolver.resolve_raw = mock.AsyncMock(return_value={"username": "u"})
+        fake_infra = mock.MagicMock()
+        fake_infra.secret_store = mock.MagicMock(name="SecretStore")
+        probe = mock.AsyncMock(return_value=_PASS_SECRET_STORE)
+        handler = _StubHandler()
+        preflight = self._by_name(handler)[SDR_PREFLIGHT_ACTIVITY]
+        with (
+            mock.patch(
+                "application_sdk.execution._temporal.sdr.get_infrastructure",
+                return_value=fake_infra,
+            ),
+            mock.patch(
+                "application_sdk.execution._temporal.sdr.CredentialResolver",
+                return_value=resolver,
+            ),
+            mock.patch(
+                "application_sdk.execution._temporal.sdr.check_secret_store_access",
+                new=probe,
+            ),
+        ):
+            result = await preflight(PreflightInput(agent_json=sealed))
+
+        assert result.status == PreflightStatus.READY
+        probed = probe.await_args.args[0]
+        assert probed.secret_path == "p" and probed.sealed is None
+        resolved_ref = resolver.resolve_raw.await_args.args[0]
+        assert resolved_ref.agent_spec.secret_path == "p"
+
+    @staticmethod
+    def _sealed_for(
+        monkeypatch: pytest.MonkeyPatch, spec: dict[str, object], *, secret: str
+    ) -> dict[str, object]:
+        """``agent_json`` sealed (v2) for the key derived from *secret*, on a
+        worker holding ``test-secret``."""
+        from application_sdk.credentials.envelope import (
+            ENVELOPE_KEY,
+            KEY_SEED_ENV,
+            PREVIOUS_KEY_SEED_ENV,
+            derive_key_pair,
+            seal_v2,
+        )
+
+        monkeypatch.delenv(KEY_SEED_ENV, raising=False)
+        monkeypatch.delenv(PREVIOUS_KEY_SEED_ENV, raising=False)
+        monkeypatch.setenv("ATLAN_AUTH_CLIENT_ID", "oauth-client-test")
+        monkeypatch.setenv("ATLAN_AUTH_CLIENT_SECRET", "test-secret")
+        advert = derive_key_pair(secret, client_id="oauth-client-test").advert()
+        return {
+            "agent-name": "acme",
+            ENVELOPE_KEY: seal_v2(
+                json.dumps(spec),
+                public_key=advert["pub"],
+                kem_public_key=advert["kem_pub"],
+                kem_kid=advert["kem_kid"],
+                agent_name="acme",
+            ),
+        }
+
+    async def test_sealed_placeholder_passes_the_input_credentials_through(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A sealed name-only placeholder is decided once opened: like a
+        # plaintext one, it never resolves to an empty bundle.
+        from application_sdk.handler.contracts import HandlerCredential
+
+        sealed = self._sealed_for(
+            monkeypatch, {"agent-name": "acme"}, secret="test-secret"
+        )
+        handler = _StubHandler()
+        preflight = self._by_name(handler)[SDR_PREFLIGHT_ACTIVITY]
+        creds = [HandlerCredential(key="api_key", value="secret123")]
+        with mock.patch(
+            "application_sdk.execution._temporal.sdr.CredentialResolver",
+        ) as resolver_cls:
+            await preflight(PreflightInput(credentials=creds, agent_json=sealed))
+
+        resolver_cls.assert_not_called()
+        assert handler.preflight_input is not None
+        assert handler.preflight_input.credentials == creds
+
+    async def test_key_mismatch_fails_the_activity_as_retryable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Sealed for a key this worker does not hold (mid rotation): the
+        # activity fails retryable, so a retry can reach a replica that holds it.
+        from temporalio.exceptions import ApplicationError
+
+        sealed = self._sealed_for(
+            monkeypatch,
+            {"agent-name": "acme", "secret-path": "p"},
+            secret="rotated-secret",
+        )
+        handler = _StubHandler()
+        preflight = self._by_name(handler)[SDR_PREFLIGHT_ACTIVITY]
+        with pytest.raises(ApplicationError) as excinfo:
+            await preflight(PreflightInput(agent_json=sealed))
+        assert excinfo.value.type == "AgentJsonKeyMismatchError"
+        assert excinfo.value.non_retryable is False
+
+    async def test_tampered_envelope_fails_the_activity_as_non_retryable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from temporalio.exceptions import ApplicationError
+
+        from application_sdk.credentials.envelope import ENVELOPE_KEY
+
+        sealed = self._sealed_for(
+            monkeypatch,
+            {"agent-name": "acme", "secret-path": "p"},
+            secret="test-secret",
+        )
+        envelope = dict(sealed[ENVELOPE_KEY])  # type: ignore[arg-type]
+        ct = envelope["ct"]
+        envelope["ct"] = ("A" if ct[0] != "A" else "B") + ct[1:]
+        handler = _StubHandler()
+        preflight = self._by_name(handler)[SDR_PREFLIGHT_ACTIVITY]
+        with pytest.raises(ApplicationError) as excinfo:
+            await preflight(
+                PreflightInput(agent_json={**sealed, ENVELOPE_KEY: envelope})
+            )
+        assert excinfo.value.type == "CredentialParseError"
+        assert excinfo.value.non_retryable is True
+
     async def test_no_agent_json_skips_resolution(self) -> None:
         from application_sdk.handler.contracts import HandlerCredential
 
@@ -755,10 +927,11 @@ class TestSdrAgentJsonResolution:
             "application_sdk.execution._temporal.sdr.get_infrastructure",
             return_value=fake_infra,
         ):
-            with pytest.raises(DependencyUnavailableError):
+            with pytest.raises(ApplicationError) as exc_info:
                 await auth(
                     AuthInput(agent_json={"agent-name": "acme", "secret-path": "p"})
                 )
+        assert exc_info.value.type == DependencyUnavailableError.__name__
         assert handler.auth_input is None
 
     async def test_resolver_returning_none_yields_empty_credentials(self) -> None:
@@ -1166,16 +1339,32 @@ class TestSdrPreflightObjectStoreChecks:
         assert result.message == "Configured object store is not accessible."
         assert result.resolved_message == "Configured object store is not accessible."
 
-    async def test_failed_check_does_not_upgrade_partial(self) -> None:
-        """A handler PARTIAL/NOT_READY verdict is left untouched on failure."""
+    @pytest.mark.parametrize("status", ["PARTIAL", "NOT_READY"])
+    async def test_failed_check_downgrades_partial_but_keeps_a_not_ready_reason(
+        self, status: str
+    ) -> None:
+        """One storage rule for every surface (FND-4116): PARTIAL proceeds like
+        READY, so a failed store downgrades it to NOT_READY with the banner on
+        the store. A handler NOT_READY keeps its own reason.
+
+        Before FND-4116 SDR left PARTIAL untouched while the gate downgraded
+        it; this test pinned the old SDR half."""
+        from application_sdk.errors.leaves import PreconditionError
         from application_sdk.storage.preflight import ObjectStoreCheckResult
 
-        class _PartialHandler(_StubHandler):
+        own = PreconditionError(message="handler's own reason").to_failure_details()
+
+        class _VerdictHandler(_StubHandler):
             async def preflight_check(self, input: PreflightInput) -> PreflightOutput:
                 self.preflight_input = input
-                return PreflightOutput(status=PreflightStatus.PARTIAL, checks=[])
+                return PreflightOutput(
+                    status=PreflightStatus[status],
+                    message="handler's own reason",
+                    error=own,
+                    checks=[],
+                )
 
-        handler = _PartialHandler()
+        handler = _VerdictHandler()
         preflight = self._preflight(handler)
 
         results = [
@@ -1195,10 +1384,15 @@ class TestSdrPreflightObjectStoreChecks:
         ):
             result = await preflight(PreflightInput(credentials=[]))
 
-        # PARTIAL is preserved — the downgrade only fires from READY.
-        assert result.status == PreflightStatus.PARTIAL
+        assert result.status == PreflightStatus.NOT_READY
         # Reachable marker + the failed probe row.
         assert len(result.checks) == 2
+        if status == "PARTIAL":
+            assert result.error == result.checks[1].error
+            assert result.message == "Configured object store is not accessible."
+        else:
+            assert result.error == own
+            assert result.message == "handler's own reason"
 
     async def test_augmentation_never_breaks_handler_result(self) -> None:
         """An unexpected error in the object-store check is a no-op."""

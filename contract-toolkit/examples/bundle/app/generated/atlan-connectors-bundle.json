@@ -34,6 +34,57 @@
           "hidden": true
         }
       },
+      "extra": {
+        "type": "object",
+        "ui": {
+          "widget": "nested",
+          "label": "",
+          "header": "Advanced",
+          "hidden": false
+        },
+        "properties": {
+          "connect_type": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "public",
+              "private"
+            ],
+            "enumNames": [
+              "Public network",
+              "Private network link"
+            ],
+            "default": "public",
+            "ui": {
+              "widget": "radio",
+              "label": "Connectivity",
+              "hidden": false,
+              "grid": 8
+            }
+          },
+          "private_link_id": {
+            "type": "string",
+            "ui": {
+              "widget": "input",
+              "label": "Private link ID",
+              "hidden": false,
+              "grid": 8
+            }
+          }
+        },
+        "anyOf": [
+          {
+            "properties": {
+              "connect_type": {
+                "const": "private"
+              }
+            },
+            "required": [
+              "private_link_id"
+            ]
+          }
+        ]
+      },
       "host": {
         "type": "string",
         "required": true,
@@ -42,6 +93,22 @@
           "label": "Host",
           "hidden": false,
           "grid": 6
+        }
+      },
+      "private_host": {
+        "type": "string",
+        "ui": {
+          "widget": "input",
+          "label": "Private endpoint host",
+          "hidden": false,
+          "grid": 6,
+          "rules": [
+            {
+              "required": true,
+              "message": "Please enter a valid private endpoint host",
+              "trigger": "blur"
+            }
+          ]
         }
       },
       "auth-type": {
@@ -101,6 +168,16 @@
         },
         "required": [
           "basic"
+        ]
+      },
+      {
+        "properties": {
+          "extra.connect_type": {
+            "const": "private"
+          }
+        },
+        "required": [
+          "private_host"
         ]
       }
     ]

@@ -11,10 +11,10 @@ result, not the preset alone.
 from __future__ import annotations
 
 import fnmatch
-import json
 import re
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.bootstrap.render import render
@@ -38,14 +38,35 @@ TOOLKIT = {
     "packageName": "atlanhq/application-sdk",
     "manager": "custom.regex",
     "datasource": "github-tags",
+    "currentVersion": "1.0.0",
 }
+# A repo that has not taken the toolkit 0 -> 1 major yet (FND-5568).
+TOOLKIT_0X = {**TOOLKIT, "currentVersion": "0.41.0"}
 _KNOWN_MATCHERS = {
     "matchPackageNames",
     "matchDepNames",
     "matchManagers",
     "matchDatasources",
     "matchUpdateTypes",
+    "matchCurrentVersion",
 }
+# matchCurrentVersion forms the model evaluates: a single bound on a plain X.Y.Z
+# version. Anything else fails the test rather than guessing.
+_CURRENT_VERSION_RE = re.compile(r"^(?P<op>>=|<)(?P<version>\d+\.\d+\.\d+)$")
+
+
+def _current_version_matches(range_: str, dep: dict) -> bool:
+    match = _CURRENT_VERSION_RE.fullmatch(range_)
+    if match is None:
+        raise AssertionError(
+            f"layering model cannot evaluate matchCurrentVersion {range_!r}"
+        )
+    # Renovate does not match a rule on an unknown current version.
+    if "currentVersion" not in dep:
+        return False
+    current = tuple(int(p) for p in dep["currentVersion"].split("."))
+    bound = tuple(int(p) for p in match["version"].split("."))
+    return current >= bound if match["op"] == ">=" else current < bound
 
 
 def _names_match(patterns: list[str], name: str) -> bool:
@@ -75,11 +96,15 @@ def _matches(rule: dict, dep: dict, update_type: str) -> bool:
         return False
     if "matchUpdateTypes" in rule and update_type not in rule["matchUpdateTypes"]:
         return False
+    if "matchCurrentVersion" in rule and not _current_version_matches(
+        rule["matchCurrentVersion"], dep
+    ):
+        return False
     return True
 
 
 def _effective(repo_json: dict, dep: dict, update_type: str = "minor") -> dict:
-    rules = json.loads(_PRESET.read_text())["packageRules"] + repo_json.get(
+    rules = msgspec.json.decode(_PRESET.read_text())["packageRules"] + repo_json.get(
         "packageRules", []
     )
     config: dict = {}
@@ -97,8 +122,8 @@ def _branch(config: dict, update_type: str = "minor") -> str:
     return f"renovate/{slug}"
 
 
-HARD = json.loads(render("renovate.json"))
-SOFT = json.loads(render("renovate.json", automerge="false"))
+HARD = msgspec.json.decode(render("renovate.json"))
+SOFT = msgspec.json.decode(render("renovate.json", automerge="false"))
 GROUP_BRANCH = "renovate/atlan-framework-dependencies"
 
 
@@ -159,6 +184,21 @@ def test_sdk_and_toolkit_majors_stay_disabled(dep: dict) -> None:
 
 
 @pytest.mark.parametrize("repo_json", [HARD, SOFT], ids=["hard", "soft"])
+def test_toolkit_zero_to_one_major_gets_its_own_branch(repo_json: dict) -> None:
+    """A repo still on 0.x gets the 1.x major (FND-5568) on its own branch, out of
+    the framework group, so a red regeneration and an SDK bump cannot hold each other."""
+    config = _effective(repo_json, TOOLKIT_0X, "major")
+    assert config.get("enabled", True) is True
+    assert _branch(config, "major") == "renovate/major-app-contract-toolkit-1-0"
+
+
+def test_toolkit_minor_on_zero_x_stays_in_the_framework_group() -> None:
+    config = _effective(HARD, TOOLKIT_0X)
+    assert _branch(config) == GROUP_BRANCH
+    assert config.get("automerge") is True
+
+
+@pytest.mark.parametrize("repo_json", [HARD, SOFT], ids=["hard", "soft"])
 def test_toolkit_major_rule_spares_other_regex_managed_deps(repo_json: dict) -> None:
     """The toolkit's major disable is scoped to its depName (FND-4903): an app's
     own customManager still gets majors, and nothing groups it with the toolkit."""
@@ -176,3 +216,9 @@ def test_toolkit_major_rule_spares_other_regex_managed_deps(repo_json: dict) -> 
 def test_unknown_match_condition_fails_loudly() -> None:
     with pytest.raises(AssertionError, match="matchFileNames"):
         _matches({"matchFileNames": ["x"]}, SDK, "minor")
+
+
+def test_unsupported_current_version_range_fails_loudly() -> None:
+    rule = {"matchDepNames": ["app-contract-toolkit"], "matchCurrentVersion": "^1.0.0"}
+    with pytest.raises(AssertionError, match="matchCurrentVersion"):
+        _matches(rule, TOOLKIT, "major")

@@ -8,8 +8,9 @@ one connection's state corrupt it.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from datetime import timedelta
-from typing import Any
+from typing import Any, ClassVar
 from unittest import mock
 
 import pytest
@@ -394,7 +395,9 @@ class TestTheClassVarReachesTheGate:
 
     def test_declared_mapping_reaches_the_gate(self, monkeypatch) -> None:
         class _MinerApp(App):
-            one_workflow_per_connection = {"miner": "example-miner"}
+            one_workflow_per_connection: ClassVar[Mapping[str, str]] = {
+                "miner": "example-miner"
+            }
 
             async def run(self, input: _WorkerInput) -> _WorkerOutput:
                 return _WorkerOutput()

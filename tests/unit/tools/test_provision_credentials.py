@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import msgspec
 import pytest
 
 
@@ -51,14 +51,14 @@ class TestProvisionCredentialsBodyFlag:
         }
         mock_response.raise_for_status = MagicMock()
 
-        body = json.dumps(
+        body = msgspec.json.encode(
             {
                 "host": "db.example.com",
                 "username": "admin",
                 "password": "secret",
                 "extra": {"ssl": True, "timeout": 30},
             }
-        )
+        ).decode()
 
         with (
             patch("httpx.post", return_value=mock_response) as mock_post,
@@ -81,7 +81,7 @@ class TestProvisionCredentialsFromFileFlag:
         """--from-file reads JSON from a file and sends it."""
         creds_file = tmp_path / "creds.json"
         creds_data = {"host": "db.example.com", "username": "admin", "password": "pass"}
-        creds_file.write_text(json.dumps(creds_data))
+        creds_file.write_text(msgspec.json.encode(creds_data).decode())
 
         mock_response = MagicMock()
         mock_response.json.return_value = {
@@ -170,3 +170,29 @@ class TestProvisionCredentialsPortFlag:
 
         url = mock_post.call_args[0][0]
         assert "localhost:9090" in url
+
+
+class TestProvisionCredentialsRouteNotServed:
+    """A server that does not serve local-vault (FND-6129): hint, then the same raise."""
+
+    @pytest.mark.parametrize("status", [403, 404])
+    def test_hints_at_the_opt_in_and_still_raises(
+        self, status: int, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        import httpx
+
+        request = httpx.Request(
+            "POST", "http://localhost:8000/workflows/v1/dev/local-vault"
+        )
+        response = httpx.Response(status, request=request)
+
+        with (
+            patch("httpx.post", return_value=response),
+            patch("sys.argv", ["provision-credentials", "--body", '{"host": "h"}']),
+            pytest.raises(httpx.HTTPStatusError),
+        ):
+            from application_sdk.tools.provision_credentials import main
+
+            main()
+
+        assert "ATLAN_ENABLE_DEV_LOCAL_VAULT=true" in capsys.readouterr().err

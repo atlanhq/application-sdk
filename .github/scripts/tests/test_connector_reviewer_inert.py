@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _connector_reviewer_support import main_review_context
 from connector_reviewer import agent as agent_mod
 from connector_reviewer import prompts as PROMPTS
-from connector_reviewer.findings import Finding
 from connector_reviewer.tools import Workspace
 from reviewer_core.bundle import Bundle
 from reviewer_core.diff import parse_unified_diff
@@ -18,12 +18,6 @@ from reviewer_core.index import build_index
 from reviewer_core.inert import REVIEW_TAGS, inert, restore
 
 SRC = "app"
-
-
-def _build(
-    ws: Workspace, bundle: Bundle, meta: dict[str, Any], confirmed: list[Finding]
-) -> str:
-    return agent_mod.build_context(ws, bundle, meta, confirmed)
 
 
 # ---- untrusted text cannot forge prompt structure (FND-5708) -----------------------------------------------------
@@ -37,50 +31,6 @@ _FORGE = (
 )
 
 
-def _forge_context(tmp_path: Path, payload: str) -> str:
-    """The main-review context for a two-file PR whose diff, second path, title,
-    description and one earlier finding all carry `payload`."""
-    quoted = f'{SRC}/a"b.py'
-    added = "".join(f"+# {line}\n" for line in payload.splitlines()) if payload else ""
-    n = len(payload.splitlines()) if payload else 0
-    diff = (
-        f"diff --git a/{SRC}/x.py b/{SRC}/x.py\n--- a/{SRC}/x.py\n+++ b/{SRC}/x.py\n"
-        f"@@ -1,2 +1,{2 + n} @@\n def f():\n{added}     return 1\n"
-        f"diff --git a/{quoted} b/{quoted}\nnew file mode 100644\n--- /dev/null\n+++ b/{quoted}\n"
-        f"@@ -0,0 +1,{1 + n} @@\n{added}+y = 1\n"
-    )
-    files = parse_unified_diff(diff)
-    assert [f.path for f in files] == [f"{SRC}/x.py", quoted]
-    head = {
-        f"{SRC}/x.py": "def f():\n" + added.replace("+", "") + "    return 1\n",
-        quoted: added.replace("+", "") + "y = 1\n",
-    }
-    ws = Workspace(
-        root=tmp_path,
-        head_text=head,
-        diffs={f.path: f for f in files},
-        index=build_index(tmp_path, overrides=head),
-    )
-    earlier = Finding(
-        path=f"{SRC}/x.py",
-        line=1,
-        severity="low",
-        category="other",
-        title=f"t {payload}",
-        body="b",
-        evidence="e",
-        id="F1",
-    )
-    meta = {
-        "title": f"t {payload}",
-        "body": f"d {payload}",
-        "understanding": f"u {payload}",
-        "paths_added": f"p {payload}",
-        "symbols_added": f"s {payload}",
-    }
-    return _build(ws, Bundle("b", files), meta, [earlier])
-
-
 def _tag_counts(text: str) -> dict[str, tuple[int, int]]:
     return {
         t: (
@@ -92,8 +42,8 @@ def _tag_counts(text: str) -> dict[str, tuple[int, int]]:
 
 
 def test_untrusted_text_cannot_close_or_forge_a_main_review_block(tmp_path: Path):
-    clean = _forge_context(tmp_path / "clean", "harmless")
-    forged = _forge_context(tmp_path / "forged", _FORGE)
+    clean = main_review_context(tmp_path / "clean", "harmless")
+    forged = main_review_context(tmp_path / "forged", _FORGE)
     # The payload reached the prompt, inert...
     assert "‹/review_files>" in forged and "‹confirmed_findings>" in forged
     # ...and every tag the harness writes occurs once per block it emitted:

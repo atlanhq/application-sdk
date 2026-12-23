@@ -12,11 +12,11 @@ clean report must mean every discovered file was scanned.
 
 from __future__ import annotations
 
-import json
 import warnings
 from pathlib import Path
 from typing import Any
 
+import msgspec
 import pytest
 
 from conformance.suite import runner
@@ -44,7 +44,7 @@ def _run(repo: Path, *extra: str) -> tuple[int, dict[str, Any]]:
     code = runner.main(
         ["--repo", str(repo), "--series", "E", "--output", str(out), *extra]
     )
-    return code, json.loads(out.read_text(encoding="utf-8"))
+    return code, msgspec.json.decode(out.read_text(encoding="utf-8"))
 
 
 def test_unparseable_file_becomes_a_tool_execution_notification(app_repo: Path) -> None:
@@ -145,9 +145,9 @@ def test_rule_scoped_run_reports_without_gating(app_repo: Path) -> None:
     code = runner.main(
         ["--repo", str(app_repo), "--rule", "E010", "--output", str(out)]
     )
-    invocation = json.loads(out.read_text(encoding="utf-8"))["runs"][0]["invocations"][
-        0
-    ]
+    invocation = msgspec.json.decode(out.read_text(encoding="utf-8"))["runs"][0][
+        "invocations"
+    ][0]
 
     assert code == 0
     assert invocation["executionSuccessful"] is True

@@ -18,6 +18,15 @@ import subprocess
 import discover_org_consumers as discover
 import gate_enforcement_scan
 import pytest
+from _gate_scan_support import (
+    AFTER,
+    GATE,
+    REPO,
+    _arrival_nodes,
+    _paged_arrival,
+    _run_contexts,
+    _run_ctx,
+)
 from gate_enforcement_scan import (
     ARRIVAL_INTERMITTENT,
     ARRIVAL_NEVER,
@@ -52,9 +61,6 @@ from gate_enforcement_scan import (
     select_arrival_samples,
     write_outputs,
 )
-
-REPO = "atlanhq/atlan-example-app"
-GATE = DEFAULT_REQUIRED_CONTEXT
 
 
 def _ruleset(
@@ -1123,6 +1129,7 @@ def test_paging_stops_when_the_commit_can_no_longer_be_resolved():
     assert parse_contexts_response({"data": {"repository": {"object": None}}}) == {
         "names": set(),
         "mergeGroupNames": set(),
+        "pullRequestRun": False,
         "count": 0,
         "hasNextPage": False,
         "cursor": None,
@@ -1376,7 +1383,6 @@ def test_history_is_append_only(tmp_path):
 # real sample.
 
 WORKFLOW_CHANGED = "2026-08-31T14:10:55Z"
-AFTER = "2026-09-04T05:26:42Z"
 BEFORE = "2026-07-31T09:12:00Z"
 
 
@@ -1401,29 +1407,6 @@ def _pr(number, *, found=True, draft=False, committed=AFTER, oid=None) -> dict:
             ]
         },
     }
-
-
-def _arrival_nodes(*pr_nodes) -> str:
-    return json.dumps(
-        {"data": {"repository": {"pullRequests": {"nodes": list(pr_nodes)}}}}
-    )
-
-
-def _paged_arrival(*pr_nodes):
-    """A stub that honours `first`, like the server does.
-
-    Without this the fixture hands back every pull request it was given
-    whatever page size was asked for, and the over-fetch becomes untestable:
-    every exclusion looks free because the pool was never bounded.
-    """
-
-    def run(args: list) -> str:
-        first = next(
-            int(a.split("=", 1)[1]) for a in args if str(a).startswith("first=")
-        )
-        return _arrival_nodes(*pr_nodes[:first])
-
-    return run
 
 
 def test_the_arrival_query_selects_draft_ness_and_the_head_commit_date():
@@ -1772,6 +1755,11 @@ def test_an_unparseable_timestamp_raises_rather_than_skipping_the_filter():
             id="isDraft",
         ),
         pytest.param(
+            {"number": 1, "state": 1, "commits": {"nodes": []}},
+            "state",
+            id="state",
+        ),
+        pytest.param(
             {
                 "number": 1,
                 "commits": {
@@ -1809,23 +1797,6 @@ def test_a_wrong_typed_filter_leaf_raises_rather_than_being_ignored(pr_node, mat
 # only. The merge commit also carries the `push`-to-main run of tests.yaml under
 # the same context name — which proves nothing about the PR — so only a
 # `merge_group` sighting on it may count.
-
-
-def _run_ctx(name: str, event) -> dict:
-    """A check-run context with the workflow run's triggering event."""
-    return {
-        "__typename": "CheckRun",
-        "name": name,
-        "checkSuite": {"workflowRun": {"event": event}},
-    }
-
-
-def _run_contexts(ctxs, *, total=None, has_next=False, cursor=None) -> dict:
-    return {
-        "totalCount": len(ctxs) if total is None else total,
-        "pageInfo": {"hasNextPage": has_next, "endCursor": cursor},
-        "nodes": list(ctxs),
-    }
 
 
 def _merged(number, merge_contexts, *, head_found=False, merge_oid=None) -> dict:
@@ -2091,5 +2062,5 @@ def test_a_wrong_typed_run_event_raises_rather_than_being_ignored(ctx, match):
 def test_a_wrong_typed_merge_commit_oid_raises():
     node = _merged(1, _run_contexts([]))
     node["mergeCommit"]["oid"] = 12345
-    with pytest.raises(GhError, match="mergeCommit.oid"):
+    with pytest.raises(GhError, match=r"mergeCommit\.oid"):
         parse_arrival_nodes(json.loads(_arrival_nodes(node)), GATE)

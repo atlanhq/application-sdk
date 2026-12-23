@@ -188,6 +188,8 @@ nav:
       - adr/0021-source-validation.md
       - adr/0022-skipped-record-capture.md
       - adr/0023-consolidated-api-host.md
+      - adr/0025-log-app-name-is-the-run-read-identity.md
+      - adr/0026-app-names-derive-from-the-marketplace-name.md
   - Reference:
       - CLI: reference/cli.md
       - HTTP API: reference/http-api.md

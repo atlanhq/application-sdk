@@ -18,7 +18,6 @@ threads or loops beyond pytest-asyncio.
 from __future__ import annotations
 
 import os
-import shutil
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
@@ -27,7 +26,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from application_sdk.common.types import DataframeType
-from application_sdk.storage.formats import Reader, WriteMode, Writer
+from application_sdk.storage.formats import (
+    Reader,
+    WriteMode,
+    Writer,
+    _remove_downloaded_path,
+)
 from tests.unit.private_stdlib import private_stdlib
 
 # ---------------------------------------------------------------------------
@@ -182,7 +186,8 @@ class TestReaderClose:
 
         mock_offload.assert_awaited_once()
         assert mock_offload.await_args is not None
-        assert mock_offload.await_args.args[0] is shutil.rmtree
+        # The isfile/isdir checks run in the same thread as the rmtree.
+        assert mock_offload.await_args.args[0] is _remove_downloaded_path
         assert mock_offload.await_args.args[1] == str(d)
         assert not d.exists()
 

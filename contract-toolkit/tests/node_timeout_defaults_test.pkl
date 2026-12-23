@@ -11,9 +11,7 @@ amends "pkl:test"
 
 import "pkl:json"
 import "../src/App.pkl" as App
-import "../src/Config.pkl"
 import "../src/Connectors.pkl"
-import "../src/NativeApp.pkl"
 
 local oneDaySeconds = 86400
 local threeDaySeconds = 259200
@@ -99,28 +97,6 @@ local overriddenApp = (App) {
 local overriddenDag = new json.Parser { useMapping = true }.parse(
   overriddenApp.output.files["app/generated/manifest.json"].text
 )["dag"]
-
-// A minimal NativeApp (legacy module) on default timeouts.
-local nativeDefaults = (NativeApp) {
-  name = "native-default-timeouts"
-  displayName = "Native Default Timeouts"
-  connector = Connectors.POSTGRES
-  icon = "https://example.com/icon.svg"
-  workflowType = "NativeDefaultTimeoutsWorkflow"
-  hasCredentialConfig = false
-
-  uiConfig = new Config.UIConfig {
-    tasks {
-      ["Configuration"] {
-        inputs {
-          ["connection"] = new Config.ConnectionCreator {
-            placeholderText = "Connection Name"
-          }
-        }
-      }
-    }
-  }
-}
 
 facts {
   // ── App class-level defaults ──────────────────────────────────────────────
@@ -211,26 +187,5 @@ facts {
 
   ["Publish timeout override wins over the 3-day default"] {
     overriddenDag["publish"]["error_handling"]["start_to_close_timeout_seconds"] == 3600
-  }
-
-  // ── NativeApp (legacy) mirror ─────────────────────────────────────────────
-  ["NativeApp extract node defaults to a 1-day timeout"] {
-    nativeDefaults.extractNodeErrorHandling.startToCloseTimeoutSeconds == oneDaySeconds
-  }
-
-  ["NativeApp publish node keeps its 3-day default timeout"] {
-    nativeDefaults.publishNodeErrorHandling.startToCloseTimeoutSeconds == threeDaySeconds
-  }
-
-  ["NativeApp.DAGNode defaults to a 1-day timeout (covers extraNodes)"] {
-    new NativeApp.DAGNode {
-      displayName = "n"
-      workflowType = "w"
-      args {}
-    }.errorHandling.startToCloseTimeoutSeconds == oneDaySeconds
-  }
-
-  ["NativeApp.PublishNode keeps its 3-day default timeout"] {
-    new NativeApp.PublishNode {}.errorHandling.startToCloseTimeoutSeconds == threeDaySeconds
   }
 }

@@ -24,6 +24,7 @@ from application_sdk.execution._temporal.sdr import (
     SDR_TEST_AUTH_ACTIVITY,
     build_sdr_activities,
 )
+from application_sdk.execution.errors import ApplicationError
 from application_sdk.handler._dispatch import mirror_template_key, resolve_handler_op
 from application_sdk.handler.base import Handler, HandlerError
 from application_sdk.handler.context import HandlerContext
@@ -230,8 +231,11 @@ class TestResolveHandlerOp:
         by_name = {
             getattr(a, "__temporal_activity_definition").name: a for a in activities
         }
-        with pytest.raises(InvalidInputError):
+        # The SDR activity fails as the translated ApplicationError (FND-6126).
+        with pytest.raises(ApplicationError) as exc_info:
             await by_name[SDR_TEST_AUTH_ACTIVITY](AuthInput(entrypoint=name))
+        assert exc_info.value.type == InvalidInputError.__name__
+        assert exc_info.value.non_retryable is True
 
     @pytest.mark.parametrize("name", _MALFORMED)
     def test_http_refuses_a_malformed_entrypoint(self, name: str) -> None:

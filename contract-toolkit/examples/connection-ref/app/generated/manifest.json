@@ -17,12 +17,23 @@
           "agent_json": "{{agent-json}}",
           "extraction_method": "{{extraction-method}}",
           "connection": "{{connection}}",
-          "connections": "{{connections}}"
+          "connections": "{{connections}}",
+          "lineage_connection": "{{lineage_connection}}",
+          "lineage_connections": "{{lineage_connections}}"
         }
       },
       "error_handling": {
         "start_to_close_timeout_seconds": 86400
       }
     }
+  },
+  "names": {
+    "app": "connection-ref",
+    "registered_app_name": "connection-ref",
+    "step_name": "connection-ref",
+    "workflow_type": "connection-ref",
+    "task_queue_prefix": "atlan-connection-ref",
+    "connector_config_name": "atlan-connectors-connection-ref",
+    "persistent_name": "connection-ref"
   }
 }

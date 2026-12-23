@@ -5,7 +5,7 @@
 
 # Dependency Rules (D-series)
 
-**18 rules** · Checker: `suite.checks.dependency_conformance` (TOML-based, static)
+**20 rules** · Checker: `suite.checks.dependency_conformance` (TOML-based, static)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -33,6 +33,8 @@ Suppress a finding on the violating line or the line directly above it:
 | [D016](#d016) | `RequiresPythonExcludesRuntimePython` | `warn` | `app` | `python-version` | yes | 0.54.0 |
 | [D017](#d017) | `DeprecatedSdkExtra` | `warn` | `app` | `dependency-pinning` | yes | 0.55.0 |
 | [D018](#d018) | `SdkTestExtraInRuntimeDependencies` | `warn` | `app` | `dependency-pinning` | yes | 0.57.0 |
+| [D019](#d019) | `OrjsonDependency` | `block` | `app` | `canonical-dependency` | yes | 0.68.0 |
+| [D020](#d020) | `OrjsonInLockfile` | `block` | `app` | `canonical-dependency` | — | 0.69.0 |
 
 ---
 
@@ -81,7 +83,7 @@ duplicate when the SDK pin changes.
 ### What correct looks like
 
 - **Compliant example:** atlan-openapi-app pyproject.toml — [project.dependencies] holds exactly one entry, the
-  SDK. orjson and the pyatlan models are imported under app/ without being redeclared
+  SDK. msgspec and the pyatlan models are imported under app/ without being redeclared
   there or in any dependency group, so there is one place a version can move.
 - **Fix by:** [`programs/areas/dependency.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/dependency.prose.md)
 
@@ -976,5 +978,83 @@ lock` and review the diff: the moved packages change from runtime to dev in the 
 app source outside the tests imports one of them directly (`pandera`, say), declare that
 package in `[project.dependencies]` on its own rather than keeping the extra. Cite:
 FND-4657.
+
+---
+
+## D019 — `OrjsonDependency` {#d019}
+
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `packaging` · **Category:** `canonical-dependency` · **Autofixable:** yes · **Since:** 0.68.0
+
+> Remove orjson from app dependencies and dependency groups
+
+**Rationale:** Downstream applications must run when the SDK removes orjson. The SDK provides
+msgspec.json for JSON input and output. Customer impact: an app that declares orjson
+keeps it in the image it ships to the customer's tenant after the SDK has dropped it, so
+a native extension the SDK no longer tests or patches stays in production, its CVEs land
+on the customer's image, and the image scan cannot come back clean.
+
+### What correct looks like
+
+- **Compliant example:** atlan-openapi-app pyproject.toml — the application relies on the SDK for JSON support.
+- **Fix by:** [`programs/areas/dependency.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/dependency.prose.md)
+
+Migrate source and test imports first. Remove the requirement, regenerate the lockfile
+and check for other parents. FND-6481.
+
+---
+
+## D020 — `OrjsonInLockfile` {#d020}
+
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `packaging` · **Category:** `canonical-dependency` · **Autofixable:** — · **Since:** 0.69.0
+
+> uv.lock resolves orjson
+
+**Rationale:** D019 reads pyproject.toml, so it sees only orjson an app declares itself. Almost every
+app that still ships orjson never declared it: it arrives through atlan-application-sdk
+or atlan-application-sdk-api below the release that dropped it, or through a third-party
+library. The lock is the one file that records both, and it is what the image is built
+from. Customer impact: orjson resolved in the lock is installed in the image the app
+ships to the customer's tenant, so a native extension the SDK no longer tests or patches
+stays in production and its CVEs land on the customer's image, whichever package pulled
+it in.
+
+### What correct looks like
+
+- **Compliant example:** application_sdk uv.lock — no `orjson` package block and no edge to one:
+  atlan-application-sdk and atlan-application-sdk-api encode and decode JSON with
+  msgspec, so an app locked to a release without orjson resolves none unless it or
+  another library asks for it.
+- **Migrate with:** [`programs/areas/dependency.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/dependency.prose.md)
+
+The repo's `uv.lock` carries an `orjson` package.  One finding per lock; the message
+names every locked package with a dependency edge to orjson (runtime, extra or dev
+group) and the remedy for each kind of parent:
+
+* **atlan-application-sdk / atlan-application-sdk-api below 3.68.0** — the first release
+  of both without orjson.  Bump `atlan-application-sdk` to `>=3.68.0` and run `uv lock`.
+* **Another library** — add `[tool.uv] override-dependencies = ["orjson; python_version
+  < '0'"]` (a marker no interpreter satisfies, so uv drops orjson from every resolution)
+  and run `uv lock`, after checking that the library runs without orjson; or move off
+  that library.
+* **The app's own package** (`[project].name`, or a `virtual`/`editable` source inside
+  the repo) — it declares orjson in `pyproject.toml`; that is D019's finding.  An
+  editable checkout outside the repo (a sibling SDK) is graded by name. SDK versions
+  compare by PEP 440, so `3.68.0rc1` is below the floor.
+
+Several kinds can apply at once, and a bump alone does not clear a lock that another
+library also pulls orjson into.
+
+**The finding is anchored on** `pyproject.toml`, not on `uv.lock`, like D013: uv
+rewrites the lock wholesale, so a comment in it does not survive.  The anchor is uv's
+configuration — the first `[[tool.uv.index]]` header, else `[tool.uv]`, else line 1 —
+and a deliberate exception is a `# conformance: ignore[D020] <reason>` directive on that
+line or the one above it.  A missing or unparseable lock never produces a finding.
+
+BLOCK.  On a pull request or merge-queue run the gate fails only on a finding the change
+introduces — a new library that pulls orjson in, say; a lock that already resolves
+orjson on the base branch is inherited and reported, not gating.  A whole-repo run (push
+to the default branch) grades every finding, softened only where the caller passes
+`exit-zero`.  Bump the SDK to 3.68.0 with, or before, the conformance release that
+carries this rule. Cite: FND-6481.
 
 ---

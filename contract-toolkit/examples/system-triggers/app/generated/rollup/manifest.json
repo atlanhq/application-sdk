@@ -4,15 +4,15 @@
     "extract": {
       "activity_name": "execute_workflow",
       "activity_display_name": "Extract Rollup Metadata",
-      "app_name": "rollup",
+      "app_name": "system-triggers-rollup",
       "inputs": {
-        "workflow_type": "rollup",
-        "app_name": "rollup",
+        "workflow_type": "system-triggers:rollup",
+        "app_name": "system-triggers-rollup",
         "app_id": "",
         "argo_workflow_slug": "",
         "task_queue": "atlan-system-triggers-{deployment_name}",
         "args": {
-          "app_name": "rollup",
+          "app_name": "system-triggers-rollup",
           "credential": "{{credential}}",
           "agent_json": "{{agent-json}}",
           "extraction_method": "{{extraction-method}}",
@@ -33,5 +33,15 @@
         "status": "ACTIVE"
       }
     ]
+  },
+  "names": {
+    "app": "system-triggers",
+    "registered_app_name": "system-triggers",
+    "entrypoint": "rollup",
+    "step_name": "system-triggers-rollup",
+    "workflow_type": "system-triggers:rollup",
+    "task_queue_prefix": "atlan-system-triggers",
+    "connector_config_name": "atlan-connectors-system-triggers",
+    "persistent_name": "system-triggers"
   }
 }

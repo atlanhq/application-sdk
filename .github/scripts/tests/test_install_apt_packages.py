@@ -202,9 +202,10 @@ def test_exactly_one_source(argv: list[str]) -> None:
 # ---------------------------------------------------------------------------
 
 # Installs of a fixed package this repo names itself, from a vendor apt repo
-# the action sets up. Nothing a caller supplies reaches them.
+# the action sets up. Nothing a caller supplies reaches them. (The twingate
+# install moved into install_twingate.py, FND-6223, whose argv is a constant:
+# see test_install_twingate.py.)
 FIXED_INSTALLS = {
-    (".github/actions/twingate-connect/action.yml", "twingate"),
     (".github/actions/globalprotect-connect/action.yml", "openconnect"),
 }
 
@@ -212,10 +213,9 @@ FIXED_INSTALLS = {
 # file) each one reads. These are the nine sites FND-4908 found, less the
 # vendored detect action's, which conformance-reusable.yaml now covers.
 SCRIPT_CALLS = {
-    # One per tier tests-reusable.yaml calls (FND-4676).
-    ".github/workflows/unit-tests-reusable.yaml": ["--env APT_PACKAGES"],
-    ".github/workflows/integration-tests-reusable.yaml": ["--env APT_PACKAGES"],
-    ".github/workflows/e2e-tests-reusable.yaml": ["--env APT_PACKAGES"],
+    # The three tiers tests-reusable.yaml calls (FND-4676), through the one
+    # composite they share (FND-6176).
+    ".github/actions/prepare-app-job/action.yaml": ["--env APT_PACKAGES"],
     ".github/workflows/conformance-reusable.yaml": [
         "--env APT_PACKAGES",
         "--file .github/ci-system-deps.txt",

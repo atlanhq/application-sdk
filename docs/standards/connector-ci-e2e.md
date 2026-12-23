@@ -16,7 +16,7 @@ This doc covers what the SDK ships — the composite action, the reusable workfl
 | `build-app-image` composite action | `.github/actions/build-app-image/action.yaml` | SDK-ref repin → manifest regeneration → buildx build/push → platform assert → interpreter assert. Extracted from `sdr-e2e` so the image can be built **once per run** ahead of the e2e matrix, and optionally multi-arch (see [Building the image once](#building-the-image-once)). |
 | `e2e-apps` cross-repo dispatcher | `.github/actions/e2e-apps/action.yaml` | Fires `workflow_dispatch` on the connector repo with the apps-sdk PR's head SHA. Polls for completion, surfaces a sticky status comment on the SDK PR. |
 | ~~`BaseSDRIntegrationTest`~~ | `application_sdk/testing/sdr/` | pytest base for the SDR pipeline. Connector test class declares `Scenario(...)` instances. **Deprecated since 3.23.0, removed in v4.0** — it emits a `DeprecationWarning` on subclass and conformance B001 flags consumers fleet-wide. There is no single replacement because SDR is a deployment mode, not a test tier: see [The SDR base class](#the-sdr-base-class). |
-| `RouteE2ETest` | `application_sdk/testing/e2e/route.py` | pytest base for an app whose work is an HTTP route on the tenant. Calls the routes through the tenant ingress with the e2e API key; see [Route suites](#route-suites). |
+| `RouteE2ETest` | `application_sdk/testing/e2e/route.py` | pytest base for an app whose work is an HTTP route on the tenant. Calls the routes through the tenant ingress with the e2e API key, or a scoped OAuth token (`oauth_scopes`); see [Route suites](#route-suites). |
 | `BaseE2ETest` / `SQLAppE2ETest` | `application_sdk/testing/e2e/` | pytest base for the full-DAG pipeline. `BaseE2ETest` is connector-agnostic and is what the codegen'd `app/generated/_e2e_base.py` subclasses; SQL connectors use `SQLAppE2ETest` on top of it, subclassing with `include_filter`, `expected_min_asset_counts`, `database_spec()`, etc. |
 | ~~`SQLAppE2EFullTest` / `BaseFullDAGE2ETest`~~ | `application_sdk/testing/full_dag/` | **Deprecated, removed in v4.0.** The predecessor of the row above; it emits a `DeprecationWarning` on import and its client / error types are already re-exports of the `testing/e2e` ones. Do not start a new suite here — see [Which harness](#which-harness). |
 
@@ -103,6 +103,11 @@ routing, polling, grading and teardown are unchanged.
 - Declare `connector_short_name`, `manifest_path` (the app's generated manifest,
   or a fixture whose top-level `dag` is the graph to run) and
   `required_dag_nodes`. `argo_package_name` / `argo_template_name` are optional.
+  `required_dag_nodes` must name at least one node of the app's own DAG. A
+  system app has no Atlas check after the DAG gate, so setup rejects an empty
+  tuple (`EmptyRequiredDAGNodesError`): with nothing required, a DAG whose nodes
+  never started would grade green. A generated base for an entrypoint with no
+  `extract` or publish step carries `()`; the suite overrides it.
 - Nothing substitutes placeholders on this path except the harness, so give the
   substitutions model an aliased field for every `{{...}}` the DAG carries and
   return it from `_mustache_substitutions()`, as connector suites already do.
@@ -119,8 +124,9 @@ routing, polling, grading and teardown are unchanged.
   the app used. The harness then reads that node's verdict back from AE and
   grades it. If the verdict can't be read, the test fails as unreadable, never
   as a pass.
-  - Prefixes must sit strictly below `artifacts/apps/`, `persistent-artifacts/`
-    or `connection-cache/`.
+  - Prefixes must sit strictly below `artifacts/apps/`, `persistent-artifacts/`,
+    `connection-cache/` or `system_apps/`. System apps keep their own
+    per-connection state under `system_apps/`.
   - A suite can declare at most 20 claims.
   - `ABSENT` is strict: it also counts zero-byte folder markers, including one
     at the prefix itself.
@@ -180,9 +186,11 @@ the tenant's ingress, the same way the UI does.
 
 - Declare `ingress_path`, the app's ingress prefix on the tenant (for example
   `"/launchpad-app/api"`). `self.api` is an `httpx.Client` on
-  `<ATLAN_BASE_URL><ingress_path>` that sends the e2e API key as a bearer token.
-  The key is bound to the tenant's origin: a request on `self.api` to any other
-  scheme, host or port raises `OffTenantRequestError` before it is sent.
+  `<ATLAN_BASE_URL><ingress_path>` that sends the e2e API key as a bearer token
+  by default, or a scoped OAuth token when the suite sets `oauth_scopes` (see
+  below). Either credential is bound to the tenant's origin: a request on
+  `self.api` to any other scheme, host or port raises `OffTenantRequestError`
+  before it is sent.
   `self.anonymous` is a client on the tenant base URL with no credentials, for
   pages and for checking that a route refuses anonymous calls.
 - Optionally declare `readiness_path`, a route below `ingress_path` that answers
@@ -193,6 +201,44 @@ the tenant's ingress, the same way the UI does.
   `request_timeout_seconds`), and a 2xx that lands after the deadline does not
   count. If it never answers 2xx in time, the test fails with
   `RouteNotReadyError`, which carries the last answer seen.
+- Optionally declare `oauth_scopes`, for a route the gateway guards with a
+  scoped Keycloak token instead of an API key. `self.api` then signs with a
+  `client_credentials` token for those scopes, minted from `SDR_CLIENT_ID` /
+  `SDR_CLIENT_SECRET` (the tenant OAuth client CI already resolves for each leg)
+  against the tenant's `default` realm, instead of the e2e API key. The token
+  is minted in `setup_method` and renewed before it expires, under the same
+  tenant-origin binding. It works from `async def` tests too: the token is
+  fetched on a thread of its own. Setup fails with `MissingHarnessEnvError`
+  when the pair is unset and with `OAuthTokenError` when Keycloak refuses the exchange.
+  Keycloak drops a scope the client is not allowed rather than refusing, so a
+  client without the scope still gets a token and the route answers 403: grant
+  the scope to the tenant's CI client.
+
+  ```python
+  class TestEventsRoute(RouteE2ETest):
+      ingress_path = "/api/demo-events"
+      oauth_scopes = ("demo-events-scope",)
+  ```
+- The suite checks which build answers it (FND-6348). CI installs this PR's
+  build before every leg, but the pre-leg `verify` asks through Heracles, not
+  through the app's ingress, and settles for the install record when the pod
+  does not answer it. A rollout still in flight, or a concurrent run on the same
+  pool tenant, can leave another pod answering the suite. So an e2e image sends
+  its `ATLAN_BUILD_ID` on every response as `X-Atlan-Build-Id` (released images
+  send nothing), and CI passes the installed build to the suite as
+  `E2E_EXPECTED_BUILD_ID`. With it set:
+  - before the first test of the class, the readiness wait also requires a
+    response carrying that build, and runs even without a `readiness_path`
+    (it then probes the ingress root, where any status counts);
+  - every later response below `ingress_path` that carries a build must carry
+    that one. A response with no header, such as a gateway's auth refusal, is
+    not checked.
+
+  Either failure raises `RouteBuildMismatchError` (a `RouteNotReadyError`),
+  naming the expected build and the one seen, or saying no response carried the
+  header. CI leaves the variable empty for a hosted api app, whose routes the
+  common app server answers, and for a run that installed nothing; a local run
+  without it checks nothing.
 - Register undo steps with `self.add_cleanup(fn, *args)`. They run after each
   test, last added first, even when the test failed.
 - `self.assert_status(response, status)` asserts the status with the method,
@@ -205,7 +251,7 @@ the tenant's ingress, the same way the UI does.
   never exist. The shared tenant auth comes from `application_sdk.testing.harness`
   instead. Put the suite in its own file under
   `tests/e2e/`; CI runs each file as its own leg, after installing this PR's
-  build on the tenant and checking the running pod's build identity.
+  build on the tenant.
 
 ### The SDR base class
 
@@ -469,8 +515,8 @@ required check.
   with:
     app-name:           # REQUIRED. Connector short name (e.g. "mysql"). Used as the
                         # ATLAN_APPLICATION_NAME and label for log lines + artifacts.
-    app-image-name:     # REQUIRED. GHCR image name (e.g. "atlan-mysql-app"). The
-                        # composite tags as ghcr.io/atlanhq/<name>:sdr-test-<short-sha>.
+    app-image-name:     # DEPRECATED, ignored. The image is always named after the
+                        # calling repo: ghcr.io/<github.repository>:sdr-test-<short-sha>.
     test-path:          # OPTIONAL. pytest target dir. Defaults: tests/sdr/.
     report-title:       # OPTIONAL. Override the auto-derived PR-comment title.
                         # Auto: tests/sdr/ → "SDR Integration Tests (testcontainer)",
@@ -984,7 +1030,7 @@ The SDR composite renders one PR-comment body, writes it to `results/pr-comment-
 
 ## Building the image once
 
-The test image reference is deterministic — `ghcr.io/atlanhq/<app-image-name>:sdr-test-<short-sha>`
+The test image reference is deterministic — `ghcr.io/<github.repository>:sdr-test-<short-sha>`
 — so every cloud leg of a run used to rebuild the identical tag. The build
 sequence (SDK-ref repin → manifest regeneration → buildx → push → interpreter
 assert) therefore lives in its own [`build-app-image`](https://github.com/atlanhq/application-sdk/blob/main/.github/actions/build-app-image/action.yaml)

@@ -2,7 +2,6 @@
 /// sub-contract started by a cron schedule.
 amends "../../src/App.pkl"
 
-name = "rollup"
 displayName = "Rollup"
 icon = "https://assets.atlan.com/assets/ph-gear-light.svg"
 type = "system"

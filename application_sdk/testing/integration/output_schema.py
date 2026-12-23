@@ -56,7 +56,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Literal, cast
 
-import orjson
+import msgspec
 import yaml
 
 from application_sdk.testing.integration._errors import OutputSchemaDeclarationError
@@ -752,7 +752,10 @@ def _in_allowed(value: object, allowed: frozenset[Scalar]) -> bool:
 
 def _hashable(value: object) -> object:
     if isinstance(value, (dict, list)):
-        return orjson.dumps(value, option=orjson.OPT_SORT_KEYS)
+        return msgspec.json.encode(
+            value,
+            order="sorted",
+        )
     if isinstance(value, bool):
         return ("bool", value)
     return value
@@ -774,8 +777,8 @@ def _ndjson_value_pass(
                 # left to read the value for.
                 continue
             try:
-                record = orjson.loads(raw)
-            except orjson.JSONDecodeError:
+                record = msgspec.json.decode(raw)
+            except (msgspec.DecodeError, UnicodeDecodeError):
                 # The type pass reports this when fields are declared; with none,
                 # it never ran, so it is reported here.
                 if not fields:

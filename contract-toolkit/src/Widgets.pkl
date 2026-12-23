@@ -546,7 +546,7 @@ class Widget {
   /// For custom frontend widgets — inline CSS style object.
   style: Dynamic?
 
-  /// For custom frontend widgets — plural list of connector names.
+  /// For custom frontend widgets and `ConnectionTreeSelector` — plural list of connector names.
   connectorNames: List<String>?
 
   /// For Repeater widgets — number of rows rendered for a brand-new form.
@@ -563,6 +563,39 @@ class Widget {
 
   /// For Repeater widgets — show the bulk "Import JSON" action that replaces the current rows.
   canImportJson: Boolean?
+
+  /// For ConnectionTreeSelector — once a connection is checked, connections
+  /// under every other connector become uncheckable.
+  shouldRestrictToSingleConnector: Boolean?
+
+  /// For AssetSelection — the form key the widget uses for each slot it looks
+  /// up (`include-filter`, `include-database-regex`, ...). Set from
+  /// `AssetSelection.fieldMappings`.
+  fieldMappings: Mapping<String, String>?
+
+  /// For CriteriaBuilder — the filter groups and their operator options. Set
+  /// from `CriteriaBuilder.criteria`.
+  criteria: Listing<CriteriaGroup>?
+
+  /// For sqltree — keep the selected tree when a form value copied into the
+  /// credential body changes. Set from `SqlTree.keepSelectionOnExtraChange`.
+  shouldKeepSelectionOnExtraChange: Boolean?
+
+  /// For the multi-line text widget (`TextBoxInput`) — how many rows the box
+  /// grows between. Set from `TextBoxInput.autoSize`.
+  autoSize: TextAreaAutoSize?
+}
+
+/// Row bounds for a multi-line text box that grows with its content, rendered
+/// as the widget's `ui.autoSize`. See `TextBoxInput.autoSize`.
+class TextAreaAutoSize {
+  /// Fewest rows the box shows, even when empty. Unset leaves the frontend's
+  /// default (one row).
+  minRows: PositiveInt?
+
+  /// Most rows the box grows to before it scrolls. Unset lets it grow without
+  /// limit.
+  maxRows: PositiveInt?
 }
 
 /// Widget that allows you to enter arbitrary text into a single-line text input field.
@@ -618,10 +651,29 @@ class TextBoxInput extends UIElement {
   /// Opt-in JSON/regex validation rendered into `ui.validation`.
   hidden validation: WidgetValidation?
 
+  /// Makes the box grow with its content between `minRows` and `maxRows`,
+  /// rendered as `ui.autoSize` (`{"minRows": 1, "maxRows": 8}`). The setup form
+  /// passes `ui` straight to its text-area component, which reads `autoSize`.
+  ///
+  /// Default: unset, which emits no `autoSize` key, so output is unchanged and
+  /// the box keeps its fixed height. Display only: the value, the manifest arg
+  /// and the `_input.py` field do not change. Each bound must be at least 1.
+  hidden autoSize: TextAreaAutoSize?
+
+  /// Initial value, rendered as `default`. The form seeds the field with it,
+  /// and a `CriteriaBuilder` resets a removed row's field to it. It is also the
+  /// default of the generated `_input.py` and `_e2e_substitutions.py` fields,
+  /// as for `TextInput.defaultValue`. Default: unset, which emits no `default`
+  /// key and keeps both generated fields at `""`, so output is unchanged.
+  hidden defaultValue: String?
+
+  default: String? = defaultValue
+
   fixed ui {
     widget = "TextInput"
     placeholder = placeholderText
     validation = outer.validation
+    autoSize = outer.autoSize
   }
 }
 
@@ -679,6 +731,9 @@ class ConnectionSelector extends UIElement {
   fixed type = "string"
   required: Boolean? = false
 
+  /// Renders `ui.mode: "multiple"` (with `emitMode`, the default). The app then
+  /// receives the picked qualified names as a list, so `_input.py` types the
+  /// field `str | Annotated[list[str], MaxItems(1000)]` instead of `str`.
   hidden multiSelect: Boolean = false
 
   hidden begin: Int = 1
@@ -887,11 +942,23 @@ class DropDown extends UIElementWithEnum {
   /// Set this directly only on a single-select DropDown. On a multi-select it is
   /// generated from `defaultSelection`, and assigning it by hand is rejected.
   ///
+  /// One hand-set value is allowed on a multi-select: the empty string `""`
+  /// (with no `defaultSelection`), meaning "nothing selected". Unlike
+  /// `defaultSelection {}`, which renders `"[]"`, the frontend treats `""` as
+  /// empty, which matters where a widget resets a field to its default (a
+  /// `CriteriaBuilder` row that is removed). Unset still emits no `default`.
+  /// Because the form then submits `""` for an untouched or cleared field, the
+  /// generated `_input.py` field becomes
+  /// `Annotated[list[str], MaxItems(1000)] | Literal[""]` instead of the list
+  /// type alone; `_e2e_substitutions.py` keeps `list[str]`.
+  ///
   /// The constraint may only name properties declared on `DropDown` itself —
   /// inherited ones (`possibleValues`) do not resolve inside a constraint — so
   /// the `possibleValues` membership check lives in the value expression below.
   default: String?(
     if (!multiSelect || this == null)
+      true
+    else if (this == "" && defaultSelection == null)
       true
     else if (defaultSelection == null)
       throw("DropDown `default` cannot be set by hand when `multiSelect` is true — the widget needs a JSON-stringified array, which the toolkit generates for you. Replace it with `defaultSelection { \"key1\"; \"key2\" }`.")
@@ -971,6 +1038,22 @@ class TagsInput extends UIElement {
   /// only: the full value is still submitted. Must be at least 1. Renders as
   /// `ui.maxTagTextLength`; unset (the default) shows the full text.
   hidden maxTagTextLength: PositiveInt?
+
+  /// Also accept a single string, not only a list of strings, as the value.
+  /// Types the generated `_input.py` field
+  /// `Annotated[list[str], MaxItems(1000)] | str` instead of
+  /// `Annotated[list[str], MaxItems(1000)]`.
+  ///
+  /// Use it when the app's own input model accepts `list | str` for this field,
+  /// for example because older runs saved the value JSON-encoded or as an
+  /// unrendered `{{...}}` literal. The SDK serves `_input.py` as the app's input
+  /// contract, and Heracles' `/v1/app` API validates caller inputs against it,
+  /// so a `list[str]`-only field there refuses a string the app would take.
+  ///
+  /// Default `false` keeps `list[str]`. Only `_input.py` changes: the widget,
+  /// the manifest arg and `_e2e_substitutions.py` (still `list[str]`) do not.
+  /// Nothing parses the string into a list; the app still handles both shapes.
+  hidden acceptString: Boolean = false
 
   fixed ui {
     widget = "select"
@@ -1209,7 +1292,23 @@ class APITree extends UIElement {
     ["type"] = "array"
   }.toMap()
 
-  fixed default = new Mapping {}
+  /// Renders the empty default as the string `"{}"` instead of the object `{}`.
+  ///
+  /// The setup form seeds every non-boolean, non-number field's value with
+  /// `default.toString()`, so the object default becomes the string
+  /// `"[object Object]"`. The tree widget cannot parse that, and a run whose
+  /// filter is left untouched submits it as the filter value. `"{}"` seeds the
+  /// value as an empty JSON object, which the widget and the app both read as
+  /// "no filter".
+  ///
+  /// Default `false` keeps the object `{}`, so output is unchanged. Only the
+  /// widget's `default` key changes: `type` stays `object`, and the manifest arg
+  /// and `_input.py` field do not change (the generated field already accepts a
+  /// JSON-encoded string). Use it when the app reads this filter as a string,
+  /// or whenever the untouched value must be `"{}"`.
+  hidden stringDefault: Boolean = false
+
+  fixed default: Mapping|String = if (stringDefault) "{}" else new Mapping {}
 
   hidden cred: String = "credential-guid"
 
@@ -1286,6 +1385,70 @@ class ApiTreeSelect extends UIElement {
   }
 }
 
+/// Widget that picks connections from a tree grouped by connector
+/// (frontend `ConnectionTreeSelector`).
+///
+/// Each connector is a parent node and its connections are the checkable
+/// leaves. The user can check any number of connections. Use it when a workflow
+/// runs over several existing connections, possibly across connectors, and the
+/// flat `ConnectionSelector` list is too long to scan.
+///
+/// The submitted value is a JSON-encoded array of the checked connections'
+/// qualified names, for example `["default/bigquery/1700000000"]`. The field
+/// is `type: "string"`, so the generated `_input.py` field is `str = ""`, the
+/// same as a single-select `ConnectionSelector`; the app decodes the array
+/// itself. Like the other connection pickers, the field is not written to
+/// `_e2e_substitutions.py`.
+///
+/// Every setting below is optional and renders a `ui` key only when set.
+class ConnectionTreeSelector extends UIElement {
+  fixed type = "string"
+  required: Boolean? = false
+
+  /// Connector names whose connections the tree shows, for example
+  /// `{ "bigquery"; "snowflake" }`. Renders as `ui.connectorNames`. The frontend
+  /// matches each name against the connector's value ignoring case. Unset (the
+  /// default) emits no key and the tree shows every connector.
+  ///
+  /// An empty listing, an empty name and a repeated name (ignoring case, as the
+  /// frontend compares them) are rejected: an empty listing reads like "no
+  /// connectors" but shows all of them, and the other two are typos.
+  hidden connectorNames: Listing<String>?(
+    if (this == null)
+      true
+    else if (this.isEmpty)
+      throw("ConnectionTreeSelector `connectorNames` is empty. An empty list shows every connector, the same as leaving it unset; list at least one connector name or remove the property.")
+    else if (this.toList().any((n) -> n.trim().isEmpty))
+      throw("ConnectionTreeSelector `connectorNames` contains an empty connector name. Remove it or replace it with a connector name such as \"bigquery\".")
+    else
+      let (lower = this.toList().map((n) -> n.toLowerCase()))
+        if (lower.length != lower.toSet().length)
+          throw("ConnectionTreeSelector `connectorNames` lists a connector more than once (names are compared ignoring case): \(lower.filter((n) -> lower.filter((m) -> m == n).length > 1).toSet().toList().join(", ")). List each connector once.")
+        else true
+  )
+
+  /// When `true`, checking a connection makes every connection under the other
+  /// connectors uncheckable until the selection is cleared, so one run never
+  /// mixes connectors. Renders as `ui.shouldRestrictToSingleConnector`. Unset
+  /// (the default) emits no key and any mix of connectors can be checked.
+  hidden restrictToSingleConnector: Boolean?
+
+  /// Renders as `ui.placeholder`. Unset (the default) emits no key.
+  ///
+  /// The current frontend component shows its own fixed placeholder ("Select
+  /// connections") and does not read `ui.placeholder`. The property exists so a
+  /// hand-authored form that carries the key can be generated unchanged; like
+  /// `ValidationRule.trigger`, it is a migration-parity passthrough.
+  hidden placeholderText: String?
+
+  fixed ui {
+    widget = "ConnectionTreeSelector"
+    placeholder = placeholderText
+    connectorNames = outer.connectorNames?.toList()
+    shouldRestrictToSingleConnector = restrictToSingleConnector
+  }
+}
+
 /// Presentational information banner rendered by workflows v2.
 class InfoBanner extends UIElement {
   fixed type = "string"
@@ -1313,6 +1476,25 @@ class InfoBanner extends UIElement {
     icon = outer.iconName
     hideIcon = outer.hideBannerIcon
     link = outer.linkConfig
+  }
+}
+
+/// Section heading rendered between form fields: the setup form draws
+/// `ui.widget = "header"` as an `<h5>` holding `title`, styled by `uiClass`.
+///
+/// It holds no value. `includeInManifest` and `includeInInput` default to
+/// `false`, so it adds no manifest arg and no `_input.py` field. List its key in
+/// a `UIRule.required` to show it only with the fields that rule reveals, as
+/// for any other property.
+class Header extends UIElement {
+  fixed type = "string"
+  required: Boolean? = false
+
+  hidden includeInManifest: Boolean = false
+  hidden includeInInput: Boolean = false
+
+  fixed ui {
+    widget = "header"
   }
 }
 
@@ -1433,12 +1615,28 @@ class SageV2 extends UIElement {
   /// surface only when the gate runs them on a real run.
   hidden warmup: Boolean = false
 
+  /// The form property that holds the credential GUID the checks run with,
+  /// rendered as `ui.credential`.
+  ///
+  /// The widget reads the credential from this property of the live form, and
+  /// falls back to `credential-guid` when the key is absent. Set it when the
+  /// form names its credential widget something else (for example a form with
+  /// one credential per source, `api-credential-guid` and
+  /// `object-store-credential-guid`). `selectedCredentialGuid` is different: it
+  /// is read from a saved connection, so it is empty on first-time setup.
+  ///
+  /// Default: unset, which emits no key, so output is unchanged. Evaluation
+  /// fails if it names a property the form does not declare, or if a SageV2
+  /// that sets it is nested inside another widget instead of a step's `inputs`.
+  hidden cred: String?
+
   fixed ui {
     widget = "sageV2"
     config = checks
     connectorConfigName = connectorConfig
     selectedConnectionCredentialGuidProperty = selectedCredentialGuid
     warmup = if (outer.warmup) true else null
+    credential = cred
   }
 }
 
@@ -1513,6 +1711,19 @@ class SqlTree extends UIElement {
 
   hidden includeDefault: Boolean = true
 
+  /// Keeps the selected tree when a form value that the widget copies into the
+  /// credential body (`additionalPropertiesToIncludeInCredentialBody`) changes.
+  /// Rendered as `ui.shouldKeepSelectionOnExtraChange`.
+  ///
+  /// By default the tree clears its selection whenever one of those values
+  /// changes, because the tree it lists may differ. Set `true` when the same
+  /// tree stays valid, for example when switching between extraction
+  /// strategies that list the same catalogs.
+  ///
+  /// Default: unset, which emits no key, so output is unchanged and the
+  /// frontend clears the selection. Only the widget's `ui` changes.
+  hidden keepSelectionOnExtraChange: Boolean?
+
   fixed additionalProperties = new Mapping {
     ["type"] = "array"
   }.toMap()
@@ -1539,6 +1750,7 @@ class SqlTree extends UIElement {
     additionalPropertiesToIncludeInCredentialBody = outer.additionalPropertiesToIncludeInCredentialBody
     rules = validationRules
     placeholder = placeholderText
+    shouldKeepSelectionOnExtraChange = keepSelectionOnExtraChange
   }
 }
 
@@ -1714,6 +1926,159 @@ class Condition {
   fixed type: String? = overrideType
 
   fixed ui: (Widget|Mapping<String, Any>)? = overrideUi
+}
+
+/// The slots the setup form's `AssetSelection` widget looks up, by their
+/// default form keys. `include-regex` and `exclude-regex` name the "by regex"
+/// rows; the others are form properties the widget draws.
+typealias AssetSelectionSlot =
+  "include-filter"|"exclude-filter"
+  |"include-database-regex"|"include-schema-regex"|"include-table-regex"
+  |"exclude-database-regex"|"exclude-schema-regex"|"temp-table-regex"
+  |"include-regex"|"exclude-regex"
+
+/// One branch of a conditional `AssetSelection`: when form property [property]
+/// equals [value], the widget draws [inputs].
+class AssetSelectionCondition {
+  /// The form property the branch is keyed on, e.g. `extraction-method`.
+  /// Evaluation fails unless it is a top-level form property (or starts with
+  /// `labFlag` / `featureFlag`, which the form reads as a flag named by
+  /// [value]): a branch keyed on anything else never matches.
+  property: String
+
+  /// The value that selects this branch. The form compares it with `===`, so
+  /// its type must match the property's value (a radio posts a string).
+  value: String|Boolean|Number
+
+  /// The inputs the widget draws in this branch, keyed by form property.
+  hidden inputs: Mapping<String(lower_snake_case), UIElement>
+
+  /// (Generated) The branch's nested property schemas.
+  fixed properties: Map<String, UIElement> = inputs.toMap()
+}
+
+/// The setup form's asset-selection criteria builder. The user adds rows such
+/// as "Include by hierarchy", "Include by regex > Schemas" or "Exclude by regex >
+/// Tables & Views"; each row draws one nested input, and the value the user
+/// enters is saved under that input's own form key.
+///
+/// Declare the nested inputs either once in [inputs], or per branch in
+/// [conditions] (exactly one of the two). With [conditions] the widget renders
+/// `type: "conditional"` and the form draws the first branch whose `property`
+/// matches; with [inputs] it renders `type: "object"`.
+///
+/// Every nested key must be one of the slots the widget looks up: by default
+/// `include-filter`, `exclude-filter`, `include-database-regex`,
+/// `include-schema-regex`, `include-table-regex`, `exclude-database-regex`,
+/// `exclude-schema-regex` and `temp-table-regex` (the "exclude tables" slot).
+/// [fieldMappings] renames a slot to the key the app uses. A nested key that is
+/// neither a slot nor a mapped name is never drawn, so evaluation fails.
+///
+/// Every nested key must also be declared as a top-level form property (usually
+/// hidden): the form saves only keys it finds at the top level or under a
+/// `properties` block, not inside conditional branches, and the toolkit emits a
+/// manifest arg and an `_input.py` field only for top-level properties.
+/// Evaluation fails otherwise. The nested copy is what the user sees, so it
+/// must not be hidden in any branch (that is refused too), the top-level
+/// copy's `_input.py` type must accept what it submits (the submitted value is
+/// validated against that field; see the reference for the rule), and it
+/// usually sets `emitUiLabel = false` because the row already names the input.
+/// Each branch is checked on its own, a branch's `property` must be a form
+/// property, and the widget may only be declared at the top level of
+/// `uiConfig`.
+///
+/// The widget itself holds no value: `includeInManifest` and `includeInInput`
+/// default to `false`.
+class AssetSelection extends UIElement {
+  fixed type = if (conditions != null) "conditional" else "object"
+  required: Boolean? = false
+
+  hidden includeInManifest: Boolean = false
+  hidden includeInInput: Boolean = false
+
+  /// The nested inputs of an unconditional widget. Leave empty when
+  /// [conditions] is set.
+  hidden inputs: Mapping<String(lower_snake_case), UIElement> = new Mapping {}
+
+  /// (Generated) Nested property schemas of an unconditional widget.
+  fixed properties: Map<String, UIElement>? = if (inputs.isEmpty) null else inputs.toMap()
+
+  /// Per-branch nested inputs. Leave unset when [inputs] is set.
+  conditions: Listing<AssetSelectionCondition>?
+
+  /// Slot to form key, rendered as `ui.fieldMappings`. Set it when the app's
+  /// keys differ from the slot names, e.g.
+  /// `["include-database-regex"] = "catalog-include-regex"`. Unset renders no
+  /// key and the widget uses the slot names.
+  hidden fieldMappings: Mapping<AssetSelectionSlot, String>?
+
+  fixed ui {
+    widget = "AssetSelection"
+    fieldMappings = outer.fieldMappings
+  }
+}
+
+/// One option of a `CriteriaBuilder` group: an operator label and the nested
+/// input it draws.
+class CriteriaOption {
+  /// Operator label, e.g. `"Is one of"`.
+  label: String
+
+  /// Key of the `CriteriaBuilder.inputs` entry this option draws.
+  field: String
+}
+
+/// One group of a `CriteriaBuilder`: the attribute a row filters on, with its
+/// operators.
+class CriteriaGroup {
+  /// Attribute label, e.g. `"Asset type"`.
+  label: String
+
+  /// The operators the user can pick for this attribute.
+  options: Listing<CriteriaOption>(!isEmpty)
+}
+
+/// The setup form's filter-row builder. Each row picks a group (the attribute)
+/// and an option (the operator), then draws the option's nested input; with no
+/// rows nothing is filtered. Renders `type: "object"`, the nested inputs as
+/// `properties`, and `ui.criteria`.
+///
+/// The value of each row is saved under its nested input's own form key. The
+/// toolkit emits a manifest arg and an `_input.py` field only for top-level
+/// properties, so every nested key must also be declared as a top-level
+/// (usually hidden) form property; evaluation fails otherwise. Every option's
+/// `field` must name an entry of [inputs], a nested input must not be hidden
+/// (the row would then draw nothing), and its top-level copy's `_input.py`
+/// type must accept what it submits: for a nested multi-select `DropDown`,
+/// make the top-level copy a hidden multi-select `DropDown`. The widget may
+/// only be declared at the top level of `uiConfig`.
+///
+/// The widget itself holds no value: `includeInManifest` and `includeInInput`
+/// default to `false`. A removed row's field is reset to the nested input's
+/// `default` (or `null` when it has none), so give each nested input the empty
+/// default the app expects; on a multi-select `DropDown` that is
+/// `default = ""`, not `defaultSelection {}`, which renders `"[]"` and reads
+/// as a filled row.
+class CriteriaBuilder extends UIElement {
+  fixed type = "object"
+  required: Boolean? = false
+
+  hidden includeInManifest: Boolean = false
+  hidden includeInInput: Boolean = false
+
+  /// The nested inputs the rows draw, keyed by form property.
+  hidden inputs: Mapping<String(lower_snake_case), UIElement>
+
+  /// (Generated) The nested property schemas.
+  fixed properties: Map<String, UIElement> = inputs.toMap()
+
+  /// The groups (attributes) and their options (operators), in display order.
+  hidden criteria: Listing<CriteriaGroup>(!isEmpty)
+
+  fixed ui {
+    widget = "CriteriaBuilder"
+    criteria = outer.criteria
+  }
 }
 
 /// Widget that renders a repeatable list of text input fields for entering multiple string values.

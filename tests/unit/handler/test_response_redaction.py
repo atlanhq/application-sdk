@@ -165,11 +165,22 @@ def _post(client: TestClient, route: str, mode: str) -> Any:
 # ── error paths ─────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("route", ["auth", "warmup", "metadata"])
-def test_an_app_error_detail_is_redacted(client: TestClient, route: str) -> None:
-    resp = _post(client, route, "app-error")
+def test_a_warmup_app_error_detail_is_redacted(client: TestClient) -> None:
+    resp = _post(client, "warmup", "app-error")
     assert resp.status_code == 401
     assert resp.json() == {"detail": REDACTED}
+
+
+@pytest.mark.parametrize("route", ["auth", "metadata"])
+def test_an_app_error_detail_is_redacted(client: TestClient, route: str) -> None:
+    """``detail`` is unchanged; the typed ``error`` beside it is redacted too."""
+    resp = _post(client, route, "app-error")
+    assert resp.status_code == 401
+    body = resp.json()
+    assert body["detail"] == REDACTED
+    assert body["message"] == REDACTED
+    assert body["error"]["code"] == "AUTH"
+    assert body["error"]["message"] == REDACTED
 
 
 @pytest.mark.parametrize("route", ["auth", "metadata"])
@@ -182,11 +193,23 @@ def test_a_handler_error_detail_is_redacted(client: TestClient, route: str) -> N
     assert detail.startswith("[")
 
 
-@pytest.mark.parametrize("route", ["auth", "warmup", "metadata"])
-def test_an_unexpected_exception_is_a_fixed_500(client: TestClient, route: str) -> None:
-    resp = _post(client, route, "crash")
+def test_an_unexpected_warmup_exception_is_a_fixed_500(client: TestClient) -> None:
+    resp = _post(client, "warmup", "crash")
     assert resp.status_code == 500
     assert resp.json() == {"detail": "Internal server error"}
+
+
+@pytest.mark.parametrize("route", ["auth", "metadata"])
+def test_an_unexpected_exception_is_a_fixed_500(client: TestClient, route: str) -> None:
+    """The fixed ``detail`` stays; the typed ``error`` is a pending INTERNAL
+    whose text never quotes the exception."""
+    resp = _post(client, route, "crash")
+    assert resp.status_code == 500
+    body = resp.json()
+    assert body["detail"] == "Internal server error"
+    assert body["error"]["code"] == "INTERNAL"
+    assert body["error"]["evidence"]["classification_pending"] is True
+    assert "cause_repr" not in body["error"]
 
 
 @pytest.mark.parametrize(

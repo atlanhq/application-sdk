@@ -1,6 +1,6 @@
 from typing import Any
 
-import orjson
+import msgspec
 
 from .base import OutputFormatHandler
 
@@ -17,7 +17,9 @@ class JsonFormatHandler(OutputFormatHandler):
     ) -> None:
         if table_name not in self.file_handlers:
             self.initialize_file(table_name)
-        self.file_handlers[table_name].write(orjson.dumps(record).decode() + "\n")
+        self.file_handlers[table_name].write(
+            msgspec.json.encode(record).decode() + "\n"
+        )
 
     def close_files(self) -> None:
         for handler in self.file_handlers.values():

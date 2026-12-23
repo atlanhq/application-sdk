@@ -23,6 +23,7 @@ from pathlib import Path
 
 import check_symbol_removals as mod
 import pytest
+from _workflows import job, load_workflow, step_named
 
 MODULE = "application_sdk.clients.base"
 CLIENT = f"{MODULE}:BaseClient"
@@ -731,3 +732,200 @@ def test_cli_check_exits_2_on_a_stale_config(tmp_path: Path):
         ]
     )  # fmt: skip
     assert code == 2
+
+
+# ---------------------------------------------------------------------------
+# The class list is read from the base revision (FND-6154)
+# ---------------------------------------------------------------------------
+
+_OTHER = f"{MODULE}:Other"
+_TWO_CLASSES = {CLIENT: "fleet apps override it", _OTHER: "fleet apps override it"}
+
+
+def _based_repo(
+    tmp_path: Path,
+    head_src: str,
+    head_classes: dict[str, str] | None,
+    base_classes: dict[str, str] | None = _TWO_CLASSES,
+) -> tuple[Path, str]:
+    """A toy repo whose base commit carries *base_classes* as its committed
+    override config; the working tree is the PR head with *head_src* and
+    *head_classes* (None: no config file at HEAD). Returns (repo, base SHA)."""
+    other = "\nclass Other:\n    def run(self) -> None: ...\n"
+    repo = tmp_path / "repo"
+    config = repo / mod.OVERRIDE_CONFIG_PATH
+    config.parent.mkdir(parents=True)
+    if base_classes is not None:
+        config.write_text(json.dumps({"classes": base_classes}))
+    pkg = repo / "application_sdk" / "clients"
+    pkg.mkdir(parents=True)
+    (repo / "application_sdk" / "__init__.py").write_text("")
+    (pkg / "__init__.py").write_text("")
+    (pkg / "base.py").write_text(_GET_3_62 + other)
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-q", "--no-gpg-sign", "-m", "base")
+    base_sha = git("rev-parse", "HEAD").strip()
+    (pkg / "base.py").write_text(head_src + other)
+    if head_classes is None:
+        config.unlink(missing_ok=True)
+    else:
+        config.write_text(json.dumps({"classes": head_classes}))
+    return repo, base_sha
+
+
+def _check_with_base(
+    repo: Path, base_sha: str, tmp_path: Path, subject: str | None = None
+) -> tuple[int, str]:
+    summary = tmp_path / "summary.md"
+    argv = [
+        "check",
+        "--repo", str(repo),
+        "--base-ref", "HEAD",
+        "--override-base-sha", base_sha,
+        "--event-name", "pull_request",
+        "--summary-file", str(summary),
+    ]  # fmt: skip
+    if subject is not None:
+        subject_file = tmp_path / "subject.txt"
+        subject_file.write_text(subject)
+        argv += ["--commit-subject-file", str(subject_file)]
+    code = mod.main(argv)
+    return code, summary.read_text() if summary.exists() else ""
+
+
+def test_dropping_baseclient_from_the_head_config_does_not_pass_the_5379_change(
+    tmp_path: Path,
+):
+    """The issue's probe: the PR adds follow_redirects AND removes BaseClient
+    from override_surface.json. Before FND-6154 this exited 0."""
+    repo, base_sha = _based_repo(
+        tmp_path, _GET_3_63, {_OTHER: "fleet apps override it"}
+    )
+    code, report = _check_with_base(repo, base_sha, tmp_path)
+    assert code == 1
+    assert "follow_redirects" in report
+    assert f"[BLOCKING] {CLIENT} — listed in override_surface.json" in report
+
+
+def test_dropping_a_class_from_the_list_is_blocking_on_its_own(tmp_path: Path):
+    repo, base_sha = _based_repo(
+        tmp_path, _GET_3_62, {CLIENT: "fleet apps override it"}
+    )
+    code, report = _check_with_base(repo, base_sha, tmp_path)
+    assert code == 1
+    assert "1 blocking override-list removal(s)" in report
+    assert _OTHER in report
+
+
+def test_a_declared_break_may_drop_a_class_from_the_list(tmp_path: Path):
+    repo, base_sha = _based_repo(
+        tmp_path, _GET_3_62, {CLIENT: "fleet apps override it"}
+    )
+    code, report = _check_with_base(
+        repo, base_sha, tmp_path, subject="refactor(clients)!: stop guarding Other"
+    )
+    assert code == 0
+    assert "1 declared override-list removal(s)" in report
+
+
+def test_a_declared_drop_still_checks_the_dropped_class_overrides(tmp_path: Path):
+    """The base's list stays authoritative for this PR: a `!` title drops the
+    entry, but the change still needs its Migration section."""
+    repo, base_sha = _based_repo(
+        tmp_path, _GET_3_63, {_OTHER: "fleet apps override it"}
+    )
+    code, report = _check_with_base(
+        repo, base_sha, tmp_path, subject="feat(clients)!: follow same-host redirects"
+    )
+    assert code == 1
+    assert "does not name" in report
+
+
+def test_an_unchanged_list_still_catches_the_5379_change(tmp_path: Path):
+    repo, base_sha = _based_repo(tmp_path, _GET_3_63, _TWO_CLASSES)
+    assert _check_with_base(repo, base_sha, tmp_path)[0] == 1
+
+
+def test_an_unchanged_list_and_signature_is_clean(tmp_path: Path):
+    repo, base_sha = _based_repo(tmp_path, _GET_3_62, _TWO_CLASSES)
+    assert _check_with_base(repo, base_sha, tmp_path)[0] == 0
+
+
+def test_a_class_the_head_adds_is_checked_too(tmp_path: Path):
+    repo, base_sha = _based_repo(
+        tmp_path,
+        _GET_3_63,
+        _TWO_CLASSES,
+        base_classes={_OTHER: "fleet apps override it"},
+    )
+    code, report = _check_with_base(repo, base_sha, tmp_path)
+    assert code == 1
+    assert "follow_redirects" in report
+
+
+def test_deleting_the_config_at_head_stops_the_gate(tmp_path: Path):
+    """Was exit 0 ("no overridable method changed signature")."""
+    repo, base_sha = _based_repo(tmp_path, _GET_3_63, None)
+    assert _check_with_base(repo, base_sha, tmp_path)[0] == 2
+
+
+def test_a_base_without_a_config_stops_the_gate(tmp_path: Path):
+    repo, base_sha = _based_repo(tmp_path, _GET_3_62, _TWO_CLASSES, base_classes=None)
+    assert _check_with_base(repo, base_sha, tmp_path)[0] == 2
+
+
+def test_a_malformed_base_config_stops_the_gate(tmp_path: Path):
+    repo, base_sha = _based_repo(tmp_path, _GET_3_62, _TWO_CLASSES, base_classes={})
+    assert _check_with_base(repo, base_sha, tmp_path)[0] == 2
+
+
+def test_an_unknown_base_sha_stops_the_gate(tmp_path: Path):
+    repo, _ = _based_repo(tmp_path, _GET_3_62, _TWO_CLASSES)
+    code = mod.main(
+        [
+            "check",
+            "--repo", str(repo),
+            "--base-ref", "HEAD",
+            "--override-base-sha", "0" * 40,
+        ]
+    )  # fmt: skip
+    assert code == 2
+
+
+def test_an_empty_base_sha_stops_the_gate(tmp_path: Path):
+    repo, _ = _based_repo(tmp_path, _GET_3_62, _TWO_CLASSES)
+    assert _check_with_base(repo, "", tmp_path)[0] == 2
+
+
+@pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+def test_a_ci_event_without_a_base_sha_stops_the_gate(tmp_path: Path, event: str):
+    """CI must not fall back to the PR's own config."""
+    repo, _ = _based_repo(tmp_path, _GET_3_62, _TWO_CLASSES)
+    code = mod.main(
+        ["check", "--repo", str(repo), "--base-ref", "HEAD", "--event-name", event]
+    )
+    assert code == 2
+
+
+def test_the_workflow_reads_the_list_from_the_base_revision():
+    """Pins the CI wiring: without --override-base-sha the script refuses
+    (exit 2); this test names why if someone removes it."""
+    step = step_named(
+        job(load_workflow("symbol-removal-check.yaml"), "surface-diff"),
+        "Compare surface against the last release",
+    )
+    assert '--override-base-sha "$BASE_SHA"' in step["run"]
+    assert step["env"]["BASE_SHA"] == (
+        "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
+    )

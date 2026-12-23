@@ -288,7 +288,7 @@ def test_warn_justifying_phrases_do_not_over_match() -> None:
         "tier is warn (new-rule tier policy)",
         "tier is warn (per the new-rule tier policy)",
     )
-    for phrase, prose in zip(_WARN_JUSTIFYING_PHRASES, canonical):
+    for phrase, prose in zip(_WARN_JUSTIFYING_PHRASES, canonical, strict=True):
         assert phrase.search(prose), f"{phrase.pattern!r} stopped matching {prose!r}"
 
 
@@ -450,6 +450,8 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
     # an app's contract/ and atlan.yaml, which the SDK does not have.
     # K034: main-worker keda/vpa overrides — they live in an app's contract/ and
     # atlan.yaml, which the SDK does not have.
+    # K035: the toolkit version floor — reads the app's contract/PklProject and
+    # its lock; the SDK publishes the toolkit and depends on no copy of it.
     # E020: HTTP-failure-to-empty-return — the harm (publishing a partial crawl as
     # complete) is a connector extract/publish concern; the SDK's matching sites are
     # legitimate best-effort infra (health/metric scrapes), not crawlers (BLDX-1503).
@@ -491,6 +493,9 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
     # P051: SDR interactive-setup SDK floor — only apps declare
     # self_deployed_runtime and lock a consumed application-sdk version; the SDK
     # itself is neither an SDR app nor a consumer of its own wheel (DISTR-752).
+    # P075: SDR setup form must render test auth / preflight / metadata filter
+    # trees in agent mode — only apps declare self_deployed_runtime and ship a
+    # generated setup form; the SDK ships neither.
     # P043/P045: error-seam — apps must build control flow on the SDK's public
     # error surface (application_sdk.errors.__all__), not on an internal error
     # class that can move, or stop being the one a boundary raises, in a minor
@@ -514,6 +519,7 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
     # P070: a small-object read written to a local file — the SDK's own
     # storage modules define these readers and are not the consumer of them.
     assert app_scoped == {
+        "C005",
         "B001",
         "B007",
         "B008",
@@ -545,6 +551,8 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
         "P071",
         "P072",
         "P073",
+        "P074",
+        "P075",
         "C002",
         "D001",
         "D002",
@@ -558,6 +566,8 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
         "D016",
         "D017",
         "D018",
+        "D019",
+        "D020",
         "E020",
         "K001",
         "K002",
@@ -587,6 +597,7 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
         "K032",
         "K033",
         "K034",
+        "K035",
         "P004",
         "P005",
         "P008",
@@ -654,6 +665,7 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
         "F016",
         "F019",
         "F020",
+        "F021",
     }, app_scoped
     # SDK-only rules: the SDK must keep Temporal contained behind its seam
     # (P006/P007, BLDX-1417), declare its deprecations correctly (B002–B004),
@@ -761,7 +773,7 @@ def test_catalog_c_series_present() -> None:
     """The C-series CI/workflow supply-chain rules are all present."""
     rules = load_catalog()
     c_ids = {r.id for r in rules if r.id.startswith("C")}
-    expected = {"C001", "C002", "C003", "C004"}
+    expected = {"C001", "C002", "C003", "C004", "C005"}
     missing = expected - c_ids
     assert not missing, f"Missing C-series rules: {missing}"
 
@@ -783,6 +795,8 @@ def test_catalog_d_series_present() -> None:
         "D010",
         "D017",
         "D018",
+        "D019",
+        "D020",
     }
     missing = expected - d_ids
     assert not missing, f"Missing D-series rules: {missing}"
@@ -839,6 +853,10 @@ def test_catalog_p_series_present() -> None:
     application-sdk below 3.30.0, the floor at which the interactive setup
     surfaces (test auth / preflight / metadata browsing) become available; a WARN
     readiness nudge, not a data-loss bug (DISTR-752).
+    P075 is SdrInteractiveSetupWidgetsHidden — an SDR app's generated setup form
+    that, in agent mode, renders no Test Authentication, no preflight check, or
+    swaps/hides a metadata filter tree the non-agent modes render; the form-side
+    counterpart of P051's worker floor.
     P052 is EntitySerializationBypass — app code serializing a pyatlan asset
     itself (to_nested_bytes / to_nested_dict / pyatlan_v9 to_atlas_format)
     instead of through the SDK's entity_bytes seam (FND-2725).
@@ -940,6 +958,8 @@ def test_catalog_p_series_present() -> None:
         "P071",
         "P072",
         "P073",
+        "P074",
+        "P075",
     }
     missing = expected - p_ids
     assert not missing, f"Missing P-series rules: {missing}"
@@ -948,14 +968,16 @@ def test_catalog_p_series_present() -> None:
 
 
 def test_catalog_f_series_present() -> None:
-    """The F-series preflight-gate rules are exactly F001–F020 less F017–F018.
+    """The F-series preflight-gate rules are exactly F001–F021 less F017–F018.
 
     F001–F005 were published as P032–P035 and P047 and moved to their own
     series in PR #3710 before any fleet suppression referenced them; the vacated
     P-ids are retired and never reused.  F006–F019 are the CONNECT-812 contract,
     lifetime and behavioral rules; F016 checks the scenario matrix is defined.
     F017–F018 were retired in 0.39.0 and deleted in 0.40.0; their ids are never
-    reused.  F020 flags a suppression that still cites a retired id.
+    reused.  F020 flags a suppression that still cites a retired id.  F021
+    flags a hard-mode app's failed check typed in a category the hard gate
+    never blocks on (FND-4121).
 
     There is deliberately no rule for a ``PreflightStatus.PARTIAL`` verdict: it
     is a read of a deprecated SDK enum member, which B001 already reports
@@ -963,7 +985,7 @@ def test_catalog_f_series_present() -> None:
     line is worse than one.
     """
     f_ids = {r.id for r in load_catalog() if r.id.startswith("F")}
-    expected = {f"F{n:03}" for n in range(1, 21)} - {"F017", "F018"}
+    expected = {f"F{n:03}" for n in range(1, 22)} - {"F017", "F018"}
     assert f_ids == expected, f"F-series drift: {sorted(f_ids ^ expected)}"
 
 
@@ -971,7 +993,7 @@ def test_catalog_o_series_present() -> None:
     """The O-series optimisation rules are all present."""
     rules = load_catalog()
     o_ids = {r.id for r in rules if r.id.startswith("O")}
-    expected = {"O001", "O002", "O003", "O004", "O005", "O006"}
+    expected = {"O001", "O002", "O003", "O004", "O005", "O006", "O007", "O008"}
     missing = expected - o_ids
     assert not missing, f"Missing O-series rules: {missing}"
 
@@ -1045,7 +1067,8 @@ def test_catalog_k_series_present() -> None:
     disabled on an app that resolves credentials), and K031 (a pinned
     ATLAN_TASK_QUEUE in the deploy env), and K032/K033 (a @task(pool=) naming a
     pool the app does not deploy, and a deployed pool no task routes to), and
-    K034 (main-worker keda/vpa overrides of the platform defaults)."""
+    K034 (main-worker keda/vpa overrides of the platform defaults), and K035
+    (the toolkit dependency resolving below the 1.0.0 floor) (FND-5567)."""
     rules = load_catalog()
     k_ids = {r.id for r in rules if r.id.startswith("K")}
     expected = {
@@ -1077,6 +1100,7 @@ def test_catalog_k_series_present() -> None:
         "K032",
         "K033",
         "K034",
+        "K035",
     }
     missing = expected - k_ids
     assert not missing, f"Missing K-series rules: {missing}"

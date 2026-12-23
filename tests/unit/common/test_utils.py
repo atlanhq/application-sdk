@@ -1,9 +1,9 @@
-import json
 import os
 import re
 from pathlib import Path
 from unittest.mock import patch
 
+import msgspec
 import pytest
 from pydantic import BaseModel
 
@@ -686,7 +686,9 @@ class TestDownloadFileFromUploadResponse:
     async def test_download_with_string_input(
         self, mock_download, _private_base
     ) -> None:
-        result = await download_file_from_upload_response(json.dumps({"key": _KEY}))
+        result = await download_file_from_upload_response(
+            msgspec.json.encode({"key": _KEY}).decode()
+        )
 
         assert mock_download.call_args[1]["key"] == _KEY
         _assert_private_upload_path(result, _private_base)
@@ -765,7 +767,9 @@ class TestDownloadFileFromUploadResponse:
         "response",
         [
             FileUploadResponse(id="abc").model_dump(by_alias=True),
-            json.dumps(FileUploadResponse(id="abc").model_dump(by_alias=True)),
+            msgspec.json.encode(
+                FileUploadResponse(id="abc").model_dump(by_alias=True)
+            ).decode(),
             {"key": None},
         ],
         ids=["dict", "json", "null-key"],

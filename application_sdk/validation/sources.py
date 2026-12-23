@@ -45,7 +45,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import ClassVar, Final
 
-import orjson
+import msgspec
 
 from application_sdk.common._generated_tree import entrypoint_dirs
 from application_sdk.constants import CONTRACT_GENERATED_DIR
@@ -272,8 +272,8 @@ def _parse_field(raw: object, *, field_key: str, path: Path) -> DeclaredField:
 def _parse_schemas(path: Path, raw_bytes: bytes) -> Mapping[str, FieldMapDeclaration]:
     """Parse one ``artifact_schemas.json`` into declarations keyed by contract field."""
     try:
-        document = orjson.loads(raw_bytes)
-    except orjson.JSONDecodeError as exc:
+        document = msgspec.json.decode(raw_bytes)
+    except (msgspec.DecodeError, UnicodeDecodeError) as exc:
         raise ArtifactDeclarationError(
             # The decoder's text goes in `observed`, not in `message`: interpolating
             # it here would make one dashboard group per parse position (E015).

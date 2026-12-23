@@ -92,7 +92,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar  # noqa: F401
 
 import httpx  # noqa: F401
-import orjson
+import msgspec
 import pytest
 from typing_extensions import deprecated
 
@@ -476,7 +476,7 @@ class BaseE2ETest(_E2EAssetsMixin):
                 ),
                 resource_identifier=str(path),
             )
-        manifest = orjson.loads(path.read_bytes())
+        manifest = msgspec.json.decode(path.read_bytes())
         dag = manifest.get("dag")
         if not isinstance(dag, dict) or not dag:
             raise ManifestDagMissingError(
@@ -508,7 +508,7 @@ class BaseE2ETest(_E2EAssetsMixin):
                 inputs["task_queue"] = _sub_queue(name, tq)
 
         subs_dict = self._mustache_substitutions().model_dump(by_alias=True)
-        for name, node in dag.items():
+        for node in dag.values():
             inputs = node.get("inputs")
             if not isinstance(inputs, dict):
                 continue

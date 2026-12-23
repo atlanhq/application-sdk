@@ -6,5 +6,5 @@ from application_sdk.testing.e2e.substitutions import MustacheSubstitutions
 from pydantic import Field
 
 
-class FeedMustacheSubstitutions(MustacheSubstitutions):
+class SystemTriggersFeedMustacheSubstitutions(MustacheSubstitutions):
     target: str = Field(default="", alias="{{target}}")

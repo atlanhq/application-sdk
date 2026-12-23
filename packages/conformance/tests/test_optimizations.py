@@ -9,9 +9,9 @@ negatives are guarded.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite.checks.optimizations import (
@@ -28,7 +28,7 @@ def _ids(src: str) -> list[str]:
     return [f.rule_id for f in scan_text(src, "x.py")]
 
 
-# ── O001 OrjsonOverStdlibJson ──────────────────────────────────────────────────
+# ── O001 MsgspecOverStdlibJson ──────────────────────────────────────────────────
 
 
 def test_o001_fires_on_json_dumps_and_loads() -> None:
@@ -46,8 +46,29 @@ def test_o001_silent_in_contract_template_build_hook() -> None:
     assert scan_text(src, "contract/templates/build_config.py") == []
 
 
+@pytest.mark.parametrize("file", ["contract/merge_manifest.py"])
+def test_o001_silent_in_contract_post_generate_hook(file: str) -> None:
+    """A hook directly in contract/ runs on system python3 via post-generate.sh,
+    outside the app venv: msgspec is not importable there, so stdlib json is right."""
+    src = (
+        "import json\n\n"
+        "def merge(path):\n"
+        "    manifest = json.loads(path.read_text())\n"
+        "    return json.dumps(manifest, indent=2)\n"
+    )
+    assert scan_text(src, file) == []
+
+
 @pytest.mark.parametrize(
-    "file", ["scripts/build_config.py", "app/worker/build_config.py"]
+    "file",
+    [
+        "scripts/build_config.py",
+        "app/worker/build_config.py",
+        "contract_tools/build_config.py",
+        "contract/hooks/build_config.py",
+        # Runtime app code in a package named contract: not the repo-root hook dir.
+        "app/contract/models.py",
+    ],
 )
 def test_o001_fires_outside_contract_template_build_hook(file: str) -> None:
     src = (
@@ -69,20 +90,34 @@ def test_o001_fires_on_from_import() -> None:
     assert _ids(src) == ["O001"]
 
 
-def test_o001_silent_on_orjson() -> None:
-    src = "import orjson\n\ndef f():\n    return orjson.dumps({})\n"
+def test_o001_silent_on_msgspec() -> None:
+    src = "import msgspec\n\ndef f():\n    return msgspec.json.encode({})\n"
     assert _ids(src) == []
 
 
 def test_o001_silent_on_json_dumps_typeerror_fallback() -> None:
     src = (
         "import json\n"
-        "import orjson\n\n"
+        "import msgspec\n\n"
         "def write_record(data):\n"
         "    try:\n"
-        "        orjson.dumps(data, option=orjson.OPT_APPEND_NEWLINE)\n"
+        "        msgspec.json.encode(data)\n"
         "    except TypeError as exc:\n"
         "        return json.dumps(data)\n"
+    )
+    assert _ids(src) == []
+
+
+def test_o001_silent_on_typeerror_fallback_with_obj_keyword() -> None:
+    # msgspec.json.encode(obj=...) is the same attempt as the positional form.
+    src = (
+        "import json\n"
+        "import msgspec\n\n"
+        "def write_record(data):\n"
+        "    try:\n"
+        "        msgspec.json.encode(obj=data)\n"
+        "    except TypeError:\n"
+        "        return json.dumps(obj=data)\n"
     )
     assert _ids(src) == []
 
@@ -90,20 +125,20 @@ def test_o001_silent_on_json_dumps_typeerror_fallback() -> None:
 def test_o001_fires_for_non_fallback_json_serialization() -> None:
     src = (
         "import json\n"
-        "import orjson\n\n"
+        "import msgspec\n\n"
         "def mismatched_argument(data, fallback):\n"
         "    try:\n"
-        "        orjson.dumps(data)\n"
+        "        msgspec.json.encode(data)\n"
         "    except TypeError:\n"
         "        return json.dumps(fallback)\n\n"
-        "def no_orjson_attempt(data):\n"
+        "def no_msgspec_attempt(data):\n"
         "    try:\n"
         "        validate(data)\n"
         "    except TypeError:\n"
         "        return json.dumps(data)\n\n"
         "def still_loads(data, encoded):\n"
         "    try:\n"
-        "        orjson.dumps(data)\n"
+        "        msgspec.json.encode(data)\n"
         "    except TypeError:\n"
         "        return json.loads(encoded)\n\n"
         "def ordinary_serialization(data):\n"
@@ -115,12 +150,12 @@ def test_o001_fires_for_non_fallback_json_serialization() -> None:
 @pytest.mark.parametrize(
     ("imports", "attempt"),
     [
-        ("import orjson as oj", "oj.dumps(data)"),
-        ("from orjson import dumps", "dumps(data)"),
-        ("from orjson import dumps as fast_dumps", "fast_dumps(data)"),
+        ("import msgspec.json as oj", "oj.encode(data)"),
+        ("from msgspec.json import encode", "encode(data)"),
+        ("from msgspec.json import encode as fast_dumps", "fast_dumps(data)"),
     ],
 )
-def test_o001_silent_on_typeerror_fallback_through_aliased_orjson(
+def test_o001_silent_on_typeerror_fallback_through_aliased_msgspec(
     imports: str, attempt: str
 ) -> None:
     src = (
@@ -134,42 +169,42 @@ def test_o001_silent_on_typeerror_fallback_through_aliased_orjson(
     assert _ids(src) == []
 
 
-def test_o001_fires_when_orjson_attempt_is_conditional() -> None:
-    # The else-branch raises TypeError without ever attempting orjson, so the
-    # handler is not a fallback for an orjson failure.
+def test_o001_fires_when_msgspec_attempt_is_conditional() -> None:
+    # The else-branch raises TypeError without ever attempting msgspec, so the
+    # handler is not a fallback for an msgspec failure.
     src = (
         "import json\n"
-        "import orjson\n\n"
+        "import msgspec\n\n"
         "def branch(data, enabled):\n"
         "    try:\n"
         "        if enabled:\n"
-        "            orjson.dumps(data)\n"
+        "            msgspec.json.encode(data)\n"
         "        else:\n"
         "            raise TypeError()\n"
         "    except TypeError:\n"
         "        return json.dumps(data)\n\n"
         "def short_circuit(data, enabled):\n"
         "    try:\n"
-        "        return enabled and orjson.dumps(data)\n"
+        "        return enabled and msgspec.json.encode(data)\n"
         "    except TypeError:\n"
         "        return json.dumps(data)\n\n"
         "def raises_first(data):\n"
         "    try:\n"
         "        raise TypeError()\n"
-        "        orjson.dumps(data)\n"
+        "        msgspec.json.encode(data)\n"
         "    except TypeError:\n"
         "        return json.dumps(data)\n"
     )
     assert _ids(src) == ["O001", "O001", "O001"]
 
 
-def test_o001_fires_when_orjson_name_is_shadowed() -> None:
+def test_o001_fires_when_msgspec_name_is_shadowed() -> None:
     src = (
         "import json\n"
-        "import orjson\n\n"
-        "def write_record(data, orjson):\n"
+        "import msgspec\n\n"
+        "def write_record(data, msgspec):\n"
         "    try:\n"
-        "        return orjson.dumps(data)\n"
+        "        return msgspec.json.encode(data)\n"
         "    except TypeError:\n"
         "        return json.dumps(data)\n"
     )
@@ -185,12 +220,12 @@ def test_o001_prescription_names_the_accepted_typeerror_fallback() -> None:
         / "optimizations.prose.md"
     )
     text = prescription_file.read_text()
-    start = text.index("**O001 OrjsonOverStdlibJson**")
+    start = text.index("**O001 MsgspecOverStdlibJson**")
     bullet = " ".join(text[start : text.index("**O002", start)].split())
     for needle in (
         "compatibility fallback is already compliant",
         "`except TypeError` handler",
-        "`orjson.dumps(obj)`",
+        "`msgspec.json.encode(obj)`",
         "same argument expression",
         "integers above 64 bits",
         "does not cover `json.loads`",
@@ -212,7 +247,7 @@ def test_o001_silent_without_json_import() -> None:
 
 
 def test_o001_silent_on_dump_load_file_apis() -> None:
-    # orjson has no dump()/load() file-object equivalent — out of scope.
+    # msgspec has no dump()/load() file-object equivalent — out of scope.
     src = "import json\n\ndef f(fp, obj):\n    json.dump(obj, fp)\n    return json.load(fp)\n"
     assert _ids(src) == []
 
@@ -288,7 +323,7 @@ def test_o001_result_is_warning_disposition(tmp_path: Path) -> None:
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     dispositions = [derive_disposition(r) for r in report.runs[0].results]
     assert dispositions == [Disposition.WARNING]
 
@@ -307,7 +342,7 @@ def test_o001_sarif_output_validates(tmp_path: Path) -> None:
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     validate_sarif(report)
 
 
@@ -317,7 +352,7 @@ def test_o001_sarif_output_validates(tmp_path: Path) -> None:
 def test_o001_terminal_state_licenses_stdlib_only_for_a_named_external_consumer() -> (
     None
 ):
-    """orjson cannot reproduce stdlib ``json.dumps``'s default bytes.
+    """msgspec cannot reproduce stdlib ``json.dumps``'s default bytes.
 
     It has no separators option, no ``ensure_ascii`` option and no >64-bit
     ints. So a ``dumps`` whose string is published as an asset attribute, hashed
@@ -343,7 +378,7 @@ def test_o001_terminal_state_licenses_stdlib_only_for_a_named_external_consumer(
 
 def test_o001_terminal_state_sends_a_byte_identical_call_to_the_swap() -> None:
     """A ``dumps`` already passing ``separators=(",", ":")`` and
-    ``ensure_ascii=False`` is byte-identical under orjson, so an external
+    ``ensure_ascii=False`` is byte-identical under msgspec, so an external
     text hash is unchanged and the site has a compliant swap. The terminal
     state must not license stdlib for it just because its consumer is external.
     """
@@ -352,7 +387,7 @@ def test_o001_terminal_state_sends_a_byte_identical_call_to_the_swap() -> None:
         '`separators=(",", ":")`',
         "`ensure_ascii=False`",
         "integer above 64 bits",
-        "byte-identical to `orjson.dumps(...).decode()` and makes the swap",
+        "byte-identical to `msgspec.json.encode(...).decode()` and makes the swap",
     ):
         assert needle in terminal_state, (
             f"O001's terminal_state does not state {needle!r}"
@@ -380,7 +415,7 @@ def test_o001_exact_bytes_site_is_still_reported_and_suppressed_only_with_direct
             str(sarif_file),
         ]
     )
-    report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+    report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
     results = report.runs[0].results
     assert [r.rule_id for r in results] == ["O001", "O001"]
     assert [derive_disposition(r) for r in results] == [

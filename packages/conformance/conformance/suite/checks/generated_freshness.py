@@ -1,4 +1,4 @@
-"""K003–K010 — generated-artifact freshness and toolkit hygiene.
+"""K003–K010 and K035 — generated-artifact freshness and toolkit hygiene.
 
 A repo-level (``scan_all``) check under the **K** series that guards the *outputs*
 of ``pkl eval`` (``atlan.yaml``, ``app/generated/**``) and the toolkit dependency
@@ -17,7 +17,12 @@ What each rule catches — all **deterministic, no pkl toolchain required**:
   against the layout the contract declares: top-level for a single-entrypoint app,
   and under every declared entrypoint for a bundle.  A system app
   (``type = "system"``) with no ``uiConfig`` emits no ``manifest.json``, so only
-  ``atlan.yaml`` and ``_input.py`` are required of it.
+  ``atlan.yaml`` and ``_input.py`` are required of it.  A contract declaring
+  ``runtime = "handler"`` (an HTTP-only app: no workflows, no ``uiConfig``, no
+  ``inputs``) emits neither ``manifest.json`` nor ``_input.py``, so only
+  ``atlan.yaml`` is required of it.  The exemption is keyed on that explicit
+  declaration, never on an omission: a system app that simply declares no
+  ``inputs`` still needs ``_input.py``, and its finding says to declare them.
 * **K005 GeneratedArtifactBannerStripped** — a generated text artifact is missing
   its ``… DO NOT EDIT …`` provenance banner — a heuristic hand-edit signal.
 * **K007 ToolkitVersionOutdated** — the app's ``app-contract-toolkit`` dependency
@@ -26,9 +31,15 @@ What each rule catches — all **deterministic, no pkl toolchain required**:
   base URI other than the canonical SDK-published package.
 * **K009 UnresolvedScaffoldPlaceholder** — a generated artifact still contains a
   single-brace scaffold token (``{app_name}``, ``{name}``, …); ``{{…}}`` E2E
-  runtime tokens are intentional and excluded.
+  runtime tokens are intentional and excluded.  Now reported as P074:
+  ``checks.app_identity`` calls :func:`scan_placeholders` with its own rule ID,
+  and K009 stays in the catalog as a pointer.
 * **K010 E2EScaffoldingMissing** — a single-entrypoint app is missing the
   generated ``app/generated/_e2e_base.py`` the toolkit always emits for it.
+* **K035 ToolkitBelowFloor** — the toolkit dependency resolves (per the lock) to
+  a version below :data:`TOOLKIT_FLOOR` (1.0.0, the release that removed the
+  legacy contract modules).  A fixed floor, not the baseline: K007 follows the
+  latest release, K035 never moves with it.
 
 K007/K008 read the canonical base + latest version from the baked-in
 ``data/toolkit_baseline.json`` (``_toolkit_baseline``): the SDK's toolkit source
@@ -44,17 +55,18 @@ excludes ``contract/`` from the scan.
 Suppression
 -----------
 Rules anchored on pkl source (``PklProject`` / ``app.pkl``: K003/K004/K007/K008/
-K010) reuse the ``// conformance: ignore[...]`` parser from ``legacy_contract``.
+K010/K035) reuse the ``// conformance: ignore[...]`` parser from ``legacy_contract``.
 Rules anchored on the artifact file (K005/K009) use the ``# conformance:
 ignore[...] <reason>`` form (both ``.yaml`` and ``.py`` use ``#``).
 """
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path
+
+import msgspec
 
 from conformance.suite.checks._ast_common import (
     TOOL_VERSION,
@@ -84,10 +96,25 @@ _EXPECTED_ROOT_OUTPUTS: tuple[str, ...] = ("atlan.yaml",)
 # stored bare and resolved against the layout the contract declares (see
 # ``_missing_generated_outputs``) rather than hard-coded to the single-entrypoint
 # prefix — hard-coding made K004 unsatisfiable on every bundle.
+_INPUT_FILENAME = "_input.py"
+
 _EXPECTED_GENERATED_OUTPUTS: tuple[str, ...] = (
     "manifest.json",
-    "_input.py",
+    _INPUT_FILENAME,
 )
+
+
+def _input_package_dir(entrypoint: str) -> str:
+    """The directory under ``app/generated/`` holding a bundle entrypoint's
+    ``_input.py``: the entrypoint name in snake_case.
+
+    A kebab-case directory is not a Python package, so the toolkit writes the
+    input package to ``app/generated/<entrypoint_snake>/`` and everything else
+    (``manifest.json``, the setup form) to the wire-name directory.  For a name
+    with no hyphen the two are the same directory.
+    """
+    return entrypoint.replace("-", "_")
+
 
 # The provenance banner the contract toolkit stamps into every text artifact it
 # writes.  Two variants exist in the fleet — "AUTO-GENERATED from contract/app.pkl
@@ -152,16 +179,40 @@ _SYSTEM_TYPE_RE = re.compile(r'(?m)^\s*type\s*=\s*"system"')
 # Also matched against the skeleton.
 _UI_CONFIG_RE = re.compile(r"(?m)^\s*uiConfig\b(?!\s*=\s*null\b)")
 
+# K004 — a top-level ``runtime = …`` assignment.  Matched against the skeleton
+# with strings blanked, so an example inside a string can't pass for it; the
+# value is then read back from the original text at the same offset.
+_RUNTIME_DECL_RE = re.compile(r"(?m)^\s*runtime\s*=")
 
-def _top_level_skeleton(text: str) -> str:
+# K004 — whitespace and Pkl comments between ``runtime =`` and its value, e.g.
+# ``runtime = /* HTTP-only */ "handler"``.
+_PKL_GAP_RE = re.compile(r"(?:\s|//[^\n]*|/\*.*?\*/)*", re.S)
+
+# K004 — a top-level ``inputs`` declaration.  Matched against the skeleton with
+# strings blanked, whose offsets line up with the original text so the block's
+# body can be read back.
+_INPUTS_RE = re.compile(r"(?m)^\s*inputs\b")
+
+# K004 — what may sit between ``inputs`` and the ``{`` of a literal block:
+# nothing (amend syntax, ``inputs { … }``) or ``= new`` / ``= new Mapping<…>``.
+# Anything else binds ``inputs`` to an expression the rule can't read.
+_INPUTS_LITERAL_OPENER_RE = re.compile(
+    r"\s*(?:=\s*new\s*(?:Mapping\s*(?:<[^>{]*>)?)?\s*)?"
+)
+
+
+def _top_level_skeleton(text: str, *, keep_strings: bool = True) -> str:
     r"""*text* with comments and every ``{ … }`` body blanked out.
 
     Pkl allows a top-level property at any indentation, so column position
     cannot tell ``type = "system"`` at module level from one nested in an
     object.  Brace depth can.  Blanked characters become spaces (newlines are
     kept), so ``(?m)^\s*`` patterns run against the result only see module-level
-    declarations.  String literals at depth 0 are kept verbatim (their value
-    matters); braces inside any string or comment are ignored.
+    declarations.  String literals at depth 0 are kept verbatim by default
+    (their value matters, as in ``type = "system"``); pass
+    ``keep_strings=False`` to blank them too when matching a declaration's
+    *name*, so example text inside a string can't pass for one.  Braces inside
+    any string or comment are ignored.
     """
     out: list[str] = []
     depth = 0
@@ -189,7 +240,9 @@ def _top_level_skeleton(text: str) -> str:
             end = min(n, j + len(delim))
             chunk = text[i:end]
             out.append(
-                chunk if depth == 0 else "".join(c if c == "\n" else " " for c in chunk)
+                chunk
+                if depth == 0 and keep_strings
+                else "".join(c if c == "\n" else " " for c in chunk)
             )
             i = end
             continue
@@ -265,8 +318,8 @@ def _parse_deps_lock(text: str) -> dict[str, str] | None:
     """Return ``{base: resolved_version}`` from a ``PklProject.deps.json`` lock,
     or ``None`` when the file is not valid JSON (compare is then skipped)."""
     try:
-        data = json.loads(text)
-    except (json.JSONDecodeError, ValueError):
+        data = msgspec.json.decode(text)
+    except (msgspec.DecodeError, ValueError):
         return None
     if not isinstance(data, dict):
         return None
@@ -333,12 +386,77 @@ def _resolved_toolkit_version(root: Path, base: str) -> str | None:
     return lock.get(base)
 
 
+#: The lowest toolkit version a repo may resolve (K035).  1.0.0 removed
+#: NativeApp.pkl, NativeAppBundle.pkl, Config.pkl, Credential.pkl, Renderers.pkl
+#: and emitEntrypoints (FND-5564).  Deliberately a constant, not
+#: ``baseline.latest_version``: the floor is a policy, and must not rise with
+#: every toolkit release the way K007's comparison does.
+TOOLKIT_FLOOR = "1.0.0"
+
+#: A SemVer prerelease: a ``-`` straight after the leading numeric release
+#: (``"1.0.0-rc.1"``).  Build metadata (``"1.0.0+build.5"``) is not one.
+_SEMVER_PRERELEASE_RE = re.compile(r"\s*[vV]?\d+(?:\.\d+)*-")
+
+
+def _is_below_floor(resolved: str, floor: tuple[int, ...]) -> bool | None:
+    """True when *resolved* sorts below *floor* under SemVer; ``None`` when it
+    cannot be parsed.
+
+    :func:`parse_version` drops any suffix, so ``"1.0.0-rc.1"`` reads as
+    ``(1, 0, 0)``.  A prerelease sorts *before* its release, so one whose
+    numeric part equals the floor is still below it.
+    """
+    current = parse_version(resolved)
+    if current is None:
+        return None
+    if not version_reached(floor, current):
+        return True
+    return version_reached(current, floor) and bool(
+        _SEMVER_PRERELEASE_RE.match(resolved)
+    )
+
+
+def _below_floor_finding(
+    resolved: str, lineno: int, text: str, rel: str
+) -> Finding | None:
+    """K035 — a finding when *resolved* is below :data:`TOOLKIT_FLOOR`.
+
+    *text* is the ``PklProject`` source, read for a ``K035`` directive.
+    """
+    floor = parse_version(TOOLKIT_FLOOR)
+    if floor is None or not _is_below_floor(resolved, floor):
+        return None
+    suppressed, justification = _make_pkl_finding_suppressed(
+        rule_id="K035", line=lineno, directives=_parse_pkl_directives(text)
+    )
+    return Finding(
+        rule_id="K035",
+        file=rel,
+        line=lineno,
+        column=1,
+        message=(
+            f"app-contract-toolkit resolves to '{resolved}', below the "
+            f"{TOOLKIT_FLOOR} floor. Toolkit {TOOLKIT_FLOOR} removed "
+            f"NativeApp.pkl, NativeAppBundle.pkl, Config.pkl, Credential.pkl, "
+            f"Renderers.pkl and emitEntrypoints: move the contract to App.pkl "
+            f"(clear any K001/K002 finding first), bump the pin in "
+            f"contract/PklProject to {TOOLKIT_FLOOR} or later, run 'pkl project "
+            f"resolve', then regenerate with the repo's generate task. "
+            f"Suppress with: // conformance: ignore[K035] <reason>"
+        ),
+        snippet=None,
+        suppressed=suppressed,
+        suppression_justification=justification,
+    )
+
+
 def _scan_toolkit_dependency(
     root: Path, present: set[str], baseline: ToolkitBaseline | None
 ) -> list[Finding]:
-    """K007/K008 — the app's toolkit dependency must come from the canonical
-    source (K008) and be at/above the latest published version (K007)."""
-    if baseline is None or "contract/PklProject" not in present:
+    """K007/K008/K035 — the app's toolkit dependency must come from the
+    canonical source (K008), be at/above the latest published version (K007),
+    and never resolve below the fixed floor (K035)."""
+    if "contract/PklProject" not in present:
         return []
     pkl_project = root / "contract" / "PklProject"
     try:
@@ -353,6 +471,21 @@ def _scan_toolkit_dependency(
 
     directives = _parse_pkl_directives(text)
     rel = "contract/PklProject"
+
+    # Resolved lock = the version actually in use.  A missing/stale lock is K003's
+    # concern, so K007 and K035 stay quiet rather than guessing from a broad pin
+    # (e.g. ``@0``).  The floor applies whatever the source: a fork pinned to a
+    # 0.x toolkit still carries the removed modules.
+    resolved = _resolved_toolkit_version(root, base)
+    floor = (
+        _below_floor_finding(resolved, lineno, text, rel)
+        if resolved is not None
+        else None
+    )
+    floor_findings = [floor] if floor is not None else []
+
+    if baseline is None:
+        return floor_findings
 
     if base != baseline.canonical_base:
         suppressed, justification = _make_pkl_finding_suppressed(
@@ -376,14 +509,12 @@ def _scan_toolkit_dependency(
                 suppressed=suppressed,
                 suppression_justification=justification,
             )
-        ]
+        ] + floor_findings
 
-    # Canonical source: use the resolved lock as the ground truth for the version
-    # actually in use.  A missing/stale lock is K003's concern, so K007 stays quiet
-    # rather than guessing from a broad pin (e.g. ``@0``).
-    resolved = _resolved_toolkit_version(root, base)
-    if resolved is None:
-        return []
+    # Below the floor, K035 already names the bump; a K007 on the same line
+    # would only repeat it.
+    if resolved is None or floor_findings:
+        return floor_findings
     current = parse_version(resolved)
     latest = parse_version(baseline.latest_version)
     if current is None or latest is None or version_reached(latest, current):
@@ -653,6 +784,12 @@ def _missing_generated_outputs(
     A bundle requires ``app/generated/<entrypoint>/<filename>`` for every
     declared entrypoint.  One generated copy does not cover the rest.
 
+    ``_input.py`` is looked for in the entrypoint's input package dir too
+    (``_input_package_dir``): the toolkit writes it there so that it imports, and
+    wrote it under the wire-name dir before that.  Either location satisfies the
+    rule, so a repo on the older toolkit stays green; a missing one is reported at
+    the path the current toolkit writes.
+
     Checking the declared layout rather than exempting bundles outright (K010's
     approach) keeps the rule's coverage: a bundle that was genuinely never
     generated has no per-entrypoint copy either, so it still fires.
@@ -661,11 +798,17 @@ def _missing_generated_outputs(
     if not entrypoints:
         expected = f"app/generated/{filename}"
         return [] if (generated / filename).is_file() else [expected]
-    return [
-        f"app/generated/{key}/{filename}"
-        for key in entrypoints
-        if not (generated / key / filename).is_file()
-    ]
+    missing: list[str] = []
+    for key in entrypoints:
+        if (generated / key / filename).is_file():
+            continue
+        folder = key
+        if filename == _INPUT_FILENAME:
+            folder = _input_package_dir(key)
+            if (generated / folder / filename).is_file():
+                continue
+        missing.append(f"app/generated/{folder}/{filename}")
+    return missing
 
 
 def _emits_no_manifest(text: str, entrypoints: tuple[str, ...] | None) -> bool:
@@ -686,6 +829,85 @@ def _emits_no_manifest(text: str, entrypoints: tuple[str, ...] | None) -> bool:
     )
 
 
+def _is_handler_app(text: str, entrypoints: tuple[str, ...] | None) -> bool:
+    """True for a single-entrypoint contract declaring ``runtime = "handler"``.
+
+    App.pkl refuses ``uiConfig``, ``inputs`` and ``entrypoints`` on such a
+    contract, so it never emits ``manifest.json`` or ``_input.py``.  The
+    exemption rests on that explicit declaration, not on what the contract
+    leaves out.
+    """
+    if entrypoints:
+        return False
+    match = _RUNTIME_DECL_RE.search(_top_level_skeleton(text, keep_strings=False))
+    if match is None:
+        return False
+    # The blanked skeleton turns the value into spaces, so skip whitespace and
+    # comments in the original text before reading the literal.
+    gap = _PKL_GAP_RE.match(text, match.end())
+    return text.startswith('"handler"', gap.end() if gap else match.end())
+
+
+def _declares_inputs(text: str) -> bool:
+    """True when the contract's top-level ``inputs`` block has at least one entry.
+
+    The search runs on the skeleton with strings blanked, so an ``inputs``
+    example inside a string literal is not taken for the declaration.  The
+    skeleton keeps offsets, so the match position is used to read the block back
+    from *text*.  Comments inside the body do not count as entries.  ``inputs``
+    bound to anything but a literal block (``inputs = sharedInputs``) can't be
+    read statically, so it counts as declaring inputs.
+    """
+    match = _INPUTS_RE.search(_top_level_skeleton(text, keep_strings=False))
+    if match is None:
+        return False
+    open_at = text.find("{", match.end())
+    if open_at < 0 or not _INPUTS_LITERAL_OPENER_RE.fullmatch(
+        text, match.end(), open_at
+    ):
+        return True
+    close_at = _matching_brace_end(text, open_at)
+    if close_at is None:
+        return True
+    body = re.sub(r"/\*.*?\*/", "", text[open_at + 1 : close_at], flags=re.S)
+    body = re.sub(r"//[^\n]*", "", body)
+    return bool(body.strip())
+
+
+# K004 — the remedy for a missing `_input.py` on a system app with no uiConfig
+# and no inputs: regenerating can't produce it.
+_UNDECLARED_INPUTS_REMEDY = (
+    "This system app declares no uiConfig and no inputs, so the contract "
+    "generates no _input.py. If it runs workflows, declare their run arguments "
+    'in `inputs` and regenerate; if it is HTTP-only, set `runtime = "handler"` '
+    "with a `deploy` block that sets `splitDeployment = false`, and regenerate."
+)
+
+
+def _required_generated_outputs(
+    text: str, entrypoints: tuple[str, ...] | None
+) -> dict[str, str | None]:
+    """The ``app/generated/`` outputs K004 requires of this contract, each mapped
+    to the remedy its finding names (``None``: regenerate and commit).
+
+    A ``runtime = "handler"`` contract is required neither file.  A system app
+    with no ``uiConfig`` is not required ``manifest.json``; it is still required
+    ``_input.py``, and when it declares no ``inputs`` the remedy is to declare
+    them (or the handler runtime), because regenerating can't produce the file.
+    """
+    handler_app = _is_handler_app(text, entrypoints)
+    no_ui_system_app = _emits_no_manifest(text, entrypoints)
+    required: dict[str, str | None] = {}
+    for filename in _EXPECTED_GENERATED_OUTPUTS:
+        if handler_app or (filename == "manifest.json" and no_ui_system_app):
+            continue
+        undeclared = (
+            filename == "_input.py" and no_ui_system_app and not _declares_inputs(text)
+        )
+        required[filename] = _UNDECLARED_INPUTS_REMEDY if undeclared else None
+    return required
+
+
 def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
     """K004 — flag expected generated outputs that are absent while the contract
     exists."""
@@ -703,9 +925,12 @@ def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
     entrypoints = _declared_entrypoints(text)
     findings: list[Finding] = []
 
-    def _missing(expected: str) -> None:
+    def _missing(expected: str, remedy: str | None = None) -> None:
         suppressed, justification = _make_pkl_finding_suppressed(
             rule_id="K004", line=anchor, directives=directives
+        )
+        remedy = remedy or (
+            "Regenerate with 'pkl eval -m . contract/app.pkl' and commit the result."
         )
         findings.append(
             Finding(
@@ -715,8 +940,7 @@ def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
                 column=1,
                 message=(
                     f"contract/app.pkl exists but the expected generated artifact "
-                    f"'{expected}' is missing. Regenerate with "
-                    f"'pkl eval -m . contract/app.pkl' and commit the result. "
+                    f"'{expected}' is missing. {remedy} "
                     f"Suppress with: // conformance: ignore[K004] <reason>"
                 ),
                 snippet=None,
@@ -729,15 +953,12 @@ def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
         if not (root / expected).is_file():
             _missing(expected)
 
-    no_manifest = _emits_no_manifest(text, entrypoints)
-    for filename in _EXPECTED_GENERATED_OUTPUTS:
-        if filename == "manifest.json" and no_manifest:
-            continue
+    for filename, remedy in _required_generated_outputs(text, entrypoints).items():
         # Name the path the app is actually expected to carry, so the remedy is
         # actionable for whichever layout the contract declares — and, for a
         # bundle, names the entrypoint that is actually missing.
         for path in _missing_generated_outputs(root, filename, entrypoints):
-            _missing(path)
+            _missing(path, remedy)
 
     return findings
 
@@ -826,8 +1047,27 @@ def _is_generated_artifact(rel: str) -> bool:
     return rel in ("atlan.yaml", "app.yaml") or rel.startswith("app/generated/")
 
 
-def _scan_placeholders(root: Path, present: set[str]) -> list[Finding]:
-    """K009 — flag unresolved scaffold placeholder tokens in generated artifacts."""
+def scan_placeholders(root: Path, paths: list[Path], *, rule_id: str) -> list[Finding]:
+    """Flag unresolved scaffold placeholder tokens in generated artifacts.
+
+    Formerly K009. The check now reports under P074 (``app_identity``), which
+    passes its own *rule_id*: an unrendered ``{app_name}`` is a name that is not
+    the derived one. It stays here because it shares this module's artifact
+    discovery and ``#``-directive handling.
+
+    *paths* are the files the runner kept after ``--exclude``; only those among
+    :func:`discover`'s artifacts are read, and the scan runs only when
+    ``contract/app.pkl`` is one of them.
+    """
+    artifacts = {p.resolve() for p in discover(root)}
+    present: set[str] = set()
+    for p in paths:
+        if p.resolve() not in artifacts:
+            continue
+        try:
+            present.add(p.relative_to(root).as_posix())
+        except ValueError:
+            continue
     if "contract/app.pkl" not in present:
         return []
     findings: list[Finding] = []
@@ -849,10 +1089,10 @@ def _scan_placeholders(root: Path, present: set[str]) -> list[Finding]:
             # — not an unresolved leftover, so it is never flagged.
             scan_region = line[: yaml_comment_start(line)] if is_yaml else line
             for m in _SCAFFOLD_PLACEHOLDER_RE.finditer(scan_region):
-                suppressed, justification = _line_hash_suppressed(lines, i, "K009")
+                suppressed, justification = _line_hash_suppressed(lines, i, rule_id)
                 findings.append(
                     Finding(
-                        rule_id="K009",
+                        rule_id=rule_id,
                         file=rel,
                         line=i,
                         column=m.start() + 1,
@@ -864,8 +1104,8 @@ def _scan_placeholders(root: Path, present: set[str]) -> list[Finding]:
                             f"base and is wrong as shipped. Upgrade app-contract-toolkit "
                             f"to the latest version (and migrate to App.pkl if still on "
                             f"NativeApp.pkl), then regenerate with "
-                            f"'pkl eval -m . contract/app.pkl'. "
-                            f"Suppress with: # conformance: ignore[K009] <reason>"
+                            f"'pkl eval -m . contract/app.pkl'. (Formerly K009.) "
+                            f"Suppress with: # conformance: ignore[{rule_id}] <reason>"
                         ),
                         snippet=None,
                         suppressed=suppressed,
@@ -939,7 +1179,6 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     findings.extend(_scan_missing_outputs(root, present))
     findings.extend(_scan_banners(root, present))
     findings.extend(_scan_toolkit_dependency(root, present, baseline))
-    findings.extend(_scan_placeholders(root, present))
     findings.extend(_scan_e2e_scaffolding(root, present))
     return findings
 

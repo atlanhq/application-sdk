@@ -276,13 +276,25 @@ def parse_otel_resource_attributes(env_var: str) -> dict[str, str]:
     return {}
 
 
+def resolve_service_name() -> str:
+    """The ``service.name`` the OTel resource carries.
+
+    ``service.name`` in ``OTEL_RESOURCE_ATTRIBUTES`` wins, as the OTel spec
+    has it; otherwise ``OTEL_SERVICE_NAME`` (``constants.SERVICE_NAME``).
+    ``build_otel_resource`` and ``AppConfig.service_name`` both read this, so
+    the startup log line cannot name a service telemetry does not carry.
+    """
+    return parse_otel_resource_attributes(OTEL_RESOURCE_ATTRIBUTES).get(
+        "service.name", SERVICE_NAME
+    )
+
+
 def build_otel_resource(extra_attrs: dict[str, str] | None = None) -> Resource:
     """Build an OTel Resource with standard Atlan service attributes."""
     resource_attributes: dict[str, str] = {}
     if OTEL_RESOURCE_ATTRIBUTES:
         resource_attributes = parse_otel_resource_attributes(OTEL_RESOURCE_ATTRIBUTES)
-    if "service.name" not in resource_attributes:
-        resource_attributes["service.name"] = SERVICE_NAME
+    resource_attributes["service.name"] = resolve_service_name()
     if "service.version" not in resource_attributes:
         resource_attributes["service.version"] = SERVICE_VERSION
     if APPLICATION_NAME:

@@ -73,7 +73,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, ClassVar
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.observability.logger_adaptor import get_logger
@@ -268,7 +268,7 @@ class BaseSDRIntegrationTest(BaseIntegrationTest):
                 f"SDR manifest not found at {path} — set `manifest_path` to the "
                 "connector's manifest.json, or '' to use agent_spec_template."
             )
-        manifest = orjson.loads(path.read_bytes())
+        manifest = msgspec.json.decode(path.read_bytes())
         inputs = ((manifest.get("dag") or {}).get("extract") or {}).get("inputs") or {}
         if not isinstance(inputs.get("args"), dict):
             # conformance: ignore[E012] this is a test-authoring helper (BaseSDRIntegrationTest), not activity/task code with AppError plumbing; an existing test pins ValueError

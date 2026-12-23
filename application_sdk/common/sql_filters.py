@@ -6,14 +6,13 @@ include/exclude filter patterns.
 """
 
 import glob
-import json
 import os
 import re
 import warnings
 from collections.abc import Mapping
 from typing import Any, TypeAlias
 
-import orjson
+import msgspec
 
 from application_sdk._logging import get_logger
 from application_sdk.common.sql_filters_errors import (
@@ -239,16 +238,21 @@ def validate_filter_no_sql_injection(v: Any) -> Any:
         stripped = v.strip()
         if stripped.startswith("{") and stripped.endswith("}"):
             try:
-                parsed = orjson.loads(stripped)
-            except json.JSONDecodeError as e:
+                parsed = msgspec.json.decode(stripped)
+            except msgspec.DecodeError as e:
                 if '"' in stripped:
                     _check_str(
                         "value", stripped, sequences=_FORBIDDEN_OUTSIDE_JSON_ENVELOPE
                     )
-                    # conformance: ignore[E012] Pydantic @field_validator requires ValueError to collect validation errors; any other type bypasses Pydantic's error collection and propagates raw, breaking model instantiation for all callers
+                    # msgspec reports UTF-8 byte offsets. Only return coordinates.
+                    match = re.search(r"\(byte (\d+)\)$", str(e))
+                    offset = int(match[1]) if match else len(stripped.encode())
+                    prefix = stripped.encode()[:offset].decode(errors="replace")
+                    line = prefix.count("\n") + 1
+                    column = len(prefix.rsplit("\n", 1)[-1]) + 1
+                    # conformance: ignore[E012] Pydantic collects ValueError as a field error
                     raise ValueError(
-                        f"Malformed JSON in filter value at line {e.lineno} "
-                        f"column {e.colno}"
+                        f"Malformed JSON in filter value at line {line} column {column}"
                     ) from e
                 parsed = None
             if isinstance(parsed, dict):
@@ -351,8 +355,8 @@ def validate_filter_regex_syntax(v: Any) -> Any:
         stripped = v.strip()
         if stripped.startswith("{") and stripped.endswith("}"):
             try:
-                parsed = orjson.loads(stripped)
-            except json.JSONDecodeError:
+                parsed = msgspec.json.decode(stripped)
+            except msgspec.DecodeError:
                 parsed = None
             if isinstance(parsed, dict):
                 _walk("value", parsed)
@@ -753,8 +757,8 @@ def parse_filter_input(
         if not filter_input.strip():
             return {}
         try:
-            return orjson.loads(filter_input)
-        except json.JSONDecodeError as e:
+            return msgspec.json.decode(filter_input)
+        except msgspec.DecodeError as e:
             raise InvalidSqlFilterError(cause=e) from e
 
 

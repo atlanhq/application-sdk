@@ -557,7 +557,7 @@ class IncrementalSqlMetadataExtractor(SqlMetadataExtractor):
         Returns counts of batches, changed tables, and backfill tables.
         Zero batches means no incremental column extraction is needed.
         """
-        import orjson  # noqa: PLC0415 — orjson; lazy use only
+        import msgspec  # noqa: PLC0415 — msgspec; lazy use only
 
         from application_sdk.common.incremental.column_extraction import (  # noqa: PLC0415 — circular: package __init__ loads sibling modules
             get_backfill_tables,
@@ -589,7 +589,7 @@ class IncrementalSqlMetadataExtractor(SqlMetadataExtractor):
         import pathlib  # noqa: PLC0415 — stdlib pathlib; lazy use only
 
         transformed_dir = pathlib.Path(transformed_local_path)
-        transformed_dir.mkdir(parents=True, exist_ok=True)
+        transformed_dir.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 — one mkdir of the transformed dir before an async download
 
         logger.info("Downloading transformed files from S3: %s", transformed_s3_prefix)
         # strip_prefix: transformed_dir already *is* the run's transformed
@@ -672,14 +672,14 @@ class IncrementalSqlMetadataExtractor(SqlMetadataExtractor):
 
                 if len(current_batch) >= batch_size:
                     batch_file = batches_dir / f"batch-{written_batches}.json"
-                    batch_file.write_bytes(orjson.dumps(current_batch))
+                    batch_file.write_bytes(msgspec.json.encode(current_batch))
                     written_batches += 1
                     batched += len(current_batch)
                     current_batch = []
 
             if current_batch:
                 batch_file = batches_dir / f"batch-{written_batches}.json"
-                batch_file.write_bytes(orjson.dumps(current_batch))
+                batch_file.write_bytes(msgspec.json.encode(current_batch))
                 written_batches += 1
                 batched += len(current_batch)
             return _BatchWriteCounts(batches=written_batches, tables=batched)
@@ -728,7 +728,7 @@ class IncrementalSqlMetadataExtractor(SqlMetadataExtractor):
         """
         import pathlib  # noqa: PLC0415 — stdlib pathlib; lazy use only
 
-        import orjson  # noqa: PLC0415 — orjson; lazy use only
+        import msgspec  # noqa: PLC0415 — msgspec; lazy use only
 
         from application_sdk.execution import (  # noqa: PLC0415 — circular: package __init__ loads sibling modules
             get_object_store_prefix,
@@ -776,7 +776,7 @@ class IncrementalSqlMetadataExtractor(SqlMetadataExtractor):
                 status=ColumnBatchStatus.NOT_FOUND,
             )
 
-        table_ids = orjson.loads(batch_file.read_bytes())
+        table_ids = msgspec.json.decode(batch_file.read_bytes())
 
         logger.info(
             "Executing column batch %d/%d: %d tables",

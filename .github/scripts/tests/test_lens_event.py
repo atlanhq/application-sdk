@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import re
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -210,6 +211,34 @@ def test_the_client_reads_write_access_from_the_collaborator_permission_api():
     # A reply without the field is no access.
     empty = GitHub("o/r", token="t", transport=lambda *a: (200, "{}"))
     assert empty.can_push("writer") is False
+
+
+def test_the_client_reads_admin_from_the_collaborator_permission_api():
+    """Only `user.permissions.admin` true is an admin: Maintain and Write are not."""
+
+    def transport(method: str, path: str, body: Any, accept: str):
+        login = path.split("/")[-2]
+        perms = {
+            "owner": {"pull": True, "push": True, "maintain": True, "admin": True},
+            "maintainer": {
+                "pull": True,
+                "push": True,
+                "maintain": True,
+                "admin": False,
+            },
+            "writer": {"pull": True, "push": True, "admin": False},
+        }.get(login)
+        if perms is None:
+            return 404, '{"message": "Not Found"}'
+        return 200, json.dumps({"permission": "x", "user": {"permissions": perms}})
+
+    gh = GitHub("o/r", token="t", transport=transport)
+    assert gh.is_admin("owner") is True
+    assert gh.is_admin("maintainer") is False and gh.is_admin("writer") is False
+    with pytest.raises(GitHubError):  # not a collaborator: the caller refuses
+        gh.is_admin("stranger")
+    empty = GitHub("o/r", token="t", transport=lambda *a: (200, "{}"))
+    assert empty.is_admin("owner") is False
 
 
 @pytest.mark.parametrize(
@@ -635,7 +664,11 @@ def test_a_run_changing_status_between_the_status_queries_is_never_missed():
         calls = iter(timeline)
 
         def transport(
-            method: str, path: str, body: object, accept: str
+            method: str,
+            path: str,
+            body: object,
+            accept: str,
+            calls: Iterator[int] = calls,
         ) -> tuple[int, str]:
             now = lifecycle[next(calls)]
             asked = path.split("status=")[1].split("&")[0]

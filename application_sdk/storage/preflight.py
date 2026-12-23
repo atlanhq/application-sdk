@@ -13,6 +13,11 @@ Public entry point::
 
 This function is a no-op when SDR mode is not active.
 
+The non-raising checkers below also back the storage *platform check* each
+worker surface registers on the preflight runner
+(:class:`application_sdk.preflight.platform.StoragePlatformCheck`). The API
+host registers none: it has no app object store.
+
 Timeout:
     Each per-store probe is bounded by ``ATLAN_SDR_PREFLIGHT_TIMEOUT_SECS``
     (default: 30 s).  A blackholed endpoint that would otherwise stall the
@@ -47,7 +52,10 @@ from application_sdk.storage._classify import (  # noqa: F401 — re-exported
 from application_sdk.storage._classify import (
     classify_access_error as _classify_access_error,
 )
-from application_sdk.storage.errors import ObjectStorePreflightError
+from application_sdk.storage.errors import (
+    ObjectStorePreflightConfigError,
+    ObjectStorePreflightError,
+)
 
 if TYPE_CHECKING:
     from application_sdk.infrastructure.context import InfrastructureContext
@@ -366,6 +374,15 @@ async def _probe_store(store: object, label: str, binding_name: str) -> str | No
     return _format_boot_failure(result)
 
 
+#: Probe buckets a later attempt may clear with no configuration change: an
+#: unclassified connectivity failure (also the probe-timeout bucket) and a
+#: bucket relocation in progress. A missing binding, a 403 and a 401 are not
+#: here: those clear only once the store's configuration changes.
+_TRANSIENT_BUCKETS: frozenset[str] = frozenset(
+    {_CONNECTIVITY_UNKNOWN, RELOCATION_BUCKET}
+)
+
+
 async def verify_object_store_access(infra: InfrastructureContext) -> None:
     """In SDR mode, verify read+write access to every configured object store.
 
@@ -389,8 +406,12 @@ async def verify_object_store_access(infra: InfrastructureContext) -> None:
             ``_create_infrastructure`` in ``infrastructure/_bootstrap.py``.
 
     Raises:
-        ObjectStorePreflightError: If any store is inaccessible or the upstream
-            store is absent while SDR mode is enabled.
+        ObjectStorePreflightConfigError: If any store is inaccessible for a
+            configuration or credential reason, or the upstream store is absent
+            while SDR mode is enabled; category PRECONDITION.
+        ObjectStorePreflightError: If every failed store failed only
+            transiently (a timeout, an unclassified connectivity failure or a
+            bucket relocation); category DEPENDENCY_UNAVAILABLE.
     """
     from application_sdk.constants import (  # noqa: PLC0415 — cold path: SDR-gated; constants only loaded when needed
         DEPLOYMENT_OBJECT_STORE_NAME,
@@ -406,12 +427,16 @@ async def verify_object_store_access(infra: InfrastructureContext) -> None:
     )
 
     failures: list[str] = []
+    # Whether every failure so far is one a later attempt may clear. Any
+    # configuration or credential failure makes the whole report PRECONDITION.
+    all_transient = True
 
     # Defense-in-depth: hard-fail if upstream store absent in SDR mode.
     # The primary guard is the binding factory raising StorageBindingNotFoundError
     # at construction time (required=ENABLE_ATLAN_UPLOAD); this check catches any
     # caller that bypasses the factory and passes upstream_storage=None directly.
     if infra.upstream_storage is None:
+        all_transient = False
         failures.append(
             f"  * upstream store (binding: '{UPSTREAM_OBJECT_STORE_NAME}'): not configured\n"
             "    SDR mode is enabled (ENABLE_ATLAN_UPLOAD=true) but the upstream Atlan\n"
@@ -434,16 +459,20 @@ async def verify_object_store_access(infra: InfrastructureContext) -> None:
 
     for label, binding_name, store in stores_to_probe:
         if store is None:
+            all_transient = False
             failures.append(
                 f"  * {label} store (binding: '{binding_name}'): store is None — "
                 "check that the binding component is present and parseable"
             )
             continue
         try:
-            failure = await asyncio.wait_for(
-                _probe_store(store, label, binding_name),
+            result = await asyncio.wait_for(
+                _probe_store_structured(store, label, binding_name),
                 timeout=_PROBE_TIMEOUT_SECS,
             )
+            failure = None if result.passed else _format_boot_failure(result)
+            if failure is not None and result.error_class not in _TRANSIENT_BUCKETS:
+                all_transient = False
         except TimeoutError:
             logger.warning(
                 "SDR preflight: probe for %s store (binding: %s) timed out after %.0fs",
@@ -464,7 +493,12 @@ async def verify_object_store_access(infra: InfrastructureContext) -> None:
     if failures:
         count = len(failures)
         summary = "\n".join(failures)
-        raise ObjectStorePreflightError(
+        error_cls = (
+            ObjectStorePreflightError
+            if all_transient
+            else ObjectStorePreflightConfigError
+        )
+        raise error_cls(
             f"Object-store access check failed ({count} store(s) with errors):\n{summary}",
             failure_count=count,
         )

@@ -214,7 +214,7 @@ class TestDiffMetadataWrite:
         assert _artifacts(tmp_path) == []
 
     def test_a_healthy_metadata_write_is_unchanged(self, tmp_path: Path) -> None:
-        import orjson  # noqa: PLC0415
+        import msgspec  # noqa: PLC0415
 
         from application_sdk.common.incremental.models import (  # noqa: PLC0415
             IncrementalDiffResult,
@@ -225,7 +225,7 @@ class TestDiffMetadataWrite:
 
         _write_metadata(tmp_path, IncrementalDiffResult(is_incremental=True))
 
-        written = orjson.loads((tmp_path / "metadata.json").read_bytes())
+        written = msgspec.json.decode((tmp_path / "metadata.json").read_bytes())
         assert written["is_incremental"] is True
 
 

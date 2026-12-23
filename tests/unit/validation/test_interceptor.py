@@ -18,9 +18,10 @@ from pathlib import Path
 from typing import Annotated, Any
 from unittest.mock import AsyncMock, patch
 
-import orjson
+import msgspec
 import pytest
 from pyatlan_v9.model.assets import Asset, Database, Table
+from pydantic import Field
 
 from application_sdk.contracts.base import Input, Output
 from application_sdk.contracts.types import AssetArtifact, FileReference
@@ -70,7 +71,7 @@ class _Nested(Output, allow_unbounded_fields=True):
 
 class _ParentOut(Output, allow_unbounded_fields=True):
     child: _Nested | None = None
-    parts: list[FileReference] = []
+    parts: list[FileReference] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -81,7 +82,7 @@ class _ParentOut(Output, allow_unbounded_fields=True):
 def _write_declarations(generated: Path, schemas: dict[str, Any]) -> None:
     generated.mkdir(parents=True, exist_ok=True)
     (generated / "artifact_schemas.json").write_bytes(
-        orjson.dumps({"version": 1, "schemas": schemas})
+        msgspec.json.encode({"version": 1, "schemas": schemas})
     )
 
 
@@ -113,7 +114,7 @@ def generated_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _ndjson(tmp_path: Path, name: str, records: list[dict[str, Any]]) -> str:
     path = tmp_path / name
-    path.write_bytes(b"\n".join(orjson.dumps(r) for r in records) + b"\n")
+    path.write_bytes(b"\n".join(msgspec.json.encode(r) for r in records) + b"\n")
     return str(path)
 
 
@@ -254,7 +255,7 @@ class TestEveryArtifactEmits:
             assert logger.warning.called
         assert events[0]["outcome"] == "flagged"
         assert events[0]["artifact_failed"] == 1
-        matrix = orjson.loads(events[0]["artifact_validation_matrix"])
+        matrix = msgspec.json.decode(events[0]["artifact_validation_matrix"])
         assert matrix[0]["field"] == "START_TIME"
         assert matrix[0]["expected"] == "timestamp"
 

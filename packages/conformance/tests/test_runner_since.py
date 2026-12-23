@@ -19,10 +19,10 @@ through ``git worktree``.
 
 from __future__ import annotations
 
-import json
 import subprocess
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from conformance.suite import runner
@@ -43,8 +43,8 @@ _WARN_ONLY = (
 
 
 def _git(repo: Path, *args: str) -> None:
-    subprocess.run(  # noqa: S603
-        ["git", "-C", str(repo), *args],  # noqa: S607
+    subprocess.run(
+        ["git", "-C", str(repo), *args],
         check=True,
         capture_output=True,
         env={
@@ -152,7 +152,7 @@ def test_the_sarif_keeps_the_whole_repo_result(repo: Path) -> None:
     """The dashboard and the scheduled run read the SARIF, not the exit code."""
     out = repo.parent / "since.sarif"
     assert _run(repo, "--since", "main", out=out) == 0
-    run = json.loads(out.read_text())["runs"][0]
+    run = msgspec.json.decode(out.read_text())["runs"][0]
     assert "E002" in {r["ruleId"] for r in run["results"]}
     assert run["invocations"][0]["exitCode"] == 1
 
@@ -191,8 +191,8 @@ def test_the_environment_supplies_the_default(
 def test_the_base_worktree_is_removed(repo: Path) -> None:
     (repo / "app" / "new.py").write_text(_SWALLOW.format(name="new"))
     _run(repo, "--since", "main")
-    listed = subprocess.run(  # noqa: S603
-        ["git", "-C", str(repo), "worktree", "list"],  # noqa: S607
+    listed = subprocess.run(
+        ["git", "-C", str(repo), "worktree", "list"],
         check=True,
         capture_output=True,
         text=True,
@@ -207,15 +207,15 @@ def test_a_plain_mv_is_followed_and_the_index_is_left_alone(repo: Path) -> None:
     has (or has not) staged may change.
     """
     (repo / "app" / "old.py").rename(repo / "app" / "moved.py")
-    before = subprocess.run(  # noqa: S603
-        ["git", "-C", str(repo), "status", "--porcelain"],  # noqa: S607
+    before = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain"],
         check=True,
         capture_output=True,
         text=True,
     ).stdout
     assert _run(repo, "--since", "main") == 0
-    after = subprocess.run(  # noqa: S603
-        ["git", "-C", str(repo), "status", "--porcelain"],  # noqa: S607
+    after = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain"],
         check=True,
         capture_output=True,
         text=True,

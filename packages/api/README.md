@@ -18,7 +18,7 @@ An Atlan app has two halves:
   databases and schemas can I pick?*
 
 This package contains everything the handler needs and none of the worker
-runtime. Its core dependencies are FastAPI, Pydantic, orjson, httpx and
+runtime. Its core dependencies are FastAPI, Pydantic, msgspec, httpx and
 python-multipart. That lets one lightweight process serve the handlers of many
 apps.
 

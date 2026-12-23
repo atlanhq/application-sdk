@@ -12,12 +12,13 @@ Every test defines its App class *inside* the test body: the guard runs from
 
 from __future__ import annotations
 
-import json
 import warnings
 from pathlib import Path, PureWindowsPath
 from typing import Annotated
 
+import msgspec
 import pytest
+from pydantic import Field
 
 from application_sdk.app._artifact_schema_guard import (
     ARTIFACT_SCHEMA_REMOVAL_VERSION,
@@ -78,7 +79,7 @@ def _write_declarations(directory: Path, *field_names: str) -> None:
     """
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "artifact_schemas.json").write_text(
-        json.dumps(
+        msgspec.json.encode(
             {
                 "version": 1,
                 "schemas": {
@@ -96,7 +97,7 @@ def _write_declarations(directory: Path, *field_names: str) -> None:
                     for name in field_names
                 },
             }
-        ),
+        ).decode(),
         encoding="utf-8",
     )
 
@@ -111,7 +112,9 @@ def _write_manifest(directory: Path) -> None:
     classify.
     """
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / "manifest.json").write_text(json.dumps({"dag": {}}), encoding="utf-8")
+    (directory / "manifest.json").write_text(
+        msgspec.json.encode({"dag": {}}).decode(), encoding="utf-8"
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -132,6 +135,10 @@ def _boundary_warnings(recorded: list[warnings.WarningMessage]) -> list[str]:
         if issubclass(w.category, DeprecationWarning)
         and "artifact schema" in str(w.message)
     ]
+
+
+class NoArtifactInput(Input, allow_unbounded_fields=True):
+    connection_qualified_name: str = ""
 
 
 class TestBoundaryDeclarationRequired:
@@ -175,9 +182,6 @@ class TestBoundaryDeclarationRequired:
         assert _boundary_warnings(recorded) == []
 
     def test_contract_without_artifacts_is_silent(self, tmp_path: Path) -> None:
-        class NoArtifactInput(Input, allow_unbounded_fields=True):
-            connection_qualified_name: str = ""
-
         with warnings.catch_warnings(record=True) as recorded:
             warnings.simplefilter("always")
 
@@ -542,12 +546,17 @@ class TestDegradesRatherThanRaises:
         ("body", "case"),
         [
             ("{not json at all", "malformed JSON"),
-            (json.dumps({"version": 1}), "envelope without a schemas object"),
             (
-                json.dumps({"version": 1, "schemas": ["raw_queries"]}),
+                msgspec.json.encode({"version": 1}).decode(),
+                "envelope without a schemas object",
+            ),
+            (
+                msgspec.json.encode(
+                    {"version": 1, "schemas": ["raw_queries"]}
+                ).decode(),
                 "schemas is a list",
             ),
-            (json.dumps([]), "envelope is not an object"),
+            (msgspec.json.encode([]).decode(), "envelope is not an object"),
         ],
     )
     def test_unreadable_declarations_report_unknown_not_undeclared(
@@ -631,15 +640,23 @@ class TestFileReferenceDetection:
 class ModelDeclaredOutput(Output, allow_unbounded_fields=True):
     """Boundary output whose artifact is declared by a model, not a field map."""
 
-    transformed_files: Annotated[list[FileReference], AssetArtifact()] = []
+    transformed_files: Annotated[list[FileReference], AssetArtifact()] = Field(
+        default_factory=list
+    )
     row_count: int = 0
 
 
 class MixedOutput(Output, allow_unbounded_fields=True):
     """One model-declared artifact and one the app really does have to declare."""
 
-    transformed_files: Annotated[list[FileReference], AssetArtifact()] = []
+    transformed_files: Annotated[list[FileReference], AssetArtifact()] = Field(
+        default_factory=list
+    )
     residual_failures: FileReference | None = None
+
+
+class ConnectorOutput(ModelDeclaredOutput):
+    extra_count: int = 0
 
 
 class TestModelDeclaredFieldsAreExempt:
@@ -699,9 +716,6 @@ class TestModelDeclaredFieldsAreExempt:
         line of connector change — the whole point of fixing this in the SDK.
         """
         _write_manifest(tmp_path / "app" / "generated")
-
-        class ConnectorOutput(ModelDeclaredOutput):
-            extra_count: int = 0
 
         with warnings.catch_warnings(record=True) as recorded:
             warnings.simplefilter("always")

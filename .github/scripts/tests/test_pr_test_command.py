@@ -850,7 +850,7 @@ class TestGitHub:
 
     def test_dispatch_failure_raises(self) -> None:
         github = ptc.GitHub(REPO, FakeApi(fail=("/dispatches",)))
-        with pytest.raises(ptc.GitHubError, match="dispatch tests.yaml"):
+        with pytest.raises(ptc.GitHubError, match=r"dispatch tests\.yaml"):
             github.dispatch("tests.yaml", "feat/x", {})
 
     def test_status_description_is_truncated(self) -> None:

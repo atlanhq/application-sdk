@@ -22,6 +22,14 @@ Architecture:
       workflow's collector into the return value.
     - OutputInterceptor: Top-level interceptor registering both components.
 
+    The interceptor is always registered. ``APPLICATION_SDK_ENABLE_OUTPUT_INTERCEPTOR``
+    (``merge_outputs_into_result``) gates only the last step: merging the
+    collected metrics and artifacts into the workflow's return value. The run
+    records — skipped-records and fetch-failure parts, the run-end merges they
+    trigger, the ``partial_success`` status — and the activity result decode
+    check run either way: they are not UI metrics, and dropping them with the
+    UI-metrics switch lost the files support uses to explain missing assets.
+
     Outputs travel through Temporal history on the activity result, never
     through process memory. An activity and the workflow that scheduled it
     may run in different worker processes (more than one replica, a restart,
@@ -36,7 +44,7 @@ Usage:
 import asyncio
 import inspect
 from collections.abc import Awaitable, Mapping
-from typing import TYPE_CHECKING, Any, get_type_hints
+from typing import TYPE_CHECKING, Any, ClassVar, get_type_hints
 
 from temporalio import activity
 from temporalio.worker import (
@@ -59,6 +67,7 @@ from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.outputs import current_outputs
 from application_sdk.outputs.collector import OutputCollector
 from application_sdk.outputs.fetch_failures import (
+    _FETCH_FAILURES_SCOPED_UPLOADED_METRIC,
     FETCH_FAILURES_METRIC,
     FetchFailureSink,
     current_fetch_failures,
@@ -221,7 +230,7 @@ def _declared_result_type(fn: object) -> object:
     if fn is None:
         return None
     if not (inspect.isfunction(fn) or inspect.ismethod(fn)):
-        fn = getattr(fn if isinstance(fn, type) else type(fn), "__call__", None)
+        fn = getattr(fn if isinstance(fn, type) else type(fn), "__call__", None)  # noqa: B004 — reads __call__ for its type hints, not a callability test
         if fn is None:
             return None
     try:
@@ -377,7 +386,15 @@ class OutputWorkflowInboundInterceptor(WorkflowInboundInterceptor):
     subclass), the outputs are set with model_copy(update=...), so Temporal's
     pydantic_data_converter receives the same typed model back with every
     other field intact.
+
+    With ``merge_outputs_into_result`` false the collector is still owned and
+    filled, since the run-end skipped-records and fetch-failures merges read it
+    and the ``partial_success`` status is derived from it, but its metrics and
+    artifacts are not merged into the return value.
     """
+
+    merge_outputs_into_result: ClassVar[bool] = True
+    """Whether the collected metrics and artifacts are merged into the result."""
 
     def __init__(self, next: WorkflowInboundInterceptor) -> None:
         super().__init__(next)
@@ -411,8 +428,17 @@ class OutputWorkflowInboundInterceptor(WorkflowInboundInterceptor):
                 result = {k: v for k, v in result.items() if k != _DICT_CARRIER_KEY}
             if self._outbound is not None:
                 self._outbound.flush()
+            # Only App.continue_with reads it (into its memo); never a run output,
+            # including on a task's Output that run() returns unchanged.
+            self._collector._metrics.pop(_FETCH_FAILURES_SCOPED_UPLOADED_METRIC, None)
+            if isinstance(
+                result, Output
+            ) and _FETCH_FAILURES_SCOPED_UPLOADED_METRIC in (result.metrics or {}):
+                metrics = dict(result.metrics or {})
+                del metrics[_FETCH_FAILURES_SCOPED_UPLOADED_METRIC]
+                result = result.model_copy(update={_METRICS_KEY: metrics or None})
             result = _mark_partial_success(result, self._collector)
-            if self._collector.has_data():
+            if self.merge_outputs_into_result and self._collector.has_data():
                 result = _merge_outputs_into_result(result, self._collector)
         except Exception:
             # Output enrichment is non-critical — never let it fail the workflow.
@@ -423,6 +449,16 @@ class OutputWorkflowInboundInterceptor(WorkflowInboundInterceptor):
             )
 
         return result
+
+
+class _RunRecordsOnlyWorkflowInboundInterceptor(OutputWorkflowInboundInterceptor):
+    """The workflow side when ``APPLICATION_SDK_ENABLE_OUTPUT_INTERCEPTOR`` is false.
+
+    Temporal instantiates the class it is handed, so the setting is a class
+    attribute here rather than a constructor argument.
+    """
+
+    merge_outputs_into_result: ClassVar[bool] = False
 
 
 def _mark_partial_success(result: Any, collector: OutputCollector) -> Any:
@@ -522,7 +558,19 @@ class OutputInterceptor(Interceptor):
     This interceptor provides structured output collection for both
     workflow and activity executions, enabling metrics and artifacts
     to flow from activities to the workflow's return value.
+
+    Args:
+        merge_outputs_into_result: Merge the collected metrics and artifacts
+            into the workflow's return value (the UI metrics). When false,
+            everything else still runs: skipped-records and fetch-failure
+            parts are persisted and merged at run end, ``partial_success`` is
+            still set, and an activity result that would not decode in the
+            workflow still fails the activity.
     """
+
+    def __init__(self, *, merge_outputs_into_result: bool = True) -> None:
+        super().__init__()
+        self._merge_outputs_into_result = merge_outputs_into_result
 
     def intercept_activity(
         self, next: ActivityInboundInterceptor
@@ -548,4 +596,6 @@ class OutputInterceptor(Interceptor):
         Returns:
             The workflow interceptor class.
         """
-        return OutputWorkflowInboundInterceptor
+        if self._merge_outputs_into_result:
+            return OutputWorkflowInboundInterceptor
+        return _RunRecordsOnlyWorkflowInboundInterceptor

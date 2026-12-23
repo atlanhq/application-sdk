@@ -28,6 +28,7 @@ from application_sdk._context_errors import (
     UpstreamObjectStoreNotConfiguredError,
 )
 from application_sdk._runtime.offload import run_best_effort, run_in_thread
+from application_sdk._storage_keys import StorageRootKeyError, require_non_root_key
 from application_sdk.constants import (
     ASSET_VALIDATION_MAX_ITEMS_PER_AXIS,
     CLEANUP_BASE_PATHS,
@@ -322,7 +323,9 @@ async def _warn_on_invalid_transformed_assets(
     ``ARTIFACT_VALIDATION_EVENT``: one hand-off, one row.
 
     **Only a bounded outcome comes back from the scan** (FND-4088). The full
-    report is unbounded — every failure, twice — so the event's attribute map and
+    report keeps a capped sample of failures on each of its two vocabularies
+    (FND-6146), but the hook needs no per-failure objects at all, so the event's
+    attribute map and
     the capped ``format_report()`` text are built inside the isolated child by
     :func:`~application_sdk.validation.assets.summarize_asset_validation`, and only
     that :class:`~application_sdk.validation.assets.AssetValidationOutcome` is
@@ -575,6 +578,12 @@ async def upload(
         ENABLE_ATLAN_UPLOAD,
     )
 
+    # "/" and the staging root name the bucket root; "" is unset. Refused
+    # here once, before any validation or store leg, so a model_construct'd
+    # input cannot reach a store either.
+    if input.storage_path:
+        require_non_root_key(input.storage_path, field="storage_path")
+
     deployment = app.context.storage
     upstream = app.context.upstream_storage
 
@@ -693,13 +702,17 @@ async def download(
     input: DownloadInput,
 ) -> DownloadOutput:
     """Body of :meth:`App.download`; see its docstring."""
-    store = app.context.upstream_storage or app.context.storage
-    if store is None:
-        raise ObjectStoreNotConfiguredError()
     # Resolve storage_path: explicit field takes precedence over ref.storage_path
     storage_path = input.storage_path
     if not storage_path and input.ref is not None:
         storage_path = input.ref.storage_path or ""
+    # Neither set (an ephemeral ref, or a bare DownloadInput) resolves to the
+    # store root, which as a prefix is the whole bucket: refuse it before any
+    # store is resolved. DownloadInput refuses a root value that is set.
+    require_non_root_key(storage_path, field="storage_path")
+    store = app.context.upstream_storage or app.context.storage
+    if store is None:
+        raise ObjectStoreNotConfiguredError()
 
     # A ref this run produced keeps its tier, so its TRANSIENT output is
     # still cleaned up; any other key is not the run's to delete (FND-3815).
@@ -895,7 +908,7 @@ async def upload_refs(
     not_local: list[str] = []
     for declared in input.files:
         path = declared.ref.local_path
-        if path and Path(path).exists():
+        if path and Path(path).exists():  # noqa: ASYNC240 — one exists() per declared file to split local from store-only
             local.append(path)
         else:
             not_local.append(declared.ref.storage_path or "")
@@ -963,28 +976,38 @@ async def upload_refs(
     return UploadRefsOutput(prefix=prefix, refs=delivered, file_count=file_count)
 
 
-async def _remove_path(path: str) -> None:
-    """Delete ``path`` (file or directory) off the event loop.
+def _remove_path_if_exists(path: str) -> None:
+    """Delete ``path`` (file or directory) if it exists; runs in a thread.
 
-    Offloaded because ``rmtree``/``remove`` over a large tracked
-    directory is syscall-bound and can run long enough to starve the
-    auto-heartbeat if it ran directly on the event loop.
+    The existence and directory checks run in the same thread as the delete,
+    so the caller makes one thread hop and touches the disk only there.
+    ``rmtree``/``remove`` over a large tracked directory is syscall-bound and
+    could starve the auto-heartbeat if it ran on the event loop.
     """
+    if not os.path.exists(path):
+        return
     if os.path.isdir(path):
-        await run_in_thread(shutil.rmtree, path)
+        shutil.rmtree(path)
     else:
-        await run_in_thread(os.remove, path)
+        os.remove(path)
 
 
-async def _remove_local(path: str, path_results: dict[str, bool], what: str) -> None:
-    """Remove *path* if it exists and record the outcome; never raises."""
-    try:
-        if os.path.exists(path):
-            await _remove_path(path)
-        path_results[path] = True
-    except Exception:
-        logger.warning("Failed to delete %s during cleanup", what, exc_info=True)
-        path_results[path] = False
+def _remove_local_paths(paths: list[str], what: str) -> dict[str, bool]:
+    """Remove each of *paths* that exists and return the outcomes; never raises.
+
+    Runs in a thread, one call for the whole batch: a run can track thousands
+    of paths, most already gone, and a hop per path would cost a pool round
+    trip each.
+    """
+    results: dict[str, bool] = {}
+    for path in paths:
+        try:
+            _remove_path_if_exists(path)
+            results[path] = True
+        except Exception:
+            logger.warning("Failed to delete %s during cleanup", what, exc_info=True)
+            results[path] = False
+    return results
 
 
 def _cleanup_dir_paths(input: CleanupInput) -> list[str]:
@@ -1019,10 +1042,16 @@ async def cleanup_files(
     path_results: dict[str, bool] = {}
 
     # 1. Delete tracked FileReference local paths (+ .sha256 sidecars).
-    for ref in state.get(TRACKED_FILE_REFS_KEY) or ():
-        if ref.local_path:
-            for p in (ref.local_path, ref.local_path + ".sha256"):
-                await _remove_local(p, path_results, "local path")
+    tracked_paths = [
+        p
+        for ref in state.get(TRACKED_FILE_REFS_KEY) or ()
+        if ref.local_path
+        for p in (ref.local_path, ref.local_path + ".sha256")
+    ]
+    if tracked_paths:
+        path_results.update(
+            await run_in_thread(_remove_local_paths, tracked_paths, "local path")
+        )
 
     # 2. Delete this run's credential file directories on this worker.
     #    Tracked separately because they hold secrets and live outside
@@ -1032,8 +1061,11 @@ async def cleanup_files(
     path_results.update(await _remove_run_credential_dirs(_current_run_key()))
 
     # 3. Delete convention-based temp directories.
-    for base_path in _cleanup_dir_paths(input):
-        await _remove_local(base_path, path_results, "temp directory")
+    dir_paths = _cleanup_dir_paths(input)
+    if dir_paths:
+        path_results.update(
+            await run_in_thread(_remove_local_paths, dir_paths, "temp directory")
+        )
 
     return CleanupOutput(path_results=path_results)
 
@@ -1108,10 +1140,42 @@ class _StorageSweep:
         else:
             self.errors += 1
 
+    def refuse_root(self, path: str, *, field: str) -> bool:
+        """Whether *path* names the store root; if so, count a skip and log it.
+
+        ``""``, ``"/"``, ``"//"`` and the staging root all normalise to the
+        store root, and listing that prefix lists every app's keys in the
+        deployment store. Such a path is never deleted under: the sweep
+        counts one skip and logs at ERROR, since the ref that carried it is
+        malformed.
+        """
+        try:
+            require_non_root_key(path, field=field)
+        except StorageRootKeyError:
+            is_root = True
+        else:
+            is_root = False
+        if is_root:
+            # Logged outside the except: the guard's traceback says nothing
+            # the message does not, and the refusal is the ERROR, not a crash.
+            self.skipped += 1
+            logger.error(
+                "Not deleting under %s: it names the object store root, so the "
+                "delete would reach every app's keys in the deployment store",
+                field,
+            )
+        return is_root
+
     async def delete_listing(self, prefix: str, *, spare_durable: bool) -> int:
-        """Delete every key under *prefix*; return how many durable aliases it spared."""
+        """Delete every key under *prefix*; return how many durable aliases it spared.
+
+        A *prefix* that names the store root is refused (:meth:`refuse_root`)
+        and nothing is listed.
+        """
         import obstore as obs  # noqa: PLC0415 — lazy: heavy Rust ext; keep out of the workflow-sandbox import set
 
+        if self.refuse_root(prefix, field="prefix"):
+            return 0
         aliased = 0
         # async for: each page is fetched off the loop. A plain
         # ``for`` drives the same ListStream synchronously, blocking
@@ -1172,6 +1236,10 @@ class _StorageSweep:
             or getattr(ref, "tier", StorageTier.TRANSIENT) != StorageTier.TRANSIENT
         ):
             self.skipped += 1
+            return
+        # "/" (what transfer.upload and App.download put on a ref made from
+        # the store root) or "//" would list, and delete, the whole store.
+        if self.refuse_root(storage_path, field="storage_path"):
             return
         if storage_path.endswith("/"):
             # Directory ref — stream-and-delete sub-keys.

@@ -18,7 +18,7 @@ class ExportAppInputContract(ExtractionInput):
 
     delivery_credential_guid: str = ""
     objectstore_credential_guid: str = ""
-    export_credential: CredentialRef | None = None
+    credential_configs_export_credential: CredentialRef | None = None
     output_dir: str = ""
     """Directory for output JSONL files."""
     checkpoint_dir: str = ""

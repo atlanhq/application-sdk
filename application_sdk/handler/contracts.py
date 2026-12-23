@@ -17,9 +17,8 @@ on ingress (``model_validate``), direct JSON serialization on egress
 
 from __future__ import annotations
 
-import json
 from collections.abc import Awaitable, Callable, Collection
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import (
     AliasChoices,
@@ -33,6 +32,7 @@ from pydantic.alias_generators import to_camel
 
 from application_sdk import _deprecation
 from application_sdk._logging import get_logger
+from application_sdk.common._json_text import ascii_json_text
 from application_sdk.contracts.base import SerializableEnum
 from application_sdk.credentials.extra import parse_credentials_extra
 from application_sdk.credentials.spec import AgentCredentialSpec as _AgentCredentialSpec
@@ -255,7 +255,7 @@ class HandlerCredential(BaseModel):
 def _serialize_credential_value(value: object) -> str:
     if isinstance(value, str):
         return value
-    return json.dumps(value)
+    return ascii_json_text(value)
 
 
 def flatten_credentials_to_pairs(creds_dict: dict[str, Any]) -> list[dict[str, str]]:
@@ -329,7 +329,9 @@ def normalize_credentials(
         {"host": "...", "authType": "basic", "password": "...", "extra": {...}}
 
     In formats 2 and 3 only ``credentials`` is replaced; every other key of the
-    body (including format 3's flat keys) is kept as sent.
+    body (including format 3's flat keys) is kept as sent. A route that turns
+    the body into a workflow configuration takes the credentials out with
+    :func:`_pop_inline_credentials`, which removes those flat keys too.
 
     ``keys`` is the set of v2 flat top-level keys treated as credential
     material; ``None`` means :data:`_CREDENTIAL_KEYS`. A body carrying any of
@@ -366,6 +368,42 @@ def normalize_credentials(
         return {**body, "credentials": flatten_credentials_to_pairs(flat_creds)}
 
     return body
+
+
+def _pop_inline_credentials(
+    body: dict[str, Any], *, sent_flat: bool, keep: Collection[str] = ()
+) -> object:
+    """Take the inline credentials out of a normalized body; return them.
+
+    *body* is the output of the route's credential normalizer (by default
+    :func:`normalize_credentials`) and is changed in place. *sent_flat* is
+    whether the body as sent had no ``credentials`` value, absent or null
+    (the normalizer treats both alike), i.e. whether a list found there now
+    was lifted from format-3 flat top-level keys.
+
+    The normalizer leaves those flat keys in the body, so removing only
+    ``credentials`` would hand ``password`` and ``username`` to the workflow
+    input, and an input with ``extra="allow"`` keeps them all the way into
+    workflow history. Every top-level key a pair was lifted from is removed
+    as well. The pair keys are the normalizer's own choice, so a connector's
+    credential-form keys go too. ``extra`` is removed even when it yielded no
+    pair: an unparseable ``extra`` is dropped from the pairs but still holds
+    whatever the caller sent.
+
+    *keep* names top-level keys never removed: ``/start`` passes the fields
+    its input type declares, so a field the contract asks for by name (a form
+    key as generic as ``name``) still reaches the input it was sent for.
+    """
+    credentials = body.pop("credentials", None)
+    if sent_flat and isinstance(credentials, list):
+        lifted = {"extra"}
+        for pair in credentials:
+            key = pair.get("key") if isinstance(pair, dict) else None
+            if isinstance(key, str):
+                lifted.add(key.split(".", 1)[0])
+        for key in lifted.difference(keep):
+            body.pop(key, None)
+    return credentials
 
 
 class AuthStatus(SerializableEnum):
@@ -511,7 +549,7 @@ class PreflightStatus(SerializableEnum):
     UI, the connector-pulse dashboard, and the Automation Engine event.
     """
 
-    __deprecated_members__ = {
+    __deprecated_members__: ClassVar[dict[str, str]] = {
         "PARTIAL": (
             "PreflightStatus.PARTIAL is deprecated; use PreflightStatus.READY when "
             "extraction can proceed or PreflightStatus.NOT_READY when it cannot "

@@ -72,6 +72,7 @@ _SDK_STORAGE_IO = frozenset(
         "list_data_keys",
         "list_data_keys_with_meta",
         "list_data_objects",
+        "list_folders",
         "list_keys",
         "list_keys_with_meta",
         "materialize_file_reference",

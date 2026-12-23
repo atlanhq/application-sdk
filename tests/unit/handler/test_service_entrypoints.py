@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
+import msgspec
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -415,6 +416,7 @@ class TestDefaultEntrypoint:
         svc = create_app_handler_service(
             _TestHandler(),
             app_name="default-start",
+            serve_workflow_start=True,
             app_class=_DefaultStartApp,
             temporal_host="temporal:7233",
         )
@@ -447,7 +449,7 @@ class TestAgentJsonIngressOnTheHandlerPath:
     rather than a plain-text 500.
     """
 
-    _PLACEHOLDER = {
+    _PLACEHOLDER: ClassVar[dict[str, str]] = {
         "agent-name": "agent-name",
         "aws-auth-method": "aws-auth-method",
         "host": "host",
@@ -469,8 +471,8 @@ class TestAgentJsonIngressOnTheHandlerPath:
                 "entrypoint": "miner",
                 "credentials": {"extra": {}},
                 "metadata": {
-                    "agent_json": json.dumps(self._PLACEHOLDER),
-                    "agent-json": json.dumps(self._PLACEHOLDER),
+                    "agent_json": msgspec.json.encode(self._PLACEHOLDER).decode(),
+                    "agent-json": msgspec.json.encode(self._PLACEHOLDER).decode(),
                     "extraction_method": "query_history",
                 },
             }
@@ -513,7 +515,7 @@ class TestAgentJsonIngressOnTheHandlerPath:
         assert "timeout_seconds" in body["message"]
         assert body["detail"][0]["field"] == "timeout_seconds"
         # The rejected value may be a credential — never echo it back.
-        assert "not-a-number" not in json.dumps(body)
+        assert "not-a-number" not in msgspec.json.encode(body).decode()
 
     def test_real_spec_reaches_the_typed_input(self) -> None:
         body = _normalize_preflight_request(
@@ -605,6 +607,7 @@ class TestAgentJsonIngressOnTheHandlerPath:
         svc = create_app_handler_service(
             _TestHandler(),
             app_name="start-misfit",
+            serve_workflow_start=True,
             app_class=_StartMisfitApp,
             temporal_host="temporal:7233",
         )
@@ -650,6 +653,7 @@ class TestAgentJsonIngressOnTheHandlerPath:
         svc = create_app_handler_service(
             _TestHandler(),
             app_name="start-dotdot",
+            serve_workflow_start=True,
             app_class=_StartDotDotApp,
             temporal_host="temporal:7233",
         )
@@ -687,6 +691,7 @@ class TestAgentJsonIngressOnTheHandlerPath:
         svc = create_app_handler_service(
             _TestHandler(),
             app_name="start-internal",
+            serve_workflow_start=True,
             app_class=_StartInternalApp,
             temporal_host="temporal:7233",
         )
@@ -866,7 +871,9 @@ class TestManifestPostTransport:
         contract_dir = tmp_path / "generated"
         ep_dir = contract_dir / entrypoint
         ep_dir.mkdir(parents=True)
-        (ep_dir / "manifest.json").write_text(json.dumps(manifest or {}))
+        (ep_dir / "manifest.json").write_text(
+            msgspec.json.encode(manifest or {}).decode()
+        )
         return contract_dir
 
     def test_post_passes_fe_inputs_body_to_hook(
@@ -913,7 +920,7 @@ class TestManifestPostTransport:
         oversized = {
             "attribute-selector": ",".join(f"table:attr{i:04d}" for i in range(900))
         }
-        raw = json.dumps(oversized)
+        raw = msgspec.json.encode(oversized).decode()
         assert len(raw.encode("utf-8")) > svc_module._MAX_FE_INPUTS_BYTES
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -955,7 +962,10 @@ class TestManifestPostTransport:
             client = _make_client()
             got = client.get(
                 "/workflows/v1/manifest",
-                params={"entrypoint": "parity-ep", "fe_inputs": json.dumps(payload)},
+                params={
+                    "entrypoint": "parity-ep",
+                    "fe_inputs": msgspec.json.encode(payload).decode(),
+                },
             )
             posted = client.post(
                 "/workflows/v1/manifest",
@@ -973,7 +983,9 @@ class TestManifestPostTransport:
         contract_dir = tmp_path / "generated"
         contract_dir.mkdir(parents=True)
         (contract_dir / "manifest.json").write_text(
-            json.dumps({"execution_mode": "native", "app_name": "flat-app"})
+            msgspec.json.encode(
+                {"execution_mode": "native", "app_name": "flat-app"}
+            ).decode()
         )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -1076,7 +1088,7 @@ class TestManifestPostTransport:
         contract_dir = tmp_path / "generated"
         contract_dir.mkdir(parents=True)
         (contract_dir / "manifest.json").write_text(
-            json.dumps({"app_name": "flat-app"})
+            msgspec.json.encode({"app_name": "flat-app"}).decode()
         )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -1093,7 +1105,7 @@ class TestManifestPostTransport:
         the JSON string the query string carried."""
         response = _make_client().post(
             "/workflows/v1/manifest",
-            json={"fe_inputs": json.dumps({"a": "b"})},
+            json={"fe_inputs": msgspec.json.encode({"a": "b"}).decode()},
         )
         assert response.status_code == 400
         assert "fe_inputs must be a JSON object" in response.json()["detail"]
@@ -1139,7 +1151,9 @@ class TestManifestPostTransport:
         contract_dir = self._make_ep(tmp_path, "capped")
         self._install_fake_core(monkeypatch, "capped", compute_manifest)
 
-        huge = json.dumps({"x": "a" * (svc_module._MAX_FE_INPUTS_BYTES + 100)})
+        huge = msgspec.json.encode(
+            {"x": "a" * (svc_module._MAX_FE_INPUTS_BYTES + 100)}
+        ).decode()
         original = svc_module.CONTRACT_GENERATED_DIR
         svc_module.CONTRACT_GENERATED_DIR = contract_dir
         try:
@@ -1158,7 +1172,9 @@ class TestManifestPostTransport:
         from application_sdk.handler import service as svc_module
 
         contract_dir = self._make_ep(tmp_path, "static-ep", {"app_name": "static"})
-        huge = json.dumps({"x": "a" * (svc_module._MAX_FE_INPUTS_BYTES + 100)})
+        huge = msgspec.json.encode(
+            {"x": "a" * (svc_module._MAX_FE_INPUTS_BYTES + 100)}
+        ).decode()
 
         original = svc_module.CONTRACT_GENERATED_DIR
         svc_module.CONTRACT_GENERATED_DIR = contract_dir
@@ -1309,7 +1325,9 @@ class TestBundleMarketplaceEntrypoints:
 
         for name in ("beta-export", "alpha-export"):
             (tmp_path / name).mkdir()
-            (tmp_path / name / "manifest.json").write_text(json.dumps({"name": name}))
+            (tmp_path / name / "manifest.json").write_text(
+                msgspec.json.encode({"name": name}).decode()
+            )
 
         original = svc_module.CONTRACT_GENERATED_DIR
         svc_module.CONTRACT_GENERATED_DIR = tmp_path

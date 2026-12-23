@@ -7,14 +7,21 @@
 
 ## Key Rules Enforced by Pre-commit
 
-1. **No bare `except:`** - Always use `except Exception:` or a specific exception type
-2. **No useless f-strings** - Don't use `f"string"` if there are no `{placeholders}`
-3. **No Unicode in print statements** - Windows CI fails on emojis (`✓`, `❌`, `⚠️`). Use ASCII: `PASS`, `FAIL`, `WARNING`
-4. **Import sorting** - Imports must be sorted (ruff `I` rules; `uv run ruff check --fix` sorts them)
-5. **Type hints** - Pyright enforces type checking. `reportArgumentType`, `reportAttributeAccessIssue` and `reportFunctionMemberAccess` are errors; findings that predate that are in `pyright_baseline.json`, which may only shrink
-6. **Suppress with `# pyright: ignore[<rule>]`, never `# type: ignore`** - `# type: ignore` is switched off (`enableTypeIgnoreComments = false`), and a `# pyright: ignore` that no longer suppresses anything is an error (`reportUnnecessaryTypeIgnoreComment`)
-7. **Conventional commits** - Commit messages must follow conventional format (e.g., `fix:`, `feat:`, `chore:`)
-7. **No customer names** - Never reference customer names, tenant names, run IDs, or any customer-identifiable information in code, comments, docstrings, commit messages, or PR descriptions. Use generic language: "a production incident", "a prior RCA".
+Each rule names the hook in `.pre-commit-config.yaml`, or the ruff code that hook selects, that fails it. `tests/unit/test_coding_standards_docs.py` checks every named ruff code is selected in `pyproject.toml` and every named hook exists, so a rule with nothing behind it cannot be listed here.
+
+1. **No bare `except:`** - Always use `except Exception:` or a specific exception type. Enforced by: ruff `E722`
+2. **No useless f-strings** - Don't use `f"string"` if there are no `{placeholders}`. Enforced by: ruff `F541`
+3. **Import sorting** - Imports must be sorted (`uv run ruff check --fix` sorts them). Enforced by: ruff `I001`
+4. **Type hints** - `reportArgumentType`, `reportAttributeAccessIssue` and `reportFunctionMemberAccess` are errors; findings that predate that are in `pyright_baseline.json`, which may only shrink. Enforced by: hook `pyright`
+5. **Suppress with `# pyright: ignore[<rule>]`, never `# type: ignore`** - `# type: ignore` is switched off (`enableTypeIgnoreComments = false`), and a `# pyright: ignore` that no longer suppresses anything is an error (`reportUnnecessaryTypeIgnoreComment`). Enforced by: hook `pyright`
+6. **Conventional commits** - Commit messages must follow conventional format (e.g., `fix:`, `feat:`, `chore:`). Enforced by: hook `conventional-pre-commit` (commit-msg stage)
+
+## Rules No Hook Enforces
+
+Nothing fails these for you; check them yourself.
+
+- **No customer names** - Never reference customer names, tenant names, run IDs, or any customer-identifiable information in code, comments, docstrings, commit messages, or PR descriptions. Use generic language: "a production incident", "a prior RCA".
+- **ASCII in `print()` output** - Prefer ASCII (`PASS`, `FAIL`, `WARNING`) over emojis such as `✓` or `❌` in `print()` calls. A console that is not UTF-8, as on some Windows runners, can raise `UnicodeEncodeError` printing them. The tree has existing non-ASCII `print()` calls; no check rejects them.
 
 ## Log Levels: WARNING Handled, ERROR Failed
 
@@ -35,7 +42,10 @@ Use the right type system for each zone:
 | **High-volume / low-level** | `msgspec.Struct` or plain dicts | Performance-critical paths: pyatlan_v9 asset types, logging internals | pyatlan_v9 types, log record construction |
 
 **Rules:**
-- All contracts (`Input`, `Output`, `HeartbeatDetails`, `Record`, `FileReference`, `CredentialRef`, credential types) **MUST** be frozen `pydantic.BaseModel` subclasses (typically via helpers in `contracts/base.py` or `contracts/types.py`; `CredentialRef` and credential types live in `application_sdk.credentials`). They are serialised through Temporal via `pydantic_data_converter`.
+- All contracts (`Input`, `Output`, `HeartbeatDetails`, `Record`, `FileReference`, `CredentialRef`, credential types) **MUST** be `pydantic.BaseModel` subclasses (typically via helpers in `contracts/base.py` or `contracts/types.py`; `CredentialRef` and credential types live in `application_sdk.credentials`). They are serialised through Temporal via `pydantic_data_converter`.
+- Frozen contracts: `FileReference`, `GitReference`, `ConnectionRef`, `ConnectionAttributes`, `CredentialRef` and every built-in credential type. Assigning to one of their fields raises.
+- Mutable contracts: `Input`, `Output`, `HeartbeatDetails` and `Record`. The framework assigns `workflow_id` and `correlation_id` on an `Input` after it is built, so `input.x = ...` is not a violation, and an app's `Input` or `Output` subclass must not add `frozen=True`. `Input.config_hash()` reflects the fields at the moment it is called: take it after the last assignment.
+- `tests/unit/contracts/test_contract_frozenness.py` checks both lists against each class's `model_config`. Change the test with the list.
 - Define contracts as plain class bodies — no `@dataclass` decorator. Pydantic handles `__init__`, validation, and serialization automatically.
 - For frozen (immutable) contracts (e.g., `FileReference`, `CredentialRef`): use `class Foo(BaseModel, frozen=True)` or `model_config = ConfigDict(frozen=True)`.
 - Use `Field(default_factory=...)` for mutable defaults (lists, dicts, nested models). Do **not** use `__post_init__` — that is a dataclass pattern.
@@ -118,8 +128,8 @@ verdict was reached.
 
 - **Source-attributable** (`gate_classification="source_unverifiable"`) — a `NOT_READY`
   verdict, anything the handler raises (typed or not), a probe overrunning
-  `App.preflight_gate_timeout_seconds`, a killed attempt whose earlier attempt left typed
-  evidence, or a provably absent credential. Subject to `preflight_gate_mode`: soft reports
+  `Posture.gate_timeout_seconds`, a killed attempt whose earlier attempt left typed
+  evidence, or a provably absent credential. Subject to the posture's `gate_mode`: soft reports
   `would_block` and proceeds; hard aborts the run only when the attributed failure's category
   is `AUTH`, `PERMISSION`, `INVALID_INPUT`, `PRECONDITION`, `NOT_FOUND` or (on the final
   attempt only) `SOURCE_UNAVAILABLE` or `RATE_LIMITED`, and otherwise reports `would_block` and proceeds — it
@@ -141,14 +151,20 @@ verdict was reached.
   until 3.40.0 with a `DeprecationWarning` naming the app and the leaf. From 3.40.0 they are
   source-attributable like any other raise, and still never block a hard gate.
 
-So a handler signals "ask me later" by **returning** `READY` with the failed check carrying
-a typed retryable error as an advisory row, never by raising one and never by returning
-`NOT_READY`: raising discards the other checks, and an untyped `NOT_READY` is attributed to
-`PRECONDITION`, which blocks a hard gate on a transient.
+So a handler signals "ask me later" on a check the run needs by **raising** a retryable
+SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf: the source said nothing, so there is no verdict to
+return. A `READY` carrying the transient as a failed row would start the run against an unverified
+source, and an untyped `NOT_READY` is attributed to `PRECONDITION`, which blocks a hard gate on a
+blip. A transient on an advisory check stays a failed row on `READY`; cold compute is reported from
+`Handler.warmup`. The full rule is in `docs/concepts/apps.md` under "How a handler signals a
+transient".
 
 Every gated run emits a structured `Preflight gate outcome` event
 (`outcome ∈ {proceeded, blocked, would_block, no_verdict, skipped}`), plus a
-`Preflight gate posture` event per app at worker boot. An app that declares a warmup
+`Preflight gate posture` event per app at worker boot. Every row but `skipped`
+also carries `gate_decision` (`blocked` / `proceeded`) and `gate_decision_reason`
+(the `GateReason` of the `gate_action()` row that decided), passed to
+`gate_outcome_row` by the site that enforced it; `/check` and SDR rows never do. An app that declares a warmup
 also stamps `gate_tier` and `warmup_outcome` on its rows (plus `warmup_duration_ms` /
 `warmup_transitions` once the wait has ended); every new row key must be added to
 `_KNOWN_EXTRA_KEYS`, or it is dropped before export and cannot be queried.
@@ -184,7 +200,10 @@ beside one). Each row stamps `failure.audience` (who must act) except `proceeded
   block, so it has no such record and is reachable through `failure.message` only.
 - **Interactive surfaces** (the HTTP `/workflows/v1/check` endpoint and the SDR
   `sdr:preflight_check` activity) emit the sibling `Preflight check outcome` row via
-  `emit_preflight_check_outcome`, with `preflight_surface` naming the surface. The level
+  `emit_preflight_check_outcome`, with `preflight_surface` naming the surface. The gate's row and
+  this one are both `OutcomeRow` (`application_sdk/preflight/outcome.py`): build a row through it,
+  never a dict of your own. On the API host, `LoggingPreflightObserver` records the same row at the
+  same level, passing its attributes as `extra=`. The level
   follows whether the log is the delivery channel: HTTP rows stay `info` (the verdict IS
   the response body rendered in the setup form); SDR failures surface through a workflow
   run log read at the default ERROR filter, so SDR rows mirror the gate — `not_ready` at
@@ -199,6 +218,14 @@ beside one). Each row stamps `failure.audience` (who must act) except `proceeded
   the `PreflightSurface` enum, not a
   string, and its level policy is the `_LOG_ROW_IS_ONLY_CHANNEL` table — a new surface
   fails `test_every_surface_has_a_level_policy` until someone routes it.
+- **The setup form's other two routes** (`/workflows/v1/auth` and `/workflows/v1/metadata`)
+  emit one `Auth test outcome` or `Metadata fetch outcome` row per call, on the worker and the
+  API host (`_log_route_outcome` in `application_sdk/handler/routes.py`). Same keys as the
+  preflight row: `outcome` (the `AuthStatus` value or `success` for a returned result,
+  `client_fault` or `crashed` for a raise, and for a 5xx `HTTPException`; a 4xx writes no row),
+  `reason` (the failure's code, else `outcome`), `entrypoint` (`<implicit>` when empty), and
+  `failure.audience`, `failure.message`, `failure.suggested_action` for a typed failure. Rows are
+  `info`, except a `crashed` raise at `error`, as on `/check`.
 
 ## Contract Evolution
 
@@ -428,10 +455,10 @@ async def extract_users(self, inp: ExtractInput) -> ExtractOutput:
     return ExtractOutput(data=writer.file_reference)
 ```
 
-#### JSON (line-delimited, `orjson`)
+#### JSON (line-delimited, `msgspec`)
 
 ```python
-import orjson
+import msgspec
 
 from application_sdk.contracts.types import FileReference
 from application_sdk.storage.rolling import RollingFileWriter
@@ -441,7 +468,7 @@ def _flush_jsonl(batches: list[list[dict]], path: str) -> None:
     with open(path, "wb") as f:
         for batch in batches:
             for record in batch:
-                f.write(orjson.dumps(record))
+                f.write(msgspec.json.encode(record))
                 f.write(b"\n")
 
 
@@ -465,7 +492,7 @@ all the same shape.
 
 Each run writes 200k rows (20 batches of 10k, 4 columns), with uploads
 excluded on both sides. `RollingFileWriter` uses the two examples above:
-DataFrame batches for Parquet, `list[dict]` + orjson for JSON.
+DataFrame batches for Parquet, `list[dict]` + msgspec for JSON.
 
 | Writer | Parquet | JSON |
 |---|---|---|
@@ -511,7 +538,7 @@ async def extract_users(self, inp: ExtractInput) -> ExtractOutput:
 ```python
 import os
 import uuid
-import orjson
+import msgspec
 from application_sdk.contracts.types import FileReference
 
 
@@ -522,7 +549,7 @@ async def extract_events(self, inp: ExtractInput) -> ExtractOutput:
     async for records in self._stream_events():
         with open(os.path.join(output_dir, f"chunk-{chunk_index}.json"), "wb") as f:
             for record in records:
-                f.write(orjson.dumps(record))
+                f.write(msgspec.json.encode(record))
                 f.write(b"\n")
         chunk_index += 1
     return ExtractOutput(data=FileReference.from_local(output_dir))
@@ -548,10 +575,10 @@ async def transform_users(self, inp: TransformInput) -> TransformOutput:
     ...
 ```
 
-For JSON inputs, swap `pd.read_parquet` for an `orjson.loads` loop over the
+For JSON inputs, swap `pd.read_parquet` for an `msgspec.json.decode` loop over the
 file lines. `JsonFileReader` coerced values through pandas: an int column
 with a missing key came back as float (`3` → `3.0`), the missing key as
-`NaN`. The orjson loop returns the values in the file, so fix the callers
+`NaN`. The msgspec loop returns the values in the file, so fix the callers
 that relied on the coercion rather than rebuilding a DataFrame:
 
 - `row[key]` on an optional key raises `KeyError` — use `row.get(key)`.

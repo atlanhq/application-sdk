@@ -36,11 +36,6 @@ on:
         required: false
         type: string
         default: "release"
-      sdk_scripts_ref:
-        description: "Deprecated and ignored (FND-4905): the SDK helper scripts are always checked out from main, like the @main this reusable is called at, so a caller cannot pin them to another ref. Still declared so callers that pass it keep validating."
-        required: false
-        type: string
-        default: "main"
       first_release_version:
         description: "Minimum version for an app's *first* release (a repo with no v* tag yet). Apps are scaffolded at 0.1.0, so without this their first ever release would be 0.2.0; a first release is a 1.0.0 event. Applied as a floor, not an assignment — an app already at or past it keeps bumping normally. Set to an empty string to disable and use the plain conventional-commit bump."
         required: false
@@ -99,7 +94,7 @@ jobs:
         # self-approval regardless of author identity), so only the re-fire
         # property matters here, not a specific bypass-actor identity.
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
@@ -139,9 +134,9 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.10"
+          version: "0.13.16"
 
       - name: Get current version
         id: versions
@@ -304,7 +299,7 @@ jobs:
     steps:
       - name: Mint fleet App token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}

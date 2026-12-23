@@ -321,3 +321,23 @@ def test_amends_inside_a_string_is_not_a_contract(tmp_path: Path) -> None:
         )
         == []
     )
+
+
+def test_line_break_character_inside_a_string_keeps_lines_aligned(
+    tmp_path: Path,
+) -> None:
+    """A form feed inside a string is a line break to ``str.splitlines``.
+
+    The blanked code lines must break there too, or every later raw line pairs
+    with the wrong code line and ``type = "system"`` goes unseen.
+    """
+    contract = (
+        'amends "@app-contract-toolkit/App.pkl"\n\n'
+        'description = "a\fb"\n'
+        'type = "system"\n'
+        "deploy = new DeployConfig {}\n"
+    )
+    assert (
+        _active(_scan(tmp_path, contracts={"app.pkl": contract}, atlan=_atlan("false")))
+        == []
+    )

@@ -21,12 +21,13 @@ Runs against the SDK in this repository. From the repo root::
 import ast
 import importlib.util
 import inspect
-import json
 import re
 import subprocess
 import sys
 from pathlib import Path
 from typing import TypedDict
+
+import msgspec
 
 from application_sdk.observability.logger_adaptor import get_logger
 
@@ -243,16 +244,15 @@ def check_substitution_round_trip(subs_path: Path) -> list[str]:
     return errors
 
 
-# ConditionalInput(stringMap = true) in the `full` example. App.pkl and
-# NativeApp.pkl emit the same validator text (pinned by
-# tests/conditional_string_map_test.pkl), so this covers both paths.
+# ConditionalInput(stringMap = true) in the `full` example (the rendered shape is
+# pinned by tests/conditional_string_map_test.pkl).
 _STRING_MAP_INPUT = EXAMPLES_DIR / "full" / "app" / "generated" / "_input.py"
 _STRING_MAP_FIELD = "dsn_mapping"
 _QN = "default/snowflake/1/DB"
 # (input value, expected field value) — or None as expected for "refused".
 _STRING_MAP_CASES: list[tuple[object, dict[str, str] | None]] = [
     ({"DSN": _QN}, {"DSN": _QN}),
-    (json.dumps({"DSN": _QN}), {"DSN": _QN}),
+    (msgspec.json.encode({"DSN": _QN}).decode(), {"DSN": _QN}),
     ({}, {}),
     ("{}", {}),
     ("", {}),
@@ -376,7 +376,7 @@ def check_sdk_names(input_files: list[Path]) -> list[str]:
     )
     if result.returncode != 0:
         return [f"pkl eval {SDK_NAMES_PKL} failed: {result.stderr.strip()}"]
-    names: _SdkNames = json.loads(result.stdout)
+    names: _SdkNames = msgspec.json.decode(result.stdout)
     errors = _check_input_names(names, input_files)
     errors += _check_e2e_names(names)
     errors += _check_artifact_names(names)
@@ -548,7 +548,7 @@ def check_connectors() -> list[str]:
     )
     if result.returncode != 0:
         return [f"pkl eval {CONNECTORS_PKL} failed: {result.stderr.strip()}"]
-    pkl: _PklConnectors = json.loads(result.stdout)
+    pkl: _PklConnectors = msgspec.json.decode(result.stdout)
     return _diff_connectors(
         pkl,
         {t.name: (t.value, t.category.value) for t in AtlanConnectorType},

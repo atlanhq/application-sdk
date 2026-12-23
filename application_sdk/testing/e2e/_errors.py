@@ -58,6 +58,7 @@ __all__ = [
     "AutomationEngineNotDispatchingError",
     "DAGProgressStalledError",
     "DeployedManifestMismatchError",
+    "EmptyRequiredDAGNodesError",
     "HarnessMethodNotImplementedError",
     "InvalidLineageEdgeDeclarationError",
     "ManifestDagMissingError",
@@ -68,6 +69,7 @@ __all__ = [
     "OffTenantRequestError",
     "ProgressWatchdogUnreachableError",
     "RequestDelivery",
+    "RouteBuildMismatchError",
     "RouteNotReadyError",
     "SeededConnectionNotSearchableError",
     "StoreAssertDisabledError",
@@ -171,6 +173,24 @@ class AmbiguousDAGRunError(InvalidInputError):
     """
 
     code: ClassVar[str] = "INVALID_INPUT_AMBIGUOUS_DAG_RUN"
+
+
+@dataclass(kw_only=True)
+class EmptyRequiredDAGNodesError(InvalidInputError):
+    """A run resolved with an empty ``required_dag_nodes``.
+
+    The skip-tolerant DAG gate passes when every required node succeeded and no
+    node hard-failed. With nothing required, the first half is vacuously true
+    and Pending or Running nodes are tolerated, so a DAG that never started
+    grades green. On a suite with ``expect_connection`` False nothing in Atlas
+    is checked after that gate, so no other verdict catches it.
+
+    Raised when the run is resolved, so it surfaces at setup rather than as a
+    green run that proved nothing.
+    """
+
+    code: ClassVar[str] = "INVALID_INPUT_EMPTY_REQUIRED_DAG_NODES"
+    field: str | None = "required_dag_nodes"
 
 
 @dataclass(kw_only=True)
@@ -460,6 +480,36 @@ class RouteNotReadyError(PreconditionError):
     attempts: int | None = None
     elapsed_seconds: float | None = None
     last_error: str | None = None
+
+
+@dataclass(kw_only=True)
+class RouteBuildMismatchError(RouteNotReadyError):
+    """The build answering a route suite is not the one CI installed.
+
+    Raised by :class:`~application_sdk.testing.e2e.route.RouteE2ETest` when CI
+    named the installed build (``E2E_EXPECTED_BUILD_ID``) and either:
+
+    * no response through the ingress showed that build within
+      ``readiness_timeout_seconds`` (``served_build`` is the last other build
+      seen, or ``None`` when no response carried the header at all), or
+    * a later response carried a different build: another run replaced the
+      install while the suite ran.
+
+    A subclass of :class:`RouteNotReadyError` because the outcome is the same:
+    the route is not serving the code under test, so the class stops.
+
+    Attributes:
+        expected_build: The build CI installed for this leg.
+        served_build: The build the last response reported, or ``None`` when no
+            response carried ``X-Atlan-Build-Id``.
+    """
+
+    code: ClassVar[str] = "PRECONDITION_ROUTE_BUILD_MISMATCH"
+    expected_state: str | None = (
+        "the build CI installed answering through the tenant ingress"
+    )
+    expected_build: str | None = None
+    served_build: str | None = None
 
 
 @dataclass(kw_only=True)

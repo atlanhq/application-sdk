@@ -1416,7 +1416,7 @@ the blind gate cannot tell a correct hop from a plausible one.
   `application_sdk/clients/sql.py` `BaseSQLClient.run_query` — every driver call
   goes through `run_in_thread` — and the offending call site.
 
-**SDR-readiness rules (P029/P030, P037/P038/P039, P042, P051)** — all suggest-only,
+**SDR-readiness rules (P029/P030, P037/P038/P039, P042, P051, P075)** — all suggest-only,
 scope=app; `classification` is always `"judgment"`.  All gate on
 `self_deployed_runtime: true` in `atlan.yaml`.  Suggest-only is about *how the
 loop treats them* — never auto-edit an SDR finding, always draft and route to
@@ -1573,6 +1573,32 @@ say so.
   Do not bump this to BLOCK — the app still extracts and publishes; it only
   lacks the onboarding UX.
 
+- **P075 SdrInteractiveSetupWidgetsHidden** (WARN; to be promoted to BLOCK) — a generated setup form
+  under `app/generated/` with an `extraction-method: "agent"` branch does not
+  render, in agent mode, one of: Test Authentication on the agent credential
+  widget (`ui.showTestAuthentication: true`), a preflight widget
+  (`sageV2`/`sage`), or a metadata filter tree (`sqltree`/`apitree`/...) that a
+  non-agent mode renders.  One finding per form per missing widget, anchored at
+  the property it names; the message carries the exact contract edit.  Miner
+  forms are exempt from the preflight part.  Suggest-only, `classification` is
+  always `"judgment"`, never auto-edit — and never hand-edit the generated JSON.
+
+  Draft a residue with the contract edit for each finding, in the entrypoint's
+  `contract/*.pkl`:
+  - Test Authentication: `allowTestAuthentication = true` on the
+    `AgentSelector` (a toolkit that defaults it on fixes this with a bump and
+    regenerate).
+  - Preflight: add the `SageV2` input's name to the `required` list of the
+    `UIRule` whose `whenInputs` is `{ ["extraction-method"] = "agent" }`
+    (declare a `SageV2` first if there is none, or delete an
+    `extraction-method = "agent"` `Condition` that swaps its widget).
+  - Metadata filter: delete the `Condition { property = "extraction-method";
+    value = "agent" ... }` that overrides the filter's tree widget with a text
+    input, and list the filter in the agent `UIRule.required` if it is gated.
+  Then the repo's generate task, commit `app/generated/`, republish.  The
+  worker must also clear P051's SDK floor or the frontend still hides the
+  widgets.
+
 - **P037 SdrAgentJsonNotConsumed** (WARN) — the app performs custom credential
   resolution (a bare `CredentialRef(credential_guid=...)` construction or a
   `resolve_credential_raw(...)` call) but never routes through an agent-aware
@@ -1718,7 +1744,7 @@ path component, and this rule governs that package's sources too).
   text handle.
 
   **Two remedies, and picking the wrong one is the common mistake.**  When the
-  read feeds `orjson.loads` / `json.loads` — the message says so, naming the
+  read feeds `msgspec.json.decode` / `json.loads` — the message says so, naming the
   parser — the fix is `path.read_bytes()`: both parsers accept bytes natively,
   so the decode is a wasted round trip *and* is the entire source of the locale
   dependency.  Adding `encoding="utf-8"` there papers over a conversion that

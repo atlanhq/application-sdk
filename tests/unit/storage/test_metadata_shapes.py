@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import ast
 import inspect
-import json
 import subprocess
 import sys
 import warnings
@@ -26,7 +25,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-import orjson
+import msgspec
 import pydantic
 import pytest
 from obstore.store import MemoryStore
@@ -149,11 +148,14 @@ class TestSerialisation:
 
         with _no_deprecation_warning():
             expected = {"key": "d/a.bin", "size": 3, "etag": meta.etag}
-            assert orjson.loads(orjson.dumps(meta)) == expected
-            assert json.loads(pydantic.TypeAdapter(ObjectMeta).dump_json(meta)) == (
-                expected
-            )
-            assert orjson.loads(orjson.dumps(obj)) == {**expected, "has_sidecar": True}
+            assert msgspec.json.decode(msgspec.json.encode(meta)) == expected
+            assert msgspec.json.decode(
+                pydantic.TypeAdapter(ObjectMeta).dump_json(meta)
+            ) == (expected)
+            assert msgspec.json.decode(msgspec.json.encode(obj)) == {
+                **expected,
+                "has_sidecar": True,
+            }
 
     async def test_temporal_payload_round_trip(self, store) -> None:
         await _seed(store, ("d/a.bin", b"123"))
@@ -400,7 +402,9 @@ class TestTypeCheckers:
         """Every audited app runs pyright (standard mode) in pre-commit."""
         (tmp_path / "probe.py").write_text(_PYRIGHT_PROBE, encoding="utf-8")
         (tmp_path / "pyrightconfig.json").write_text(
-            json.dumps({"pythonVersion": "3.11", "typeCheckingMode": "standard"}),
+            msgspec.json.encode(
+                {"pythonVersion": "3.11", "typeCheckingMode": "standard"}
+            ).decode(),
             encoding="utf-8",
         )
 
@@ -422,7 +426,7 @@ class TestTypeCheckers:
             check=False,
         )
         assert result.returncode in (0, 1), result.stderr or result.stdout[:2000]
-        diagnostics = json.loads(result.stdout)["generalDiagnostics"]
+        diagnostics = msgspec.json.decode(result.stdout)["generalDiagnostics"]
 
         errors = [d["message"] for d in diagnostics if d["severity"] == "error"]
         assert errors == []

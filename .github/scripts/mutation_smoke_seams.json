@@ -367,6 +367,32 @@
       "why": "FND-5673: the direct Event Ingress fallback carries an OAuth bearer token, so its client must verify TLS with the SDK SSL context"
     },
     {
+      "id": "event-segment-count-before-publish",
+      "file": "application_sdk/execution/_temporal/interceptors/events.py",
+      "old": "    event = _enrich_event_metadata(event)\n",
+      "new": "    event = _enrich_event_metadata(event)\n    _send_lifecycle_event_to_segment(event)\n",
+      "tests": [
+        "tests/unit/execution/_temporal/interceptors/test_events_segment.py"
+      ],
+      "killed_by": [
+        "tests/unit/execution/_temporal/interceptors/test_events_segment.py::TestSegmentCountsOnlyPublishedEvents::test_three_failed_attempts_send_nothing_to_segment"
+      ],
+      "why": "FND-6153: a lifecycle Segment count is sent only after the event is published, so a retried or failed publish is not counted"
+    },
+    {
+      "id": "event-segment-reserved-labels",
+      "file": "application_sdk/execution/_temporal/interceptors/events.py",
+      "old": "if str(key) in _RESERVED_SEGMENT_LABELS:",
+      "new": "if False:",
+      "tests": [
+        "tests/unit/execution/_temporal/interceptors/test_events_segment.py"
+      ],
+      "killed_by": [
+        "tests/unit/execution/_temporal/interceptors/test_events_segment.py::TestSegmentCountsOnlyPublishedEvents::test_data_keys_cannot_override_reserved_labels"
+      ],
+      "why": "FND-6153: an event.data key must not override the tenant, workflow or event_id label a Segment count is attributed to"
+    },
+    {
       "id": "lock-retry-interval",
       "file": "application_sdk/execution/_temporal/interceptors/lock.py",
       "old": "seconds=int(LOCK_RETRY_INTERVAL_SECONDS)",
@@ -543,16 +569,47 @@
     {
       "id": "resolver-dependency-unavailable-reraise",
       "file": "application_sdk/credentials/resolver.py",
-      "old": "        except DependencyUnavailableError:\n            raise\n",
+      "old": "            # their credential is missing.\n            raise\n",
+      "new": "            # their credential is missing.\n            raise CredentialNotFoundError(ref.credential_guid) from None\n",
+      "tests": [
+        "tests/unit/credentials",
+        "tests/unit/infrastructure"
+      ],
+      "killed_by": [
+        "tests/unit/credentials/test_resolver.py::TestGuidResolutionPath::test_bare_dependency_unavailable_propagates",
+        "tests/unit/credentials/test_resolver.py::TestClassifierVerdictSurvivesGuidResolution::test_access_denial_leaves_as_the_classifier_error"
+      ],
+      "why": "FND-5671, FND-6192: a classified vault error (an outage, an access denial, a store rejection) must propagate with its own retryability and audience, not collapse into CredentialNotFoundError (the FND-4077 defect, on the GUID path)"
+    },
+    {
+      "id": "resolver-retryable-wrapped-outage-reraise",
+      "file": "application_sdk/credentials/resolver.py",
+      "old": "                isinstance(cause, DependencyUnavailableError)\n",
+      "new": "                False\n",
+      "tests": [
+        "tests/unit/credentials",
+        "tests/unit/infrastructure"
+      ],
+      "killed_by": [
+        "tests/unit/credentials/test_resolver.py::TestGuidResolutionPath::test_vault_dependency_unavailable_is_not_collapsed_to_not_found",
+        "tests/unit/credentials/test_resolver.py::TestClassifierVerdictSurvivesGuidResolution::test_wrapped_outage_propagates_only_when_retryable"
+      ],
+      "why": "FND-6192: a vault wrapper whose cause is any retryable dependency outage (a throttle, not only a ColdStartRaceError) must propagate, not become a non-retryable, user-facing CredentialNotFoundError"
+    },
+    {
+      "id": "vault-classified-error-not-wrapped",
+      "file": "application_sdk/infrastructure/_dapr/credential_vault.py",
+      "old": "            if not _is_vault_outage(e):\n                raise\n",
       "new": "",
       "tests": [
         "tests/unit/credentials",
         "tests/unit/infrastructure"
       ],
       "killed_by": [
-        "tests/unit/credentials/test_resolver.py::TestGuidResolutionPath::test_bare_dependency_unavailable_propagates"
+        "tests/unit/infrastructure/test_credential_vault.py::TestDaprCredentialVaultColdStartRetry::test_4xx_rejection_is_not_retried",
+        "tests/unit/credentials/test_resolver.py::TestClassifierVerdictSurvivesGuidResolution::test_access_denial_leaves_as_the_classifier_error"
       ],
-      "why": "FND-5671: a vault outage must propagate as DependencyUnavailableError, not collapse into CredentialNotFoundError (the FND-4077 defect, on the GUID path)"
+      "why": "FND-6192: a classified error the vault wrapper would misdescribe (an access denial, a non-retryable store rejection) must leave the vault unchanged, not as a retryable CredentialVaultUnavailableError"
     },
     {
       "id": "resolver-agent-typed-section",

@@ -8,11 +8,11 @@ v4.0 removal; ``TestDeprecationNotices`` pins that each one warns. The
 
 import importlib
 import inspect
-import json
 import warnings
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import msgspec
 import pytest
 from fastapi import UploadFile
 
@@ -59,7 +59,7 @@ class TestInternalServerErrorHandler:
             "password authentication failed for user 'admin'"
         )
         response = internal_server_error_handler(None, sensitive_exc)
-        body = json.loads(response.body)
+        body = msgspec.json.decode(response.body)
         assert response.status_code == 500
         assert body["success"] is False
         assert "10.0.1.42" not in body.get("details", "")

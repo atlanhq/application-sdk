@@ -51,7 +51,7 @@ synchronous scans, so per ADR-0020 the interceptor — not each validator — ow
 offload decision, and it makes two different ones:
 
 * A :class:`~application_sdk.validation.sources.ContractSource` field map is an
-  NDJSON stream over ``orjson`` or a parquet footer read — pure Python over bytes,
+  NDJSON stream over ``msgspec`` or a parquet footer read — pure Python over bytes,
   so it rides :func:`~application_sdk._runtime.offload.run_in_thread`.
 * A :class:`~application_sdk.validation.sources.ModelSource` decode enters
   third-party C extensions (``msgspec`` via ``pyatlan_v9``), where a native fault is
@@ -716,6 +716,11 @@ async def _model_report(
     activity for it. Contrast the ``absent`` that
     :func:`_no_local_artifact` returns for a declared field with nothing to read,
     which *is* about the hand-off and does block.
+
+    The report is pickled back from the child into the worker whole. That is safe
+    because it is bounded: both of its failure lists are capped samples, with the
+    rest only counted (FND-6146), so a drift that fails every record costs the
+    worker the cap rather than the artifact.
     """
     from application_sdk._runtime.offload import (  # noqa: PLC0415 — circular: _runtime loads observability which loads constants
         run_best_effort,

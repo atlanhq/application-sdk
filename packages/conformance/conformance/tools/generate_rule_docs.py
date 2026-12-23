@@ -34,7 +34,11 @@ import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 
-from conformance.suite.rules import _ALL_SERIES, assert_registry_consistent
+from conformance.suite.rules import (
+    _ALL_SERIES,
+    assert_registry_consistent,
+    get_rule,
+)
 from conformance.suite.schema.catalog import RemediationKind, RuleDefinition
 from conformance.suite.schema.disposition import EnforcementTier
 
@@ -167,8 +171,8 @@ _SERIES_META: list[SeriesMeta] = [
             "`suite.checks.httpx_proxy` (P066), "
             "`suite.checks.error_seam` (P043/P045, scans test files too), "
             "`suite.checks.determinism` (P020–P024, P031, P036, P054, P069), "
-            "`suite.checks.app_name_alignment` (P025), "
-            "`suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), "
+            "`suite.checks.app_identity` (P074, folding in P025, K009, K013 and O005), "
+            "`suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051, P075), "
             "`suite.checks.transform_templates` (P040, scans template YAML), "
             "`suite.checks.text_io_encoding` (P046), "
             "`suite.checks.atomic_publish` (P050), "
@@ -189,8 +193,8 @@ _SERIES_META: list[SeriesMeta] = [
         output_filename="preflight.md",
         checker=(
             "`suite.checks.preflight` (cross-file AST over the preflight handler, "
-            "its helpers and the entrypoint contracts; F015 also reads deployment "
-            "manifests, and F016 reads the scenario registrations under `tests/unit/`). "
+            "its helpers and the entrypoint contracts; F016 also reads the scenario "
+            "registrations under `tests/unit/`). "
             "No rule executes tests: F016 checks the scenario matrix is defined, "
             "and the test gate checks it passes."
         ),
@@ -278,7 +282,8 @@ _SERIES_META: list[SeriesMeta] = [
         output_filename="contract-toolkit.md",
         checker=(
             "`suite.checks.legacy_contract` (K001–K002, pkl-source regex, scans "
-            "``contract/**/*.pkl``), "
+            "``contract/**/*.pkl`` and every directory whose ``PklProject`` "
+            "depends on the toolkit), "
             "`suite.checks.generated_freshness` (K003–K005, scans "
             "``contract/PklProject``, ``contract/PklProject.deps.json``, "
             "``atlan.yaml``, ``app.yaml``, and ``app/generated/**``), "
@@ -580,6 +585,11 @@ _SUPPRESSION_ID_RE = re.compile(r"^(.*?ignore\s*\[)[^\]]*\]")
 # ``#``.  A rule that anchors on both pkl and Python keeps the series form.
 _PYTHON_ANCHORED_RULES: frozenset[str] = frozenset({"K032"})
 
+# Rules whose findings anchor on generated JSON, which holds no comment: their
+# directive lives in the contract (``contract/*.pkl``, ``//`` syntax) and covers
+# every finding of the rule in the app, not one line.
+_CONTRACT_SUPPRESSED_RULES: frozenset[str] = frozenset({"P075"})
+
 
 def _rule_suppression_example(meta: SeriesMeta, rule: RuleDefinition) -> str:
     """The series' suppression directive, re-pointed at exactly ``rule``.
@@ -601,7 +611,22 @@ def _rule_suppression_example(meta: SeriesMeta, rule: RuleDefinition) -> str:
     prefix = m.group(1)
     if rule.id in _PYTHON_ANCHORED_RULES:
         prefix = re.sub(r"^//", "#", prefix)
+    if rule.id in _CONTRACT_SUPPRESSED_RULES:
+        prefix = re.sub(r"^#", "//", prefix)
     return f"{prefix}{rule.id}] intentional: <why this is deliberate here>"
+
+
+def _successor(rule: RuleDefinition) -> tuple[RuleDefinition, SeriesMeta] | None:
+    """The rule that took *rule* over, with its series, or ``None``.
+
+    Only a rule-ID ``superseded_by`` counts; an ``sdk>=`` marker leaves the rule
+    reporting on apps pinned below that version.
+    """
+    target = rule.superseded_by
+    if target is None or target.startswith("sdk>="):
+        return None
+    meta = next(m for m in _SERIES_META if m.prefix == target[0])
+    return get_rule(target), meta
 
 
 def _render_rule_file(meta: SeriesMeta, rule: RuleDefinition) -> str:
@@ -621,11 +646,36 @@ def _render_rule_file(meta: SeriesMeta, rule: RuleDefinition) -> str:
         f"[`{meta.output_filename}`](../{meta.output_filename}#{_rule_anchor(rule)})."
     )
     lines.append("")
-    lines.append(
-        "Suppress a finding on the violating line or the line directly above it:"
-    )
-    lines.append("")
-    lines.append(f"```python\n{_rule_suppression_example(meta, rule)}\n```")
+    successor = _successor(rule)
+    if successor is None and rule.id in _CONTRACT_SUPPRESSED_RULES:
+        lines.append(
+            "Findings anchor on generated JSON, which holds no comment. Suppress a "
+            "deliberate exception with a line of its own in any `contract/*.pkl`; it "
+            f"covers every {rule.id} finding of the app:"
+        )
+        lines.append("")
+        lines.append(f"```pkl\n{_rule_suppression_example(meta, rule)}\n```")
+    elif successor is None:
+        lines.append(
+            "Suppress a finding on the violating line or the line directly above it:"
+        )
+        lines.append("")
+        lines.append(f"```python\n{_rule_suppression_example(meta, rule)}\n```")
+    else:
+        # A rule another rule took over reports nothing, so a directive naming
+        # it suppresses nothing. Print the successor's directive instead.
+        successor_rule, successor_meta = successor
+        lines.append(
+            f"Superseded by [{successor_rule.id}]({successor_rule.id}.md): "
+            f"{rule.id} reports nothing, and `ignore[{rule.id}]` suppresses "
+            f"nothing. Suppress the {successor_rule.id} finding instead, on the "
+            "line its message names or the line directly above it:"
+        )
+        lines.append("")
+        lines.append(
+            "```python\n"
+            f"{_rule_suppression_example(successor_meta, successor_rule)}\n```"
+        )
     lines.append("")
     lines.extend(_render_rule_block(rule))
     while lines and lines[-1] == "":

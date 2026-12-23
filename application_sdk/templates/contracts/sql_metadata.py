@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, ClassVar
 
-import orjson
+import msgspec
 from pydantic import Field, JsonValue, ValidationInfo, field_validator, model_validator
 
 from application_sdk._logging import get_logger
@@ -273,9 +273,9 @@ class ExtractionInput(Input):
         raw_conn = data.get("connection")
         if isinstance(raw_conn, str) and raw_conn.strip().startswith("{"):
             try:
-                data = {**data, "connection": orjson.loads(raw_conn)}
+                data = {**data, "connection": msgspec.json.decode(raw_conn)}
             # conformance: ignore[E002] connection field isn't JSON; leave as-is for Pydantic to validate
-            except (orjson.JSONDecodeError, ValueError):
+            except (msgspec.DecodeError, ValueError):
                 pass
 
         field_names = set(cls.model_fields)
@@ -415,8 +415,8 @@ def _coerce_tree_filter_value(v: Any) -> Any:
     if not normalized.lstrip().startswith("{"):
         return normalized
     try:
-        parsed = orjson.loads(normalized)
-    except orjson.JSONDecodeError:
+        parsed = msgspec.json.decode(normalized)
+    except msgspec.DecodeError:
         _logger.debug("Tree filter string is not valid JSON; keeping it as a string")
         return normalized
     return parsed if isinstance(parsed, dict) else normalized

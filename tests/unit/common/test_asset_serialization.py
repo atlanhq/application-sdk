@@ -15,7 +15,6 @@ from typing import Any
 from unittest.mock import patch
 
 import msgspec
-import orjson
 import pytest
 from pyatlan.model.enums import EntityStatus
 from pyatlan_v9.model.assets import Table
@@ -26,8 +25,8 @@ from application_sdk.common.asset_serialization import (
     ModelDumpAsset,
     NestedBytesAsset,
     NestedDictAsset,
+    _json_enc_hook,
     entity_bytes,
-    orjson_default,
     raw_record_bytes,
 )
 from application_sdk.common.entity_envelope import EntityEnvelopePolicy, EnvelopeShape
@@ -76,9 +75,9 @@ class NotAnAsset:
 
 
 class Unrenderable:
-    """A nested value neither orjson nor ``orjson_default`` can render.
+    """A nested value neither msgspec nor ``_json_enc_hook`` can render.
 
-    Deliberately not a ``dataclass``: orjson serialises those natively, so
+    Deliberately not a ``dataclass``: msgspec serialises those natively, so
     ``NotAnAsset`` would sail through as a nested value even though it is
     rejected as a mapper *result*.
     """
@@ -131,7 +130,7 @@ class TestPyatlanV9Asset:
     """to_nested_bytes is the only serialiser a pyatlan_v9 asset has."""
 
     def test_asset_serialises_to_atlas_wire_shape(self):
-        out = orjson.loads(entity_bytes(_table(), entity_type="table"))
+        out = msgspec.json.decode(entity_bytes(_table(), entity_type="table"))
 
         assert out["typeName"] == "Table"
         assert out["attributes"]["qualifiedName"] == f"{SCHEMA_QN}/T1"
@@ -170,7 +169,7 @@ class TestPyatlanV9Asset:
 
 class TestConnectionNameInjection:
     def test_injected_onto_an_asset_that_left_it_unset(self):
-        out = orjson.loads(entity_bytes(_table(), connection_name="my-conn"))
+        out = msgspec.json.decode(entity_bytes(_table(), connection_name="my-conn"))
 
         assert out["attributes"]["connectionName"] == "my-conn"
 
@@ -178,17 +177,17 @@ class TestConnectionNameInjection:
         asset = _table()
         asset.connection_name = "mapper-chose-this"
 
-        out = orjson.loads(entity_bytes(asset, connection_name="sdk-default"))
+        out = msgspec.json.decode(entity_bytes(asset, connection_name="sdk-default"))
 
         assert out["attributes"]["connectionName"] == "mapper-chose-this"
 
     def test_empty_connection_name_injects_nothing(self):
-        out = orjson.loads(entity_bytes(_table(), connection_name=""))
+        out = msgspec.json.decode(entity_bytes(_table(), connection_name=""))
 
         assert "connectionName" not in out["attributes"]
 
     def test_injected_into_a_dict_under_attributes(self):
-        out = orjson.loads(
+        out = msgspec.json.decode(
             entity_bytes({"typeName": "Table"}, connection_name="my-conn")
         )
 
@@ -197,7 +196,7 @@ class TestConnectionNameInjection:
     def test_existing_dict_value_wins(self):
         payload = {"typeName": "Table", "attributes": {"connectionName": "theirs"}}
 
-        out = orjson.loads(entity_bytes(payload, connection_name="ours"))
+        out = msgspec.json.decode(entity_bytes(payload, connection_name="ours"))
 
         assert out["attributes"]["connectionName"] == "theirs"
 
@@ -205,7 +204,7 @@ class TestConnectionNameInjection:
         """A malformed ``attributes`` is not something the injector may rewrite."""
         payload: dict[str, Any] = {"typeName": "Table", "attributes": "not-a-dict"}
 
-        out = orjson.loads(entity_bytes(payload, connection_name="ours"))
+        out = msgspec.json.decode(entity_bytes(payload, connection_name="ours"))
 
         assert out["attributes"] == "not-a-dict"
 
@@ -213,7 +212,7 @@ class TestConnectionNameInjection:
         asset = NestedDictOnly(payload={"typeName": "Custom"})
         del asset.connection_name
 
-        assert orjson.loads(entity_bytes(asset, connection_name="c")) == {
+        assert msgspec.json.decode(entity_bytes(asset, connection_name="c")) == {
             "typeName": "Custom"
         }
 
@@ -224,7 +223,7 @@ class TestConnectionNameInjection:
         so it never reaches the setter. This one has a getter that reads falsy
         and a setter that raises — the only path that exercises the swallow.
         """
-        out = orjson.loads(
+        out = msgspec.json.decode(
             entity_bytes(UnsettableConnectionName(), connection_name="ours")
         )
 
@@ -239,6 +238,34 @@ BOTH_ENVELOPES = pytest.mark.parametrize(
 )
 
 
+class WideIntBytesAsset:
+    """A ``NestedBytesAsset`` carrying an integer past the 64-bit range."""
+
+    def to_nested_bytes(self) -> bytes:
+        return b'{"typeName":"Table","attributes":{"rowCount":18446744073709551616,"name":"t"}}'
+
+
+class TestWideIntegerInNestedBytes:
+    """orjson read a >64-bit integer as a float; the entity must still serialise."""
+
+    def test_flattened_path_writes_the_float_orjson_gave(self):
+        out = entity_bytes(WideIntBytesAsset(), envelope=FLATTENED_ENVELOPE)
+
+        assert b"1.8446744073709552e+19" in out
+        assert msgspec.json.decode(out)["attributes"]["rowCount"] == float(2**64)
+
+    def test_ordinary_digits_in_a_string_are_left_alone(self):
+        class LongDigitString:
+            def to_nested_bytes(self) -> bytes:
+                return b'{"typeName":"Table","attributes":{"name":"123456789012345678901234"}}'
+
+        out = msgspec.json.decode(
+            entity_bytes(LongDigitString(), envelope=FLATTENED_ENVELOPE)
+        )
+
+        assert out["attributes"]["name"] == "123456789012345678901234"
+
+
 class TestPlaceholderGuid:
     """FND-2720: pyatlan's ``@init_guid`` random guid never reaches the output.
 
@@ -251,7 +278,7 @@ class TestPlaceholderGuid:
         asset = _table()
         assert asset.guid.startswith("-")  # precondition: creator set one
 
-        out = orjson.loads(entity_bytes(asset, envelope=envelope))
+        out = msgspec.json.decode(entity_bytes(asset, envelope=envelope))
 
         assert "guid" not in out
 
@@ -270,7 +297,7 @@ class TestPlaceholderGuid:
             "attributes": {"qualifiedName": f"{SCHEMA_QN}/T1"},
         }
 
-        out = orjson.loads(entity_bytes(payload, envelope=envelope))
+        out = msgspec.json.decode(entity_bytes(payload, envelope=envelope))
 
         assert "guid" not in out
 
@@ -279,7 +306,7 @@ class TestPlaceholderGuid:
         asset = _table()
         asset.guid = REAL_GUID
 
-        out = orjson.loads(entity_bytes(asset, envelope=envelope))
+        out = msgspec.json.decode(entity_bytes(asset, envelope=envelope))
 
         assert out["guid"] == REAL_GUID
 
@@ -287,7 +314,7 @@ class TestPlaceholderGuid:
     def test_real_guid_on_a_dict_is_kept(self, envelope):
         payload = {"typeName": "Table", "guid": REAL_GUID, "attributes": {}}
 
-        out = orjson.loads(entity_bytes(payload, envelope=envelope))
+        out = msgspec.json.decode(entity_bytes(payload, envelope=envelope))
 
         assert out["guid"] == REAL_GUID
 
@@ -299,10 +326,10 @@ class TestPlaceholderGuid:
 
         out = entity_bytes(asset, envelope=PYATLAN_ENVELOPE)
 
-        expected_dict = orjson.loads(expected.to_nested_bytes())
+        expected_dict = msgspec.json.decode(expected.to_nested_bytes())
         del expected_dict["guid"]
         expected_dict["status"] = "ACTIVE"  # FND-3928 default, also on the asset
-        assert orjson.loads(out) == expected_dict
+        assert msgspec.json.decode(out) == expected_dict
         assert out == asset.to_nested_bytes()
 
 
@@ -344,7 +371,7 @@ class TestDefaultStatus:
         asset = _table()
         assert asset.status is msgspec.UNSET  # precondition: creator leaves it
 
-        out = orjson.loads(entity_bytes(asset, envelope=envelope))
+        out = msgspec.json.decode(entity_bytes(asset, envelope=envelope))
 
         assert out["status"] == "ACTIVE"
         assert "status" not in out["attributes"]
@@ -354,7 +381,7 @@ class TestDefaultStatus:
         asset = _table()
         asset.status = EntityStatus.DELETED
 
-        out = orjson.loads(entity_bytes(asset, envelope=envelope))
+        out = msgspec.json.decode(entity_bytes(asset, envelope=envelope))
 
         assert out["status"] == "DELETED"
 
@@ -362,7 +389,7 @@ class TestDefaultStatus:
     def test_dict_unset_becomes_active_at_the_root(self, envelope):
         payload = {"typeName": "Table", "attributes": {"name": "T1"}}
 
-        out = orjson.loads(entity_bytes(payload, envelope=envelope))
+        out = msgspec.json.decode(entity_bytes(payload, envelope=envelope))
 
         assert out["status"] == "ACTIVE"
         assert "status" not in out["attributes"]
@@ -371,13 +398,13 @@ class TestDefaultStatus:
     def test_dict_explicit_deleted_wins(self, envelope):
         payload = {"typeName": "Table", "status": "DELETED", "attributes": {}}
 
-        out = orjson.loads(entity_bytes(payload, envelope=envelope))
+        out = msgspec.json.decode(entity_bytes(payload, envelope=envelope))
 
         assert out["status"] == "DELETED"
 
     @BOTH_ENVELOPES
     def test_pydantic_unset_becomes_active(self, envelope):
-        out = orjson.loads(entity_bytes(PydanticAsset(), envelope=envelope))
+        out = msgspec.json.decode(entity_bytes(PydanticAsset(), envelope=envelope))
 
         assert out["status"] == "ACTIVE"
         assert "status" not in out["attributes"]
@@ -386,7 +413,7 @@ class TestDefaultStatus:
     def test_pydantic_explicit_deleted_wins(self, envelope):
         asset = PydanticAsset(status="DELETED")
 
-        out = orjson.loads(entity_bytes(asset, envelope=envelope))
+        out = msgspec.json.decode(entity_bytes(asset, envelope=envelope))
 
         assert out["status"] == "DELETED"
 
@@ -397,15 +424,15 @@ class TestDefaultStatus:
     def test_shape_without_the_field_is_untouched(self):
         asset = NestedDictOnly(payload={"typeName": "Custom"})
 
-        assert orjson.loads(entity_bytes(asset)) == {"typeName": "Custom"}
+        assert msgspec.json.decode(entity_bytes(asset)) == {"typeName": "Custom"}
 
     def test_unsettable_status_skips_the_default_rather_than_the_run(self):
-        out = orjson.loads(entity_bytes(FrozenStatus()))
+        out = msgspec.json.decode(entity_bytes(FrozenStatus()))
 
         assert out == {"typeName": "Custom", "attributes": {}}
 
     def test_frozen_pydantic_skips_the_default_rather_than_the_run(self):
-        out = orjson.loads(entity_bytes(FrozenPydanticAsset()))
+        out = msgspec.json.decode(entity_bytes(FrozenPydanticAsset()))
 
         assert out["status"] is None
 
@@ -414,13 +441,13 @@ class TestDispatchOrder:
     def test_nested_dict_shape(self):
         asset = NestedDictOnly(payload={"typeName": "Custom", "attributes": {}})
 
-        assert orjson.loads(entity_bytes(asset))["typeName"] == "Custom"
+        assert msgspec.json.decode(entity_bytes(asset))["typeName"] == "Custom"
         assert isinstance(asset, NestedDictAsset)
 
     def test_model_dump_shape(self):
         asset = ModelDumpOnly(payload={"typeName": "Legacy", "attributes": {}})
 
-        assert orjson.loads(entity_bytes(asset))["typeName"] == "Legacy"
+        assert msgspec.json.decode(entity_bytes(asset))["typeName"] == "Legacy"
         assert isinstance(asset, ModelDumpAsset)
 
     def test_nested_encoders_beat_model_dump(self):
@@ -436,12 +463,12 @@ class TestDispatchOrder:
             def model_dump(self) -> dict[str, Any]:
                 return {"source": "model_dump"}
 
-        assert orjson.loads(entity_bytes(Both()))["source"] == "to_nested_dict"
+        assert msgspec.json.decode(entity_bytes(Both()))["source"] == "to_nested_dict"
 
     def test_plain_dict_passthrough(self):
         payload = {"typeName": "Table", "attributes": {"name": "t"}}
 
-        assert orjson.loads(entity_bytes(payload)) == payload
+        assert msgspec.json.decode(entity_bytes(payload)) == payload
 
 
 class TestUnserializableResult:
@@ -530,7 +557,7 @@ class TestMultiLineNestedBytes:
 
 
 class TestNestedValueFailures:
-    """A supported shape holding a value orjson cannot render.
+    """A supported shape holding a value msgspec cannot render.
 
     Unwrapped this surfaced as a bare ``TypeError``: the activity still failed
     loudly, but outside the ``DataIntegrityError`` / ``APP_OWNER`` attribution
@@ -575,6 +602,21 @@ class TestNestedValueFailures:
         assert isinstance(exc.value.__cause__, TypeError)
 
 
+def test_sql_wire_bytes_preserve_nested_driver_values():
+    row = {
+        "v": [
+            Decimal("9007199254740993"),
+            b"hello",
+            Decimal("1.50"),
+            datetime(2026, 1, 1, tzinfo=UTC),
+        ]
+    }
+    assert (
+        raw_record_bytes(row)
+        == b'{"v":[9007199254740993,"hello",1.5,"2026-01-01T00:00:00+00:00"]}\n'
+    )
+
+
 class TestRawRecordBytes:
     @pytest.mark.parametrize(
         ("value", "expected"),
@@ -585,9 +627,9 @@ class TestRawRecordBytes:
         ],
     )
     def test_non_finite_float_is_not_null(self, value, expected):
-        # orjson writes a native non-finite float as null without calling
+        # msgspec writes a native non-finite float as null without calling
         # default=, which is what SQL NULL looks like.
-        assert orjson.loads(raw_record_bytes({"n": value})) == {"n": expected}
+        assert msgspec.json.decode(raw_record_bytes({"n": value})) == {"n": expected}
 
     def test_non_finite_float_text_matches_the_decimal_text(self):
         floats = raw_record_bytes(
@@ -602,12 +644,12 @@ class TestRawRecordBytes:
     def test_non_finite_float_inside_nested_values_is_not_null(self):
         record = {"arr": [1.0, float("nan")], "obj": {"x": (float("-inf"),)}}
 
-        out = orjson.loads(raw_record_bytes(record))
+        out = msgspec.json.decode(raw_record_bytes(record))
 
         assert out == {"arr": [1.0, "NaN"], "obj": {"x": ["-Infinity"]}}
 
     def test_non_finite_float_inside_a_dataclass_is_not_null(self):
-        # orjson encodes a dataclass natively, so its float fields never reach
+        # msgspec encodes a dataclass natively, so its float fields never reach
         # default= either.
         @dataclass
         class Point:
@@ -618,13 +660,15 @@ class TestRawRecordBytes:
 
         raw = raw_record_bytes(record)
 
-        assert orjson.loads(raw) == {
+        assert msgspec.json.decode(raw) == {
             "p": {"x": "NaN", "y": 1.5},
             "ps": [{"x": 2.0, "y": "Infinity"}],
         }
-        assert raw == orjson.dumps(
-            {"p": {"x": "NaN", "y": 1.5}, "ps": [{"x": 2.0, "y": "Infinity"}]},
-            option=orjson.OPT_APPEND_NEWLINE,
+        assert raw == (
+            msgspec.json.encode(
+                {"p": {"x": "NaN", "y": 1.5}, "ps": [{"x": 2.0, "y": "Infinity"}]},
+            )
+            + b"\n"
         )
 
     def test_finite_dataclass_keeps_the_bytes_orjson_writes(self):
@@ -635,8 +679,11 @@ class TestRawRecordBytes:
 
         record = {"p": Point(0.5, 1.5)}
 
-        assert raw_record_bytes(record) == orjson.dumps(
-            record, option=orjson.OPT_APPEND_NEWLINE
+        assert raw_record_bytes(record) == (
+            msgspec.json.encode(
+                record,
+            )
+            + b"\n"
         )
 
     def test_record_is_not_changed(self):
@@ -651,15 +698,18 @@ class TestRawRecordBytes:
     def test_finite_record_keeps_the_bytes_orjson_writes(self):
         record = {"s": "x", "f": 1.5, "i": 3, "b": True, "none": None, "l": [0.1]}
 
-        assert raw_record_bytes(record) == orjson.dumps(
-            record, option=orjson.OPT_APPEND_NEWLINE
+        assert raw_record_bytes(record) == (
+            msgspec.json.encode(
+                record,
+            )
+            + b"\n"
         )
 
     def test_null_stays_null(self):
-        assert orjson.loads(raw_record_bytes({"n": None})) == {"n": None}
+        assert msgspec.json.decode(raw_record_bytes({"n": None})) == {"n": None}
 
-    def test_decimal_and_bytes_go_through_orjson_default(self):
-        out = orjson.loads(
+    def test_decimal_and_bytes_go_through_json_enc_hook(self):
+        out = msgspec.json.decode(
             raw_record_bytes(
                 {"d": Decimal("NaN"), "b": b"hi", "big": Decimal("1E+400")}
             )
@@ -671,23 +721,23 @@ class TestRawRecordBytes:
         assert raw_record_bytes({"a": 1}).endswith(b"\n")
 
 
-class TestOrjsonDefault:
+class TestJsonEncHook:
     def test_decimal_becomes_float(self):
-        assert orjson_default(Decimal("1.5")) == 1.5
+        assert _json_enc_hook(Decimal("1.5")) == 1.5
 
     @pytest.mark.parametrize("text", ["1.5", "1.50", "0.1", "42", "-0", "1E+2"])
     def test_decimal_a_float_states_exactly_keeps_its_old_bytes(self, text):
         # Values whose float text already says the exact number must not
         # change bytes: raw JSONL feeds change detection between runs.
-        assert orjson.dumps(Decimal(text), default=orjson_default) == orjson.dumps(
-            float(text)
-        )
+        assert msgspec.json.encode(
+            _json_enc_hook(Decimal(text))
+        ) == msgspec.json.encode(float(text))
 
     def test_decimal_past_2_53_round_trips_to_the_same_integer(self):
         # float() would give 9007199254740992.0 — one digit off.
         value = Decimal("9007199254740993")
 
-        out = orjson.loads(orjson.dumps({"n": value}, default=orjson_default))
+        out = msgspec.json.decode(raw_record_bytes({"n": value}))
 
         assert out["n"] == 9007199254740993
         assert isinstance(out["n"], int)
@@ -695,9 +745,41 @@ class TestOrjsonDefault:
     def test_decimal_with_more_digits_than_a_float_keeps_them_in_the_text(self):
         value = Decimal("0.12345678901234567890123")
 
-        raw = orjson.dumps(value, default=orjson_default)
+        raw = raw_record_bytes({"n": value})
 
-        assert Decimal(raw.decode()) == value
+        assert raw == b'{"n":0.12345678901234567890123}\n'
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (Decimal("9007199254740993"), b'{"n":9007199254740993}'),
+            (Decimal("0.12345678901234567890123"), b'{"n":0.12345678901234567890123}'),
+            (Decimal("1.5"), b'{"n":1.5}'),
+            (Decimal("NaN"), b'{"n":"NaN"}'),
+            (b"hello", b'{"n":"hello"}'),
+        ],
+    )
+    def test_enc_hook_output_encodes_to_the_wire_bytes(self, value, expected):
+        # The bytes the removed orjson hooks wrote (FND-6527): the hook's output
+        # and the raw-JSONL encoder both still produce them.
+        assert msgspec.json.encode({"n": _json_enc_hook(value)}) == expected
+        assert raw_record_bytes({"n": value}) == expected + b"\n"
+
+    def test_msgspec_never_calls_an_enc_hook_for_decimal_or_bytes(self):
+        # Why the hook is private and SQL rows go through raw_record_bytes:
+        # msgspec encodes these types natively, so a hook passed as enc_hook
+        # is skipped and decimals become strings, bytes become base64.
+        row = {"n": Decimal("1.5"), "b": b"hi"}
+        hooked = msgspec.json.Encoder(enc_hook=_json_enc_hook).encode(row)
+
+        assert hooked == b'{"n":"1.5","b":"aGk="}'
+        assert raw_record_bytes(row) == b'{"n":1.5,"b":"hi"}\n'
+
+    def test_large_decimal_keeps_the_exponent_sign_a_float_gets(self):
+        # Decimal("1E+22") reads back exactly as a float; it must be written
+        # the way a native float of that size is ("1e+22"), not as "1e22".
+        assert raw_record_bytes({"n": Decimal("1E+22")}) == b'{"n":1e+22}\n'
+        assert raw_record_bytes({"n": 1e22}) == b'{"n":1e+22}\n'
 
     @pytest.mark.parametrize(
         ("text", "expected"),
@@ -709,31 +791,29 @@ class TestOrjsonDefault:
         ],
     )
     def test_non_finite_decimal_is_not_null(self, text, expected):
-        out = orjson.loads(orjson.dumps({"n": Decimal(text)}, default=orjson_default))
+        out = msgspec.json.decode(raw_record_bytes({"n": Decimal(text)}))
 
         assert out["n"] == expected
 
     def test_decimal_beyond_the_float_range_stays_readable(self):
-        # A JSON number this large makes orjson.loads reject the whole line.
-        out = orjson.loads(
-            orjson.dumps({"n": Decimal("1E+400")}, default=orjson_default)
-        )
+        # A JSON number this large makes msgspec.json.decode reject the whole line.
+        out = msgspec.json.decode(raw_record_bytes({"n": Decimal("1E+400")}))
 
         assert out["n"] == "1E+400"
 
     def test_bytes_become_text(self):
-        assert orjson_default(b"hello") == "hello"
+        assert _json_enc_hook(b"hello") == "hello"
 
     def test_bytearray_becomes_text(self):
-        assert orjson_default(bytearray(b"hello")) == "hello"
+        assert _json_enc_hook(bytearray(b"hello")) == "hello"
 
     def test_undecodable_bytes_are_replaced_not_raised(self):
-        assert orjson_default(b"\xff") == "�"
+        assert _json_enc_hook(b"\xff") == "�"
 
     def test_undecodable_bytes_log_the_replacement_warning(self, monkeypatch):
         monkeypatch.setattr(sql_typecasters, "_replacement_total", 0)
         with patch.object(sql_typecasters, "logger") as mock_logger:
-            out = orjson_default(b"caf\xe9")
+            out = _json_enc_hook(b"caf\xe9")
 
         assert out == "caf�"
         mock_logger.warning.assert_called_once()
@@ -745,28 +825,28 @@ class TestOrjsonDefault:
     def test_valid_utf8_bytes_log_nothing(self, monkeypatch):
         monkeypatch.setattr(sql_typecasters, "_replacement_total", 0)
         with patch.object(sql_typecasters, "logger") as mock_logger:
-            out = orjson_default("café".encode())
+            out = _json_enc_hook("café".encode())
 
         assert out == "café"
         mock_logger.warning.assert_not_called()
 
-    def test_unknown_type_raises_typeerror_for_the_orjson_protocol(self):
+    def test_unknown_type_raises_typeerror_for_the_msgspec_protocol(self):
         with pytest.raises(TypeError):
-            orjson_default(NotAnAsset(name="x"))
+            _json_enc_hook(NotAnAsset(name="x"))
 
     def test_dict_branch_uses_the_default(self):
         payload = {"attributes": {"rows": Decimal("42"), "blob": b"bin"}}
 
-        out = orjson.loads(entity_bytes(payload))
+        out = msgspec.json.decode(entity_bytes(payload))
 
         assert out["attributes"] == {"rows": 42.0, "blob": "bin"}
 
     def test_datetime_needs_no_default(self):
         stamp = datetime(2026, 9, 15, 12, 0, tzinfo=UTC)
 
-        out = orjson.loads(entity_bytes({"attributes": {"created": stamp}}))
+        out = msgspec.json.decode(entity_bytes({"attributes": {"created": stamp}}))
 
-        assert out["attributes"]["created"].startswith("2026-09-15T12:00:00")
+        assert out["attributes"]["created"] == "2026-09-15T12:00:00+00:00"
 
 
 # ---------------------------------------------------------------------------
@@ -837,14 +917,14 @@ class UnsettableLastSync:
 
 class TestLastSyncInjection:
     def test_pyatlan_v9_asset_carries_all_three_on_the_wire(self):
-        out = orjson.loads(entity_bytes(_table(), last_sync=DETAILS))
+        out = msgspec.json.decode(entity_bytes(_table(), last_sync=DETAILS))
 
         assert out["attributes"]["lastSyncRun"] == DETAILS.run
         assert out["attributes"]["lastSyncWorkflowName"] == DETAILS.workflow_name
         assert out["attributes"]["lastSyncRunAt"] == DETAILS.run_at_ms
 
     def test_dict_asset_gets_the_atlas_wire_keys(self):
-        out = orjson.loads(
+        out = msgspec.json.decode(
             entity_bytes({"typeName": "Table", "attributes": {}}, last_sync=DETAILS)
         )
 
@@ -853,13 +933,15 @@ class TestLastSyncInjection:
         assert out["attributes"]["lastSyncRunAt"] == DETAILS.run_at_ms
 
     def test_dict_without_an_attributes_block_gets_one(self):
-        out = orjson.loads(entity_bytes({"typeName": "Table"}, last_sync=DETAILS))
+        out = msgspec.json.decode(
+            entity_bytes({"typeName": "Table"}, last_sync=DETAILS)
+        )
 
         assert out["attributes"]["lastSyncRunAt"] == DETAILS.run_at_ms
 
     def test_omitting_last_sync_stamps_nothing(self):
         """Default is off: a caller with no run context changes no asset."""
-        out = orjson.loads(entity_bytes(_table()))
+        out = msgspec.json.decode(entity_bytes(_table()))
 
         assert "lastSyncRun" not in out["attributes"]
         assert "lastSyncWorkflowName" not in out["attributes"]
@@ -904,7 +986,7 @@ class TestLastSyncInjection:
         """
         asset = NoLastSyncFields()
 
-        out = orjson.loads(entity_bytes(asset, last_sync=DETAILS))
+        out = msgspec.json.decode(entity_bytes(asset, last_sync=DETAILS))
 
         assert not hasattr(asset, "last_sync_run")
         assert out["attributes"] == {}
@@ -913,7 +995,7 @@ class TestLastSyncInjection:
         """Same trade-off as connectionName: lose the attribute, keep the run."""
         asset = UnsettableLastSync()
 
-        out = orjson.loads(entity_bytes(asset, last_sync=DETAILS))
+        out = msgspec.json.decode(entity_bytes(asset, last_sync=DETAILS))
 
         assert out["typeName"] == "Custom"
         # The raise really happened — the setter is reached and swallowed,
@@ -922,7 +1004,7 @@ class TestLastSyncInjection:
             asset.last_sync_run = "x"
 
     def test_both_injections_apply_together(self):
-        out = orjson.loads(
+        out = msgspec.json.decode(
             entity_bytes(_table(), connection_name="my-conn", last_sync=DETAILS)
         )
 
@@ -941,8 +1023,10 @@ class TestLastSyncInjection:
         """
         zero = LastSyncDetails(run="r", workflow_name="w", run_at_ms=0)
 
-        as_dict = orjson.loads(entity_bytes({"typeName": "Table"}, last_sync=zero))
-        as_asset = orjson.loads(entity_bytes(_table(), last_sync=zero))
+        as_dict = msgspec.json.decode(
+            entity_bytes({"typeName": "Table"}, last_sync=zero)
+        )
+        as_asset = msgspec.json.decode(entity_bytes(_table(), last_sync=zero))
 
         assert as_dict["attributes"]["lastSyncRunAt"] == 0
         assert as_asset["attributes"]["lastSyncRunAt"] == 0

@@ -27,12 +27,12 @@ the sandbox, so the worker's workflow calls the wrapper).
 
 from __future__ import annotations
 
-import json
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
+import msgspec
 import pytest
 from temporalio import workflow
 from temporalio.api.enums.v1 import EventType
@@ -302,7 +302,7 @@ async def _timers(run: Run) -> list[float]:
 
 def _transitions(row: dict[str, Any]) -> list[str]:
     """The states a row's ``warmup_transitions`` recorded, in order."""
-    return [t["state"] for t in json.loads(row[WARMUP_TRANSITIONS_KEY])]
+    return [t["state"] for t in msgspec.json.decode(row[WARMUP_TRANSITIONS_KEY])]
 
 
 def _gate(app_cls: type[App]) -> str:
@@ -369,19 +369,19 @@ class TestReadyAtTheFirstProbe:
         lookup, refused on every attempt the activity's retry policy allows —
         so the probe never reaches the handler. The run still gets its
         verdict: one check dispatch with every tier, its row marked broken."""
-        real = preflight_gate._resolve_gate_credentials
+        real = preflight_gate.GateCredentialSource.resolve
         refusals = {"left": preflight_gate.WARMUP_ATTEMPTS}
 
         async def _refuse_the_probe_attempts(
-            input: preflight_gate.PreflightGateInput,
+            source: preflight_gate.GateCredentialSource,
         ) -> Any:
             if refusals["left"] > 0:
                 refusals["left"] -= 1
                 raise ConnectionError("secret store refused the lookup")
-            return await real(input)
+            return await real(source)
 
         monkeypatch.setattr(
-            preflight_gate, "_resolve_gate_credentials", _refuse_the_probe_attempts
+            preflight_gate.GateCredentialSource, "resolve", _refuse_the_probe_attempts
         )
         fake = warming_fake(COLD)
         run = await _run(

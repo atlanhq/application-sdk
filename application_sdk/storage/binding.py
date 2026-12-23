@@ -281,19 +281,19 @@ def _find_broken_metadata_fields(
 
 
 def _find_component(name: str, components_dir: Path | str) -> dict | None:
-    """Return the Dapr Component document named *name*, or ``None``."""
-    import yaml  # noqa: PLC0415 — defensive: keep inline
+    """Return the Dapr Component document named *name*, or ``None``.
 
-    for yaml_file in sorted(Path(components_dir).glob("*.yaml")):
-        with yaml_file.open(encoding="utf-8") as fh:
-            doc = yaml.safe_load(fh)
-        if (
-            doc
-            and doc.get("kind") == "Component"
-            and doc.get("metadata", {}).get("name") == name
-        ):
-            return doc
-    return None
+    Reads the directory the way the Dapr sidecar does (``*.yaml`` and
+    ``*.yml``, multi-document files, a file that does not parse skipped with a
+    warning), so the resolver sees the components the sidecar registered.
+    """
+    # Lazy: importing ``infrastructure`` at module scope would run its package
+    # init on the observability -> storage import path.
+    from application_sdk.infrastructure._components import (  # noqa: PLC0415
+        find_component,
+    )
+
+    return find_component(name, components_dir)
 
 
 @dataclass(frozen=True)
@@ -638,7 +638,7 @@ def _build_gcs_config(
     *put_attributes* is ``{"X-Goog-Storage-Class": "<class>"}`` when ``storageClass``
     is set in the binding metadata, or ``None`` otherwise.
     """
-    import orjson  # noqa: PLC0415 — defensive: keep inline
+    import msgspec  # noqa: PLC0415 — defensive: keep inline
 
     from application_sdk._obstore_config import GCSStoreSettings  # noqa: PLC0415
 
@@ -657,7 +657,7 @@ def _build_gcs_config(
         # templating from K8s secrets can produce literal two-char "\n".
         if "private_key" in sa_data:
             sa_data["private_key"] = sa_data["private_key"].replace("\\n", "\n")
-        service_account_key = orjson.dumps(sa_data).decode()
+        service_account_key = msgspec.json.encode(sa_data).decode()
 
     # --- Storage class --------------------------------------------------------
     storage_class = _nonempty(meta, "storageClass")
@@ -687,10 +687,10 @@ def _adc_is_external_account() -> bool:
     if not path:
         return False
     try:
-        import json  # noqa: PLC0415
+        import msgspec  # noqa: PLC0415
 
         with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
+            data = msgspec.json.decode(fh.read())
         # A creds file that parses to a non-dict (``[]``, ``null``, a scalar) is
         # malformed — treat it as "not external_account" and let obstore's own
         # decoder surface the error, rather than crashing boot with AttributeError.

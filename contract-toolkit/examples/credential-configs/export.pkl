@@ -2,18 +2,31 @@
 ///
 /// Emits three credential configmaps: its primary credential, plus two listed in
 /// `additionalCredentialConfigs`, a wrapped delivery config and the shared bare
-/// object-store config.
+/// object-store config. It also shows the primary's own `credentialLogo`,
+/// `credentialAuthHelp` and `credentialConnectorTypeDefault`, and the delivery
+/// config's `authHelp` and `connectorTypeDefault`.
 amends "../../src/App.pkl"
 
 import "../../src/Connectors.pkl"
 import "objectstore.pkl" as ObjectStore
 
-name = "export"
 displayName = "Export"
 icon = "https://assets.atlan.com/assets/download.svg"
 connector = Connectors.S3
-// Named after the bundle so every entrypoint can share the credType.
-connectorConfigName = "atlan-connectors-credential-configs"
+
+// The export setup form gets its own header logo, while the primary credential
+// config keeps the shared one (`credentialLogo`). A bundle whose tiles share one
+// credential config sets the same `credentialLogo` on every tile, so the shared
+// file stays identical across them.
+logo = "https://assets.atlan.com/assets/upload.svg"
+credentialLogo = "https://assets.atlan.com/assets/download.svg"
+
+// Tooltip on the auth-type radio (`ui.help`).
+credentialAuthHelp = "How the export authenticates to Atlan."
+
+// Default for the hidden `connectorType` property: every credential this form
+// creates is submitted, and stored, with `connectorType: "rest"`.
+credentialConnectorTypeDefault = "rest"
 
 credentialAuthOptions {
   ["api"] = new AuthOption {
@@ -30,6 +43,8 @@ additionalCredentialConfigs {
   new CredentialConfig {
     name = "atlan-connectors-credential-configs-delivery"
     authTitle = "Output destination"
+    authHelp = "Where the export is delivered."
+    connectorTypeDefault = "rest"
     authOptions {
       ["s3"] = new AuthOption {
         label = "S3"

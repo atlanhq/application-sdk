@@ -25,7 +25,7 @@ import gzip
 import os
 from collections.abc import Iterator
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.app.base import App
@@ -79,7 +79,7 @@ def written_messages(monkeypatch) -> Iterator[list[str]]:
     async def _capture(local_path: str, remote_key: str) -> None:
         try:
             with gzip.open(local_path, "rb") as f:
-                written.extend(orjson.loads(line)["message"] for line in f)
+                written.extend(msgspec.json.decode(line)["message"] for line in f)
         finally:
             os.unlink(local_path)
 

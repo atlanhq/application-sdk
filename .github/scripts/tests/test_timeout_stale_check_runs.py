@@ -149,7 +149,7 @@ def test_list_open_prs_raises_on_failure(monkeypatch):
     monkeypatch.setattr(_gh, "run", fake_run)
     try:
         mod.list_open_prs(REPO)
-        assert False, "expected SystemExit"
+        raise AssertionError("expected SystemExit")
     except SystemExit as e:
         assert "rate limited" in str(e)
 

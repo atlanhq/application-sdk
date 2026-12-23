@@ -10,10 +10,10 @@ Covers:
 from __future__ import annotations
 
 import io
-import json
 from pathlib import Path
 from unittest.mock import patch
 
+import msgspec
 import pytest
 
 from conformance.suite.checks._ast_common import detect_scope
@@ -161,7 +161,7 @@ def _make_app_repo(root: Path) -> None:
 
 
 def _rule_ids(sarif_path: Path) -> set[str]:
-    data = json.loads(sarif_path.read_text(encoding="utf-8"))
+    data = msgspec.json.decode(sarif_path.read_text(encoding="utf-8"))
     return {r["ruleId"] for r in data["runs"][0]["results"]}
 
 
@@ -321,7 +321,7 @@ def test_runner_exit_zero_sarif_still_records_real_exit_code(tmp_path: Path) -> 
             str(out),
         ]
     )
-    data = json.loads(out.read_text(encoding="utf-8"))
+    data = msgspec.json.decode(out.read_text(encoding="utf-8"))
     sarif_exit_code = data["runs"][0]["invocations"][0]["exitCode"]
     assert sarif_exit_code == 1  # SARIF honestly records that violations were found
 

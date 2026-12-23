@@ -1,8 +1,19 @@
-"""Tests for P025 AppNameContractCodeDrift check.
+"""Tests for the registered-App-name half of P074 AppNameNotDerived.
 
-Covers the alignment invariant between the App-family leaf class's derived name
-(code, authoritative) and the committed contract artifacts (``atlan.yaml`` /
-``manifest.json``) and env var (``.env.example``).
+Formerly P025 AppNameContractCodeDrift, which P074 replaced (FND-6324). Covers
+the App-family leaf-class resolver (which name the SDK registers a class under)
+and its comparison with the marketplace name, which ADR-0026 makes
+authoritative. These fixtures declare it in ``atlan.yaml`` only; the
+contract-first source is tested in ``test_app_identity.py``. ``ATLAN_APPLICATION_NAME`` is compared with the
+marketplace name too. The rest of P074 is in ``test_app_identity.py``.
+
+Behaviour that changed when P025 folded into P074:
+
+* the marketplace name is authoritative, not the class (ADR-0026 rule 1);
+* a bundle is checked too: every leaf class must register the marketplace name;
+* without a contract or an ``atlan.yaml`` there is nothing to derive from, so the comparison
+  does not run (the old ``manifest.json`` fallback read a step name, which is
+  not the app name in a bundle).
 
 Each test builds a minimal temporary repo tree in ``tmp_path``, calls
 :func:`scan_all`, and asserts on the resulting findings.
@@ -22,13 +33,13 @@ Naming conventions
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from textwrap import dedent
 
+import msgspec
 import pytest
 
-from conformance.suite.checks.app_name_alignment import scan_all
+from conformance.suite.checks.app_identity import scan_all
 from conformance.suite.rules import get_rule
 from conformance.suite.schema.disposition import EnforcementTier, RuleScope
 
@@ -59,7 +70,7 @@ def _write_repo(
     if manifest_json is not None:
         gen = tmp_path / "app" / "generated"
         gen.mkdir(parents=True, exist_ok=True)
-        (gen / "manifest.json").write_text(json.dumps(manifest_json))
+        (gen / "manifest.json").write_text(msgspec.json.encode(manifest_json).decode())
     return paths
 
 
@@ -82,7 +93,17 @@ def _run(
 
 
 def _p025(findings: list) -> list:
-    return [f for f in findings if f.rule_id == "P025"]
+    """The P074 findings formerly reported as P025.
+
+    The App class findings, and ``ATLAN_APPLICATION_NAME`` in ``.env.example``.
+    The marketplace name's own shape is tested in ``test_app_identity.py``, so
+    the fixtures here may keep names such as ``my-app``.
+    """
+    return [
+        f
+        for f in findings
+        if f.rule_id == "P074" and f.discriminator != "marketplace-name"
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -90,18 +111,22 @@ def _p025(findings: list) -> list:
 # ---------------------------------------------------------------------------
 
 
-def test_p025_rule_is_blocking() -> None:
-    rule = get_rule("P025")
+def test_p025_is_a_pointer_to_p074() -> None:
+    assert get_rule("P025").superseded_by == "P074"
+
+
+def test_p074_rule_is_blocking() -> None:
+    rule = get_rule("P074")
     assert rule.tier == EnforcementTier.BLOCK
 
 
-def test_p025_rule_is_app_scoped() -> None:
-    rule = get_rule("P025")
+def test_p074_rule_is_app_scoped() -> None:
+    rule = get_rule("P074")
     assert rule.scope == RuleScope.APP
 
 
-def test_p025_rule_is_not_autofixable() -> None:
-    rule = get_rule("P025")
+def test_p074_rule_is_not_autofixable() -> None:
+    rule = get_rule("P074")
     assert rule.autofixable is False
 
 
@@ -240,7 +265,8 @@ def test_p025_only_env_present_aligned(tmp_path: Path) -> None:
 
 def test_p025_mssql_case_fires(tmp_path: Path) -> None:
     """MSSQLMetadataExtractor with no name= → code derives 'mssql-metadata-extractor'
-    but atlan.yaml and .env.example say 'mssql' → 2 findings."""
+    but the marketplace name is 'mssql' → one finding, on the class. The env
+    agrees with the marketplace name, so it is clean."""
     py = {
         "app/extractor.py": dedent("""\
             from application_sdk.templates import SqlMetadataExtractor
@@ -255,14 +281,12 @@ def test_p025_mssql_case_fires(tmp_path: Path) -> None:
         env_example="ATLAN_APPLICATION_NAME=mssql\n",
     )
     p025 = _p025(findings)
-    assert len(p025) == 2, (
-        f"expected 2 findings, got {len(p025)}: {[f.message for f in p025]}"
+    assert len(p025) == 1, (
+        f"expected 1 finding, got {len(p025)}: {[f.message for f in p025]}"
     )
-    messages = [f.message for f in p025]
-    assert any("mssql-metadata-extractor" in m and "mssql" in m for m in messages)
-    # One finding per source (contract + env)
-    assert any("atlan.yaml" in m for m in messages)
-    assert any(".env.example" in m for m in messages)
+    assert p025[0].file == "app/extractor.py"
+    assert "mssql-metadata-extractor" in p025[0].message
+    assert 'name: ClassVar[str] = "mssql"' in p025[0].message
 
 
 def test_p025_mssql_fixed_with_explicit_name(tmp_path: Path) -> None:
@@ -325,8 +349,7 @@ def test_p025_contract_drift_only(tmp_path: Path) -> None:
     p025 = _p025(findings)
     assert len(p025) == 1
     assert "postgres-connector" in p025[0].message
-    assert "postgres" in p025[0].message
-    assert "atlan.yaml" in p025[0].message
+    assert "marketplace name 'postgres'" in p025[0].message
 
 
 def test_p025_contract_aligned_env_drifts(tmp_path: Path) -> None:
@@ -512,12 +535,11 @@ def test_p025_transitive_leaf_name_mismatch_fires(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_p025_multiple_leaf_classes_different_names_noop(tmp_path: Path) -> None:
-    """Multiple App-family leaf classes with different names → no comparison findings.
+def test_p025_multiple_leaf_classes_different_names_fire(tmp_path: Path) -> None:
+    """Multiple App-family leaf classes with different names → one finding each.
 
-    In a bundle repo, P016 handles entrypoint-name alignment; P025 is a no-op
-    for the contract/env comparison to avoid false positives.
-    Unresolvable findings are still emitted if present, but there are none here.
+    P025 skipped a bundle. P074 does not: every App registers the marketplace
+    name (ADR-0026 rule 2), so a tile's App named after the tile is a finding.
     """
     py = {
         "app/crawler.py": dedent("""\
@@ -537,8 +559,9 @@ def test_p025_multiple_leaf_classes_different_names_noop(tmp_path: Path) -> None
         atlan_yaml="name: bundle\n",
         env_example="ATLAN_APPLICATION_NAME=bundle\n",
     )
-    # Two leaf classes with different names → comparison skipped → no P025 findings
-    assert _p025(findings) == []
+    p025 = _p025(findings)
+    assert sorted(f.file for f in p025) == ["app/crawler.py", "app/miner.py"]
+    assert all("marketplace name 'bundle'" in f.message for f in p025)
 
 
 def test_p025_multiple_leaf_classes_same_name_aligned(tmp_path: Path) -> None:
@@ -638,8 +661,12 @@ def test_p025_manifest_fallback_aligned(tmp_path: Path) -> None:
     assert _p025(findings) == []
 
 
-def test_p025_manifest_fallback_drift_fires(tmp_path: Path) -> None:
-    """No atlan.yaml; single-EP manifest.json with mismatched app_name → 1 finding."""
+def test_p025_manifest_fallback_is_gone(tmp_path: Path) -> None:
+    """No atlan.yaml → nothing to derive from, so no comparison.
+
+    P025 fell back to the manifest's ``app_name``. That is the step name, which
+    in a bundle is ``{app}-{tile}``, not the app name, so P074 does not read it.
+    """
     py = {
         "app/extractor.py": dedent("""\
             from application_sdk.templates import SqlMetadataExtractor
@@ -653,10 +680,7 @@ def test_p025_manifest_fallback_drift_fires(tmp_path: Path) -> None:
         py,
         manifest_json=manifest,
     )
-    p025 = _p025(findings)
-    assert len(p025) == 1
-    assert "postgres-metadata-extractor" in p025[0].message
-    assert "postgres" in p025[0].message
+    assert _p025(findings) == []
 
 
 # ---------------------------------------------------------------------------
@@ -665,11 +689,11 @@ def test_p025_manifest_fallback_drift_fires(tmp_path: Path) -> None:
 
 
 def test_p025_suppressed_by_inline_directive(tmp_path: Path) -> None:
-    """# conformance: ignore[P025] on the class line suppresses the finding."""
+    """# conformance: ignore[P074] on the class line suppresses the finding."""
     py = {
         "app/extractor.py": dedent("""\
             from application_sdk.templates import SqlMetadataExtractor
-            # conformance: ignore[P025] legacy class name kept for Argo DAG compat
+            # conformance: ignore[P074] FND-6332 legacy class name kept for Argo DAG compat
             class MSSQLMetadataExtractor(SqlMetadataExtractor):
                 pass
         """)
@@ -680,8 +704,24 @@ def test_p025_suppressed_by_inline_directive(tmp_path: Path) -> None:
         atlan_yaml="name: mssql\n",
     )
     p025 = _p025(findings)
-    assert p025, "expected a (suppressed) P025 finding"
-    assert all(f.suppressed for f in p025), "P025 findings should be suppressed"
+    assert p025, "expected a (suppressed) P074 finding"
+    assert all(f.suppressed for f in p025), "P074 findings should be suppressed"
+
+
+def test_p025_directive_no_longer_suppresses(tmp_path: Path) -> None:
+    """An old ignore[P025] does not suppress P074: an outlier writes a new
+    suppression naming its switch-over issue (ADR-0026 rule 7)."""
+    py = {
+        "app/extractor.py": dedent("""\
+            from application_sdk.templates import SqlMetadataExtractor
+            # conformance: ignore[P025] legacy class name kept for Argo DAG compat
+            class MSSQLMetadataExtractor(SqlMetadataExtractor):
+                pass
+        """)
+    }
+    p025 = _p025(_run(tmp_path, py, atlan_yaml="name: mssql\n"))
+    assert len(p025) == 1
+    assert not p025[0].suppressed
 
 
 def test_p025_multiline_class_identity_mismatch_fires_without_suppression(
@@ -704,18 +744,18 @@ def test_p025_multiline_class_identity_mismatch_fires_without_suppression(
         env_example="ATLAN_APPLICATION_NAME=oracle\n",
     )
     p025 = _p025(findings)
-    assert len(p025) == 2
+    assert len(p025) == 1
     assert all(not finding.suppressed for finding in p025)
 
 
 def test_p025_multiline_class_identity_mismatch_can_be_suppressed(
     tmp_path: Path,
 ) -> None:
-    """A trailing directive on the multiline class header suppresses both findings."""
+    """A trailing directive on the multiline class header suppresses the finding."""
     py = {
         "app/oracle.py": dedent("""\
             from application_sdk.app import App
-            class OracleApp(  # conformance: ignore[P025] App.name "oracle-app" is the deployment/workflow identity; atlan.yaml is the connector type
+            class OracleApp(  # conformance: ignore[P074] FND-6332 App.name "oracle-app" is the deployment/workflow identity
                 App,
             ):
                 pass
@@ -728,7 +768,7 @@ def test_p025_multiline_class_identity_mismatch_can_be_suppressed(
         env_example="ATLAN_APPLICATION_NAME=oracle\n",
     )
     p025 = _p025(findings)
-    assert len(p025) == 2
+    assert len(p025) == 1
     assert all(finding.suppressed for finding in p025)
 
 

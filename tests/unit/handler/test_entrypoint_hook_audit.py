@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-import orjson
+import msgspec
 import pytest
 
 from application_sdk.handler import _dispatch, asgi
@@ -247,7 +247,7 @@ class TestAuditEntrypointHooks:
 def _write_form(generated: Path, entrypoint: str) -> None:
     directory = generated / entrypoint
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / f"{entrypoint}.json").write_bytes(orjson.dumps({"config": {}}))
+    (directory / f"{entrypoint}.json").write_bytes(msgspec.json.encode({"config": {}}))
 
 
 class TestStartup:

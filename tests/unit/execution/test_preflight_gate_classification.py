@@ -17,6 +17,7 @@ The budget itself and per-attempt behaviour live in
 from __future__ import annotations
 
 import warnings
+from typing import ClassVar
 from unittest import mock
 
 import pytest
@@ -84,6 +85,7 @@ from application_sdk.observability.logger_adaptor import (
     GATE_TIMEOUT_KEY,
     PREFLIGHT_SURFACE_KEY,
 )
+from application_sdk.preflight.policy import Posture
 from tests.unit.execution._preflight_gate_classification_support import (
     _GATE,
     _gate,
@@ -612,7 +614,10 @@ class TestPostureEvent:
         log_gate_posture("myapp", mode=mode, budget_seconds=60)
         (record,) = gate_records("INFO")
         assert record["message"] == PREFLIGHT_POSTURE_EVENT
-        assert record["extra"]["app_name"] == "myapp"
+        # No ``app_name`` pin: the logger adapter stamps the run's app name (the
+        # process-wide default at boot) over the caller's ``app_name`` kwarg, so
+        # the run page can find every record — see
+        # ``test_blocked_row_is_filed_under_the_runs_app_name``.
         assert record["extra"][GATE_MODE_KEY] == expected
         assert record["extra"][GATE_TIMEOUT_KEY] == 60
 
@@ -827,14 +832,24 @@ class TestGateModeResolution:
     def test_everything_else_is_soft(self, declared) -> None:
         assert coerce_gate_mode(declared) is PreflightGateMode.SOFT
 
+    @staticmethod
+    def _app(name: str, mode: object) -> type[App]:
+        """An App subclass declaring the deprecated ClassVar, as most apps do."""
+        with pytest.warns(DeprecationWarning, match="preflight_gate_mode"):
+            return type(name, (App,), {"preflight_gate_mode": mode})
+
     def test_resolves_from_the_app_class(self) -> None:
-        hard = type("Hard", (), {"preflight_gate_mode": "hard"})
-        soft = type("Soft", (), {"preflight_gate_mode": PreflightGateMode.SOFT})
-        # An app that declares nothing inherits App's default; every App
-        # subclass has the attribute, so the double carries it too.
-        undeclared = type("Plain", (), {"preflight_gate_mode": App.preflight_gate_mode})
+        hard = self._app("Hard", "hard")
+        soft = self._app("Soft", PreflightGateMode.SOFT)
+        declared = type(
+            "Declared",
+            (App,),
+            {"preflight_posture": Posture(gate_mode=PreflightGateMode.HARD)},
+        )
+        undeclared = type("Plain", (App,), {})
         assert resolve_gate_mode(hard) is PreflightGateMode.HARD
         assert resolve_gate_mode(soft) is PreflightGateMode.SOFT
+        assert resolve_gate_mode(declared) is PreflightGateMode.HARD
         assert resolve_gate_mode(undeclared) is PreflightGateMode.SOFT
         assert resolve_gate_mode(None) is PreflightGateMode.SOFT
 
@@ -843,12 +858,8 @@ class TestGateModeResolution:
         self, monkeypatch, stale_value: str
     ) -> None:
         monkeypatch.setenv(PREFLIGHT_GATE_MODE_ENV, stale_value)
-        assert resolve_gate_mode(type("Soft", (), {"preflight_gate_mode": "soft"})) is (
-            PreflightGateMode.SOFT
-        )
-        assert resolve_gate_mode(type("Hard", (), {"preflight_gate_mode": "hard"})) is (
-            PreflightGateMode.HARD
-        )
+        assert resolve_gate_mode(self._app("Soft", "soft")) is PreflightGateMode.SOFT
+        assert resolve_gate_mode(self._app("Hard", "hard")) is PreflightGateMode.HARD
 
     def test_the_removed_env_var_is_registered_and_still_importable(self) -> None:
         assert PREFLIGHT_GATE_MODE_ENV == "ATLAN_PREFLIGHT_GATE_MODE"
@@ -882,8 +893,10 @@ class TestPlumbingPayloadNeverLosesItsPrimary:
 class TestOutcomeLevel:
     """One level policy for both frames (FND-901)."""
 
-    _failed = [PreflightCheck(name="x", passed=False, message="no")]
-    _passed = [PreflightCheck(name="x", passed=True)]
+    _failed: ClassVar[list[PreflightCheck]] = [
+        PreflightCheck(name="x", passed=False, message="no")
+    ]
+    _passed: ClassVar[list[PreflightCheck]] = [PreflightCheck(name="x", passed=True)]
 
     @pytest.mark.parametrize(
         ("outcome", "classification", "checks", "expected"),

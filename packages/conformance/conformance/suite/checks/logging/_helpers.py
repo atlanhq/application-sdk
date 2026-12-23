@@ -357,15 +357,47 @@ def _function_store_counts(
 def _direct_assignment_values(
     function: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> list[tuple[ast.expr, ast.expr, ast.stmt]]:
-    """Return simple assignments written directly in a function body."""
+    """Return assignments in function suites and straight-line try/with bodies.
+
+    A try/with-body assignment can be skipped when an earlier statement raises
+    into a handler or a suppressing context manager, so a later read may still
+    see the name's previous value. For a local that previous state is unbound
+    (no iteration happens), but a function parameter keeps the caller's value,
+    so a try/with-body rebinding of a parameter proves nothing.
+    """
+    arguments = function.args
+    parameters = {
+        argument.arg
+        for argument in (
+            *arguments.posonlyargs,
+            *arguments.args,
+            *arguments.kwonlyargs,
+            *(a for a in (arguments.vararg, arguments.kwarg) if a is not None),
+        )
+    }
     assignments: list[tuple[ast.expr, ast.expr, ast.stmt]] = []
-    for statement in function.body:
+    pending: list[tuple[ast.stmt, bool]] = [
+        (statement, False) for statement in reversed(function.body)
+    ]
+    while pending:
+        statement, guarded = pending.pop()
         if isinstance(statement, ast.Assign):
-            assignments.extend(
-                (target, statement.value, statement) for target in statement.targets
-            )
+            targets = list(statement.targets)
+            value = statement.value
         elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
-            assignments.append((statement.target, statement.value, statement))
+            targets = [statement.target]
+            value = statement.value
+        else:
+            if isinstance(statement, (ast.Try, ast.With, ast.AsyncWith)):
+                pending.extend((child, True) for child in reversed(statement.body))
+            continue
+        assignments.extend(
+            (target, value, statement)
+            for target in targets
+            if not (
+                guarded and isinstance(target, ast.Name) and target.id in parameters
+            )
+        )
     return assignments
 
 
@@ -393,6 +425,9 @@ def _is_loop_source_reference(
     parent = parents.get(node)
     if isinstance(parent, (ast.For, ast.AsyncFor)) and parent.iter is node:
         return True
+    if isinstance(parent, ast.IfExp) and (parent.body is node or parent.orelse is node):
+        loop = parents.get(parent)
+        return isinstance(loop, (ast.For, ast.AsyncFor)) and loop.iter is parent
     if isinstance(parent, ast.Attribute) and parent.value is node:
         call = parents.get(parent)
         if (
@@ -463,6 +498,12 @@ def _iterable_cap(
     cap = _literal_iterable_cap(iterable, shadowed)
     if cap is not None:
         return cap
+    if isinstance(iterable, ast.IfExp):
+        body_cap = _iterable_cap(iterable.body, local_caps, shadowed)
+        else_cap = _iterable_cap(iterable.orelse, local_caps, shadowed)
+        if body_cap is None or else_cap is None:
+            return None
+        return max(body_cap, else_cap)
     if isinstance(iterable, ast.Name):
         return local_caps.get(iterable.id)
     mapping = _mapping_items_receiver(iterable)
@@ -600,6 +641,22 @@ def _function_nonlocal_names(
     }
 
 
+def _function_parameter_names(
+    function: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> set[str]:
+    arguments = function.args
+    parameters = [
+        *arguments.posonlyargs,
+        *arguments.args,
+        *arguments.kwonlyargs,
+    ]
+    if arguments.vararg is not None:
+        parameters.append(arguments.vararg)
+    if arguments.kwarg is not None:
+        parameters.append(arguments.kwarg)
+    return {argument.arg for argument in parameters}
+
+
 def _is_read_only_loop_binding(
     target: ast.Name,
     function: ast.FunctionDef | ast.AsyncFunctionDef,
@@ -686,6 +743,72 @@ def _literal_mapping_get_loop_cap(
     return _literal_mapping_get_cap(mapping, default, shadowed)
 
 
+def _captured_mapping_items_loop_cap(
+    loop: ast.For | ast.AsyncFor,
+    function: ast.FunctionDef | ast.AsyncFunctionDef,
+    parents: dict[ast.AST, ast.AST],
+    shadowed: frozenset[str],
+) -> int | None:
+    """Prove the cap of a nested function's read-only captured mapping loop."""
+    receiver = _mapping_items_receiver(loop.iter)
+    if not isinstance(receiver, ast.Name):
+        return None
+
+    enclosing = _enclosing_function(function, parents)
+    if enclosing is None:
+        return None
+
+    name = receiver.id
+    if (
+        name in _function_parameter_names(function)
+        or _function_store_counts(function).get(name)
+        or name in _function_nonlocal_names(function)
+        or _function_store_counts(enclosing).get(name) != 1
+        or name in _function_nonlocal_names(enclosing)
+    ):
+        return None
+
+    # Single-target bindings only: ``targets = alias = {...}`` leaves an alias
+    # the reference walk below cannot see, which could grow the mapping.
+    binding = next(
+        (
+            (assignment[0], assignment[1], statement)
+            for statement in enclosing.body
+            if (assignment := _simple_name_assignment(statement)) is not None
+            and assignment[0].id == name
+        ),
+        None,
+    )
+    if binding is None:
+        return None
+    target, mapping_literal, statement = binding
+    if (
+        not isinstance(mapping_literal, ast.Dict)
+        or _literal_iterable_cap(mapping_literal, shadowed) is None
+        or statement.lineno >= function.lineno
+    ):
+        return None
+
+    for reference in ast.walk(enclosing):
+        if (
+            not isinstance(reference, ast.Name)
+            or reference.id != name
+            or reference is target
+        ):
+            continue
+        scope = _enclosing_function(reference, parents)
+        if scope is not enclosing and scope is not function:
+            return None
+        if not isinstance(reference.ctx, ast.Load) or not (
+            _is_loop_source_reference(reference, parents, shadowed)
+            or _is_length_reference(reference, parents, shadowed)
+            or _is_truthiness_reference(reference, parents)
+        ):
+            return None
+
+    return _literal_iterable_cap(mapping_literal, shadowed)
+
+
 def _function_loop_caps(
     function: ast.FunctionDef | ast.AsyncFunctionDef,
     local_bindings: dict[str, tuple[int, int]],
@@ -701,6 +824,8 @@ def _function_loop_caps(
         )
         if cap is None:
             cap = _literal_mapping_get_loop_cap(node, function, parents, shadowed)
+        if cap is None:
+            cap = _captured_mapping_items_loop_cap(node, function, parents, shadowed)
         if cap is not None:
             loop_caps[node] = cap
     return loop_caps
@@ -740,10 +865,13 @@ def collect_bounded_loop_caps(tree: ast.Module) -> dict[ast.For | ast.AsyncFor, 
 
     Beyond literal loop expressions, recognize an unambiguous local name
     assigned a small literal collection and only ever read as a loop (or
-    builtin ``zip``) source in the same function. Caps never cross a function
-    boundary: a method's return value can be rebuilt by its constructor or
-    replaced by a subclass override, so it is not a proof. Calls spelled
-    ``range``/``zip`` count only when the module never rebinds those names.
+    builtin ``zip``) source in the same function. A nested function may also
+    use a directly enclosing literal mapping as a read-only ``.items()`` source
+    when its binding and references prove the cap. Other values do not cross a
+    function boundary: a method's return value can be rebuilt by its
+    constructor or replaced by a subclass override, so it is not a proof.
+    Calls spelled ``range``/``zip`` count only when the module never rebinds
+    those names.
     """
     parents = _parent_map(tree)
     shadowed = _shadowed_builtins(tree)

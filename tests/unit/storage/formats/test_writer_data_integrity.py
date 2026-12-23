@@ -15,12 +15,12 @@ Run with:
 
 import glob
 import io
-import json
 import os
 import shutil
 import tempfile
 from unittest.mock import AsyncMock, patch
 
+import msgspec
 import pandas as pd
 import pytest
 
@@ -50,7 +50,7 @@ class TestWriterDataIntegrity:
                 continue
             for line in content:
                 try:
-                    record = json.loads(line)
+                    record = msgspec.json.decode(line)
                     ids.add(record.get("id"))
                 except Exception:  # noqa: S110  # skip non-JSON lines; test assertions validate id completeness
                     pass
@@ -104,7 +104,7 @@ class TestWriterDataIntegrity:
     async def test_daft_shim_writer_no_data_loss(self, temp_dir: str):
         """Verify DataframeType.daft shim preserves all records across multiple write() calls.
 
-        DataframeType.daft is deprecated and routes to the pandas/orjson path.
+        DataframeType.daft is deprecated and routes to the pandas/msgspec path.
         The shim must not drop data — same assertion as test_pandas_writer_no_data_loss.
         """
         object_store: dict[str, list[str]] = {}

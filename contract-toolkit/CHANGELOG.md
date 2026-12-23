@@ -6,6 +6,59 @@ Release notes are generated from [conventional commit](https://www.conventionalc
 messages. Every merge to `main` that touches `contract-toolkit/` files auto-creates or
 updates a release PR — see `.github/workflows/contract-toolkit-release.yml`.
 
+## [1.3.0] - 2026-12-18
+
+### Features
+
+- setup-form widgets apps hand-splice today [FND-6511] (#5729) ([a78ddc8](https://github.com/atlanhq/application-sdk/commit/a78ddc8))
+- conditional credential fields and shared extra-section layout [FND-6510] (#5728) ([d8e1d63](https://github.com/atlanhq/application-sdk/commit/d8e1d63))
+- multi-select connection type and append-only lineage publish arg [FND-6512] (#5726) ([28a7779](https://github.com/atlanhq/application-sdk/commit/28a7779))
+- trigger min interval, connectorType default, credential logo and auth-help fix [FND-6509] (#5725) ([f349be9](https://github.com/atlanhq/application-sdk/commit/f349be9))
+- emit a bundle entrypoint's _input.py to an importable directory [FND-6454] (#5703) ([b720ee7](https://github.com/atlanhq/application-sdk/commit/b720ee7))
+
+### Other changes
+
+- refactor(json): migrate SDK and conformance to msgspec.json [FND-6467] (#5717) ([7fe6c24](https://github.com/atlanhq/application-sdk/commit/7fe6c24))
+
+## [1.2.0] - 2026-12-15
+
+### Features
+
+- derive every name from the marketplace name and tiles, with outliers declared in one legacy block [FND-6322] (#5692) ([5d71d0d](https://github.com/atlanhq/application-sdk/commit/5d71d0d))
+- runtime = "handler" declares an HTTP-only app; K004 keys on it [FND-6353] (#5702) ([e215209](https://github.com/atlanhq/application-sdk/commit/e215209))
+
+### Bug fixes
+
+- document one generate task, the one the SDK checks run [FND-6455] (#5704) ([8450650](https://github.com/atlanhq/application-sdk/commit/8450650))
+
+## [1.1.0] - 2026-12-10
+
+### Features
+
+- name a bundle entrypoint's required DAG nodes when it has no extract or publish step [FND-6219] (#5574) ([5a2e199](https://github.com/atlanhq/application-sdk/commit/5a2e199))
+
+### Bug fixes
+
+- choose _input.py imports from field declarations, not help text [FND-6166] (#5550) ([484f1bb](https://github.com/atlanhq/application-sdk/commit/484f1bb))
+- refuse widget keys Python cannot name and escape help-text docstrings [FND-6165] (#5545) ([0991040](https://github.com/atlanhq/application-sdk/commit/0991040))
+
+## [1.0.0] - 2026-12-09
+
+### Breaking changes
+
+- remove the legacy modules and emitEntrypoints [FND-5564] (#5460) ([40435af](https://github.com/atlanhq/application-sdk/commit/40435af))
+
+## [0.41.0] - 2026-12-08
+
+### Features
+
+- add a typed ConnectionTreeSelector widget [FND-5550] (#5209) ([8962430](https://github.com/atlanhq/application-sdk/commit/8962430))
+- warn at eval time on legacy modules and emitEntrypoints [FND-5547] (#5203) ([d51370e](https://github.com/atlanhq/application-sdk/commit/d51370e))
+
+### Bug fixes
+
+- replace emitEntrypoints = false with the generated entrypoints block [FND-5552] (#5202) ([200e5b0](https://github.com/atlanhq/application-sdk/commit/200e5b0))
+
 ## [0.40.0] - 2026-12-01
 
 ### Breaking changes

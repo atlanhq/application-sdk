@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+import msgspec
 import pytest
 from fastapi.testclient import TestClient
 
@@ -96,7 +96,9 @@ class TestManifestEndpoint:
                 }
             },
         }
-        (tmp_path / "manifest.json").write_text(__import__("json").dumps(manifest_data))
+        (tmp_path / "manifest.json").write_text(
+            msgspec.json.encode(manifest_data).decode()
+        )
 
         original = svc_module.CONTRACT_GENERATED_DIR
         svc_module.CONTRACT_GENERATED_DIR = tmp_path
@@ -127,7 +129,9 @@ class TestManifestEndpoint:
                 }
             },
         }
-        (tmp_path / "manifest.json").write_text(__import__("json").dumps(manifest_data))
+        (tmp_path / "manifest.json").write_text(
+            msgspec.json.encode(manifest_data).decode()
+        )
 
         original_dir = svc_module.CONTRACT_GENERATED_DIR
         original_dep = svc_module.DEPLOYMENT_NAME
@@ -166,7 +170,9 @@ class TestManifestEndpoint:
                 }
             },
         }
-        (tmp_path / "manifest.json").write_text(__import__("json").dumps(manifest_data))
+        (tmp_path / "manifest.json").write_text(
+            msgspec.json.encode(manifest_data).decode()
+        )
 
         original_dir = svc_module.CONTRACT_GENERATED_DIR
         original_dep = svc_module.DEPLOYMENT_NAME
@@ -207,7 +213,9 @@ class TestManifestEndpoint:
                 }
             },
         }
-        (tmp_path / "manifest.json").write_text(json.dumps(manifest_data))
+        (tmp_path / "manifest.json").write_text(
+            msgspec.json.encode(manifest_data).decode()
+        )
         monkeypatch.setenv("ATLAN_APPLICATION_NAME", "dbt-v3")
         monkeypatch.setenv("ATLAN_DEPLOYMENT_NAME", "prod")
 
@@ -242,7 +250,9 @@ class TestManifestEndpoint:
                 }
             },
         }
-        (tmp_path / "manifest.json").write_text(json.dumps(manifest_data))
+        (tmp_path / "manifest.json").write_text(
+            msgspec.json.encode(manifest_data).decode()
+        )
         monkeypatch.delenv("ATLAN_APPLICATION_NAME", raising=False)
         monkeypatch.setenv("ATLAN_DEPLOYMENT_NAME", "prod")
 
@@ -358,7 +368,7 @@ class TestManifestEndpoint:
                 }
             },
         }
-        (tmp_path / "manifest.json").write_text(__import__("json").dumps(disk_data))
+        (tmp_path / "manifest.json").write_text(msgspec.json.encode(disk_data).decode())
 
         manifest = self._make_manifest()
         app = create_app_handler_service(
@@ -420,12 +430,16 @@ class TestManifestEndpoint:
         crawler_dir = tmp_path / "crawler"
         crawler_dir.mkdir()
         (crawler_dir / "manifest.json").write_text(
-            json.dumps({"execution_mode": "automation-engine", "ep": "crawler"})
+            msgspec.json.encode(
+                {"execution_mode": "automation-engine", "ep": "crawler"}
+            ).decode()
         )
         miner_dir = tmp_path / "miner"
         miner_dir.mkdir()
         (miner_dir / "manifest.json").write_text(
-            json.dumps({"execution_mode": "automation-engine", "ep": "miner"})
+            msgspec.json.encode(
+                {"execution_mode": "automation-engine", "ep": "miner"}
+            ).decode()
         )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -467,7 +481,9 @@ class TestManifestEndpoint:
 
         # Flat layout: manifest at the ROOT, no per-entrypoint subdir.
         (tmp_path / "manifest.json").write_text(
-            json.dumps({"execution_mode": "linear", "source": "flat-root"})
+            msgspec.json.encode(
+                {"execution_mode": "linear", "source": "flat-root"}
+            ).decode()
         )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -497,12 +513,14 @@ class TestManifestEndpoint:
                 return _RoutingOutput()
 
         (tmp_path / "manifest.json").write_text(
-            json.dumps({"execution_mode": "linear", "source": "root"})
+            msgspec.json.encode({"execution_mode": "linear", "source": "root"}).decode()
         )
         crawler_dir = tmp_path / "crawler"
         crawler_dir.mkdir()
         (crawler_dir / "manifest.json").write_text(
-            json.dumps({"execution_mode": "automation-engine", "source": "ep"})
+            msgspec.json.encode(
+                {"execution_mode": "automation-engine", "source": "ep"}
+            ).decode()
         )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -632,7 +650,9 @@ class TestManifestEndpoint:
             ep_dir = tmp_path / ep_name
             ep_dir.mkdir()
             (ep_dir / "manifest.json").write_text(
-                json.dumps({"execution_mode": "automation-engine", "ep": ep_name})
+                msgspec.json.encode(
+                    {"execution_mode": "automation-engine", "ep": ep_name}
+                ).decode()
             )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -753,7 +773,9 @@ class TestManifestEndpoint:
             ep_dir = tmp_path / ep_name
             ep_dir.mkdir()
             (ep_dir / "manifest.json").write_text(
-                json.dumps({"execution_mode": "automation-engine", "ep": ep_name})
+                msgspec.json.encode(
+                    {"execution_mode": "automation-engine", "ep": ep_name}
+                ).decode()
             )
 
         original = svc_module.CONTRACT_GENERATED_DIR
@@ -787,12 +809,16 @@ class TestManifestEndpoint:
         contract_dir.mkdir(parents=True)
         # Root manifest — correct location for a simple app.
         (contract_dir / "manifest.json").write_text(
-            json.dumps({"execution_mode": "linear", "app_name": "simple-app"})
+            msgspec.json.encode(
+                {"execution_mode": "linear", "app_name": "simple-app"}
+            ).decode()
         )
         # A subdir manifest should NOT be found when no ?entrypoint= is provided.
         subdir = contract_dir / "run"
         subdir.mkdir()
-        (subdir / "manifest.json").write_text(json.dumps({"app_name": "wrong"}))
+        (subdir / "manifest.json").write_text(
+            msgspec.json.encode({"app_name": "wrong"}).decode()
+        )
 
         original = svc_module.CONTRACT_GENERATED_DIR
         svc_module.CONTRACT_GENERATED_DIR = contract_dir
@@ -823,12 +849,16 @@ class TestManifestEndpoint:
         contract_dir.mkdir(parents=True)
 
         # Simple-app root manifest.
-        (contract_dir / "manifest.json").write_text(json.dumps({"app_name": "simple"}))
+        (contract_dir / "manifest.json").write_text(
+            msgspec.json.encode({"app_name": "simple"}).decode()
+        )
         # Multi-entrypoint subdir manifests.
         for ep_name in ("crawler", "miner"):
             ep_dir = contract_dir / ep_name
             ep_dir.mkdir()
-            (ep_dir / "manifest.json").write_text(json.dumps({"app_name": ep_name}))
+            (ep_dir / "manifest.json").write_text(
+                msgspec.json.encode({"app_name": ep_name}).decode()
+            )
 
         original = svc_module.CONTRACT_GENERATED_DIR
         svc_module.CONTRACT_GENERATED_DIR = contract_dir
@@ -948,7 +978,9 @@ class TestServedManifestTaskQueueContract:
         """Write ``manifest`` to disk and fetch it back through the route."""
         from application_sdk.handler import service as svc_module
 
-        (contract_dir / "manifest.json").write_text(json.dumps(manifest))
+        (contract_dir / "manifest.json").write_text(
+            msgspec.json.encode(manifest).decode()
+        )
         monkeypatch.setattr(svc_module, "CONTRACT_GENERATED_DIR", contract_dir)
         app = create_app_handler_service(
             _TestHandler(), app_name="test-app", task_queue=task_queue
@@ -1003,7 +1035,9 @@ class TestServedManifestTaskQueueContract:
         monkeypatch.setenv("ATLAN_APPLICATION_NAME", "dbt")
         monkeypatch.setenv("ATLAN_DEPLOYMENT_NAME", "prod")
 
-        served = json.dumps(self._serve(manifest, tmp_path, monkeypatch))
+        served = msgspec.json.encode(
+            self._serve(manifest, tmp_path, monkeypatch)
+        ).decode()
 
         assert APP_NAME_TOKEN not in served
         assert DEPLOYMENT_NAME_TOKEN not in served
@@ -1035,7 +1069,9 @@ class TestServedManifestTaskQueueContract:
         )
 
         assert self._dig(body, path) == "custom-override-queue"
-        assert derive_task_queue("dbt", "prod") not in json.dumps(body)
+        assert (
+            derive_task_queue("dbt", "prod") not in msgspec.json.encode(body).decode()
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1060,7 +1096,9 @@ class TestEntrypointManifestResolution:
         ep_dir = contract_dir / "snowflake"
         ep_dir.mkdir(parents=True)
         manifest_data = {"execution_mode": "dag", "app_name": "snowflake-extractor"}
-        (ep_dir / "manifest.json").write_text(json.dumps(manifest_data))
+        (ep_dir / "manifest.json").write_text(
+            msgspec.json.encode(manifest_data).decode()
+        )
 
         original_dir = svc_module.CONTRACT_GENERATED_DIR
         svc_module.CONTRACT_GENERATED_DIR = contract_dir
@@ -1084,7 +1122,9 @@ class TestEntrypointManifestResolution:
         ep_dir = contract_dir / "ep1"
         ep_dir.mkdir(parents=True)
         manifest_data = {"task_queue": "{deployment_name}-queue"}
-        (ep_dir / "manifest.json").write_text(json.dumps(manifest_data))
+        (ep_dir / "manifest.json").write_text(
+            msgspec.json.encode(manifest_data).decode()
+        )
 
         original_dir = svc_module.CONTRACT_GENERATED_DIR
         original_dep = svc_module.DEPLOYMENT_NAME
@@ -1183,7 +1223,9 @@ class TestEntrypointManifestResolution:
         contract_dir = tmp_path / "generated"
         ep_dir = contract_dir / "snow"
         ep_dir.mkdir(parents=True)
-        (ep_dir / "manifest.json").write_text(json.dumps({"app_name": "snow-app"}))
+        (ep_dir / "manifest.json").write_text(
+            msgspec.json.encode({"app_name": "snow-app"}).decode()
+        )
 
         original_dir = svc_module.CONTRACT_GENERATED_DIR
         svc_module.CONTRACT_GENERATED_DIR = contract_dir
@@ -1202,7 +1244,7 @@ class TestEntrypointManifestResolution:
         contract_dir = tmp_path / "generated"
         contract_dir.mkdir(parents=True)
         (contract_dir / "manifest.json").write_text(
-            json.dumps({"execution_mode": "linear"})
+            msgspec.json.encode({"execution_mode": "linear"}).decode()
         )
 
         original_dir = svc_module.CONTRACT_GENERATED_DIR

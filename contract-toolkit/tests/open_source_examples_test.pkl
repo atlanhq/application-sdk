@@ -12,8 +12,6 @@ import "../examples/full/app.pkl" as fullApp
 import "../examples/minimal/app.pkl" as minimalApp
 import "../examples/publish-controls/app.pkl" as publishControlsApp
 import "../src/App.pkl" as App
-import "../src/Config.pkl"
-import "../src/NativeApp.pkl"
 
 local behindTheScenesAtlanYaml: String = behindTheScenesApp.output.files["atlan.yaml"].text
 
@@ -62,29 +60,7 @@ local helpTextOnlyApp = (App) {
     }
   }
 }
-local nativeHelpTextOnlyApp = (NativeApp) {
-  name = "native-helptext-import-token-test"
-  displayName = "Native HelpText Import Token Test"
-  icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
-  workflowTypeOverride = "NativeHelpTextImportTokenTestWorkflow"
-  hasCredentialConfig = false
-  hasPublishStep = false
-
-  uiConfig = new Config.UIConfig {
-    tasks {
-      ["Configuration"] {
-        inputs {
-          ["target"] = new Config.TextInput {
-            title = "Target"
-            helpText = importTokenHelpText
-          }
-        }
-      }
-    }
-  }
-}
 local helpTextOnlyInputPy: String = helpTextOnlyApp.output.files["app/generated/_input.py"].text
-local nativeHelpTextOnlyInputPy: String = nativeHelpTextOnlyApp.output.files["_input.py"].text
 local cardSplitAtlanYaml: String = cardSplitApp.output.files["atlan.yaml"].text
 local poolsAtlanYaml: String = poolsApp.output.files["atlan.yaml"].text
 
@@ -175,15 +151,15 @@ facts {
   }
 
   ["Full example emits isort-compatible SDK input imports"] {
-    // orjson (third-party) is the sanctioned JSON entrypoint (O001); the
+    // msgspec (third-party) is the sanctioned JSON entrypoint (O001); the
     // module-level logger backs the coercion validator's observable fallback
     // (E007). Both are emitted only because the full example has a
     // JSON-object-string coercion field. In an app `application_sdk` is
-    // third-party, so ruff sorts it into one block with orjson and pydantic.
+    // third-party, so ruff sorts it into one block with msgspec and pydantic.
     fullInputPy.contains(
       "from __future__ import annotations\n\n" +
       "from typing import Annotated, Any, ClassVar\n\n" +
-      "import orjson\n" +
+      "import msgspec\n" +
       "from application_sdk.contracts.types import FileReference, MaxItems\n" +
       "from application_sdk.credentials.ref import CredentialRef\n" +
       "from application_sdk.observability.logger_adaptor import get_logger\n" +
@@ -198,11 +174,11 @@ facts {
     fullInputPy.contains("    mapping_file: FileReference | None = None\n")
   }
 
-  ["JSON-object-string coercion uses orjson and logs its fallback"] {
-    // O001: orjson, not stdlib json. E007: the parse-failure fallback is
+  ["JSON-object-string coercion uses msgspec and logs its fallback"] {
+    // O001: msgspec, not stdlib json. E007: the parse-failure fallback is
     // logged (observable) rather than a silent return.
-    fullInputPy.contains("parsed = orjson.loads(stripped)")
-    fullInputPy.contains("except orjson.JSONDecodeError:")
+    fullInputPy.contains("parsed = msgspec.json.decode(stripped)")
+    fullInputPy.contains("except msgspec.DecodeError:")
     fullInputPy.contains("logger.debug(")
     !fullInputPy.contains("= json.loads(")
   }
@@ -310,10 +286,10 @@ facts {
   }
 
   ["Bundle example generates per-entrypoint artifacts under named subfolders"] {
-    bundleApp.output.files.containsKey("app/generated/crawler/crawler.json")
+    bundleApp.output.files.containsKey("app/generated/crawler/bundle-crawler.json")
     bundleApp.output.files.containsKey("app/generated/crawler/manifest.json")
     bundleApp.output.files.containsKey("app/generated/crawler/_input.py")
-    bundleApp.output.files.containsKey("app/generated/miner/miner.json")
+    bundleApp.output.files.containsKey("app/generated/miner/bundle-miner.json")
     bundleApp.output.files.containsKey("app/generated/miner/manifest.json")
     bundleApp.output.files.containsKey("app/generated/miner/_input.py")
     // Multi-entrypoint publish nodes also carry the 72h default timeout.
@@ -347,18 +323,6 @@ facts {
     !helpTextOnlyInputPy.contains("from typing import")
     !helpTextOnlyInputPy.contains("from pydantic import")
     !helpTextOnlyInputPy.contains("from application_sdk.contracts.types import")
-  }
-
-  ["Help text import tokens do not affect NativeApp.pkl SDK input imports"] {
-    nativeHelpTextOnlyInputPy.contains(importTokenHelpText)
-    nativeHelpTextOnlyInputPy.contains(
-      "from __future__ import annotations\n\n" +
-      "from application_sdk.templates.contracts import ExtractionInput\n\n\n" +
-      "class AppInputContract(ExtractionInput):"
-    )
-    !nativeHelpTextOnlyInputPy.contains("from typing import")
-    !nativeHelpTextOnlyInputPy.contains("from pydantic import")
-    !nativeHelpTextOnlyInputPy.contains("from application_sdk.contracts.types import")
   }
 
   ["Bundle example hoists shared credential configmap to app/generated root"] {
@@ -440,5 +404,4 @@ facts {
     deployYaml.contains("keda:")
     deployYaml.contains("pools:")
   }
-
 }

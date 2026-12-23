@@ -116,7 +116,7 @@ jobs:
     steps:
       - name: Mint fleet App token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
@@ -165,7 +165,7 @@ jobs:
         id: app-token
         # Owner-scoped (not per-repo): each matrix job mints its own token, so
         # API budgets stay isolated.
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
@@ -245,20 +245,24 @@ jobs:
 
       # Provides `uv`/`uvx` — used by Renovate's native uv manager to refresh
       # uv.lock AND by the driver's `uvx ruff` formatting of generated Python.
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.10"
+          version: "0.13.16"
 
       # Version omitted deliberately — as it now is at every call site: the
       # action resolves the single pin in application_sdk/pkl_version.py, so no
       # workflow carries a literal of its own to drift silently (FND-1864).
       - uses: ./.github/actions/install-pkl
 
-      # Renovate 43 requires Node >=24.11 — newer than the ubuntu-latest default,
-      # so pin the runtime explicitly rather than relying on the preinstalled one.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      # Must satisfy the pinned CLI's `engines.node` (renovate@44.3.2: ^24.11.0).
+      # Outside it Renovate logs "Unsupported node environment detected" as an
+      # ERROR on every repo, still runs, then exits 1, so every fleet job goes
+      # red and hides the real per-repo errors. Node 26 needs renovate
+      # >=44.219.0. Renovate does not bump this on its own (renovate.json); move
+      # it together with the CLI pin below (FND-6531).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "26"
+          node-version: "24"
 
       - name: Install Renovate CLI
         # Exact pin for reproducibility; bump deliberately (Renovate releases
@@ -308,9 +312,13 @@ jobs:
         # Positional arg = the single repository this job handles. The consumer's
         # own renovate.json (extending renovate-config/default.json) is read as usual.
         #
-        # Tee'd so the guard below can read it. GitHub runs `run:` under
-        # `bash -e -o pipefail`, so Renovate's own non-zero exit still fails this
-        # step through the pipe — the guard covers the exit-0 failures only.
+        # Tee'd so the guard below can read it. `shell: bash` is what makes
+        # GitHub run this under `bash -eo pipefail`; a step with no `shell:` runs
+        # `bash -e` with no pipefail, and the step would take tee's exit 0. With
+        # it, Renovate's own non-zero exit fails this step through the pipe, and
+        # the guard covers the exit-0 failures only. Enforced by
+        # .github/scripts/tests/test_workflow_pipe_shell.py (FND-6157).
+        shell: bash
         run: renovate "$TARGET_REPO" 2>&1 | tee "$RENOVATE_LOG"
 
       # Renovate exits 0 after failing to enable auto-merge, so a sweep that

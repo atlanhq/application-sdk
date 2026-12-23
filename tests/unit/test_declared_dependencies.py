@@ -24,6 +24,7 @@ from pathlib import Path
 
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
+from packaging.version import Version
 
 ROOT = Path(__file__).resolve().parents[2]
 SDK_DIR = ROOT / "application_sdk"
@@ -43,7 +44,7 @@ IMPORT_DIST: dict[str, str] = {
     "opentelemetry": "opentelemetry-api",
     "opentelemetry.trace": "opentelemetry-api",
     "opentelemetry.metrics": "opentelemetry-api",
-    "opentelemetry._logs": "opentelemetry-api",
+    "opentelemetry.logs": "opentelemetry-api",
     "opentelemetry.context": "opentelemetry-api",
     "opentelemetry.exporter.otlp.proto.grpc": "opentelemetry-exporter-otlp-proto-grpc",
     "opentelemetry.exporter.prometheus": "opentelemetry-exporter-prometheus",
@@ -59,11 +60,9 @@ NAMESPACE_ROOTS = frozenset({"opentelemetry", "google", "azure"})
 #: typing_extensions arrived via pydantic and was declared anyway, because it is
 #: not part of pydantic's API.
 PROVIDED_BY: dict[str, str] = {
-    "starlette": "fastapi",  # fastapi re-exports and subclasses starlette
     "pydantic-core": "pydantic",  # pydantic's own core (PydanticCustomError, ...)
     "botocore": "boto3",  # boto3's exceptions and config types are botocore's
     "azure-core": "azure-identity",  # azure-identity credentials are azure-core types
-    "msgspec": "pyatlan",  # pyatlan_v9 assets are msgspec Structs
 }
 
 #: Imported only by code that runs inside the consuming app's environment,
@@ -79,10 +78,21 @@ CONSUMER_SUPPLIED: dict[str, str] = {
 #: Core dependencies with no import site, and why they are declared anyway.
 NO_IMPORT_SITE: dict[str, str] = {
     "atlan-application-sdk-api": "ships part of application_sdk/ itself",
+    "anyio": "published CVE floor on an httpx / starlette dependency",
     "authlib": "published CVE floor on a pyatlan dependency",
     "protobuf": "published CVE floor on a temporalio / opentelemetry dependency",
     "pyjwt": "published CVE floor on an azure-identity dependency",
     "python-multipart": "fastapi imports it for File/Form parsing; carries a CVE floor",
+    "urllib3": "published CVE floor on a requests (pyatlan) dependency",
+}
+
+#: CVE floors the SDK publishes, by distribution. Every core, constraint and
+#: api-wheel requirement for each must hold this floor, so a downgrade that moves
+#: all three together still fails (the parity tests only check they agree).
+PUBLISHED_CVE_FLOORS: dict[str, str] = {
+    "anyio": "4.14.2",
+    "python-multipart": "0.0.31",
+    "urllib3": "2.8.0",
 }
 
 #: Extra requirements with no import site, and why the extra carries them.
@@ -240,20 +250,60 @@ def test_every_uv_constraint_names_a_locked_package() -> None:
     assert not dead, f"[tool.uv].constraint-dependencies not in uv.lock: {dead}"
 
 
+def _floor_violations(reqs: list[str], floors: dict[str, str]) -> list[str]:
+    """Requirements for a floored distribution that admit a version below it."""
+    problems = []
+    for req in reqs:
+        parsed = Requirement(req)
+        floor = floors.get(canonicalize_name(parsed.name))
+        if floor is None:
+            continue
+        lows = [Version(s.version) for s in parsed.specifier if s.operator == ">="]
+        if not lows or max(lows) < Version(floor):
+            problems.append(f"{req!r} admits a version below {floor}")
+    return problems
+
+
+def test_published_cve_floors_hold_in_the_sdk_constraints_and_api_wheel() -> None:
+    root = _pyproject()
+    api = tomllib.loads(
+        (ROOT / "packages/api/pyproject.toml").read_text(encoding="utf-8")
+    )
+    core = root["project"]["dependencies"]
+    assert sorted(set(PUBLISHED_CVE_FLOORS) - _names(core)) == [], (
+        "a published CVE floor is not an SDK core dependency"
+    )
+    reqs = (
+        core
+        + root["tool"]["uv"].get("constraint-dependencies", [])
+        + api["project"]["dependencies"]
+    )
+    assert _floor_violations(reqs, PUBLISHED_CVE_FLOORS) == []
+
+
+def test_floor_violations_flags_a_lowered_or_missing_floor() -> None:
+    floors = {"anyio": "4.14.2"}
+    assert _floor_violations(["anyio>=4.14.2", "anyio>=5", "httpx>=0.1"], floors) == []
+    assert _floor_violations(["anyio>=4.14.1", "anyio<5"], floors) == [
+        "'anyio>=4.14.1' admits a version below 4.14.2",
+        "'anyio<5' admits a version below 4.14.2",
+    ]
+
+
 def test_module_imports_skip_type_checking_and_relative_imports() -> None:
     src = (
         "import yaml\n"
         "from . import sibling\n"
         "from typing import TYPE_CHECKING\n"
-        "if TYPE_CHECKING:\n    import pandas\nelse:\n    import orjson\n"
+        "if TYPE_CHECKING:\n    import pandas\nelse:\n    import msgspec\n"
         "def f():\n    from opentelemetry.sdk.trace import TracerProvider\n"
     )
     modules = _module_imports(ast.parse(src))
-    assert modules == ["yaml", "typing", "orjson", "opentelemetry.sdk.trace"]
+    assert modules == ["yaml", "typing", "msgspec", "opentelemetry.sdk.trace"]
     assert [_dist_for(m) for m in modules] == [
         "pyyaml",
         None,
-        "orjson",
+        "msgspec",
         "opentelemetry-sdk",
     ]
 
@@ -390,13 +440,13 @@ def test_guarded_imports_finds_imports_under_an_import_error_handler() -> None:
         "def f():\n    try:\n        from certifi import where\n"
         "    except (OSError, ModuleNotFoundError):\n        pass\n"
         "try:\n    import yaml\nexcept ValueError:\n    pass\n"
-        "try:\n    import orjson\nexcept ImportError:\n    pass\nelse:\n"
+        "try:\n    import msgspec\nexcept ImportError:\n    pass\nelse:\n"
         "    import pyarrow\n"
     )
     assert sorted(_guarded_imports(ast.parse(src))) == [
         (2, "rocksdict"),
         (7, "certifi"),
-        (15, "orjson"),
+        (15, "msgspec"),
     ]
 
 
@@ -417,11 +467,11 @@ def test_guarded_imports_resolves_aliased_import_error_handlers() -> None:
         "Absent = Gone\n"
         "try:\n    import rocksdict\nexcept Missing:\n    pass\n"
         "try:\n    import certifi\nexcept Absent:\n    pass\n"
-        "try:\n    import orjson\nexcept builtins.ImportError:\n    pass\n"
+        "try:\n    import msgspec\nexcept builtins.ImportError:\n    pass\n"
         "try:\n    import yaml\nexcept builtins.ValueError:\n    pass\n"
     )
     assert sorted(_guarded_imports(ast.parse(src))) == [
         (6, "rocksdict"),
         (10, "certifi"),
-        (14, "orjson"),
+        (14, "msgspec"),
     ]

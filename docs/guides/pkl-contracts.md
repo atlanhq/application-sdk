@@ -136,9 +136,14 @@ amends "@app-contract-toolkit/App.pkl"
 ```
 
 Everything else comes from the toolkit: set only what differs from the
-documented defaults. Do not import `Config.pkl`, `Credential.pkl` or
-`NativeApp.pkl` — they are legacy modules, and conformance flags contracts
-that use them. Widgets (`TextInput`, `SqlTree`, `CredentialInput`, `SageV2`, …)
+documented defaults. `App.pkl` is the only base: toolkit 1.0.0 removed
+`NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`, `Credential.pkl`,
+`Renderers.pkl` and the `emitEntrypoints` property, and a contract that uses one
+fails `pkl eval`. An app still on one is moving off a removed module; see
+[Removed in 1.0.0](https://github.com/atlanhq/application-sdk/blob/main/contract-toolkit/README.md#removed-in-100).
+A second credential config goes in `additionalCredentialConfigs` (on each
+entrypoint's `contract` in a multi-entrypoint bundle), not in a separate
+`Credential.pkl` contract. Widgets (`TextInput`, `SqlTree`, `CredentialInput`, `SageV2`, …)
 are re-exported from `App.pkl` and used unqualified.
 
 For a connector with credentials and a schema filter, start from the
@@ -155,12 +160,28 @@ the gate reports as stale:
 ```toml
 [tool.poe.tasks]
 generate.shell = """
+  set -e
   PKL="$(python -m application_sdk.dev.pkl path)"
   "$PKL" eval --project-dir contract -m . contract/app.pkl
-  uvx ruff check --fix --quiet --force-exclude app/generated/*.py
-  uvx ruff format --force-exclude app/generated/*.py
+  uvx ruff==0.17.8 check --fix --quiet --force-exclude app/generated
+  uvx ruff==0.17.8 format --force-exclude app/generated
 """
 ```
+
+- `set -e` makes a failed `pkl eval` fail the task. Without it the task's exit
+  status is the last ruff command's, so a contract that does not evaluate can
+  still report success.
+- Ruff is pinned to the version the SDK's regeneration uses
+  (`GENERATED_RUFF_VERSION` in `.github/scripts/pkl_contract_layout.py`). A
+  different ruff can format the generated Python differently.
+- Ruff is given the `app/generated` folder, not `app/generated/*.py`: a bundle
+  writes its Python under per-entrypoint subfolders, and a pattern that matches
+  no file makes ruff fail.
+- If the app still has a `contract/post-generate.sh`, the SDK's regeneration
+  runs it after the eval and before ruff, so add `sh contract/post-generate.sh`
+  after the eval line until the hook is removed. Do not add one to a new app:
+  hooks are being removed from the fleet, and their steps move into the
+  contract.
 
 Then run:
 
@@ -170,7 +191,10 @@ uv run poe generate
 
 Run it from the repo root. `--project-dir contract` is required: pkl looks
 for `PklProject` in the current directory, not next to the module. Do not
-move `_input.py` out of `app/generated/` afterwards.
+move `_input.py` out of `app/generated/` afterwards. In a multi-entrypoint
+app each entry point's `_input.py` is generated into
+`app/generated/<entrypoint_snake>/` (`usage-stats` → `usage_stats`), which
+Python can import, so no copy in another package is needed.
 
 ## Generated Python Is Lint-Clean
 

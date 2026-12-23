@@ -15,9 +15,6 @@ import "fixtures/popularity_default.pkl" as appFixture
 import "fixtures/app_appname_collision_publish.pkl" as collisionPublishFixture
 import "fixtures/app_appname_collision_generic.pkl" as collisionGenericFixture
 import "../src/App.pkl" as App
-import "../src/NativeApp.pkl" as NativeApp
-import "../src/Config.pkl"
-import "../src/Connectors.pkl"
 
 local dag =
   let (text = appFixture.output.files["app/generated/manifest.json"].text)
@@ -151,22 +148,5 @@ facts {
   // three refusals above and prove nothing about the reserved name.
   ["a non-reserved property name still generates (control)"] {
     render(withProperty("source-app-name")).containsKey("app/generated/manifest.json")
-  }
-
-  // NativeApp.pkl must not drift from App.pkl on this rule.
-  ["NativeApp.pkl refuses the reserved name too"] {
-    err((NativeApp) {
-      name = "reserved-appname-native"
-      connector = Connectors.POSTGRES
-      icon = "https://example.com/icon.svg"
-      workflowType = "PostgresWorkflow"
-      uiConfig = new Config.UIConfig {
-        tasks {
-          ["Configuration"] {
-            inputs { ["app-name"] = new Config.TextInput { title = "App Name"; placeholderText = "x" } }
-          }
-        }
-      }
-    }).contains("uses the reserved name")
   }
 }

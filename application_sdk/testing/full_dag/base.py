@@ -541,7 +541,7 @@ class BaseFullDAGE2ETest:
         """
         from pathlib import Path  # noqa: PLC0415 — cold path: only at bootstrap
 
-        import orjson  # noqa: PLC0415 — cold path: only at bootstrap
+        import msgspec  # noqa: PLC0415 — cold path: only at bootstrap
 
         path = Path(self.manifest_path)
         if not path.is_absolute():
@@ -556,7 +556,7 @@ class BaseFullDAGE2ETest:
                 ),
                 resource_identifier=str(path),
             )
-        manifest = orjson.loads(path.read_bytes())
+        manifest = msgspec.json.decode(path.read_bytes())
         dag = manifest.get("dag")
         if not isinstance(dag, dict) or not dag:
             raise ManifestDagMissingError(
@@ -597,7 +597,7 @@ class BaseFullDAGE2ETest:
         # we do them in-process so the published seed has concrete
         # values the worker can act on).
         mustache_subs = self._mustache_substitutions()
-        for name, node in dag.items():
+        for node in dag.values():
             inputs = node.get("inputs")
             if not isinstance(inputs, dict):
                 continue

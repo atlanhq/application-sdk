@@ -14,8 +14,9 @@ Test structure per rule:
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
+
+import msgspec
 
 from conformance.suite.checks.entrypoint import SERIES, discover, main, scan_text
 from conformance.suite.rules import get_rule
@@ -325,7 +326,7 @@ class TestP017TierAndDisposition:
                 str(sarif_file),
             ]
         )
-        report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+        report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
         p017_results = [r for r in report.runs[0].results if r.rule_id == "P017"]
         assert len(p017_results) >= 1
         assert all(derive_disposition(r) == Disposition.WARNING for r in p017_results)
@@ -489,7 +490,7 @@ class TestP018TierAndDisposition:
                 str(sarif_file),
             ]
         )
-        report = SarifReport.model_validate(json.loads(sarif_file.read_text()))
+        report = SarifReport.model_validate(msgspec.json.decode(sarif_file.read_text()))
         p018_results = [r for r in report.runs[0].results if r.rule_id == "P018"]
         assert len(p018_results) >= 1
         assert all(derive_disposition(r) == Disposition.WARNING for r in p018_results)
