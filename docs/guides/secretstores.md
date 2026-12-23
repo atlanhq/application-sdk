@@ -247,6 +247,6 @@ The platform will retrieve and inject the credential values at workflow start ti
 - **Access denied**: The IAM role used by the Dapr sidecar must have `secretsmanager:GetSecretValue` permission for the secret ARN.
 - **Wrong region**: The region in the Dapr component config must match the secret's region.
 - **Key name mismatch**: Form field key names must exactly match the keys inside the AWS secret.
-- **Stale cache**: Dapr caches secrets for a configurable TTL. Rotate secrets and wait for the cache to expire, or restart the Dapr sidecar.
+- **Old value after rotation**: the SDK reads agent credentials from the secret store each time it resolves them, and Dapr secret stores do not cache, so the next resolve after a rotation gets the new value. Values read once at start are the exception: an env-var-backed secret store, and `secretKeyRef` fields in Dapr components. For those, rotate the secret, then restart the worker and its Dapr sidecar.
 
 Check AWS CloudTrail for access-denied audit events.
