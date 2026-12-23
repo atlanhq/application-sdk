@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from typing_extensions import deprecated
 
 from application_sdk._runtime.offload import run_in_thread
+from application_sdk.common.atomic import classify_disk_full_oserror
 from application_sdk.common.incremental.helpers import (
     copy_directory_parallel,
     count_json_files_recursive,
@@ -62,6 +63,7 @@ from application_sdk.constants import (
     INCREMENTAL_DIFF_SUBPATH_TEMPLATE,
     TRANSFORMED_SUBDIR,
 )
+from application_sdk.errors import DiskFullError
 from application_sdk.execution import get_object_store_prefix
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.storage._concurrency import _run_drained
@@ -168,17 +170,68 @@ async def materialize_previous_state(
     detect deletions and backfill cannot detect tables new to the filter, so
     the task must fail and retry rather than proceed without it.
 
+    The one exception is a full local volume: the download landed nothing
+    because the worker's own disk is full, not because the object store is
+    unavailable, so it is raised as the typed disk-full error (with its
+    "free or expand the volume" remediation) rather than as a state-download
+    failure.
+
     Raises:
-        StateDownloadError: If the probe or a download fails.
+        DiskFullError: If writing the downloaded state hits a full local
+            volume (``SdrDiskFullError`` on a Self-Deployed Runtime agent).
+        StateDownloadError: If the probe or a download fails for any other
+            reason.
     """
     try:
         if snapshot is None:
             snapshot = await store.probe()
         logger.info("Materializing previous state from %s", store.s3_prefix)
         return await store.materialize(snapshot, dest)
-    # conformance: ignore[E004] re-raises as typed StateDownloadError; exception propagates to caller
+    except DiskFullError:
+        raise
+    # conformance: ignore[E004] re-raises as typed DiskFullError or StateDownloadError; exception propagates to caller
     except Exception as e:
-        raise StateDownloadError(cause=e) from e
+        disk_full, already_typed = _disk_full_in_chain(e)
+        if disk_full is None:
+            raise StateDownloadError(cause=e) from e
+        if already_typed:
+            # Keep its own cause: chaining it ``from e`` would make it the
+            # cause of an exception that already wraps it (a cause cycle).
+            raise disk_full from disk_full.__cause__
+        raise disk_full from e
+
+
+def _disk_full_in_chain(exc: BaseException) -> tuple[DiskFullError | None, bool]:
+    """Find a full local volume anywhere in *exc*'s cause chain.
+
+    A download client may wrap the ``OSError`` it hit while writing, so the
+    ``__cause__``/``__context__`` chain is walked rather than only *exc*. A
+    concurrent fan-out may also surface it as a leaf of an exception group, so
+    each group's ``.exceptions`` are walked too.
+    Returns the typed disk-full error and whether it was already in the chain
+    (``True``) or was just built from a disk-full ``OSError`` (``False``);
+    ``(None, False)`` when the chain holds neither.
+    """
+    seen: set[int] = set()
+    pending: list[BaseException] = [exc]
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, DiskFullError):
+            return current, True
+        typed = classify_disk_full_oserror(current)
+        if typed is not None:
+            return typed, False
+        # Pushed in reverse so the cause chain is searched before group
+        # leaves, and leaves in their raised order.
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(reversed(current.exceptions))
+        linked = current.__cause__ or current.__context__
+        if linked is not None:
+            pending.append(linked)
+    return None, False
 
 
 @deprecated(
