@@ -205,21 +205,32 @@ def _disk_full_in_chain(exc: BaseException) -> tuple[DiskFullError | None, bool]
     """Find a full local volume anywhere in *exc*'s cause chain.
 
     A download client may wrap the ``OSError`` it hit while writing, so the
-    ``__cause__``/``__context__`` chain is walked rather than only *exc*.
+    ``__cause__``/``__context__`` chain is walked rather than only *exc*. A
+    concurrent fan-out may also surface it as a leaf of an exception group, so
+    each group's ``.exceptions`` are walked too.
     Returns the typed disk-full error and whether it was already in the chain
     (``True``) or was just built from a disk-full ``OSError`` (``False``);
     ``(None, False)`` when the chain holds neither.
     """
     seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
+    pending: list[BaseException] = [exc]
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
         seen.add(id(current))
         if isinstance(current, DiskFullError):
             return current, True
         typed = classify_disk_full_oserror(current)
         if typed is not None:
             return typed, False
-        current = current.__cause__ or current.__context__
+        # Pushed in reverse so the cause chain is searched before group
+        # leaves, and leaves in their raised order.
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(reversed(current.exceptions))
+        linked = current.__cause__ or current.__context__
+        if linked is not None:
+            pending.append(linked)
     return None, False
 
 
