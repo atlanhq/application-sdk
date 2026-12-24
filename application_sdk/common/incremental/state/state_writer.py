@@ -187,18 +187,31 @@ async def materialize_previous_state(
             snapshot = await store.probe()
         logger.info("Materializing previous state from %s", store.s3_prefix)
         return await store.materialize(snapshot, dest)
-    except DiskFullError:
-        raise
     # conformance: ignore[E004] re-raises as typed DiskFullError or StateDownloadError; exception propagates to caller
     except Exception as e:
-        disk_full, already_typed = _disk_full_in_chain(e)
-        if disk_full is None:
-            raise StateDownloadError(cause=e) from e
-        if already_typed:
-            # Keep its own cause: chaining it ``from e`` would make it the
-            # cause of an exception that already wraps it (a cause cycle).
-            raise disk_full from disk_full.__cause__
-        raise disk_full from e
+        _raise_if_disk_full(e)
+        raise StateDownloadError(cause=e) from e
+
+
+def _raise_if_disk_full(exc: Exception) -> None:
+    """Raise the typed disk-full error if *exc* is, or wraps, a full local volume.
+
+    Returns when it is neither, so an ``except Exception`` handler calls this
+    before wrapping *exc* in its own type.
+
+    Raises:
+        DiskFullError: The one already in the chain, or one built from a
+            disk-full ``OSError`` (``SdrDiskFullError`` on a Self-Deployed
+            Runtime agent).
+    """
+    disk_full, already_typed = _disk_full_in_chain(exc)
+    if disk_full is None:
+        return
+    if already_typed:
+        # Keep its own cause: chaining it ``from exc`` would make it the
+        # cause of an exception that already wraps it (a cause cycle).
+        raise disk_full from disk_full.__cause__
+    raise disk_full from exc
 
 
 def _disk_full_in_chain(exc: BaseException) -> tuple[DiskFullError | None, bool]:

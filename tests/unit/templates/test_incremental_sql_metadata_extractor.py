@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import errno
+import os
 import warnings
 from typing import ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -19,6 +21,7 @@ from application_sdk.common.incremental.marker import MarkerPair, MarkerPersistR
 from application_sdk.common.incremental.state.store import CurrentStateSnapshot
 from application_sdk.contracts.base import Input, Output
 from application_sdk.contracts.types import ConnectionAttributes, ConnectionRef
+from application_sdk.errors import DiskFullError, SdrDiskFullError
 from application_sdk.errors.leaves import UnimplementedError
 from application_sdk.templates._template_errors import SqlOutputPathMissingError
 from application_sdk.templates.contracts.incremental_sql import (
@@ -1099,6 +1102,51 @@ class TestWriteCurrentStateInlineImports:
                     self._make_input(output_path=str(tmp_path))
                 )
             assert excinfo.value.code == "INTERNAL_INCREMENTAL_STATE_WRITE"
+
+    async def _raised_when_snapshot_fails(
+        self, tmp_path, exc: Exception
+    ) -> DiskFullError:
+        with (
+            patch(_PROBE, new=AsyncMock(return_value=_snapshot())),
+            patch(
+                _MATERIALIZE,
+                new=AsyncMock(side_effect=lambda store, dest, snapshot=None: dest),
+            ),
+            patch(
+                "application_sdk.common.incremental.state.state_writer.create_current_state_snapshot",
+                new=AsyncMock(side_effect=exc),
+            ),
+            patch(
+                "application_sdk.common.incremental.state.state_writer.download_transformed_data",
+                new=AsyncMock(return_value=tmp_path / "transformed"),
+            ),
+        ):
+            with pytest.raises(DiskFullError) as excinfo:
+                await self._extractor().write_current_state(
+                    self._make_input(output_path=str(tmp_path))
+                )
+        return excinfo.value
+
+    @pytest.mark.parametrize("sdr", [False, True])
+    async def test_bare_enospc_raises_disk_full(self, tmp_path, sdr) -> None:
+        """A step with no disk-full guard (a plain mkdir) is still typed."""
+        from application_sdk.common import atomic
+
+        enospc = OSError(
+            errno.ENOSPC,
+            "No space left on device",
+            os.path.join(atomic.TEMPORARY_PATH, "artifacts/current-state"),
+        )
+        with patch.object(atomic, "is_sdr_worker", return_value=sdr):
+            raised = await self._raised_when_snapshot_fails(tmp_path, enospc)
+
+        assert type(raised) is (SdrDiskFullError if sdr else DiskFullError)
+        assert raised.__cause__ is enospc
+
+    async def test_typed_disk_full_is_raised_unchanged(self, tmp_path) -> None:
+        disk_full = DiskFullError(message="no space left on device")
+
+        assert await self._raised_when_snapshot_fails(tmp_path, disk_full) is disk_full
 
 
 class TestResolveDatabasePlaceholdersDefault:

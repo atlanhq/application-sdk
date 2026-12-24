@@ -33,7 +33,7 @@ import hashlib
 import logging
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -45,7 +45,7 @@ from application_sdk._logging import get_logger
 from application_sdk._runtime.offload import run_in_thread
 from application_sdk._runtime.progress import current_progress_tracker
 from application_sdk.common._listing import PARTIAL_DIRNAME
-from application_sdk.common.atomic import ensure_free_space
+from application_sdk.common.atomic import disk_full_guard, ensure_free_space
 from application_sdk.storage._budget import transfer_budget
 from application_sdk.storage._locks import PathLockRegistry
 from application_sdk.storage._ops_errors import (
@@ -543,6 +543,27 @@ def _handle_chunk_failure(
     ) from exc
 
 
+@contextlib.contextmanager
+def _disk_full_as_storage_error(key: str) -> Iterator[None]:
+    """Re-raise a ``DiskFullError`` as the ``StorageDiskFullError`` naming *key*.
+
+    Also a ``StorageError``, so ``except StorageError:`` and the fan-out
+    unwrapping in ``_run_bounded`` still see it.
+    """
+    from application_sdk.errors import DiskFullError  # noqa: PLC0415
+
+    try:
+        yield
+    except DiskFullError as exc:
+        from application_sdk.storage.errors import (  # noqa: PLC0415 — circular: storage/__init__.py loads sibling modules
+            StorageDiskFullError,
+        )
+
+        raise StorageDiskFullError.from_disk_full(exc, key=key) from (
+            exc.__cause__ or exc
+        )
+
+
 @keyword_only_after("key")
 async def download_file_chunked(
     key: str,
@@ -657,6 +678,7 @@ async def download_file_chunked(
 
     Raises:
         StorageNotFoundError: If *key* does not exist.
+        StorageDiskFullError: If the local volume has no room for the object.
         StorageError: If a chunk download or the disk write fails, a range came
             back short, or the object was rewritten during both the original
             and restarted attempt.
@@ -697,7 +719,9 @@ async def download_file_chunked(
         key = normalize_key(key)
 
     path = Path(local_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    # Guarded: a full volume can fail here, before the free-space check below.
+    with _disk_full_as_storage_error(key), disk_full_guard(path, operation="download"):
+        path.parent.mkdir(parents=True, exist_ok=True)
 
     async with _TRANSFER_LOCKS.guard(str(path)):
         return await _download_chunked_locked(
@@ -868,16 +892,8 @@ async def _download_chunked_locked(
         # fetch need room. A resume state stays on disk for the next attempt.
         offsets = list(range(0, size, chunk_size_bytes))
         remaining = size - sum(min(chunk_size_bytes, size - offsets[i]) for i in done)
-        from application_sdk.errors import DiskFullError  # noqa: PLC0415
-
-        try:
+        with _disk_full_as_storage_error(key):
             ensure_free_space(path, remaining, operation="download")
-        except DiskFullError as exc:
-            from application_sdk.storage.errors import (  # noqa: PLC0415 — circular: storage/__init__.py loads sibling modules
-                StorageDiskFullError,
-            )
-
-            raise StorageDiskFullError.from_disk_full(exc, key=key) from exc
 
         # Pre-allocate the in-flight ``.part`` file at the target size so lseek
         # can address any offset; the destination path is only written by the

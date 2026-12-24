@@ -66,7 +66,6 @@ from application_sdk.constants import (
     TRANSFORMED_SUBDIR,
 )
 from application_sdk.credentials.ref import _guid_credential_ref
-from application_sdk.errors import DiskFullError
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.templates._template_errors import (
     IncrementalSqlMetadataExtractorNotImplementedError,
@@ -860,6 +859,7 @@ class IncrementalSqlMetadataExtractor(SqlMetadataExtractor):
             get_persistent_s3_prefix,
         )
         from application_sdk.common.incremental.state.state_writer import (  # noqa: PLC0415 — circular: package __init__ loads sibling modules
+            _raise_if_disk_full,
             create_current_state_snapshot,
             download_transformed_data,
             materialize_previous_state,
@@ -976,12 +976,14 @@ class IncrementalSqlMetadataExtractor(SqlMetadataExtractor):
                 incremental_diff_files=result.incremental_diff_files,
             )
 
-        except DiskFullError:
-            # A full local volume is the volume owner's to fix: keep its typed
-            # code and audience rather than reporting it as an internal error.
-            raise
-        # conformance: ignore[E004] top-level task handler; re-raises as typed IncrementalStateWriteError after wrapping cause
+        # conformance: ignore[E004] top-level task handler; re-raises as typed DiskFullError or IncrementalStateWriteError after wrapping cause
         except Exception as e:
+            # A full local volume is the volume owner's to fix: raise it with
+            # its typed code and audience, not as an internal error. Several
+            # steps above write without a disk-full guard, so a bare OSError
+            # is typed here too.
+            _raise_if_disk_full(e)
+
             from application_sdk.templates._template_errors import (  # noqa: PLC0415
                 IncrementalStateWriteError,
             )
