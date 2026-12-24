@@ -38,6 +38,11 @@ local lineageNode = new App.LineageNode {
   sqlUnquotedCase = "upper"
   ignoreAllCase = false
 }
+local lineageNodeManifest = new json.Parser { useMapping = true }.parse(
+  (pipelineApp) { extraNodes { ["lineage"] = lineageNode } }
+    .output.files["app/generated/manifest.json"].text
+)
+local lineageArgs = lineageNodeManifest["dag"]["lineage"]["inputs"]["args"]
 
 facts {
   // -----------------------------------------------------------------------
@@ -140,6 +145,14 @@ facts {
   // no fact asserted these values, so a missing override went unnoticed.
   ["LineageNode defaults identify the lineage app"] {
     lineageNode.appName == "lineage"
+  }
+
+  // The Lineage app picks the connection caches itself, so neither the node nor
+  // a manifest rendered from it may carry cache_path.
+  ["LineageNode emits no cache_path"] {
+    !lineageNode.args.containsKey("cache_path")
+    lineageArgs["connector_name"] == "postgres"
+    !lineageArgs.containsKey("cache_path")
   }
 
   // LineagePublishNode intentionally dispatches to the general publish app

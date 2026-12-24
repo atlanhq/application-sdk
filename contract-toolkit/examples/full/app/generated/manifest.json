@@ -58,9 +58,7 @@
           "sql_key": "QUERY_TEXT",
           "catalog_key": "DATABASE_NAME",
           "schema_key": "SCHEMA_NAME",
-          "timestamp_key": "START_TIME",
           "mine_output_type": "json",
-          "parsing_mode": "fallback",
           "vendor_name": "postgres",
           "app_name": "query-intelligence"
         }

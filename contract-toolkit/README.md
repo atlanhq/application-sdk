@@ -315,6 +315,15 @@ The SDK names `App.pkl` needs to render `_input.py` without shadowing the SDK: t
 
 The module also holds the e2e and artifact names `App.pkl` copies from the SDK. `mustacheSubstitutionFields` and `sqlMustacheSubstitutionFields` are the fields of the SDK's two substitution parents, which a generated `_e2e_substitutions.py` never redeclares; CI checks they equal the SDK models' fields. `e2eBaseAttributes` are the class attributes a generated `_e2e_base.py` may assign: `App.pkl` refuses to emit any other, CI checks each is declared on `BaseE2ETest`, and it checks every name a generated base assigns is declared on its SDK base class. `e2eConnectionCategoryDefault` is `BaseE2ETest.connection_category`'s default, which the base leaves out. `artifactFieldTypes`, `artifactFieldTypesExtended` and `artifactFormats` must equal the SDK's `ARTIFACT_FIELD_TYPES`, `ARTIFACT_FIELD_TYPES_EXTENDED` and `ARTIFACT_FORMATS`, and `tests/artifact_schemas_test.pkl` checks the `ArtifactFieldType`, `ArtifactFieldTypeExtended` and `ArtifactFormat` typealiases accept exactly these.
 
+### Removed in 1.4.0
+
+app-contract-toolkit 1.4.0 removes the node properties the Query Intelligence and Lineage apps no longer read:
+
+- `QueryIntelligenceNode`: `timestampKey`, `parsingMode`, `extraFilter`, `columnsToPreserve`, `parserArtifactsKey`, `connectionCacheKey`, `instanceName`. The node no longer emits `timestamp_key`, `parsing_mode`, `extra_filter`, `columns_to_preserve`, `parser_artifacts_key`, `connection_cache_key` or `instance_name`.
+- `LineageNode`: `cachePath`. The node no longer emits `cache_path`; the Lineage app picks the connection caches from the run's catalog scope through JoeStar.
+
+A contract that still sets one of them fails `pkl eval` because the property no longer exists. Delete the line, then regenerate: the manifest loses the matching arg and nothing else.
+
 ### Changed in 1.2.0
 
 Names derive from the marketplace name (ADR-0026). Every contract generates the same output as on 1.1.0, plus a `names` block (one exception for DAG nodes, below). A contract that hand-sets a name differing from its derived value, most often a bundle tile contract with `name = "crawler"`, still generates it, and `pkl eval` prints a deprecation warning (`pkl: TRACE: warning = "App.pkl: deprecated (ADR-0026): …"`) naming the root contract's `legacy` entry that keeps it. Delete the name, or move it into `legacy`; a later major version refuses it. `legacyWorkflowTypes` and the top-level `argoPackageNames` / `argoTemplateName` are deprecated in favour of `legacy`, with the same warning. One intended output change: a DAG node that sets `taskQueue` but no `appName` now gets the `app_name` its queue derives (the app's step name, or a system app's) instead of `"automation-engine"`, and a node whose `appName` is a system app's step name (`power-query-parser`) runs on that app's queue (`atlan-powerquery-parser-…`) instead of one no worker serves. See [Names and `legacy`](#names-and-legacy) and the migration note in `docs/reference.md`.
