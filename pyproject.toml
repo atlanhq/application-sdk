@@ -185,6 +185,9 @@ mcp = [
     # can pass checks/dep-cooldown because renovate-lock-cooldown.yaml bounds
     # its relock (FND-5472); before that, the 3.x cap sat 83 days unliftable.
     "fastmcp>=4.2.3,<5.0.0",
+    # Published CVE floor: fastmcp is a wrapper that installs this package. Not
+    # core: only this extra installs it.
+    "fastmcp-slim>=4.2.11",  # GHSA-7mhg-vrpr-rxvq, GHSA-c2xp-w798-5c6j, GHSA-qj57-rjw3-rgx3
     # Published CVE floor: arrives via fastmcp -> pydantic[email] ->
     # email-validator. Not core: the SDK never imports it, and only this extra
     # installs it.
@@ -1076,6 +1079,7 @@ constraint-dependencies = [
     "pyyaml>=6.0.5",  # CVE-2026-142207
     "urllib3>=2.8.1",  # CVE-2026-141412, CVE-2026-141414, CVE-2026-141415
     "starlette>=1.11.2",  # CVE-2026-152758, CVE-2026-155725, CVE-2026-155940, CVE-2026-156195
+    "fastmcp-slim>=4.2.11",  # GHSA-7mhg-vrpr-rxvq, GHSA-c2xp-w798-5c6j, GHSA-qj57-rjw3-rgx3
 ]
 
 # packages/conformance is a workspace member, so this uv.lock is the only lock
