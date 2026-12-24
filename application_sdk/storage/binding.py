@@ -334,9 +334,9 @@ def read_binding_secret_refs(
     return BindingSecretRefs(
         secret_store=(component.get("auth") or {}).get("secretStore") or None,
         refs=[
-            _secret_ref_target(ref)
+            _secret_ref_target(item["secretKeyRef"])
             for item in metadata
-            if (ref := _secret_key_ref(item)) is not None
+            if "secretKeyRef" in item
         ],
     )
 
