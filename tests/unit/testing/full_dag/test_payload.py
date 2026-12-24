@@ -17,6 +17,7 @@ from application_sdk.testing.full_dag.payload import (
     DatabaseSpec,
     RunMode,
     build_ae_payload,
+    build_seed_dag,
 )
 
 _CONNECTION = ConnectionSpec(
@@ -253,3 +254,30 @@ def test_run_id_drives_uniqueness() -> None:
     )
     assert p1["metadata"]["name"] != p2["metadata"]["name"]
     assert p1["metadata"]["ae_workflow_slug"] != p2["metadata"]["ae_workflow_slug"]
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_seed_dag_omits_args_qi_and_lineage_no_longer_read() -> None:
+    dag = build_seed_dag(
+        connector_short_name="mysql",
+        extract_task_queue="atlan-mysql-agent-1",
+        connection=_CONNECTION,
+    )
+
+    qi_args = dag["qi"]["inputs"]["args"]
+    assert not {"timestamp_key", "parsing_mode"} & qi_args.keys()
+    assert "cache_path" not in dag["lineage-app"]["inputs"]["args"]
+
+
+def test_seed_dag_qi_parsing_mode_warns_and_is_ignored() -> None:
+    with pytest.warns(DeprecationWarning, match="qi_parsing_mode") as caught:
+        dag = build_seed_dag(
+            connector_short_name="mysql",
+            extract_task_queue="atlan-mysql-agent-1",
+            connection=_CONNECTION,
+            qi_parsing_mode="competitive",
+        )
+
+    notice = next(w for w in caught if "qi_parsing_mode" in str(w.message))
+    assert notice.filename == __file__
+    assert "parsing_mode" not in dag["qi"]["inputs"]["args"]
