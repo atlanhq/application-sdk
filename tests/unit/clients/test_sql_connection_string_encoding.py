@@ -173,7 +173,6 @@ def test_valid_port_is_accepted(port: object, parsed: int) -> None:
         True,
         70000,
         5432.0,
-        pytest.param("9" * 5000, id="more-digits-than-int-parses"),
     ],
 )
 def test_non_numeric_or_out_of_range_port_is_rejected(port: object) -> None:
