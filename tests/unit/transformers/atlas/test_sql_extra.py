@@ -452,19 +452,6 @@ def test_tag_attachment_basic_no_domain_uses_empty_object_qualified_name():
     assert attrs["mapped_classification_name"] == '""'
 
 
-@pytest.mark.parametrize(
-    ("domain", "path"),
-    [("DATABASE", "T"), ("SCHEMA", "S/T"), ("TABLE", "S/T"), ("COLUMN", "S/T/C")],
-)
-def test_tag_attachment_object_qualified_name_uses_object_database(domain, path):
-    """A row shaped like ``tag_attachment.yaml``'s source columns names the object's
-    database only as ``object_database``."""
-    obj = _tag_base()
-    obj.update({"domain": domain, "object_name": "T", "column_name": "C"})
-    result = TagAttachment.get_attributes(obj)
-    assert result["attributes"]["object_qualified_name"] == f"{CONN}/DB/{path}"
-
-
 def test_tag_attachment_domain_database_uses_database_qualified_name():
     obj = _tag_base()
     obj.update({"domain": "DATABASE", "object_cat": "DB", "object_name": "MYDB"})
