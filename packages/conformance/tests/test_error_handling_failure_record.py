@@ -69,6 +69,46 @@ def test_e004_still_fires_when_the_record_after_a_helper_call_is_unproven(
 
 
 @pytest.mark.parametrize(
+    "steps",
+    [
+        ("normalize(record)", "write_failure(path, record)"),
+        ("normalize(payload=record)", "write_failure(path, record)"),
+        ("normalize(error, record)", "write_failure(path, record)"),
+        ("record.pop('message', error)", "write_failure(path, record)"),
+        # the alias is the same object
+        ("alias = record", "normalize(alias)", "write_failure(path, record)"),
+    ],
+)
+def test_e004_still_fires_when_a_helper_may_have_stripped_the_record(
+    steps: tuple[str, ...],
+) -> None:
+    body = "\n        ".join(("record = {'message': str(error)}", *steps))
+    assert "E004" in _findings(_E004_RECORD_SKIP_WITH_PREFIX.format(record=body))
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        # no helper touches the record
+        ("write_failure(path, record)",),
+        # the writer reads the exception itself
+        ("normalize(record)", "write_failure(path, record, error)"),
+        # rebuilt from the exception after the helper
+        (
+            "normalize(record)",
+            "record = {'message': str(error)}",
+            "write_failure(path, record)",
+        ),
+    ],
+)
+def test_e004_no_finding_when_the_record_is_still_proven_after_a_helper(
+    steps: tuple[str, ...],
+) -> None:
+    body = "\n        ".join(("record = {'message': str(error)}", *steps))
+    assert "E004" not in _findings(_E004_RECORD_SKIP_WITH_PREFIX.format(record=body))
+
+
+@pytest.mark.parametrize(
     "record",
     [
         # the record never sees the exception

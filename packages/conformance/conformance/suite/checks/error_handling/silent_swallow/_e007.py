@@ -1066,6 +1066,13 @@ class E007Mixin:
             ):
                 # A context/helper call is not itself a durable record, but
                 # does not invalidate a writer that follows on this straight path.
+                # One that touches a carrier may strip the failure from it, or
+                # from a local aliasing it, so only the binding stays trusted.
+                if any(
+                    isinstance(inner, ast.Name) and inner.id in carriers
+                    for inner in ast.walk(call)
+                ):
+                    carriers.clear()
                 continue
             if (
                 isinstance(stmt, (ast.For, ast.AsyncFor))
@@ -1112,7 +1119,8 @@ class E007Mixin:
         built from it (``record = {... str(e) ...}``) — optionally ending in
         ``return`` / ``return None`` / ``continue``. A straight-line call that
         reads the binding or a tracked carrier is neutral, but never counts as
-        the record itself. Also allowed:
+        the record itself; after one that touches a carrier, the record must
+        read the binding directly or a local built from it since. Also allowed:
 
         - a ``for`` loop whose body only assigns (``record[attr] = val``);
         - an ``if`` whose every branch records (or follows a record), logs or
