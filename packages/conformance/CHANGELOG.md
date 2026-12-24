@@ -2,6 +2,16 @@
 
 All notable changes to `atlan-application-sdk-conformance` are documented here.
 
+## [0.69.1] - 2026-12-24
+
+### Bug fixes
+
+- E004 false positive on compliant code (1 repo) (#5816) ([de049e4](https://github.com/atlanhq/application-sdk/commit/de049e4))
+
+### Other changes
+
+- chore(deps): update dependency pyatlan to >=11.12.0,<12 (#5823) ([79e3045](https://github.com/atlanhq/application-sdk/commit/79e3045))
+
 ## [0.69.0] - 2026-12-22
 
 ### Features
