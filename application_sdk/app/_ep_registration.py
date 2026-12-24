@@ -394,8 +394,6 @@ def _build_entry_points(
                 message=f"Entry point '{ep.name}' on {cls.__name__}: "
                 f"output type {ep.output_type!r} must be a subclass of Output."
             )
-        if implicit_ep is not None and ep.name == "run" and len(explicit_eps) > 1:
-            ep = replace(ep, default=True)
         entry_points[ep.name] = ep
 
     # For @entrypoint-only apps with multiple entry points and no explicit default,

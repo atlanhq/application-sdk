@@ -719,38 +719,6 @@ class TestMixedEntrypointRegistration:
         assert resolved.name == "run"
         assert resolved.implicit is True
 
-    def test_decorated_run_stays_the_default_of_a_mixed_app(self) -> None:
-        """@entrypoint on run() itself keeps its default-precedence, so a start
-        request naming no entry point still resolves; workflow types do not move."""
-
-        class DecoratedRunMixedApp(App):
-            @entrypoint
-            async def extract(self, input: _AlphaInput) -> _AlphaOutput:
-                return _AlphaOutput()
-
-            @entrypoint
-            async def run(self, input: _RunInput) -> _RunOutput:
-                return _RunOutput()
-
-        class DecoratedRunOnlyApp(App):
-            @entrypoint
-            async def run(self, input: _RunInput) -> _RunOutput:
-                return _RunOutput()
-
-        registry = AppRegistry.get_instance()
-        mixed = registry.get("decorated-run-mixed-app")
-        resolved = _resolve_default_entrypoint(mixed.entry_points)
-        assert resolved is not None
-        assert resolved.name == "run"
-        assert set(mixed.workflow_types) == {
-            "decorated-run-mixed-app:run",
-            "decorated-run-mixed-app:extract",
-        }
-
-        only = registry.get("decorated-run-only-app")
-        assert only.entry_points["run"].default is False
-        assert set(only.workflow_types) == {"decorated-run-only-app:run"}
-
     # ── Scenario 5: run() + @entrypoint(default=True) — must fail ────────
 
     def test_run_and_entrypoint_with_explicit_default_raises(self) -> None:
