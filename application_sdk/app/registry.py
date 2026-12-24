@@ -4,9 +4,10 @@ import os
 import types
 from collections.abc import Mapping
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, ClassVar
 
+from packaging.version import InvalidVersion, Version
 from typing_extensions import deprecated
 
 from application_sdk import _deprecation
@@ -198,6 +199,14 @@ class AppVersionAlreadyRegisteredError(AppAlreadyRegisteredError):
     version: str | None = None
 
 
+def _version_order(version: str) -> tuple[bool, Version | str]:
+    """Sort key for app versions; one that is not a valid version sorts first."""
+    try:
+        return True, Version(version)
+    except InvalidVersion:
+        return False, version
+
+
 class AppRegistry:
     """Registry for App discovery and registration.
 
@@ -321,9 +330,7 @@ class AppRegistry:
                 raise _app_not_registered(name, version)
             return versions[version]
 
-        # Return latest version (simple string sort - semver would be better)
-        latest_version = sorted(versions.keys())[-1]
-        return versions[latest_version]
+        return versions[max(versions, key=_version_order)]
 
     @deprecated(
         "AppRegistry.get_all_versions is deprecated; use AppRegistry.get(name, "
@@ -438,23 +445,9 @@ class AppRegistry:
             version: Version to deprecate.
             message: Optional deprecation message.
         """
-        metadata = self.get(name, version)
-        # Create new metadata with deprecated flag
-        # (AppMetadata is frozen, so we create a new instance)
-        new_metadata = AppMetadata(
-            name=metadata.name,
-            version=metadata.version,
-            app_cls=metadata.app_cls,
-            input_type=metadata.input_type,
-            output_type=metadata.output_type,
-            description=metadata.description,
-            tags=metadata.tags,
-            entry_points=metadata.entry_points,
-            legacy_workflow_types=metadata.legacy_workflow_types,
-            deprecated=True,
-            deprecation_message=message,
+        self._apps[name][version] = replace(
+            self.get(name, version), deprecated=True, deprecation_message=message
         )
-        self._apps[name][version] = new_metadata
 
 
 @dataclass(kw_only=True)
