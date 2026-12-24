@@ -128,7 +128,7 @@ workflows = [
 # SQL connectors: SqlMetadataExtractor, SqlQueryExtractor, and any SQL-based connector
 sql = [
     "pandas>=2.2.3,<4.0.0",
-    "pyarrow>=23.0.1,<27.0.0",
+    "pyarrow>=27.0.0,<27.1.0",
     "sqlalchemy[asyncio]>=2.0.42,<3.0.0",
     "duckdb>=1.1.3,<1.6.0",
 ]
@@ -238,7 +238,7 @@ sqlalchemy = [
 # Deprecated shim, removed in v4.0.0: a subset of [sql]. Use [sql] instead.
 pandas = [
     "pandas>=2.2.3,<4.0.0",
-    "pyarrow>=23.0.1,<27.0.0",
+    "pyarrow>=27.0.0,<27.1.0",
 ]
 
 # Development dependencies - Install using: uv sync --group dev
