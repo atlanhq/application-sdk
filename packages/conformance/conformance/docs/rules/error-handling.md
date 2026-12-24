@@ -279,9 +279,13 @@ Also exempt, each a shape where a WARNING would be wrong:
   `failure`/`residual` and a write verb (`write`, `record`, `store`, `persist`, `save`)
   — directly or through a local built from it (`record = {"message": str(e)}`), in a
   handler of assignments, logs, assign-only `for` loops and `if` blocks whose every
-  branch records (or follows a record) and returns any value, ending in a per-item
-  `return None` or `continue`, or in an empty literal (`return []`) when a WARNING/ERROR
-  also logged the binding through a sanitizer;
+  branch records (or follows a record) and returns any value. A straight-line call that
+  reads the binding or a tracked local may also occur in the handler, but is not itself
+  evidence of a record, and may have changed a tracked local it touches: a later writer
+  must then read the binding, or a local built from it after that call. Every path must
+  still reach the durable writer before ending in a per-item `return None` or
+  `continue`, or in an empty literal (`return []`) when a WARNING/ERROR also logged the
+  binding through a sanitizer;
 - a typed failure recorded as a preflight check row: after optional constant
   assignments, the handler's only statement calls a nested helper of the enclosing
   function, passing the binding wrapped in a same-class method annotated to return an

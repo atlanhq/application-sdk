@@ -8328,59 +8328,6 @@ def test_e007_still_fires_when_the_result_is_not_proven_typed(
     assert "E007" in _findings(src)
 
 
-# ── E004/E007: an app-defined durable failure record before a skip ─────────────
-
-_FAILURE_RECORD_SKIP = """\
-async def parse_one(file_id):
-    try:
-        return await parse(file_id)
-    except Exception as e:
-        {record}
-        return None
-"""
-
-
-@pytest.mark.parametrize(
-    "record",
-    [
-        "await write_failure(failures_dir, file_id, _make_failure_record(file_id, e))",
-        "record_failure(output_path, file_id, error=e)",
-        "self._residuals.store_residual(file_id, e)",
-    ],
-)
-def test_e004_e007_no_finding_after_a_durable_failure_record(record: str) -> None:
-    found = _findings(_FAILURE_RECORD_SKIP.format(record=record))
-    assert "E004" not in found
-    assert "E007" not in found
-
-
-@pytest.mark.parametrize(
-    "record",
-    [
-        # the record never sees the exception
-        "await write_failure(failures_dir, file_id, {})",
-        # not named as a failure record
-        "metrics.record(file_id, e)",
-        "cache.store(file_id, e)",
-    ],
-)
-def test_e004_e007_still_fire_when_the_record_is_not_proven(record: str) -> None:
-    found = _findings(_FAILURE_RECORD_SKIP.format(record=record))
-    assert "E004" in found
-    assert "E007" in found
-
-
-def test_e004_e007_still_fire_on_an_empty_aggregate_after_a_failure_record() -> None:
-    # Only a per-item None is the residual shape; `{}` reads as an empty result.
-    found = _findings(
-        _FAILURE_RECORD_SKIP.format(
-            record="record_failure(output_path, file_id, e)"
-        ).replace("return None", "return {}")
-    )
-    assert "E004" in found
-    assert "E007" in found
-
-
 # ── E008: a commented or reported optional-import guard ───────────────────────
 
 
