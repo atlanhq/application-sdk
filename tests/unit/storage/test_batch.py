@@ -241,6 +241,30 @@ class TestDeletePrefix:
         assert await _get_bytes("other/c.txt", store, normalize=False) == b"3"
         assert await _get_bytes("p/a.txt", store, normalize=False) is None
 
+    @pytest.mark.parametrize(
+        ("prefix", "bare", "survives"),
+        [
+            ("a/b/", b"data", True),
+            ("a/b/", b"", False),
+            ("a/b", b"data", False),
+        ],
+    )
+    @pytest.mark.parametrize("normalize", [True, False])
+    async def test_object_at_the_bare_key(
+        self, store, prefix: str, bare: bytes, survives: bool, normalize: bool
+    ) -> None:
+        """``a/b/`` names a directory, so a data object at ``a/b`` is outside it;
+        a zero-byte marker, or the prefix ``a/b``, still covers that key."""
+        await _put("a/b", bare, store, normalize=False)
+        await _put("a/b/c.txt", b"child", store, normalize=False)
+
+        n = await delete_prefix(prefix, store, normalize=normalize)
+
+        assert n == (1 if survives else 2)
+        left = await _get_bytes("a/b", store, normalize=False)
+        assert left == (bare if survives else None)
+        assert await _get_bytes("a/b/c.txt", store, normalize=False) is None
+
     async def test_empty_prefix_deletes_nothing(self, store) -> None:
         # No matches under "missing/"
         n = await delete_prefix("missing/", store, normalize=False)
