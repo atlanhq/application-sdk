@@ -16,9 +16,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from application_sdk.common import atomic
+from application_sdk.common.incremental.incremental_errors import StateDownloadError
 from application_sdk.common.incremental.state.state_writer import (
     materialize_previous_state,
 )
+from application_sdk.common.incremental.state.store import CurrentStateStore
 from application_sdk.errors import DiskFullError, SdrDiskFullError
 
 
@@ -80,6 +82,45 @@ async def test_wrapped_typed_disk_full_is_surfaced_unchanged(tmp_path: Path) -> 
     raised = await _raised_by(materialize_previous_state(store, tmp_path / "prev"))
 
     assert raised is disk_full
+
+
+async def test_enospc_in_exception_group_surfaces_as_disk_full(tmp_path: Path) -> None:
+    """The download fan-out raises a group when a leaf is not a StorageError."""
+    group = ExceptionGroup("downloads", [RuntimeError("sibling"), _enospc()])
+
+    raised = await _raised_by(
+        materialize_previous_state(_store_raising(group), tmp_path / "prev")
+    )
+
+    assert isinstance(raised, DiskFullError), type(raised).__name__
+
+
+async def test_other_failures_stay_state_download_errors(tmp_path: Path) -> None:
+    raised = await _raised_by(
+        materialize_previous_state(
+            _store_raising(RuntimeError("boom")), tmp_path / "prev"
+        )
+    )
+
+    assert isinstance(raised, StateDownloadError), type(raised).__name__
+
+
+async def test_store_types_a_full_volume_at_its_first_write(tmp_path: Path) -> None:
+    """``materialize`` itself names the step and the free space, not just the path."""
+    dest = tmp_path / "prev"
+    snapshot = MagicMock(_objects=(), keys=())
+
+    with patch.object(Path, "mkdir", side_effect=_enospc()):
+        raised = await _raised_by(
+            CurrentStateStore("persistent-artifacts/current-state").materialize(
+                snapshot, dest
+            )
+        )
+
+    assert isinstance(raised, DiskFullError), type(raised).__name__
+    assert raised.operation == "previous state download"
+    assert raised.path == str(dest)
+    assert raised.free_bytes is not None
 
 
 async def test_enospc_on_sdr_agent_surfaces_as_sdr_disk_full(tmp_path: Path) -> None:

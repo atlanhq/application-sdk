@@ -96,9 +96,9 @@ application_sdk/common/incremental/
 ### State writer (`state/state_writer.py`)
 
 - `materialize_previous_state(store, dest, snapshot=None)` — probe (unless
-  given a snapshot) and materialize; any failure is raised as
-  `StateDownloadError`, because a diff without the previous state cannot
-  detect deletions.
+  given a snapshot) and materialize; a full local volume is raised as
+  `DiskFullError`, and any other failure as `StateDownloadError`, because a
+  diff without the previous state cannot detect deletions.
 - `download_transformed_data(output_path)` — download this run's
   `transformed/` output.
 - `create_current_state_snapshot(...)` — table scope, copy entities into the

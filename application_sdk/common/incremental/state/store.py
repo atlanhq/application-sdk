@@ -56,6 +56,7 @@ import obstore
 
 from application_sdk._runtime.offload import run_in_thread
 from application_sdk.common._listing import prune_internal_dirs
+from application_sdk.common.atomic import disk_full_guard
 from application_sdk.common.incremental.helpers import get_persistent_s3_prefix
 from application_sdk.common.incremental.incremental_errors import (
     CurrentStateManifestError,
@@ -353,6 +354,7 @@ class CurrentStateStore:
         Raises:
             CurrentStateManifestError: If *snapshot* names keys the store no
                 longer holds (only when the snapshot was built by hand).
+            DiskFullError: If the local volume has no room for *dest*.
             StorageError: If a download fails.
             StorageIntegrityError: If an object does not match its sidecar.
         """
@@ -374,7 +376,10 @@ class CurrentStateStore:
             objects = [listing[k] for k in snapshot.keys]
 
         async with _MATERIALIZE_LOCKS.guard(str(dest)):
-            dest.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 — one mkdir of the materialize dest before an async download
+            # The first local write of the task, so the one a volume that is
+            # already full fails on.
+            with disk_full_guard(dest, operation="previous state download"):
+                dest.mkdir(parents=True, exist_ok=True)  # noqa: ASYNC240 — one mkdir of the materialize dest before an async download
             await _download_listed(
                 objects,
                 self._key_prefix,
