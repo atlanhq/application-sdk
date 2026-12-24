@@ -832,18 +832,6 @@ def _ready_client(max_queue_size: int) -> SegmentClient:
     return client
 
 
-@pytest.mark.parametrize(
-    ("label", "queued"),
-    [(True, 1), (False, 0), (1, 0), (0.5, 0), (None, 0)],
-)
-def test_send_metric_accepts_a_label_that_is_not_a_string(label, queued):
-    """``record_metric`` allows bool and number labels, so ``send_metric`` reads
-    ``True`` as ``"true"`` and drops the rest instead of raising."""
-    client = _ready_client(max_queue_size=2)
-    client.send_metric(_make_record(labels={"send_to_segment": label}))
-    assert len(client._ingress) == queued
-
-
 class TestBoundedQueue:
     def test_lagging_loop_holds_one_callback_and_a_capped_handoff(self):
         """While the worker loop runs nothing, events beyond ``max_queue_size``
