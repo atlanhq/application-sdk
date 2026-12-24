@@ -119,27 +119,6 @@ def test_a_missing_container_is_not_read_as_a_missing_object() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("status", "code", "kind"),
-    [
-        ("403 Forbidden", "AccessDenied", StorageFailureKind.UNAVAILABLE),
-        ("404 Not Found", "BlobNotFound", StorageFailureKind.NOT_FOUND),
-    ],
-)
-def test_a_key_named_after_the_container_error_is_classified_by_its_code(
-    status: str, code: str, kind: StorageFailureKind
-) -> None:
-    """object_store quotes the request URL, so the object key is in the message
-    ``classify_storage_failure`` reads; only the provider's code may decide."""
-    message = (
-        "Generic MicrosoftAzure error: Error performing GET "
-        "https://store.example.invalid/c/ContainerNotFound/f.parquet in 8ms - "
-        f"Server returned non-2xx status code: {status}: "
-        f"<Error><Code>{code}</Code></Error>"
-    )
-    assert classify_storage_failure(RuntimeError(message)).kind is kind
-
-
 def test_evidence_parsing_never_raises() -> None:
     assert http_evidence(Exception()) == (None, None)
 

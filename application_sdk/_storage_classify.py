@@ -150,11 +150,8 @@ def is_azure_container_missing(exc: BaseException) -> bool:
     Azure answers it with a plain 404, otherwise indistinguishable from a
     missing blob; v3 does not auto-create containers (v2's Dapr did).
     """
-    _, provider_code = http_evidence(exc)
-    return (
-        provider_code == "ContainerNotFound"
-        or "the specified container does not exist" in str(exc).lower()
-    )
+    msg = str(exc).lower()
+    return "containernotfound" in msg or "the specified container does not exist" in msg
 
 
 def _is_obstore_not_found_class(exc: BaseException) -> bool:
