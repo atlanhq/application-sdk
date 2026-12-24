@@ -283,23 +283,18 @@ _DURATION_UNITS = (
     "weeks|week|wks|wk|w|months|month|M|years|year|yrs|yr|y"
 )
 #: ASCII digits only: ``\d`` also matches other scripts' digits (``١``), which
-#: obstore rejects. Whitespace stays Unicode-aware, as obstore's is, except for
-#: the separators ``\x1c``-``\x1f``, which only Python counts as whitespace.
-_DURATION_SPACE = r"[^\S\x1c-\x1f]*"
-_DURATION = re.compile(
-    rf"{_DURATION_SPACE}(?:[0-9]+(?:\.[0-9]+)?{_DURATION_SPACE}"
-    rf"(?:{_DURATION_UNITS}){_DURATION_SPACE})+"
-)
+#: obstore rejects. Whitespace stays Unicode-aware, as obstore's is.
+_DURATION = re.compile(rf"(?:[0-9]+(?:\.[0-9]+)?\s*(?:{_DURATION_UNITS})\s*)+")
 
 
 def is_duration(value: str) -> bool:
     """True when *value* is a duration the object-store client parses.
 
     One or more ``<number><unit>`` terms (``30s``, ``1h 30m``, ``1.5h``), or
-    a bare ``0`` with no spaces around it. Any other number needs a unit, as the
-    client requires.
+    ``0``. A bare number has no unit and is rejected, as the client rejects it.
     """
-    return value == "0" or _DURATION.fullmatch(value) is not None
+    stripped = value.strip()
+    return stripped == "0" or _DURATION.fullmatch(stripped) is not None
 
 
 def env_duration(key: str, default: str, *, report: Reporter | None = None) -> str:
