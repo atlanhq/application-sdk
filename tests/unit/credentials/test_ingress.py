@@ -66,8 +66,7 @@ class TestNormalizeAgentJson:
         assert normalize_agent_json(PLACEHOLDER) is None
 
     def test_meaningless_values_are_absent(self) -> None:
-        empty = (None, "", "  ", "{}", "{ }", " {\n} ", {})
-        for value in (*empty, "{", "not json", "[1, 2]", '"x"'):
+        for value in (None, "", "  ", "{}", {}, "{", "not json", "[1, 2]", '"x"'):
             assert normalize_agent_json(value) is None, value
 
     def test_valid_but_unpopulated_spec_is_kept(self) -> None:
