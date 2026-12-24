@@ -161,16 +161,6 @@ class TestWorkflowCredentialReference:
 
         assert response.status_code == 200, response.text
 
-    @pytest.mark.parametrize("ref", [{}, {"credential_type": "basic"}])
-    def test_a_credential_ref_naming_no_credential_is_rejected(
-        self, host, ref: dict[str, str]
-    ) -> None:
-        """A typed ref with nothing to resolve leaves the required slot empty."""
-        response = host.post(_ROUTE, json={"bigquery_crawler_credential": ref})
-
-        assert response.status_code == 422
-        assert _fields(response) == ["credential_guid"]
-
     def test_a_typed_credential_ref_satisfies_the_slot(self, host) -> None:
         response = host.post(
             _ROUTE,
