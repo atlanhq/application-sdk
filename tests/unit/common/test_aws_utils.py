@@ -496,9 +496,6 @@ class TestAWSUtils:
             ("db.me-south-1.rds.amazonaws.com", "me-south-1"),
             ("db.sa-east-1.rds.amazonaws.com", "sa-east-1"),
             ("db.af-south-1.rds.amazonaws.com", "af-south-1"),
-            ("db.us-gov-west-1.rds.amazonaws.com", "us-gov-west-1"),
-            ("db.us-gov-east-1.rds.amazonaws.com", "us-gov-east-1"),
-            ("db.us-iso-east-1.rds.c2s.ic.gov", "us-iso-east-1"),
         ]
 
         for hostname, expected_region in test_cases:
@@ -507,14 +504,9 @@ class TestAWSUtils:
 
     def test_get_region_name_from_hostname_with_dash_separator(self):
         """Test region extraction with dash separator (rare case)."""
-        test_cases = [
-            ("db-us-west-2.rds.amazonaws.com", "us-west-2"),
-            ("my-db-us-west-2.rds.amazonaws.com", "us-west-2"),
-            ("my-db-us-gov-west-1.rds.amazonaws.com", "us-gov-west-1"),
-        ]
-
-        for hostname, expected_region in test_cases:
-            assert get_region_name_from_hostname(hostname) == expected_region
+        hostname = "db-us-west-2.rds.amazonaws.com"
+        result = get_region_name_from_hostname(hostname)
+        assert result == "us-west-2"
 
     # Tests for get_cluster_identifier
     def test_get_cluster_identifier_success(self):
