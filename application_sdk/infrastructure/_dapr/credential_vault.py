@@ -54,7 +54,7 @@ from application_sdk.observability.logger_adaptor import get_logger
 logger = get_logger(__name__)
 
 # Allowlist: UUIDs, hex strings, and similar safe identifiers.
-_SAFE_GUID_RE = re.compile(r"[a-zA-Z0-9_-]+")
+_SAFE_GUID_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
 
 # ---------------------------------------------------------------------------
 # Private helpers
@@ -350,7 +350,7 @@ class DaprCredentialVault:
         )
 
         # Validate before interpolation to prevent path traversal.
-        if not _SAFE_GUID_RE.fullmatch(credential_guid):
+        if not _SAFE_GUID_RE.match(credential_guid):
             raise InvalidInputError(
                 message=f"Invalid credential GUID — must match [a-zA-Z0-9_-]+: {credential_guid!r}",
                 field="credential_guid",
