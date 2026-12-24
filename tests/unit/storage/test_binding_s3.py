@@ -1099,3 +1099,77 @@ class TestS3CompatibilityKnobs:
             "objectstore", components_dir=components_dir
         )
         assert put_attrs is None
+
+
+# ---------------------------------------------------------------------------
+# Plain-HTTP transport warning
+# ---------------------------------------------------------------------------
+
+
+class TestS3PlainHttpWarning:
+    """A binding that talks plain HTTP warns once, naming the binding only."""
+
+    @pytest.mark.parametrize(
+        ("meta", "reason"),
+        [
+            ({"bucket": "b", "endpoint": "http://minio:9000"}, "http:// endpoint"),
+            ({"bucket": "b", "endpoint": "HTTP://minio:9000"}, "http:// endpoint"),
+            (
+                {"bucket": "b", "endpoint": "http://minio:9000", "disableSSL": "true"},
+                "http:// endpoint",
+            ),
+        ],
+    )
+    @patch("obstore.store.S3Store")
+    def test_warns_once_per_binding(
+        self,
+        mock_s3_cls: MagicMock,
+        tmp_path: Path,
+        meta: dict[str, str],
+        reason: str,
+    ) -> None:
+        components_dir = _write_component(
+            tmp_path, "objectstore", "bindings.aws.s3", meta
+        )
+        mock_s3_cls.return_value = MagicMock()
+        with patch("application_sdk.storage.binding._get_logger") as get_logger:
+            mock_logger = MagicMock()
+            get_logger.return_value = mock_logger
+            create_store_from_binding("objectstore", components_dir=components_dir)
+            create_store_from_binding("objectstore", components_dir=components_dir)
+
+        plain_http = [
+            c for c in mock_logger.warning.call_args_list if "plain HTTP" in c.args[0]
+        ]
+        assert len(plain_http) == 1
+        assert plain_http[0].args[1:] == ("objectstore", reason)
+        # The endpoint value never reaches the log record.
+        assert "minio" not in repr(plain_http[0])
+        # Behaviour is unchanged: obstore still gets allow_http.
+        assert mock_s3_cls.call_args.kwargs["client_options"]["allow_http"] is True
+
+    @pytest.mark.parametrize(
+        "meta",
+        [
+            {"bucket": "b", "endpoint": "https://minio:9000"},
+            # disableSSL only permits plain HTTP; these two still use TLS.
+            {"bucket": "b", "endpoint": "https://minio:9000", "disableSSL": "true"},
+            {"bucket": "b", "disableSSL": "true"},
+        ],
+    )
+    @patch("obstore.store.S3Store")
+    def test_tls_transport_does_not_warn(
+        self, mock_s3_cls: MagicMock, tmp_path: Path, meta: dict[str, str]
+    ) -> None:
+        components_dir = _write_component(
+            tmp_path, "objectstore", "bindings.aws.s3", meta
+        )
+        mock_s3_cls.return_value = MagicMock()
+        with patch("application_sdk.storage.binding._get_logger") as get_logger:
+            mock_logger = MagicMock()
+            get_logger.return_value = mock_logger
+            create_store_from_binding("objectstore", components_dir=components_dir)
+
+        assert not [
+            c for c in mock_logger.warning.call_args_list if "plain HTTP" in c.args[0]
+        ]

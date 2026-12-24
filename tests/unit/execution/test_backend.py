@@ -569,6 +569,54 @@ class TestCreateTemporalClient:
             await create_temporal_client(api_key="secret-token", connect_max_attempts=1)
         assert connect.await_args.kwargs["api_key"] == "secret-token"
 
+    @pytest.mark.parametrize(
+        ("api_key", "tls_enabled", "warns"),
+        [
+            ("s3cr3t-jwt", False, True),
+            ("", False, False),
+            (None, False, False),
+            ("s3cr3t-jwt", True, False),
+        ],
+    )
+    async def test_warns_when_auth_token_sent_without_tls(
+        self, api_key: str | None, tls_enabled: bool, warns: bool
+    ) -> None:
+        with (
+            mock.patch.object(backend_module, "_get_or_create_runtime"),
+            mock.patch(
+                "application_sdk.common.ssl_utils.get_custom_ca_cert_bytes",
+                return_value=None,
+            ),
+            mock.patch.object(
+                backend_module,
+                "_prefer_v4_target",
+                side_effect=lambda h: (h, None),
+            ),
+            mock.patch.object(
+                backend_module.Client,
+                "connect",
+                new=mock.AsyncMock(return_value=mock.MagicMock()),
+            ) as connect,
+            mock.patch.object(backend_module, "logger") as log,
+        ):
+            await create_temporal_client(
+                host="h:1",
+                api_key=api_key,
+                tls_enabled=tls_enabled,
+                connect_max_attempts=1,
+            )
+        # Logging only: the connect call is the same either way.
+        assert connect.await_count == 1
+        plaintext_token = [
+            c
+            for c in log.warning.call_args_list
+            if "ATLAN_TEMPORAL_TLS_ENABLED" in c.args[0]
+        ]
+        assert len(plaintext_token) == (1 if warns else 0)
+        # The token value itself is never logged, at any level.
+        if api_key:
+            assert api_key not in repr(log.mock_calls)
+
     async def test_tls_with_no_paths_uses_custom_ca_when_available(self) -> None:
         """Exercises inline imports of common.ssl_utils and temporalio.service."""
         with (

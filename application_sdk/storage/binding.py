@@ -26,6 +26,7 @@ import dataclasses
 import logging
 import os
 import re
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -154,6 +155,32 @@ _AZURE_AUTHORITY_HOSTS: dict[str, str] = {
 
 # Lazy logger — deferred to break circular import (observability ↔ storage).
 _get_logger = lazy_logger(__name__)
+
+#: Bindings already warned about for plain-HTTP transport. Stores are rebuilt
+#: per call on some paths (the observability sink), so the warning is once per
+#: binding name per process, not once per build.
+_PLAIN_HTTP_WARNED: set[str] = set()
+_PLAIN_HTTP_WARNED_LOCK = threading.Lock()
+
+
+def _warn_plain_http_once(name: str, reason: str) -> None:
+    """Warn, once per binding, that *name* talks to its store over plain HTTP.
+
+    *reason* names the metadata field that turned it on. The endpoint value is
+    never logged: on the secure k8s path it comes from the secret store.
+    """
+    with _PLAIN_HTTP_WARNED_LOCK:
+        if name in _PLAIN_HTTP_WARNED:
+            return
+        _PLAIN_HTTP_WARNED.add(name)
+    _get_logger().warning(
+        "Storage binding '%s' uses plain HTTP (%s): object data and request "
+        "signatures are not encrypted in transit. Use an https:// endpoint "
+        "unless this is a local development store.",
+        name,
+        reason,
+    )
+
 
 #: name -> (replacement, why). ``logger`` was a stdlib logger this module
 #: logged one line through; it now logs through the SDK logger only.
@@ -471,6 +498,11 @@ def _build_s3_config(
         )
         session_token = ""
 
+    # Only the endpoint's scheme selects plain HTTP. disableSSL sets obstore's
+    # allow_http, which permits it: an https:// endpoint, or none (AWS), stays TLS.
+    if endpoint.lower().startswith("http://"):
+        _warn_plain_http_once(name, "http:// endpoint")
+
     settings = S3StoreSettings(
         bucket=meta.get("bucket", ""),
         region=resolved_region,
@@ -602,11 +634,18 @@ def _build_azure_config(
     else:
         tenant_id = client_id = client_secret = ""
 
+    az_endpoint = _nonempty(meta, "endpoint")
+    use_emulator = _coerce_bool(meta.get("useEmulator", ""))
+    if use_emulator:
+        _warn_plain_http_once(name, "useEmulator=true")
+    elif az_endpoint.lower().startswith("http://"):
+        _warn_plain_http_once(name, "http:// endpoint")
+
     settings = AzureStoreSettings(
         container=meta.get("containerName", ""),
         account_name=meta.get("accountName", ""),
-        endpoint=_nonempty(meta, "endpoint"),
-        use_emulator=_coerce_bool(meta.get("useEmulator", "")),
+        endpoint=az_endpoint,
+        use_emulator=use_emulator,
         authority_host=authority_host,
         account_key=account_key,
         sas_key=sas_token,
