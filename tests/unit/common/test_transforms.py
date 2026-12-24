@@ -99,6 +99,10 @@ class TestExpandDottedKeys:
         result = expand_dotted_keys({"extra": "just-a-string", "extra.db": "x"})
         assert result["extra"] == "just-a-string"
 
+    def test_none_root_is_replaced_by_the_nested_dict(self):
+        result = expand_dotted_keys({"extra": None, "extra.db": "x"})
+        assert result == {"extra": {"db": "x"}}
+
     def test_merge_with_existing_dict(self):
         result = expand_dotted_keys({"extra": {"existing": "v"}, "extra.new_key": "v2"})
         assert result["extra"]["existing"] == "v"

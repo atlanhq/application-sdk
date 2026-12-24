@@ -600,9 +600,10 @@ def _checked_line(line: bytes, asset: object, entity_type: str | None) -> bytes:
     return line
 
 
-# An integer outside msgspec's 64-bit range has at least 20 digits. Checking the
-# bytes first keeps the common case (no such run) free of a second walk.
-_WIDE_INT_DIGITS = re.compile(rb"\d{20,}")
+# An integer outside msgspec's 64-bit range has at least 20 digits, or 19 after a
+# minus sign. Checking the bytes first keeps the common case (no such run) free of
+# a second walk.
+_WIDE_INT_DIGITS = re.compile(rb"\d{20,}|-\d{19}")
 _INT_RANGE = (-(2**63), 2**64)
 
 
