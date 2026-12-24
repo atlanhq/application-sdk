@@ -58,7 +58,7 @@ _BASELINE: dict[str, int] = {
     "packages/conformance/tests/test_dependency_conformance.py": 4314,
     "packages/conformance/tests/test_deprecation.py": 2575,
     "packages/conformance/tests/test_determinism.py": 1649,
-    "packages/conformance/tests/test_error_handling.py": 9220,
+    "packages/conformance/tests/test_error_handling.py": 9167,
     "packages/conformance/tests/test_logging.py": 3807,
     "packages/conformance/tests/test_manifest_contract_config_keys.py": 1627,
     "packages/conformance/tests/test_prescriptions.py": 5150,
