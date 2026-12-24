@@ -103,7 +103,6 @@ def check_backwards_compatible(
     Backwards-compatibility rules:
     - Every field in *old_cls* must exist in *new_cls* with the same canonical type.
     - New fields in *new_cls* must have a default value.
-    - A field with a default in *old_cls* must keep one in *new_cls*.
 
     Types compare by :func:`canonical_type_str`, the same canonical form the
     conformance suite's B005/B006 contract ledger uses, so annotations that

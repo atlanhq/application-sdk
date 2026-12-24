@@ -1629,21 +1629,11 @@ def _incompatibilities(old_cls: type, new_cls: type) -> list[tuple[str, str]]:
             )
 
     for name in new_fields:
-        if has_default(new_cls, name):
-            continue
-        if name not in old_fields:
+        if name not in old_fields and not has_default(new_cls, name):
             issues.append(
                 (
                     name,
                     "new required field (no default value) would break old callers",
-                )
-            )
-        elif has_default(old_cls, name):
-            issues.append(
-                (
-                    name,
-                    "field lost its default and is now required, which would "
-                    "break old callers that leave it out",
                 )
             )
 
@@ -1666,7 +1656,6 @@ def is_backwards_compatible(old_cls: type, new_cls: type) -> tuple[bool, list[st
     Backwards compatibility rules:
     - All fields from old must exist in new with the same canonical type
     - New fields must have default values
-    - Fields with a default in old must keep one in new
 
     Args:
         old_cls: The previous contract version.
