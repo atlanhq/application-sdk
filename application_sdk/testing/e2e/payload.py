@@ -32,6 +32,7 @@ from typing import Any
 import msgspec
 from typing_extensions import deprecated
 
+from application_sdk import _deprecation
 from application_sdk.testing.e2e.credential import CredentialBody
 from application_sdk.testing.e2e.substitutions import MustacheSubstitutions
 
@@ -299,7 +300,7 @@ def build_seed_dag(
     exclude_filter: str = "{}",
     temp_table_regex: str = "",
     extract_workflow_type: str | None = None,
-    qi_parsing_mode: str = "lorien-only",
+    qi_parsing_mode: str | None = None,
     qi_mine_output_type: str = "json",
     qi_input_prefix_field: str = "view_data_prefix",
     lake_provider: str = "aws",
@@ -322,12 +323,18 @@ def build_seed_dag(
           (just the connector name); v2 mssql registers
           ``"mssql-metadata-extractor"``. Default = ``connector_short_name``
           (the v3 convention); override for v2-style connectors.
-        - ``qi_parsing_mode`` — ``"lorien-only"`` (mssql) vs.
-          ``"competitive"`` (mysql per devex sample); driven by what
-          the connector emits as parseable SQL.
+        - ``qi_parsing_mode`` — deprecated and ignored: QI picks its
+          parsing strategy itself. Will be removed in v4.0.0.
         - Task queue names default to the tenant's production publish/
           qi/lineage queues; override for non-production tenants.
     """
+    if qi_parsing_mode is not None:
+        _deprecation.warn_deprecated(
+            "build_seed_dag(qi_parsing_mode=...)",
+            "build_seed_dag() without it",
+            "4.0.0",
+            note="QI picks its parsing strategy itself and ignores this value",
+        )
     if extract_workflow_type is None:
         extract_workflow_type = connector_short_name
 
@@ -375,9 +382,7 @@ def build_seed_dag(
                     "sql_key": "attributes.definition",
                     "catalog_key": "attributes.databaseName",
                     "schema_key": "attributes.schemaName",
-                    "timestamp_key": "",
                     "mine_output_type": qi_mine_output_type,
-                    "parsing_mode": qi_parsing_mode,
                     "lake_provider": lake_provider,
                     "storage_bucket": "$.extract.outputs.storage_bucket",
                     "input_prefix": f"$.extract.outputs.{qi_input_prefix_field}",
@@ -422,7 +427,6 @@ def build_seed_dag(
                     "input_path": "",
                     "parsed_views_path": "$.extract.outputs.view_lineage_output_prefix",
                     "lineage_output_path": "$.extract.outputs.lineage_stage_prefix",
-                    "cache_path": "connection-cache",
                     "file_type": "json",
                     "lake_provider": lake_provider,
                     "cloud_storage_bucket": "$.extract.outputs.storage_bucket",
