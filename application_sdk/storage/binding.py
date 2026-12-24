@@ -26,6 +26,7 @@ import dataclasses
 import logging
 import os
 import re
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -159,6 +160,7 @@ _get_logger = lazy_logger(__name__)
 #: per call on some paths (the observability sink), so the warning is once per
 #: binding name per process, not once per build.
 _PLAIN_HTTP_WARNED: set[str] = set()
+_PLAIN_HTTP_WARNED_LOCK = threading.Lock()
 
 
 def _warn_plain_http_once(name: str, reason: str) -> None:
@@ -167,9 +169,10 @@ def _warn_plain_http_once(name: str, reason: str) -> None:
     *reason* names the metadata field that turned it on. The endpoint value is
     never logged: on the secure k8s path it comes from the secret store.
     """
-    if name in _PLAIN_HTTP_WARNED:
-        return
-    _PLAIN_HTTP_WARNED.add(name)
+    with _PLAIN_HTTP_WARNED_LOCK:
+        if name in _PLAIN_HTTP_WARNED:
+            return
+        _PLAIN_HTTP_WARNED.add(name)
     _get_logger().warning(
         "Storage binding '%s' uses plain HTTP (%s): object data and request "
         "signatures are not encrypted in transit. Use an https:// endpoint "
