@@ -432,7 +432,7 @@ requires-dist = [
     { name = "protobuf", specifier = ">=6.33.5,<8" },
     { name = "pyarrow", marker = "extra == 'pandas'", specifier = ">=23.0.1,<27.0.0" },
     { name = "pyarrow", marker = "extra == 'sql'", specifier = ">=23.0.1,<27.0.0" },
-    { name = "pyatlan", specifier = ">=11.11.2,<12" },
+    { name = "pyatlan", specifier = ">=11.12.0,<12" },
     { name = "pydantic", specifier = ">=2.10.6,<3.0.0" },
     { name = "pyjwt", specifier = ">=2.12.0,<3" },
     { name = "pytest", marker = "extra == 'tests'", specifier = ">=8.3.3,<10.0.0" },
@@ -519,7 +519,7 @@ requires-dist = [
     { name = "obstore", marker = "extra == 'obstore'", specifier = ">=0.12.0,<0.13.0" },
     { name = "opentelemetry-api", specifier = ">=1.46.1,<1.47.0" },
     { name = "pandas", marker = "extra == 'pandas'", specifier = ">=2.2.3,<4.0.0" },
-    { name = "pyatlan", marker = "extra == 'pyatlan'", specifier = ">=11.11.2,<12" },
+    { name = "pyatlan", marker = "extra == 'pyatlan'", specifier = ">=11.12.0,<12" },
     { name = "pydantic", specifier = ">=2.10.6,<3.0.0" },
     { name = "python-dotenv", marker = "extra == 'aws'", specifier = ">=1.2.2,<2.0.0" },
     { name = "python-dotenv", marker = "extra == 'sql'", specifier = ">=1.2.2,<2.0.0" },
@@ -3709,7 +3709,7 @@ wheels = [
 
 [[package]]
 name = "pyatlan"
-version = "11.11.2"
+version = "11.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "authlib" },
@@ -3725,9 +3725,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "tenacity" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/20/cc/f6b372b9dce311db3e749d16157c85d17de0c06802ce098225734e2ff60c/pyatlan-11.11.2.tar.gz", hash = "sha256:f1b8093c451d60fed8479a54a8a9320a491cb456045e40f13f93b6a8c3006869", size = 4340929, upload-time = "2026-12-22T06:40:29.633Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/82/0e/119fe64c7ca5b21f93834b114d4ce6b19cd827cf4bbb077cbcba344beeaa/pyatlan-11.12.0.tar.gz", hash = "sha256:c43b167457857dbdfc14b8c48fcdc4f272eb28bab500a7421e9df59aac3a022a", size = 4359135, upload-time = "2026-12-24T12:02:25.895Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d5/ab/4bf0a939db1409a0d51220f61acc8c12d451975e3138a627931e7ad44bf1/pyatlan-11.11.2-py3-none-any.whl", hash = "sha256:8ca2f078d86e4493f3f8125ed28c5449a9499f8dc04387e58176a9388a12fa52", size = 6328582, upload-time = "2026-12-22T06:40:27.803Z" },
+    { url = "https://files.pythonhosted.org/packages/f4/6d/f42672914fd1d2be4ce0dad4b98db4a5e00cfec9e2e31dcf4795700ca2b5/pyatlan-11.12.0-py3-none-any.whl", hash = "sha256:8bfb693edbdc4783f32767d22d5ec9435a95d56de9069173f2e2388709bd15b5", size = 6353335, upload-time = "2026-12-24T12:02:23.75Z" },
 ]
 
 [[package]]

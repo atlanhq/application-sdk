@@ -166,6 +166,7 @@
   "sisense_datamodel_tables",
   "sisense_datamodels",
   "sisense_widgets",
+  "smus_linked_published_assets",
   "soda_check_assets",
   "soda_check_columns",
   "soda_checks",
@@ -750,6 +751,8 @@
      "SSRSField",
      "SSRSFolder",
      "SSRSReport",
+     "SSRSVisualization",
+     "SSRSVisualizationField",
      "SaaS",
      "SageMaker",
      "SageMakerFeature",
@@ -2397,6 +2400,8 @@
      "SSRSField",
      "SSRSFolder",
      "SSRSReport",
+     "SSRSVisualization",
+     "SSRSVisualizationField",
      "SaaS",
      "SageMaker",
      "SageMakerFeature",
@@ -3300,6 +3305,8 @@
      "SSRSField",
      "SSRSFolder",
      "SSRSReport",
+     "SSRSVisualization",
+     "SSRSVisualizationField",
      "SaaS",
      "SageMaker",
      "SageMakerFeature",
@@ -3988,6 +3995,8 @@
      "SSRSField",
      "SSRSFolder",
      "SSRSReport",
+     "SSRSVisualization",
+     "SSRSVisualizationField",
      "SaaS",
      "SageMaker",
      "SageMakerFeature",
@@ -4948,6 +4957,8 @@
      "SSRSField",
      "SSRSFolder",
      "SSRSReport",
+     "SSRSVisualization",
+     "SSRSVisualizationField",
      "SaaS",
      "SageMaker",
      "SageMakerFeature",
@@ -5414,6 +5425,8 @@
      "SSRSField",
      "SSRSFolder",
      "SSRSReport",
+     "SSRSVisualization",
+     "SSRSVisualizationField",
      "SaaS",
      "SageMaker",
      "SageMakerFeature",
@@ -6995,6 +7008,28 @@
      "SSRSFolder"
     ],
     "target_type": "SSRSFolder"
+   }
+  ],
+  "ssrs_visualization_fields": [
+   {
+    "attribute": "ssrsVisualizationFields",
+    "inverse": "ssrs_visualization",
+    "inverse_attribute": "ssrsVisualization",
+    "owners": [
+     "SSRSVisualization"
+    ],
+    "target_type": "SSRSVisualizationField"
+   }
+  ],
+  "ssrs_visualizations": [
+   {
+    "attribute": "ssrsVisualizations",
+    "inverse": "ssrs_report",
+    "inverse_attribute": "ssrsReport",
+    "owners": [
+     "SSRSReport"
+    ],
+    "target_type": "SSRSVisualization"
    }
   ],
   "stakeholders": [
