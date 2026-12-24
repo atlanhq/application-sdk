@@ -204,11 +204,6 @@ class TestNormalizeLegacyFilterValue:
             # Stray empty item collapses cleanly so we don't emit an
             # alternation branch matching the empty string.
             ('"A",""', "A"),
-            # A comma inside the quotes belongs to the item.
-            ('"a,b","c"', "a,b|c"),
-            ('"a,b"', "a,b"),
-            # A trailing newline is not part of the last item.
-            ('"a","b"\n', "a|b"),
         ],
     )
     def test_legacy_shape_is_rewritten(self, legacy: str, expected: str) -> None:

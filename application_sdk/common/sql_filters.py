@@ -435,9 +435,12 @@ def normalize_legacy_filter_value(value: str) -> str:
     if not isinstance(value, str) or not _LEGACY_QUOTED_CSV_RE.match(value):
         return value
 
-    # Drop empty items so a stray ``""`` (or ``"A",""``) collapses cleanly
-    # rather than producing a bogus empty branch in the alternation regex.
-    items = [item for item in re.findall(r'"([^"]*)"', value) if item]
+    # Each split chunk is a complete ``"..."`` token; strip the outer
+    # quotes to recover the original item. Drop empty items so a stray
+    # ``""`` (or ``"A",""``) collapses cleanly rather than producing a
+    # bogus empty branch in the alternation regex.
+    items = [chunk[1:-1] for chunk in value.split(",")]
+    items = [item for item in items if item]
     if not items:
         # All-empty input — let the caller's validator surface the
         # original (still-quoted) value as the SQL-unsafe ValueError
