@@ -495,10 +495,9 @@ def _build_s3_config(
         )
         session_token = ""
 
-    disable_ssl = _coerce_bool(meta.get("disableSSL", ""))
-    if disable_ssl:
-        _warn_plain_http_once(name, "disableSSL=true")
-    elif endpoint.lower().startswith("http://"):
+    # Only the endpoint's scheme selects plain HTTP. disableSSL sets obstore's
+    # allow_http, which permits it: an https:// endpoint, or none (AWS), stays TLS.
+    if endpoint.lower().startswith("http://"):
         _warn_plain_http_once(name, "http:// endpoint")
 
     settings = S3StoreSettings(
@@ -507,7 +506,7 @@ def _build_s3_config(
         endpoint=endpoint,
         # Dapr's Go binding identifies itself this way to custom endpoints.
         user_agent="aws-sdk-go-v2 atlan-application-sdk" if endpoint else "",
-        allow_http=disable_ssl,
+        allow_http=_coerce_bool(meta.get("disableSSL", "")),
         allow_invalid_certificates=insecure,
         force_path_style=_coerce_bool(meta.get("forcePathStyle", "")),
         # An explicit disableTagging always wins over the non-AWS auto-detect.

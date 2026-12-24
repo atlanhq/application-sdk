@@ -572,10 +572,10 @@ class TestCreateTemporalClient:
     @pytest.mark.parametrize(
         ("api_key", "tls_enabled", "warns"),
         [
-            ("token", False, True),
+            ("s3cr3t-jwt", False, True),
             ("", False, False),
             (None, False, False),
-            ("token", True, False),
+            ("s3cr3t-jwt", True, False),
         ],
     )
     async def test_warns_when_auth_token_sent_without_tls(
@@ -613,9 +613,9 @@ class TestCreateTemporalClient:
             if "ATLAN_TEMPORAL_TLS_ENABLED" in c.args[0]
         ]
         assert len(plaintext_token) == (1 if warns else 0)
-        if warns:
-            # The token value itself is never logged.
-            assert "token" not in plaintext_token[0].args[1:]
+        # The token value itself is never logged, at any level.
+        if api_key:
+            assert api_key not in repr(log.mock_calls)
 
     async def test_tls_with_no_paths_uses_custom_ca_when_available(self) -> None:
         """Exercises inline imports of common.ssl_utils and temporalio.service."""

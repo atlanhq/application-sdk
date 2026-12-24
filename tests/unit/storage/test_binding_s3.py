@@ -1112,9 +1112,12 @@ class TestS3PlainHttpWarning:
     @pytest.mark.parametrize(
         ("meta", "reason"),
         [
-            ({"bucket": "b", "disableSSL": "true"}, "disableSSL=true"),
             ({"bucket": "b", "endpoint": "http://minio:9000"}, "http:// endpoint"),
             ({"bucket": "b", "endpoint": "HTTP://minio:9000"}, "http:// endpoint"),
+            (
+                {"bucket": "b", "endpoint": "http://minio:9000", "disableSSL": "true"},
+                "http:// endpoint",
+            ),
         ],
     )
     @patch("obstore.store.S3Store")
@@ -1145,15 +1148,21 @@ class TestS3PlainHttpWarning:
         # Behaviour is unchanged: obstore still gets allow_http.
         assert mock_s3_cls.call_args.kwargs["client_options"]["allow_http"] is True
 
+    @pytest.mark.parametrize(
+        "meta",
+        [
+            {"bucket": "b", "endpoint": "https://minio:9000"},
+            # disableSSL only permits plain HTTP; these two still use TLS.
+            {"bucket": "b", "endpoint": "https://minio:9000", "disableSSL": "true"},
+            {"bucket": "b", "disableSSL": "true"},
+        ],
+    )
     @patch("obstore.store.S3Store")
-    def test_https_endpoint_does_not_warn(
-        self, mock_s3_cls: MagicMock, tmp_path: Path
+    def test_tls_transport_does_not_warn(
+        self, mock_s3_cls: MagicMock, tmp_path: Path, meta: dict[str, str]
     ) -> None:
         components_dir = _write_component(
-            tmp_path,
-            "objectstore",
-            "bindings.aws.s3",
-            {"bucket": "b", "endpoint": "https://minio:9000"},
+            tmp_path, "objectstore", "bindings.aws.s3", meta
         )
         mock_s3_cls.return_value = MagicMock()
         with patch("application_sdk.storage.binding._get_logger") as get_logger:
