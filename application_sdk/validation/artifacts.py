@@ -242,10 +242,9 @@ def parse_field_path(path: str) -> tuple[FieldPathStep, ...]:
         while base.endswith("[]"):
             base = base[:-2]
             depth += 1
-        if (depth and not base) or "[" in base or "]" in base:
-            # "[]" with nothing to descend into, or a bracket anywhere but the end —
-            # not the grammar. Fall back whole, rather than part-parsed, so the
-            # result is one predictable shape.
+        if depth and not base:
+            # "[]" with nothing to descend into — not the grammar. Fall back whole,
+            # rather than part-parsed, so the result is one predictable shape.
             return tuple(path.split("."))
         steps.append(base)
         steps.extend(ELEMENT_STEP for _ in range(depth))

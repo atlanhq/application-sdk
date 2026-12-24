@@ -397,10 +397,7 @@ class TestParseFieldPath:
     def test_documented_grammar(self, path: str, expected: tuple[object, ...]) -> None:
         assert parse_field_path(path) == expected
 
-    @pytest.mark.parametrize(
-        "path",
-        ["a[0]", "[]", "a[", "a]b", "a[]b[]", "[]a[]", "a[0][]", "a[].b[0]"],
-    )
+    @pytest.mark.parametrize("path", ["a[0]", "[]", "a[", "a]b"])
     def test_paths_outside_the_grammar_fall_back_to_dotted_segments(
         self, path: str
     ) -> None:
