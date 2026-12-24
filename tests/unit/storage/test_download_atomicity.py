@@ -868,6 +868,65 @@ class TestDiskFullDuringDownload:
                     "k", tmp_path / "f.bin", MagicMock(), normalize=False, verify=False
                 )
 
+    @staticmethod
+    def _mkdir_failing_for(directory: Path, code: int):
+        """``Path.mkdir`` with no room for *directory*, and normal elsewhere."""
+        real_mkdir = Path.mkdir
+
+        def mkdir(self, *args, **kwargs):
+            if self == directory:
+                raise OSError(code, os.strerror(code), str(self))
+            return real_mkdir(self, *args, **kwargs)
+
+        return patch.object(Path, "mkdir", mkdir)
+
+    @pytest.mark.parametrize("code", [errno.ENOSPC, errno.EDQUOT])
+    async def test_chunked_download_with_no_room_for_the_directory(
+        self, store, tmp_path, code
+    ) -> None:
+        await _put("df/table/a.json", b"{}", store, normalize=False)
+
+        with self._mkdir_failing_for(tmp_path / "table", code):
+            with pytest.raises(StorageDiskFullError) as caught:
+                await download_file_chunked(
+                    "df/table/a.json",
+                    local_path=tmp_path / "table" / "a.json",
+                    store=store,
+                    normalize=False,
+                )
+
+        assert caught.value.key == "df/table/a.json"
+        assert isinstance(caught.value.__cause__, OSError)
+        assert caught.value.__cause__.errno == code
+
+    async def test_prefix_download_with_no_room_for_a_directory_is_not_a_group(
+        self, store, tmp_path
+    ) -> None:
+        """A bare OSError leaf would surface as an ExceptionGroup, which no
+        ``except StorageError`` or ``except DiskFullError`` catches."""
+        await _put("df/table/a.json", b"{}", store, normalize=False)
+
+        with self._mkdir_failing_for(tmp_path / "table", errno.ENOSPC):
+            with pytest.raises(StorageDiskFullError):
+                await download_prefix(
+                    "df",
+                    local_dir=tmp_path,
+                    store=store,
+                    normalize=False,
+                    strip_prefix=True,
+                )
+
+    async def test_chunked_download_keeps_other_mkdir_errors(
+        self, store, tmp_path
+    ) -> None:
+        with self._mkdir_failing_for(tmp_path / "table", errno.EACCES):
+            with pytest.raises(PermissionError):
+                await download_file_chunked(
+                    "df/table/a.json",
+                    local_path=tmp_path / "table" / "a.json",
+                    store=store,
+                )
+
     async def test_chunked_download_fails_a_full_volume_before_fetching(
         self, store, tmp_path
     ) -> None:
