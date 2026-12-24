@@ -266,7 +266,6 @@ dependencies = [
     { name = "certifi" },
     { name = "cryptography" },
     { name = "fastapi" },
-    { name = "fastmcp-slim" },
     { name = "google-auth" },
     { name = "httpx" },
     { name = "httpx-retries" },
@@ -323,6 +322,7 @@ incremental = [
 mcp = [
     { name = "dnspython" },
     { name = "fastmcp" },
+    { name = "fastmcp-slim" },
     { name = "httpx2" },
 ]
 pandas = [
@@ -408,7 +408,7 @@ requires-dist = [
     { name = "faker", marker = "extra == 'scale-data-generator'", specifier = ">=40.44.0,<41.0.0" },
     { name = "fastapi", specifier = ">=0.168.0,<0.169.0" },
     { name = "fastmcp", marker = "extra == 'mcp'", specifier = ">=4.2.3,<5.0.0" },
-    { name = "fastmcp-slim", specifier = ">=4.2.11" },
+    { name = "fastmcp-slim", marker = "extra == 'mcp'", specifier = ">=4.2.11" },
     { name = "google-auth", specifier = ">=2.0.0,<3.0.0" },
     { name = "httpx", specifier = ">=0.29.0,<1" },
     { name = "httpx", marker = "extra == 'tests'", specifier = ">=0.29.0,<1" },
