@@ -43,7 +43,7 @@ dependencies = [
     # was never imported and shipped in every connector image.
     "fastapi>=0.168.0,<0.169.0",
     "uvicorn[standard]>=0.30.0,<1.0.0",
-    "pyatlan>=11.11.2,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
+    "pyatlan>=11.12.0,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
     "httpx>=0.29.0,<1",
     "httpx-retries>=0.6.0,<1",
     # Published floor (not just [tool.uv] constraint-dependencies, which only
