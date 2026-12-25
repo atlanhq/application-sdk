@@ -87,9 +87,21 @@ _THEN = '        logger.warning("GraphQL errors: %s", errors)\n'
         _LOGGED_ERRORS + "    return errors\n",
         _LOGGED_ERRORS + "    failures.extend(errors)\n",
         _LOGGED_ERRORS + "    if errors:\n        raise SourceError()\n",
+        _SKIPPED_ROW.replace(
+            "        out.append(",
+            '        e = query.get("error")\n        yield e\n        out.append(',
+        ),
         _COUNTED.replace("    return failed", "    if failed:\n        raise Bad()"),
     ],
-    ids=["raise", "record", "return", "store", "raise-later", "count-raises"],
+    ids=[
+        "raise",
+        "record",
+        "return",
+        "store",
+        "raise-later",
+        "alias-of-direct-test",
+        "count-raises",
+    ],
 )
 def test_e024_is_quiet_when_the_function_acts_on_the_error(src: str) -> None:
     assert _e024(src) == []
@@ -180,6 +192,22 @@ def _p076(tmp_path: Path, source: str, *publishes: dict[str, str]) -> list[str]:
 @pytest.mark.parametrize("missing", sorted(_WIRED))
 def test_p076_fires_when_an_arg_is_missing(tmp_path: Path, missing: str) -> None:
     args = {key: value for key, value in _WIRED.items() if key != missing}
+    assert _p076(tmp_path, _RECORD, args) == ["app/x.py:2:False"]
+
+
+@pytest.mark.parametrize("arg", sorted(_WIRED))
+@pytest.mark.parametrize(
+    "value",
+    [
+        "$.other.outputs.{arg}",  # no such node
+        "$.extract.outputs.transformed_data_prefix",
+        "{arg}",
+    ],
+)
+def test_p076_fires_when_an_arg_reads_something_else(
+    tmp_path: Path, arg: str, value: str
+) -> None:
+    args = {**_WIRED, arg: value.format(arg=arg)}
     assert _p076(tmp_path, _RECORD, args) == ["app/x.py:2:False"]
 
 

@@ -3,7 +3,8 @@
 ``record_fetch_failure(..., scope=...)`` tells Publish which part of the source could
 not be read, so that it keeps the cached assets there.  Publish sees the record only if
 the manifest hands it over: the publish node's args must hold ``fetch_failures_path``
-and ``fetch_failure_count``.  Without them the app looks protected and is not.
+and ``fetch_failure_count``, each read from that output of a node in the manifest
+(``$.extract.outputs.fetch_failures_path``).  Without them the app looks protected and is not.
 
 Fires once per app, at the first ``record_fetch_failure`` call that passes a ``scope``,
 when the generated manifests have a publish node and none of them passes both args.
@@ -44,18 +45,28 @@ __all__ = ["SERIES", "discover", "main", "scan_all"]
 _ARGS = ("fetch_failures_path", "fetch_failure_count")
 
 
-def _publish_args(root: Path) -> list[dict[str, object]]:
-    """The args of every publish-app node in the generated manifests."""
-    found: list[dict[str, object]] = []
+def _is_wired(args: dict[str, object], nodes: list[str]) -> bool:
+    """Whether both args read the matching output of a node in the same manifest."""
+    return all(
+        any(args.get(arg) == f"$.{node}.outputs.{arg}" for node in nodes)
+        for arg in _ARGS
+    )
+
+
+def _publish_nodes_wired(root: Path) -> list[bool]:
+    """Per publish-app node in the generated manifests, whether it is wired."""
+    found: list[bool] = []
     for manifest in _discover_manifests(root):
         data = safe_read_json(manifest)
         dag = data.get("dag") if isinstance(data, dict) else None
-        for node in dag.values() if isinstance(dag, dict) else ():
+        if not isinstance(dag, dict):
+            continue
+        for node in dag.values():
             if not isinstance(node, dict) or node.get("app_name") != "publish":
                 continue
             inputs = node.get("inputs")
             args = inputs.get("args") if isinstance(inputs, dict) else None
-            found.append(args if isinstance(args, dict) else {})
+            found.append(isinstance(args, dict) and _is_wired(args, list(dag)))
     return found
 
 
@@ -79,8 +90,8 @@ def _scoped_call(tree: ast.Module) -> ast.Call | None:
 
 def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     """Emit P076 at the app's first scoped record when no publish node receives it."""
-    publishes = _publish_args(root)
-    if not publishes or any(all(args.get(a) for a in _ARGS) for args in publishes):
+    wired = _publish_nodes_wired(root)
+    if not wired or any(wired):
         return []
     for path in sorted(paths):
         source = read_source(path, root)

@@ -206,14 +206,17 @@ class ResponseErrorMixin:
             return
         if _retries(node.body, self._loop_stack[-1] if self._loop_stack else None):
             return
-        found = _tests_presence(node.test, _error_names(function), function)
+        aliases = _error_names(function)
+        found = _tests_presence(node.test, aliases, function)
         if found is None:
             return
         counters = {name for stmt in node.body if (name := _counter(stmt))}
-        error = {found.id} if isinstance(found, ast.Name) else set()
+        by_key = not isinstance(found, ast.Name)
+        # A direct test names no variable: any name that holds the error may act on it.
+        error = set(aliases) if by_key else {found.id}
         for part in _acting_parts(function):
             names = error if isinstance(part, ast.Return) else error | counters
-            if _mentions(part, names, by_key=not error):
+            if _mentions(part, names, by_key=by_key):
                 return
         self._add(
             "E024",

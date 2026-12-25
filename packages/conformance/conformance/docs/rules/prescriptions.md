@@ -4130,7 +4130,8 @@ failure.
 
 Fires once per app, at the first `record_fetch_failure` call that passes a `scope`, when
 the manifests under `app/generated/` have at least one publish node and none of them
-passes both `fetch_failures_path` and `fetch_failure_count` in `inputs.args`.
+passes both `fetch_failures_path` and `fetch_failure_count` in `inputs.args`, each read
+from that output of a node in the same manifest (`$.<node>.outputs.<arg>`).
 
 An unscoped record is not flagged: it protects no asset. One wired publish node clears
 the app, so a second publish node or entrypoint left unwired is not reported.

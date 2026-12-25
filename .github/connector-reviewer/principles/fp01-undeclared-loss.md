@@ -15,8 +15,7 @@ Ask:
 - If the change narrows coverage on purpose, does the PR say so and change the declaration or count logic with it?
 Don't flag: shapes conformance reports: an HTTP failure returned as an empty result (`E020`), an
 `except` that returns a value or leaves a loop quietly (`E007`, `E014`), swallowed exceptions
-(`E001`, `E002`), unexamined `gather` results (`E010`), a response error that is read and only
-logged or skipped (`E024`), a scoped fetch failure the manifest does not pass to Publish (`P076`).
-Do not flag a declared degradation or a record skipped through `skip_record`.
+(`E001`, `E002`), unexamined `gather` results (`E010`). Do not flag a declared degradation or a
+record skipped through `skip_record`.
 Severity: High when assets can go missing or be deleted under a success status. Medium when the gap
 is declared but the declaration is incomplete or hard to find.
