@@ -104,8 +104,13 @@ _NETWORK_CLASS_HINTS = (
 # a database: no listener on the port, the listener does not know the service
 # or SID, the host is unreachable or does not resolve, or the transport closed.
 # Its class names match no network hint, so only the error code can mark it.
-# ORA-12170 (connect timeout) is left to the timeout phrasings.
+# ORA-12170 is a TCP connect timeout: the host name resolved but nothing
+# answered on the port (host down, route missing, firewall dropping packets).
+# Its wording ("TCP connect timeout of 20s", "Connect timeout occurred")
+# matches no timeout phrasing, and the remedy is the network path, so it is an
+# unreachable source rather than a slow login.
 _NETWORK_MSG_HINTS = (
+    "ora-12170",
     "ora-12541",
     "no listener",
     "ora-12514",
