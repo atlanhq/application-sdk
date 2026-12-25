@@ -5,7 +5,7 @@
 
 # Prescription Rules (P-series)
 
-**66 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_identity` (P074, folding in P025, K009, K013 and O005), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051, P075), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
+**67 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_identity` (P074, folding in P025, K009, K013 and O005), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051, P075), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.fetch_failure_wiring` (P076), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -89,6 +89,7 @@ reassigned.
 | [P073](#p073) | `ConnectionCacheReference` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 | [P074](#p074) | `AppNameNotDerived` | `block` | `app` | `app-name-alignment` | — | 0.68.0 |
 | [P075](#p075) | `SdrInteractiveSetupWidgetsHidden` | `warn` | `app` | `sdr-readiness` | — | 0.69.0 |
+| [P076](#p076) | `FetchFailuresNotWired` | `warn` | `app` | `publish-handoff` | — | 0.70.0 |
 
 ---
 
@@ -4102,5 +4103,40 @@ filters and `preflight-check` in the agent `UIRule`.
 **Remediation:** edit the entrypoint's contract (`contract/*.pkl`) as the finding says,
 run the repo's own generate task (for example `uv run poe generate`), commit the
 regenerated `app/generated/`, and republish the app so the platform serves the new form.
+
+---
+
+## P076 — `FetchFailuresNotWired` {#p076}
+
+**Tier:** `warn` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `publish-handoff` · **Autofixable:** — · **Since:** 0.70.0
+
+> The app records scoped fetch failures, but no publish node receives fetch_failures_path and fetch_failure_count
+
+**Rationale:** A scoped record_fetch_failure tells Publish which part of the source could not be read.
+Publish sees it only through two args of its manifest node. Without them the call has no
+effect on deletes, and nothing reports that. Customer impact: assets the source could
+not return for one run are deleted from the catalog, although the app recorded the
+failure.
+
+### What correct looks like
+
+- **Compliant example:** application_sdk/contracts/base.py — `PublishInputMixin` declares the
+  `fetch_failures_path` and `fetch_failure_count` outputs. The publish node takes them
+  as `$.extract.outputs.fetch_failures_path` and
+  `$.extract.outputs.fetch_failure_count`.
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+- **Interacts with:** E024 asks for a scoped record_fetch_failure. P076 checks that the record reaches
+  Publish.
+
+Fires once per app, at the first `record_fetch_failure` call that passes a `scope`, when
+the manifests under `app/generated/` have at least one publish node and none of them
+passes both `fetch_failures_path` and `fetch_failure_count` in `inputs.args`.
+
+An unscoped record is not flagged: it protects no asset. One wired publish node clears
+the app, so a second publish node or entrypoint left unwired is not reported.
+
+Fix: in the contract, map both args of the publish node that publishes these assets to
+the outputs of the extract node, then regenerate. The extract output class must inherit
+`PublishInputMixin`, which declares both fields.
 
 ---

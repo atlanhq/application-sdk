@@ -5,7 +5,7 @@
 
 # Error-Handling Rules (E-series)
 
-**23 rules** · Checker: `suite.checks.error_handling` (AST-based)
+**24 rules** · Checker: `suite.checks.error_handling` (AST-based)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -47,6 +47,7 @@ They are documented alongside the orchestration, storage and client seam rules i
 | [E021](#e021) | `DependencyUnavailableOverriddenToUser` | `warn` | `both` | `failure-category` | yes | 0.47.0 |
 | [E022](#e022) | `LegacyDefaultErrorCode` | `warn` | `both` | `legacy-error-code` | yes | 0.60.0 |
 | [E023](#e023) | `LegacyErrorCodeAccess` | `warn` | `both` | `legacy-error-code` | yes | 0.62.0 |
+| [E024](#e024) | `ResponseErrorIgnored` | `warn` | `app` | `silent-swallow` | — | 0.70.0 |
 
 ---
 
@@ -1157,5 +1158,58 @@ negative at WARN.
 Fix: drop `error_code=` and raise a subclass that sets its own `code: ClassVar[str]`;
 read `.code` instead of `.error_code` (`.error_code.code` becomes `.code`) and
 `Cls.code` instead of `Cls.DEFAULT_ERROR_CODE`.
+
+---
+
+## E024 — `ResponseErrorIgnored` {#e024}
+
+**Tier:** `warn` · **Scope:** `app` · **Category:** `silent-swallow` · **Autofixable:** — · **Since:** 0.70.0
+
+> An error inside a successful response is only logged or skipped, so a partial answer is published as complete
+
+**Rationale:** Some sources answer HTTP 200 and report the failure in the body: a GraphQL errors list,
+or an error on one row. Code that only logs that error, or skips the row, treats a
+partial answer as complete. Publish reads what is absent as deleted. Customer impact:
+assets or lineage disappear from the catalog after a source-side error, such as an
+expired warehouse login, while the run stays green.
+
+### What correct looks like
+
+- **Compliant example:** application_sdk/outputs/fetch_failures.py — the module docstring calls
+  `record_fetch_failure` with `scope=FetchFailureScope(prefix=…)` for the part of the
+  source that is missing, and Publish keeps the cached assets under it.
+- **Migrate with:** [`programs/areas/error-handling.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/error-handling.prose.md)
+- **Interacts with:** E020 covers a failed HTTP status that returns an empty value, and E007 and E014 cover a
+  caught exception. E024 is the same loss with neither: the request succeeded and the
+  error is in the body. A scoped record from this fix protects assets only if the
+  manifest hands it to Publish (P076).
+- **Already correct when:** Three end states are correct. The whole request failed: a typed error is raised. Part of
+  the source is missing: `record_fetch_failure` is called with a `scope`, and the skip
+  stays. No asset is lost, or an earlier step already recorded the error: the site keeps
+  its skip and carries `# conformance: ignore[E024] <which of the two>`. Do not turn a
+  per-row skip into a raise by default: one bad row then fails the whole run.
+
+Flags an `if` in a function that tests whether a response carries an error field, and
+whose body only logs, counts, or skips with `continue`. An error field is a key that
+ends in `error` / `errors`, or `unreachable`, read as `row.get("error")`,
+`row["error"]`, `"error" in row`, or through a name bound from one of those.
+
+Not flagged:
+
+* the function also acts on the error: raises, returns, stores or records it;
+* the `continue` is a retry (a `while` loop, or `for … in range(…)`);
+* preflight code;
+* a test that compares or classifies the error.
+
+A field the code never reads is not visible to this rule. Reviewer principle FP01 asks
+about it.
+
+Fix, by what the error means:
+
+* the whole request failed: raise a typed `AppError`;
+* part of the source is missing: call `record_fetch_failure` with
+  `scope=FetchFailureScope(prefix=…)` for that part;
+* no asset is lost, or an earlier step already recorded the error: suppress the finding
+  and state that reason.
 
 ---

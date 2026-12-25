@@ -11,6 +11,7 @@ from .dependency_audience import DependencyAudienceMixin
 from .exception_chaining import ExceptionChainingMixin, ExceptionHelper
 from .http_failure import HttpFailureMixin
 from .legacy_error_code import LegacyErrorCodeMixin
+from .response_error import ResponseErrorMixin
 from .security import SecurityMixin
 from .silent_swallow import SilentSwallowMixin
 from .untyped_raise import UntypedRaiseMixin, module_bindings
@@ -69,6 +70,7 @@ class Checker(
     UntypedRaiseMixin,
     ExceptionChainingMixin,
     HttpFailureMixin,
+    ResponseErrorMixin,
     SecurityMixin,
     DependencyAudienceMixin,
     LegacyErrorCodeMixin,
@@ -250,6 +252,7 @@ class Checker(
 
     def visit_If(self, node: ast.If) -> None:
         self._check_e020(node)
+        self._check_e024(node)
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
