@@ -194,7 +194,7 @@ mcp = [
     "dnspython>=2.9.2",  # CVE-2026-128089
     # Published CVE floor: arrives via fastmcp (its HTTP client), so apps that
     # install [mcp] carry it at runtime, not only in tests.
-    "httpx2>=2.18.0,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
+    "httpx2>=2.18.2,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230; CVE-2026-147464, CVE-2026-157059
 ]
 tests = [
     "pandera[io]>=0.37.1,<0.38.0",
@@ -202,7 +202,7 @@ tests = [
     # starlette's TestClient (fastapi.testclient) transport. Apps' tests got it
     # through fastapi[standard]; without it TestClient falls back to httpx with
     # a deprecation warning, which fails a suite run with `-W error`.
-    "httpx2>=2.18.0,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
+    "httpx2>=2.18.2,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230; CVE-2026-147464, CVE-2026-157059
     # application_sdk.testing imports these at module top (testing/fixtures.py,
     # preflight.py, e2e/base.py, sdr/base.py; integration/fixtures.py for
     # pytest-asyncio), so the extra that ships those modules declares them
@@ -1075,7 +1075,7 @@ constraint-dependencies = [
     # red if grouping breaks. A lock-only constraint: the published `tests`
     # extra keeps `pytest<10` for consumer apps.
     "pytest<9.2",
-    "httpx2>=2.18.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
+    "httpx2>=2.18.2",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230, CVE-2026-147464, CVE-2026-157059
     "pyyaml>=6.0.5",  # CVE-2026-142207
     "urllib3>=2.8.1",  # CVE-2026-141412, CVE-2026-141414, CVE-2026-141415
     "starlette>=1.11.2",  # CVE-2026-152758, CVE-2026-155725, CVE-2026-155940, CVE-2026-156195
