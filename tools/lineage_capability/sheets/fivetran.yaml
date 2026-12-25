@@ -1,0 +1,64 @@
+schema: lineage-capabilities/v0
+app: atlan-fivetran-app
+generated_by: ai
+commit: 5347b70
+note: AI half only. Script half (points_to type maps, constants, switches, DAG, hash) is sheets/fivetran.script.yaml; merge by key.
+
+raw_material:
+  - kind: native
+    what: "Fivetran Platform Connector log tables (TABLE_LINEAGE, COLUMN_LINEAGE, SOURCE_*/DESTINATION_*, CONNECTION, LOG, INCREMENTAL_MAR ...) read from the customer's warehouse destination with a SQL client"
+    by: ai
+    cite: "atlan-fivetran-app@5347b70 app/utils.py:26-41"
+    needs:
+      - {text: "Platform Connector schema exists in the destination; only TABLE_LINEAGE is hard-required, COLUMN_LINEAGE/CONNECTION/SOURCE_TABLE/DESTINATION_TABLE tolerated if missing (no column lineage without COLUMN_LINEAGE)", default: "required", by: ai, cite: "atlan-fivetran-app@5347b70 app/handler.py:100-114"}
+      - {text: "A credential for the warehouse holding the Platform schema (auth type must be a warehouse one, else the API/platform_connector credential is resolved first)", by: ai, cite: "atlan-fivetran-app@5347b70 app/handler.py:83-99"}
+      - {text: "Atlan API credentials on the worker (ATLAN_API_KEY or client id/secret) to list connections; without them lineage still runs but records carry no preferred connection and endpoints in other connections become partial assets", by: ai, cite: "atlan-fivetran-app@5347b70 app/fivetran_app.py:1061-1066"}
+      - {text: "At least one active Atlan connection must exist, else the run fails (FivetranLineageScopeUnavailableError)", by: ai, cite: "atlan-fivetran-app@5347b70 app/fivetran_app.py:1067-1070"}
+
+within_system:
+  - {from: [Process], to: [FivetranConnector], level: table, via: keifu, by: ai, cite: "atlan-fivetran-app@5347b70 app/duckdb_pipeline.py:1474-1478", note: "Process carries a fivetranConnector reference per connection+destination; FivetranConnector built from LOG/USER/INCREMENTAL_MAR (sync status, MAR)"}
+
+cross_system_rules:
+  - what: "Each deduped TABLE_LINEAGE row (latest per source schema+table+destination) becomes one EtlRecord source->target; Process/ColumnProcess are produced by Keifu (query-intelligence KeifuWorkflow), not by this app"
+    by: ai
+    cite: "atlan-fivetran-app@5347b70 app/duckdb_pipeline.py:951-1020"
+    more: "atlan-fivetran-app@5347b70 app/fivetran_app.py:1395"
+  - what: "Column lineage emitted only when BOTH source type and destination type have enable_column_level_lineage in their config; COLUMN_LINEAGE rows for the pair supply the field mappings"
+    by: ai
+    cite: "atlan-fivetran-app@5347b70 app/duckdb_pipeline.py:1442-1446"
+  - what: "Resolution is by Keifu against the connection scope (own connection + every connection of a package named in the records + preferred connections). Scope over 1000 connections raises. A matchConnection of preferred connection(s) (from the host->connection map) is tried first, then the whole scope"
+    by: ai
+    cite: "atlan-fivetran-app@5347b70 app/etl_records.py:139-165"
+    more: "atlan-fivetran-app@5347b70 app/fivetran_app.py:1166-1170"
+  - what: "Endpoint parent types tried by Keifu: Table, View, MaterialisedView, SnowflakeDynamicTable, TablePartition, CalculationView, SalesforceObject, DynamoDBTable, MongoDBCollection, SapErpTable/View/CdsView (script lists exact set)"
+    by: ai
+    cite: "atlan-fivetran-app@5347b70 app/etl_records.py:19-32"
+  - what: "Crawl-before-run: an endpoint with no crawled asset becomes a partial (placeholder) asset under the Fivetran connection, typed Table/Column for SQLDatabase package types, SalesforceObject/SalesforceField for key salesforce, else Catalog; a later crawl does not merge with it. Finalize publishes only the columns Keifu could not resolve"
+    by: ai
+    cite: "atlan-fivetran-app@5347b70 app/duckdb_pipeline.py:820-881"
+    more: "atlan-fivetran-app@5347b70 app/duckdb_pipeline.py:1051-1052"
+  - what: "Connector type not in connectors_config (601 of 643 catalogue entries) gets package id = normalised raw type and Catalog typing: no real source match unless a crawled package of that name exists"
+    by: ai
+    cite: "atlan-fivetran-app@5347b70 app/duckdb_pipeline.py:1366-1367"
+    more: "atlan-fivetran-app@5347b70 app/utils.py:502-528"
+  - what: "Salesforce typed only for the exact type key salesforce; salesforce_sandbox and other Salesforce variants stay Catalog (alias table only maps big_query and confluent_cloud)"
+    by: ai
+    cite: "atlan-fivetran-app@5347b70 app/utils.py:215-221"
+    more: "atlan-fivetran-app@5347b70 app/utils.py:505-527"
+  - what: "Name-only matching (no database/schema sent) for types whose config has a table/catalog connector_match_config.qn_template (script lists them as name_only_match); a sap-hana source on a tenant crawling only S/4 or ECC is also matched by name and searched in sap-s4/sap-ecc"
+    by: ai
+    cite: "atlan-fivetran-app@5347b70 app/etl_records.py:47-50"
+    more: "atlan-fivetran-app@5347b70 app/duckdb_pipeline.py:1172-1186"
+  - what: "Multi-connection tenants: the host->connection map (operator override, persisted cache, or live Atlas fetch) picks the preferred connection; without it Keifu picks"
+    by: ai
+    cite: "atlan-fivetran-app@5347b70 app/fivetran_app.py:1084-1101"
+
+catalogued_not_in_lineage:
+  - {type: FivetranConnector, by: ai, cite: "atlan-fivetran-app@5347b70 app/duckdb_pipeline.py:443-600", note: "catalogued with sync/MAR metadata; reachable from Process but not itself an input/output"}
+  - {type: "partial assets (placeholders)", by: ai, cite: "atlan-fivetran-app@5347b70 app/fivetran_app.py:1395-1400"}
+
+unknowns:
+  - "Enterprise plan requirement for the Platform Connector: asserted by the existing graph; no plan/tier check exists in this repo (the app only needs the tables to exist). Needs Fivetran product docs, not code."
+  - "Reverse ETL (Fivetran Activations) not read: no Activations table in ACTIVE_TABLES, but absence of a feature is not provable from code alone."
+  - "Whether source SOURCE_TABLE/SOURCE_COLUMN names match crawled asset names for Salesforce/NetSuite (API-name vs normalised) depends on what Fivetran writes; not decidable from this repo."
+  - "Which destination types Keifu can resolve at runtime: destinations_config lists 30 types; Keifu resolver coverage per package lives in the query-intelligence repo."

@@ -1,0 +1,38 @@
+name: Lineage Capability Sheet
+# LAB DRAFT — managed shim, same pattern as generated-freshness.yaml.
+# Lives in each connector repo. All logic in application-sdk's reusable workflow.
+#
+# Channel 1 (this file, every PR touching lineage code): deterministic.
+#   regenerate the `by: script` facts → diff against the committed sheet →
+#   - script facts differ  → comment with the exact patch (or push a fix commit on opt-in)
+#   - source_hash differs but script facts equal → comment "AI-owned facts may be stale:
+#     run `/lineage-sheet refresh`" (channel 2 drafts them)
+# Channel 2 (connector reviewer, fp18): semantic review of the PR against the sheet.
+# Channel 3 (weekly, central repo): fleet refresh + join → see fleet-refresh.yaml.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/lineage/**'
+      - 'app/**/lineage*.py'
+      - 'app/generated/**'
+      - 'contract/**'
+      - 'lineage-capabilities.yaml'
+  issue_comment:
+    types: [created]        # `/lineage-sheet refresh` → AI drafts the `by: ai` facts as a suggested commit
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  sheet:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event.issue.pull_request && startsWith(github.event.comment.body, '/lineage-sheet'))
+    uses: atlanhq/application-sdk/.github/workflows/lineage-sheet-reusable.yaml@main
+    with:
+      mode: ${{ github.event_name == 'pull_request' && 'check' || 'refresh' }}
+    secrets:
+      CONNECTOR_REVIEWER_GATEWAY_KEY: ${{ secrets.CONNECTOR_REVIEWER_GATEWAY_KEY }}   # only `refresh` uses the model

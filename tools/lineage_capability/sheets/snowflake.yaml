@@ -1,0 +1,1125 @@
+schema: lineage-capabilities/v0
+app: atlan-snowflake-app
+commit: 07bf923
+source_hash: 7bcf997aff41842c5b4cd4c0d175c512759fcac3ebffeda3419ff84cf9fdbabc
+watched_paths:
+- app/generated/*/manifest.json
+- app/generated/crawler/snowflake-crawler.json
+- app/generated/miner/snowflake-miner.json
+- contract/*.pkl
+- contract/manifest-extract-args*.json
+- atlan.yaml
+- app/sql/miner/*.sql
+- app/sql/*/extraction/*stage*.sql
+- app/sql/*/extraction/*pipe*.sql
+- app/sql/*/extraction/*stream*.sql
+- app/sql/*/extraction/*share*.sql
+- app/sql/*/extraction/*listing*.sql
+- app/sql/*/extraction/*semantic*.sql
+- app/extract/models.py
+- app/extract/semantic_views.py
+- app/extract/shares_contract.py
+- app/extract/dbt_artifacts.py
+- app/transform/templates/*.yaml
+- app/pipeline/crawler/shared_tasks.py
+- app/pipeline/crawler/is_/orchestration.py
+- app/pipeline/crawler/au/orchestration.py
+- app/pipeline/miner/tasks.py
+- app/handler/preflight/registry.py
+raw_material:
+- kind: definitions
+  what: 'Crawler-extracted object definitions. Every transformed entity whose template carries a `definition` attribute (Table template = tables, views, materialised views, dynamic tables via view_definition;
+    SnowflakeStream with a synthesised CREATE STREAM text; SnowflakePipe as ''create or replace pipe ... as <COPY>''; Procedure body, account-usage strategy only: `definition` is empty under information-schema,
+    the default) is sent to QueryIntelligenceWorkflow (parsing_mode competitive, vendor snowflake) -> LineageWorkflow (run_role crawler, unified_view_lineage) -> lineage-publish. Functions carry functionDefinition,
+    a different attribute, and are not in the QI input key (sql_key is attributes.definition).'
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/generated/crawler/manifest.json:91-167; app/transform/templates/table.yaml:57-63; app/transform/templates/stream.yaml:79-99; app/transform/templates/pipe.yaml:32-44;
+    app/transform/templates/procedure.yaml:32-44
+  needs:
+  - text: View Definition Lineage toggle (enable-lineage), default true; false skips qi, lineage-app and lineage-publish via a flag parquet + SQL-condition gate
+    by: ai
+    cite: atlan-snowflake-app@07bf923 app/pipeline/crawler/au/orchestration.py:299-306; app/generated/crawler/snowflake-crawler.json:759-770
+  - text: Lineage build needs the same run's publish to succeed (lineage-app waits on qi AND publish); lineage-publish only runs on tag view-lineage-produced
+    by: ai
+    cite: atlan-snowflake-app@07bf923 app/generated/crawler/manifest.json:129-201
+  - text: 'Metadata read privileges per extract strategy: information-schema (default) per database, or account-usage which needs IMPORTED PRIVILEGES on database SNOWFLAKE'
+    by: ai
+    cite: atlan-snowflake-app@07bf923 app/handler/CLAUDE.md:67-71
+- kind: query_log
+  what: 'Miner: ACCOUNT_USAGE.QUERY_HISTORY LEFT JOIN ACCESS_HISTORY (used only for ROOT_QUERY_ID), successful queries except a fixed list of non-lineage query types (GRANT, SHOW, DROP, UNLOAD, EXECUTE_TASK,
+    ...) -> QueryIntelligence (parsing_mode fallback, QUERY_TEXT/DATABASE_NAME/SCHEMA_NAME keys) -> LineageWorkflow (run_role miner, parent-job scoping, routine mappings) -> publish. Lineage is reconstructed
+    by parsing SQL text, not read from ACCESS_HISTORY.OBJECTS_MODIFIED.'
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/sql/miner/extract_miner_query_history.sql:47-70; app/generated/miner/manifest.json:95-238
+  needs:
+  - text: Read access to SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY and ACCESS_HISTORY (both REQUIRED preflight probes) plus USAGE on a warehouse (warehouseAccessCheck)
+    by: ai
+    cite: atlan-snowflake-app@07bf923 app/handler/CLAUDE.md:40
+  - text: 'Crawler must have run first: miner reads the connection cache that publish-app wrote during the prior crawler run'
+    by: ai
+    cite: atlan-snowflake-app@07bf923 app/pipeline/contracts.py:1363-1366
+  time_window:
+  - text: 'UI start date (miner-start-time-epoch): 2 to 14 days back, default 3; marker-based incremental afterwards'
+    by: ai
+    cite: atlan-snowflake-app@07bf923 app/generated/miner/snowflake-miner.json:397-410
+  - text: Hidden floor miner-lookback-days default 30 applied to missing AND stale markers; range end = now - miner-au-latency-hours (default 3h) because ACCOUNT_USAGE lags
+    by: ai
+    cite: atlan-snowflake-app@07bf923 app/pipeline/miner/tasks.py:455-472; app/extract/models.py:390-391
+- kind: native
+  what: Snowflake native lineage (ACCESS_HISTORY.OBJECTS_MODIFIED) is declared in the form (native-lineage-active, hidden, default false) and passed to the extract node, but no app code reads ACCESS_HISTORY.OBJECTS_MODIFIED
+    or the flag; treated as inert.
+  by: ai
+  cite: atlan-snowflake-app@07bf923 contract/miner.pkl:156-158; contract/manifest-extract-args-miner.json:25
+  needs: []
+- kind: definitions
+  what: 'Declarative (Keifu) records written by the CRAWLER and published by the MINER''s keifu node: (a) inbound shares, one record per shared object, matched to the provider side by connectionSourceAccountIdentifier;
+    (b) semantic views, one record per hop base object -> logical table -> semantic view, with field-level SELECT for column lineage.'
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/extract/shares_contract.py:1-17; app/extract/semantic_views.py:619-640; app/generated/miner/manifest.json:307-338
+  needs:
+  - text: 'Shares: information-schema strategy only (listings/shares are IS-only) and enable-listings-and-shares (code default true, no UI toggle); soft-fails with a WARNING if IS.SHARES is unreadable'
+    by: ai
+    cite: atlan-snowflake-app@07bf923 app/extract/models.py:285-287; app/handler/CLAUDE.md:44
+  - text: 'Semantic views: enable-semantic-views (default false) AND the miner must be scheduled (miner''s keifu node reads the shares-contract prefix, which also holds semantic-lineage.json)'
+    by: ai
+    cite: atlan-snowflake-app@07bf923 app/extract/semantic_views.py:453-465; app/pipeline/crawler/shared_tasks.py:698-760
+  - text: 'Semantic views only: a base object that was not crawled gets no base hop (Keifu would drop a record whose source is not in the catalog)'
+    by: ai
+    cite: atlan-snowflake-app@07bf923 app/extract/semantic_views.py:619-640
+- kind: none
+  what: Stages (enable-stages, default false), listings and shares assets are crawled as catalog metadata. Stage keeps its external URL as an attribute only; no edge to object-store assets.
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/transform/templates/stage.yaml:25-36
+  needs:
+  - text: enable-stages default false; AU strategy needs a readable ACCOUNT_USAGE.STAGES (REQUIRED check when enabled)
+    by: ai
+    cite: atlan-snowflake-app@07bf923 app/handler/preflight/registry.py:101,266-270
+within_system:
+- from:
+  - Table
+  - View
+  - MaterialisedView
+  - SnowflakeDynamicTable
+  to:
+  - View
+  - MaterialisedView
+  level: column
+  via: crawler
+  note: 'SnowflakeDynamicTable as target is miner-only here: crawler definition availability is unknown'
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/transform/templates/table.yaml:57-63; app/generated/crawler/manifest.json:91-167
+- from:
+  - Table
+  - View
+  to:
+  - SnowflakeStream
+  level: table
+  via: crawler
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/transform/templates/stream.yaml:75-100
+- from:
+  - Table
+  - View
+  - MaterialisedView
+  - SnowflakeDynamicTable
+  to:
+  - Table
+  - View
+  - MaterialisedView
+  - SnowflakeDynamicTable
+  level: column
+  via: miner
+  note: SQL from QUERY_TEXT of non-excluded query types
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/sql/miner/extract_miner_query_history.sql:56-70
+- from:
+  - Table
+  - View
+  to:
+  - Table
+  - View
+  level: column
+  via: miner
+  through: keifu
+  scope: cross-connection
+  note: 'inbound share: provider object -> consumer object'
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/extract/shares_contract.py:1-17; app/generated/miner/manifest.json:307-338
+- from:
+  - Table
+  - View
+  - MaterialisedView
+  - SnowflakeDynamicTable
+  to:
+  - SnowflakeSemanticLogicalTable
+  level: column
+  via: miner
+  through: keifu
+  needs: enable-semantic-views + miner scheduled
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/extract/semantic_views.py:619-640
+- from:
+  - SnowflakeSemanticLogicalTable
+  to:
+  - SnowflakeSemanticView
+  level: table
+  via: miner
+  through: keifu
+  needs: enable-semantic-views + miner scheduled
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/extract/semantic_views.py:466-518
+points_to:
+  snowflake-other-connection:
+    supported: true
+    level: column
+    via: miner
+    through: keifu
+    match: connectionSourceAccountIdentifier
+    by: ai
+    cite: atlan-snowflake-app@07bf923 app/extract/shares_contract.py:46-50; app/extract/connection_metadata.py:12
+  object-store:
+    supported: false
+    why: stage external URL stored as attribute only; zero S3Object/ADLSObject/GCSObject references in app code (script scan)
+    by: ai
+    cite: atlan-snowflake-app@07bf923 app/transform/templates/stage.yaml:28-31
+  dbt:
+    supported: false
+    lineage_edge_in_this_app: false
+    note: 'artifact hand-off, not an edge: every crawl copies dbt-projects-on-Snowflake run files (manifest/run_results/catalog) to a path the dbt app reads; always runs, failure only warns'
+    by: ai
+    cite: atlan-snowflake-app@07bf923 app/extract/dbt_artifacts.py:1-17; app/pipeline/crawler/is_/orchestration.py:254,668
+linked_from: []
+switches:
+- name: enable-lineage
+  workflow: crawler
+  source: ui
+  default: true
+  widget: boolean
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/crawler/snowflake-crawler.json:759-771
+- name: enable-semantic-views
+  workflow: crawler
+  source: ui
+  default: false
+  widget: boolean
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/crawler/snowflake-crawler.json:836-847
+- name: enable-stages
+  workflow: crawler
+  source: ui
+  default: false
+  widget: boolean
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/crawler/snowflake-crawler.json:823-835
+- name: extract-strategy
+  workflow: crawler
+  source: ui
+  default: information-schema
+  widget: radio
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/crawler/snowflake-crawler.json:338-364
+- name: extraction-method
+  workflow: crawler
+  source: ui
+  default: direct
+  widget: radio
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/crawler/snowflake-crawler.json:7-45
+- name: calculate-popularity
+  workflow: miner
+  source: ui
+  default: true
+  widget: boolean
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qi
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/snowflake-miner.json:639-650
+- name: enable-fallback-match
+  workflow: miner
+  source: ui
+  default: 'true'
+  widget: radio
+  ui_hidden: true
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - lineage
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/snowflake-miner.json:579-598
+- name: enable-parent-job-scoping
+  workflow: miner
+  source: ui
+  default: 'false'
+  widget: radio
+  ui_hidden: true
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/snowflake-miner.json:559-578
+- name: enable-sharded
+  workflow: miner
+  source: ui
+  default: 'false'
+  widget: radio
+  ui_hidden: true
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - lineage
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/snowflake-miner.json:539-558
+- name: extract-strategy
+  workflow: miner
+  source: ui
+  default: miner
+  widget: input
+  ui_hidden: true
+  hidden_when: []
+  consumed_by_nodes: []
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/snowflake-miner.json:28-40
+- name: extraction-method
+  workflow: miner
+  source: ui
+  default: direct
+  widget: radio
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/snowflake-miner.json:41-79
+- name: ignore-orphans
+  workflow: miner
+  source: ui
+  default: 'false'
+  widget: radio
+  ui_hidden: true
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qi
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/snowflake-miner.json:519-538
+- name: include-indirect-column-relations
+  workflow: miner
+  source: ui
+  default: 'false'
+  widget: radio
+  ui_hidden: true
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - lineage
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/snowflake-miner.json:599-618
+- name: indirect-lineage
+  workflow: miner
+  source: ui
+  default: 'false'
+  widget: radio
+  ui_hidden: true
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - qi
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/snowflake-miner.json:499-518
+- name: native-lineage-active
+  workflow: miner
+  source: ui
+  default: false
+  widget: boolean
+  ui_hidden: true
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/snowflake-miner.json:486-498
+- name: popularity-exclude-user-config
+  workflow: miner
+  source: ui
+  default: <none>
+  widget: select
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/snowflake-miner.json:673-685
+- name: popularity-window-days
+  workflow: miner
+  source: ui
+  default: 30
+  widget: inputNumber
+  ui_hidden: false
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/snowflake-miner.json:651-672
+- name: process-routines
+  workflow: miner
+  source: ui
+  default: 'true'
+  widget: radio
+  ui_hidden: true
+  hidden_when: []
+  consumed_by_nodes:
+  - extract
+  - lineage
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/snowflake-miner.json:619-638
+- name: _listing_shares_is_db
+  default: null
+  source: WorkflowMetadata.listing_shares_is_db
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/extract/models.py:419-421
+- name: calculate-popularity
+  default: true
+  source: WorkflowMetadata.calculate_popularity
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/extract/models.py:297-299
+- name: enable-lineage
+  default: true
+  source: WorkflowMetadata.enable_lineage
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/extract/models.py:284
+- name: enable-listings-and-shares
+  default: true
+  source: WorkflowMetadata.enable_listings_and_shares
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/extract/models.py:285-287
+- name: enable-semantic-views
+  default: false
+  source: WorkflowMetadata.enable_semantic_views
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/extract/models.py:283
+- name: enable-stages
+  default: false
+  source: WorkflowMetadata.enable_stages
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/extract/models.py:227
+- name: extract-strategy
+  default: null
+  source: WorkflowMetadata.extract_strategy
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/extract/models.py:180
+- name: extraction-method
+  default: direct
+  source: WorkflowMetadata.extraction_method
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/extract/models.py:181
+- name: miner-au-latency-hours
+  default: 3
+  source: WorkflowMetadata.miner_au_latency_hours
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/extract/models.py:391
+- name: miner-lookback-days
+  default: 30
+  source: WorkflowMetadata.miner_lookback_days
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/extract/models.py:390
+- name: popularity-exclude-user-config
+  default: null
+  source: WorkflowMetadata.popularity_exclude_user_config
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/extract/models.py:303-305
+- name: popularity-window-days
+  default: 30
+  source: WorkflowMetadata.popularity_window_days
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/extract/models.py:300-302
+switch_notes:
+- name: enable-parent-job-scoping
+  note: UI default 'false' but the miner lineage node hard-codes 'true'; the form value is ignored there
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:202
+- name: native-lineage-active
+  note: no code consumer; only passed to the extract node
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:38
+- name: enable-listings-and-shares
+  note: default true, hidden (no UI property); gates share fetch and the shares contract; IS strategy only
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/pipeline/crawler/is_/orchestration.py:350-352
+- name: calculate-popularity
+  note: gates popularity publish only; QI itself runs for lineage regardless
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:239-306,373-395
+catalogued_not_in_lineage:
+- type: SnowflakeTask
+  why: no task template; task child statements appear in QUERY_HISTORY and are mined as ordinary queries, EXECUTE_TASK is excluded
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/sql/miner/extract_miner_query_history.sql:67
+- type: SnowflakeStage
+  why: crawled with enable-stages; no lineage code in this repo links it (COPY INTO handling would live in QI)
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/transform/templates/stage.yaml:1-5
+- type: SnowflakeListing
+  why: metadata only
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/transform/templates/listing.yaml:1-121
+- type: SnowflakeShare
+  why: crawled as an account-level asset; the share edge connects tables across connections, not the share asset
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/transform/templates/share.yaml:1-8
+- type: Function
+  why: functionDefinition attribute is not in the QI input; scalar functions only attribution via process-routines (unknown)
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/transform/templates/function.yaml:32-38
+- type: Tag/TagAttachment
+  why: metadata only
+  by: ai
+  cite: atlan-snowflake-app@07bf923 app/transform/templates/tag.yaml:1-76
+unknowns:
+- Whether an incremental crawl (incremental-extraction default true) sends only changed objects to view-lineage QI; not settled from code.
+- Snowflake edition/privilege requirement for ACCESS_HISTORY (Enterprise+?) is not in code.
+- 'Role privileges needed to see view_definition for views the role does not own: not in code.'
+- Whether dynamic tables carry a usable view_definition in IS/AU extracts, so crawler lineage into SnowflakeDynamicTable may be miner-only.
+- How QI/Lineage handle COPY INTO @stage, pipes, streams, procedure bodies and UNLOAD (logic lives in the QI and lineage repos); pipe/procedure edge shapes unverified here.
+- Meaning of miner params indirect-lineage, include-indirect-column-relations, enable-sharded, enable-fallback-match, process-routines (defaults known, semantics live in QI/Lineage apps).
+- Whether the shares edge requires the provider account to be crawled in the same tenant (inferred from Keifu match semantics, not proven here).
+workflows:
+  crawler:
+    execution_mode: automation-engine
+    nodes:
+    - id: branch
+      activity: sql_condition_activity
+      display: View Lineage Gate
+      workflow_type: null
+      app: automation-engine
+      depends_on:
+      - node: extract
+        tag: success
+      ui_params: []
+      by: script
+      cite: atlan-snowflake-app@07bf923 app/generated/crawler/manifest.json:202-224
+      gate_routes:
+      - name: view-lineage-enabled
+        where: enabled = 'true'
+      gate_input: $.extract.outputs.enable_lineage_flag_prefix
+    - id: extract
+      activity: execute_workflow
+      display: Extract Snowflake Metadata
+      workflow_type: snowflake:crawler
+      app: snowflake-crawler
+      depends_on: []
+      ui_params:
+      - param: account-usage-database-name
+        ui_default: SNOWFLAKE
+      - param: account-usage-schema-name
+        ui_default: ACCOUNT_USAGE
+      - param: agent-json
+        ui_default: <none>
+      - param: connection
+        ui_default: <none>
+      - param: control-config
+        ui_default: '{}'
+      - param: control-config-strategy
+        ui_default: default
+      - param: credential
+        ui_default: <not-a-UI-property>
+      - param: credential-guid
+        ui_default: <none>
+      - param: enable-lineage
+        ui_default: true
+      - param: enable-semantic-views
+        ui_default: false
+      - param: enable-snowflake-tags
+        ui_default: false
+      - param: enable-stages
+        ui_default: false
+      - param: exclude-database-regex
+        ui_default: ''
+      - param: exclude-empty-tables
+        ui_default: false
+      - param: exclude-filter
+        ui_default: <none>
+      - param: exclude-schema-regex
+        ui_default: ''
+      - param: exclude-tag-regex
+        ui_default: ''
+      - param: exclude-views
+        ui_default: false
+      - param: extract-strategy
+        ui_default: information-schema
+      - param: extraction-method
+        ui_default: direct
+      - param: include-database-regex
+        ui_default: ''
+      - param: include-filter
+        ui_default: <none>
+      - param: include-schema-regex
+        ui_default: ''
+      - param: include-table-regex
+        ui_default: ''
+      - param: include-tag-regex
+        ui_default: ''
+      - param: incremental-extraction
+        ui_default: true
+      - param: metadata-s3-region
+        ui_default: <not-a-UI-property>
+      - param: redact-sql-text
+        ui_default: false
+      - param: temp-table-regex
+        ui_default: ''
+      by: script
+      cite: atlan-snowflake-app@07bf923 app/generated/crawler/manifest.json:4-54
+    - id: lineage-app
+      activity: execute_workflow
+      display: Build Lineage Entities
+      workflow_type: LineageWorkflow
+      app: lineage
+      depends_on:
+      - node: qi
+        tag: success
+      - node: publish
+        tag: success
+      ui_params: []
+      by: script
+      cite: atlan-snowflake-app@07bf923 app/generated/crawler/manifest.json:129-167
+      literal_args:
+        app_name: lineage
+        connector_name: snowflake
+        file_type: json
+        ignore_all_case: false
+        input_path: ''
+        run_role: crawler
+        sql_unquoted_case: upper
+        unified_view_lineage: true
+    - id: lineage-publish
+      activity: execute_workflow
+      display: Publish Lineage to Atlas
+      workflow_type: PublishWorkflow
+      app: publish
+      depends_on:
+      - node: lineage-app
+        tag: view-lineage-produced
+      ui_params:
+      - param: connection
+        ui_default: <none>
+      by: script
+      cite: atlan-snowflake-app@07bf923 app/generated/crawler/manifest.json:168-201
+    - id: publish
+      activity: execute_workflow
+      display: Publish to Atlas
+      workflow_type: PublishWorkflow
+      app: publish
+      depends_on:
+      - node: extract
+        tag: success
+      ui_params:
+      - param: connection
+        ui_default: <none>
+      - param: enable-snowflake-tags
+        ui_default: false
+      by: script
+      cite: atlan-snowflake-app@07bf923 app/generated/crawler/manifest.json:55-90
+    - id: qi
+      activity: execute_workflow
+      display: Parse View Lineage
+      workflow_type: QueryIntelligenceWorkflow
+      app: query-intelligence
+      depends_on:
+      - node: extract
+        tag: success
+      - node: branch
+        tag: view-lineage-enabled
+      ui_params: []
+      by: script
+      cite: atlan-snowflake-app@07bf923 app/generated/crawler/manifest.json:91-128
+      literal_args:
+        app_name: query-intelligence
+        catalog_key: attributes.databaseName
+        mine_output_type: json
+        parsing_mode: competitive
+        schema_key: attributes.schemaName
+        sql_key: attributes.definition
+        timestamp_key: ''
+        vendor_name: snowflake
+    components:
+    - - branch
+      - extract
+      - lineage-app
+      - lineage-publish
+      - publish
+      - qi
+    qi_output_consumers:
+    - node: qi
+      output_var: view_lineage_output_prefix
+      consumed_by:
+      - lineage-app
+    by: script
+    cite: atlan-snowflake-app@07bf923 app/generated/crawler/manifest.json:3
+  miner:
+    execution_mode: automation-engine
+    nodes:
+    - id: branch
+      activity: sql_condition_activity
+      display: Popularity Gate
+      workflow_type: null
+      app: automation-engine
+      depends_on:
+      - node: extract
+        tag: success
+      ui_params: []
+      by: script
+      cite: atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:373-395
+      gate_routes:
+      - name: popularity-enabled
+        where: enabled = 'true'
+      gate_input: $.extract.outputs.popularity_flag_prefix
+    - id: extract
+      activity: execute_workflow
+      display: Extract Snowflake Miner Metadata
+      workflow_type: snowflake:miner
+      app: snowflake-miner
+      depends_on: []
+      ui_params:
+      - param: agent-json
+        ui_default: <none>
+      - param: calculate-popularity
+        ui_default: true
+      - param: connection
+        ui_default: <none>
+      - param: control-config
+        ui_default: '{}'
+      - param: control-config-strategy
+        ui_default: default
+      - param: credential
+        ui_default: <not-a-UI-property>
+      - param: credential-guid
+        ui_default: <not-a-UI-property>
+      - param: database-name
+        ui_default: SNOWFLAKE
+      - param: enable-fallback-match
+        ui_default: 'true'
+      - param: enable-parent-job-scoping
+        ui_default: 'false'
+      - param: enable-sharded
+        ui_default: 'false'
+      - param: extraction-method
+        ui_default: direct
+      - param: ignore-orphans
+        ui_default: 'false'
+      - param: include-indirect-column-relations
+        ui_default: 'false'
+      - param: indirect-lineage
+        ui_default: 'false'
+      - param: miner-start-time-epoch
+        ui_default: <none>
+      - param: native-lineage-active
+        ui_default: false
+      - param: popularity-exclude-user-config
+        ui_default: <none>
+      - param: popularity-window-days
+        ui_default: 30
+      - param: preflight-check
+        ui_default: <none>
+      - param: process-routines
+        ui_default: 'true'
+      - param: redact-sql-text
+        ui_default: false
+      - param: schema-name
+        ui_default: ACCOUNT_USAGE
+      - param: snowflake-database
+        ui_default: default
+      by: script
+      cite: atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:4-58
+    - id: keifu
+      activity: execute_workflow
+      display: Generate Shares and Semantic View Lineage (Keifu)
+      workflow_type: KeifuWorkflow
+      app: query-intelligence
+      depends_on:
+      - node: lineage
+        tag: success
+      ui_params: []
+      by: script
+      cite: atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:307-338
+      literal_args:
+        app_name: query-intelligence
+        create-partial-assets: false
+        enable-cll: true
+        match-connection-attribute-keys[0]: connectionSourceAccountIdentifier
+        qn-strategy: perTarget
+        reconciliation-strategy: MERGE_WITHIN_RUN
+        use-cache: true
+    - id: keifu-publish
+      activity: execute_workflow
+      display: Publish Shares and Semantic View Lineage to Atlas
+      workflow_type: PublishWorkflow
+      app: publish
+      depends_on:
+      - node: keifu
+        tag: success
+      ui_params:
+      - param: connection
+        ui_default: <none>
+      by: script
+      cite: atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:339-372
+    - id: lineage
+      activity: execute_workflow
+      display: Compute Lineage
+      workflow_type: LineageWorkflow
+      app: lineage
+      depends_on:
+      - node: qi
+        tag: success
+      ui_params:
+      - param: enable-fallback-match
+        ui_default: 'true'
+      - param: enable-sharded
+        ui_default: 'false'
+      - param: include-indirect-column-relations
+        ui_default: 'false'
+      - param: process-routines
+        ui_default: 'true'
+      by: script
+      cite: atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:184-238
+      literal_args:
+        app_name: lineage
+        column_mapping.defaultCatalogName: DATABASE_NAME
+        column_mapping.defaultSchemaName: SCHEMA_NAME
+        column_mapping.parent_job_id: SESSION_ID
+        column_mapping.parsed_sql_query: PARSED_DATA
+        column_mapping.query_id: QUERY_ID
+        column_mapping.query_sql: SQL
+        column_mapping.root_query_id: ROOT_QUERY_ID
+        column_mapping.session_id: SESSION_ID
+        column_mapping.sourceQueryType: SOURCE_QUERY_TYPE
+        column_mapping.start_time: START_TIME
+        connector_name: snowflake
+        enable_parent_job_scoping: 'true'
+        file_type: parquet
+        function_file_patterns[0]: function/*.json
+        ignore_all_case: false
+        procedure_file_patterns[0]: procedure/*.json
+        run_role: miner
+        sql_unquoted_case: upper
+        unified_view_lineage: true
+    - id: popularity-publish
+      activity: execute_workflow
+      display: Publish Popularity Insights to Atlas
+      workflow_type: PublishWorkflow
+      app: publish
+      depends_on:
+      - node: qi
+        tag: success
+      - node: branch
+        tag: popularity-enabled
+      ui_params:
+      - param: connection
+        ui_default: <none>
+      by: script
+      cite: atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:239-306
+    - id: publish
+      activity: execute_workflow
+      display: Publish to Atlas
+      workflow_type: PublishWorkflow
+      app: publish
+      depends_on:
+      - node: lineage
+        tag: success
+      ui_params:
+      - param: connection
+        ui_default: <none>
+      by: script
+      cite: atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:59-94
+    - id: qi
+      activity: execute_workflow
+      display: Process Query Intelligence
+      workflow_type: QueryIntelligenceWorkflow
+      app: query-intelligence
+      depends_on:
+      - node: extract
+        tag: success
+      ui_params:
+      - param: calculate-popularity
+        ui_default: true
+      - param: ignore-orphans
+        ui_default: 'false'
+      - param: indirect-lineage
+        ui_default: 'false'
+      by: script
+      cite: atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:95-183
+      literal_args:
+        app_name: query-intelligence
+        catalog_key: DATABASE_NAME
+        columns_to_preserve: DATABASE_NAME,SCHEMA_NAME,QUERY_ID,SESSION_ID,START_TIME,SOURCE_QUERY_TYPE,ROOT_QUERY_ID
+        mine_output_type: parquet
+        parsing_mode: fallback
+        popularity_source.cost[0]: CREDITS_USED_CLOUD_SERVICES
+        popularity_source.cost[1]: CREDITS_USED_COMPUTE
+        popularity_source.cost_unit: Credits
+        popularity_source.elapsed_ms: TOTAL_ELAPSED_TIME
+        popularity_source.ignored_query_types[0]: CREATE_USER
+        popularity_source.ignored_query_types[1]: DROP_USER
+        popularity_source.ignored_query_types[2]: RENAME_USER
+        popularity_source.ignored_query_types[3]: ALTER_USER
+        popularity_source.ignored_query_types[4]: ALTER_USER_ABORT_ALL_JOBS
+        popularity_source.ignored_query_types[5]: ALTER_USER_RESET_PASSWORD
+        popularity_source.ignored_query_types[6]: REVOKE
+        popularity_source.ignored_query_types[7]: GRANT
+        popularity_source.ignored_query_types[8]: BEGIN_TRANSACTION
+        popularity_source.ignored_query_types[9]: COMMIT
+        popularity_source.ignored_query_types[10]: ROLLBACK
+        popularity_source.ignored_query_types[11]: ALTER_SESSION
+        popularity_source.ignored_query_types[12]: SET
+        popularity_source.ignored_query_types[13]: UNSET
+        popularity_source.ignored_query_types[14]: DESCRIBE
+        popularity_source.ignored_query_types[15]: SHOW
+        popularity_source.ignored_query_types[16]: ALTER_WAREHOUSE_SUSPEND
+        popularity_source.ignored_query_types[17]: ALTER_WAREHOUSE_RESUME
+        popularity_source.ignored_query_types[18]: RESTORE
+        popularity_source.ignored_query_types[19]: RECLUSTER
+        popularity_source.ignored_query_types[20]: DROP_SESSION_POLICY
+        popularity_source.ignored_query_types[21]: ALTER_ACCOUNT
+        popularity_source.ignored_query_types[22]: ALTER_ROLE
+        popularity_source.ignored_query_types[23]: ALTER_AUTO_RECLUSTER
+        popularity_source.ignored_query_types[24]: CREATE_NETWORK_POLICY
+        popularity_source.ignored_query_types[25]: CREATE_MASKING_POLICY
+        popularity_source.ignored_query_types[26]: CREATE_CONSTRAINT
+        popularity_source.ignored_query_types[27]: CREATE_SEQUENCE
+        popularity_source.ignored_query_types[28]: DROP_CONSTRAINT
+        popularity_source.ignored_query_types[29]: DROP_ROLE
+        popularity_source.query_type: QUERY_TYPE
+        popularity_source.role_name: ROLE_NAME
+        popularity_source.start_time: START_TIME
+        popularity_source.tags: QUERY_TAG
+        popularity_source.tags_format: query_tag
+        popularity_source.user_name: USER_NAME
+        popularity_source.warehouse_name: WAREHOUSE_NAME
+        query_id_key: QUERY_ID
+        schema_key: SCHEMA_NAME
+        source_query_type_key: SOURCE_QUERY_TYPE
+        sql_key: QUERY_TEXT
+        timestamp_key: START_TIME
+        vendor_name: snowflake
+    components:
+    - - branch
+      - extract
+      - keifu
+      - keifu-publish
+      - lineage
+      - popularity-publish
+      - publish
+      - qi
+    qi_output_consumers:
+    - node: qi
+      output_var: query_intelligence_output_prefix
+      consumed_by:
+      - lineage
+    by: script
+    cite: atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:3
+ui_props_literal_in_lineage_node:
+- workflow: miner
+  node: lineage
+  ui_prop: enable-parent-job-scoping
+  ui_default: 'false'
+  node_literal: 'true'
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/generated/miner/manifest.json:184-238
+lineage_sql:
+- file: app/sql/au/extraction/extract_pipe.sql
+  reads:
+  - SNOWFLAKE.ACCOUNT_USAGE.PIPES
+  - '{account_usage_database}.{account_usage_schema}.PIPES'
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/au/extraction/extract_pipe.sql:1-14
+- file: app/sql/au/extraction/extract_semantic_dimension.sql
+  reads:
+  - SNOWFLAKE.ACCOUNT_USAGE.SEMANTIC_DIMENSIONS
+  - '{account_usage_database}.{account_usage_schema}.SEMANTIC_DIMENSIONS'
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/au/extraction/extract_semantic_dimension.sql:1-33
+- file: app/sql/au/extraction/extract_semantic_fact.sql
+  reads:
+  - SNOWFLAKE.ACCOUNT_USAGE.SEMANTIC_FACTS
+  - '{account_usage_database}.{account_usage_schema}.SEMANTIC_FACTS'
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/au/extraction/extract_semantic_fact.sql:1-33
+- file: app/sql/au/extraction/extract_semantic_metric.sql
+  reads:
+  - SNOWFLAKE.ACCOUNT_USAGE.SEMANTIC_METRICS
+  - '{account_usage_database}.{account_usage_schema}.SEMANTIC_METRICS'
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/au/extraction/extract_semantic_metric.sql:1-30
+- file: app/sql/au/extraction/extract_semantic_table.sql
+  reads:
+  - SNOWFLAKE.ACCOUNT_USAGE.SEMANTIC_TABLES
+  - '{account_usage_database}.{account_usage_schema}.SEMANTIC_TABLES'
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/au/extraction/extract_semantic_table.sql:1-31
+- file: app/sql/au/extraction/extract_semantic_view.sql
+  reads:
+  - SNOWFLAKE.ACCOUNT_USAGE.SEMANTIC_VIEWS
+  - '{account_usage_database}.{account_usage_schema}.SEMANTIC_VIEWS'
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/au/extraction/extract_semantic_view.sql:1-23
+- file: app/sql/au/extraction/extract_stage.sql
+  reads:
+  - SNOWFLAKE.ACCOUNT_USAGE.STAGES
+  - '{account_usage_database}.{account_usage_schema}.STAGES'
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/au/extraction/extract_stage.sql:1-16
+- file: app/sql/au/extraction/extract_stream.sql
+  reads: []
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/au/extraction/extract_stream.sql:1-10
+- file: app/sql/is/extraction/is_extract_listing.sql
+  reads: []
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/is/extraction/is_extract_listing.sql:1-42
+- file: app/sql/is/extraction/is_extract_pipe.sql
+  reads: []
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/is/extraction/is_extract_pipe.sql:1-7
+- file: app/sql/is/extraction/is_extract_semantic_dimension.sql
+  reads: []
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/is/extraction/is_extract_semantic_dimension.sql:1-9
+- file: app/sql/is/extraction/is_extract_semantic_fact.sql
+  reads: []
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/is/extraction/is_extract_semantic_fact.sql:1-9
+- file: app/sql/is/extraction/is_extract_semantic_metric.sql
+  reads: []
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/is/extraction/is_extract_semantic_metric.sql:1-12
+- file: app/sql/is/extraction/is_extract_semantic_table.sql
+  reads: []
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/is/extraction/is_extract_semantic_table.sql:1-8
+- file: app/sql/is/extraction/is_extract_semantic_view.sql
+  reads: []
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/is/extraction/is_extract_semantic_view.sql:1-11
+- file: app/sql/is/extraction/is_extract_share.sql
+  reads: []
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/is/extraction/is_extract_share.sql:1-22
+- file: app/sql/is/extraction/is_extract_stage.sql
+  reads: []
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/is/extraction/is_extract_stage.sql:1-16
+- file: app/sql/is/extraction/is_extract_stream.sql
+  reads:
+  - ACCOUNT_USAGE.STREAMS
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/is/extraction/is_extract_stream.sql:1-9
+- file: app/sql/miner/extract_miner_query_history.sql
+  reads:
+  - '{account_usage_database}.{account_usage_schema}.ACCESS_HISTORY'
+  - '{account_usage_database}.{account_usage_schema}.QUERY_HISTORY'
+  via: regex
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/sql/miner/extract_miner_query_history.sql:1-93
+definition_bearing_templates:
+- asset_type: Function
+  definition_attrs:
+  - functionDefinition
+  template: app/transform/templates/function.yaml
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/transform/templates/function.yaml:32
+- asset_type: SnowflakePipe
+  definition_attrs:
+  - definition
+  template: app/transform/templates/pipe.yaml
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/transform/templates/pipe.yaml:32
+- asset_type: Procedure
+  definition_attrs:
+  - definition
+  template: app/transform/templates/procedure.yaml
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/transform/templates/procedure.yaml:32
+- asset_type: SnowflakeSemanticView
+  definition_attrs:
+  - snowflakeDefinition
+  template: app/transform/templates/semantic_view.yaml
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/transform/templates/semantic_view.yaml:42
+- asset_type: SnowflakeStream
+  definition_attrs:
+  - definition
+  template: app/transform/templates/stream.yaml
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/transform/templates/stream.yaml:79
+- asset_type: Table
+  definition_attrs:
+  - definition
+  template: app/transform/templates/table.yaml
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/transform/templates/table.yaml:57
+points_to_scan:
+  scanned_files: 222
+  scanned_roots:
+  - app
+  tokens:
+  - S3Object
+  - S3Bucket
+  - ADLSObject
+  - ADLSContainer
+  - GCSObject
+  - KafkaTopic
+  - TableauDatasource
+  - PowerBITable
+  - PowerBIDataset
+  - LookerExplore
+  - DbtModel
+  - AirflowTask
+  - FivetranConnector
+  - SparkJob
+  - FabricSemanticModelTable
+  - SigmaDataElement
+  - BigqueryTable
+  - RedshiftTable
+  - PostgresTable
+  - MongoDBCollection
+  hits: {}
+  by: script
+  cite: atlan-snowflake-app@07bf923 app/
