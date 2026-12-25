@@ -455,6 +455,9 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
     # E020: HTTP-failure-to-empty-return — the harm (publishing a partial crawl as
     # complete) is a connector extract/publish concern; the SDK's matching sites are
     # legitimate best-effort infra (health/metric scrapes), not crawlers (BLDX-1503).
+    # E024/P076: a source error left out of the run's record, and the manifest args
+    # that hand the record to Publish — both about an app's extract and publish; the
+    # SDK has neither.
     # S002: raw-env credential reads — the SDK is the *provider* of the secret-store
     # seam (EnvironmentSecretStore legitimately reads os.environ), so the rule that
     # steers apps onto that seam is meaningless on the SDK itself (BLDX-1419). S001
@@ -553,6 +556,7 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
         "P073",
         "P074",
         "P075",
+        "P076",
         "C002",
         "D001",
         "D002",
@@ -569,6 +573,7 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
         "D019",
         "D020",
         "E020",
+        "E024",
         "K001",
         "K002",
         "K003",
@@ -727,6 +732,7 @@ def test_catalog_e_series_present() -> None:
         "E021",
         "E022",
         "E023",
+        "E024",
     }
     missing = expected - e_ids
     assert not missing, f"Missing E-series rules: {missing}"
@@ -960,6 +966,7 @@ def test_catalog_p_series_present() -> None:
         "P073",
         "P074",
         "P075",
+        "P076",
     }
     missing = expected - p_ids
     assert not missing, f"Missing P-series rules: {missing}"

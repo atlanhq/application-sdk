@@ -27,6 +27,9 @@ from conformance.suite.rules.entrypoint import RULES as _ENTRYPOINT_RULES
 from conformance.suite.rules.entrypoint_alignment import RULES as _EP_ALIGNMENT_RULES
 from conformance.suite.rules.error_handling import RULES as _E_RULES
 from conformance.suite.rules.error_seam import RULES as _ERROR_SEAM_RULES
+from conformance.suite.rules.fetch_failure_wiring import (
+    RULES as _FETCH_FAILURE_WIRING_RULES,
+)
 from conformance.suite.rules.httpx_proxy import RULES as _HTTPX_PROXY_RULES
 from conformance.suite.rules.logging import RULES as _L_RULES
 from conformance.suite.rules.offload_cancel import RULES as _OFFLOAD_CANCEL_RULES
@@ -92,6 +95,7 @@ _ALL_SERIES: tuple[tuple[RuleDefinition, ...], ...] = (
     _PORTABILITY_RULES,
     _ATOMIC_PUBLISH_RULES,
     _RETRY_LADDER_RULES,
+    _FETCH_FAILURE_WIRING_RULES,
 )
 
 
