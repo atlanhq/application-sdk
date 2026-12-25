@@ -60,6 +60,7 @@ one source or one app's design. Put it here only when it holds for every connect
 | FP15 | A changed test still proves the behaviour | tests |
 | FP16 | A change that undoes a recent change says why | everywhere |
 | FP17 | What customers and operators see is accurate and bounded | app |
+| FP18 | A change to what lineage can be built updates the lineage capability sheet | app, `lineage-capabilities.yaml` |
 
 ## Format
 
