@@ -51,7 +51,7 @@ dependencies = [
     "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2
     # Arrives via pyatlan (~=1.9.1 on Python >=3.10). Published as well so the
     # api wheel's pyatlan extra can carry the same pin (test_api_distribution).
-    "authlib>=1.9.11,<2",  # CVE-2026-96760; GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3; GHSA-f7j6-p4qx-gq99; GHSA-cg3f-7pqx-v33v; GHSA-2c3j-qwxw-7hg9, GHSA-7j7q-pr24-2r3f, GHSA-j9px-qhmf-w8c3, GHSA-vg67-6p2g-mfhc
+    "authlib>=1.10.0,<2",  # CVE-2026-96760; GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3; GHSA-f7j6-p4qx-gq99; GHSA-cg3f-7pqx-v33v; GHSA-2c3j-qwxw-7hg9, GHSA-7j7q-pr24-2r3f, GHSA-j9px-qhmf-w8c3, GHSA-vg67-6p2g-mfhc; GHSA-7wgf-r6fq-5h3c
     # Imported directly by credentials/envelope.py (X25519, ML-KEM-768, HKDF,
     # AES-GCM for the sealed SDR agent_json). 48.0.0 is the first release with
     # usable ML-KEM (MLKEM768PrivateKey.from_seed_bytes). Also installed through
@@ -194,7 +194,7 @@ mcp = [
     "dnspython>=2.9.2",  # CVE-2026-128089
     # Published CVE floor: arrives via fastmcp (its HTTP client), so apps that
     # install [mcp] carry it at runtime, not only in tests.
-    "httpx2>=2.18.0,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
+    "httpx2>=2.18.2,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230; CVE-2026-147464, CVE-2026-157059
 ]
 tests = [
     "pandera[io]>=0.37.1,<0.38.0",
@@ -202,7 +202,7 @@ tests = [
     # starlette's TestClient (fastapi.testclient) transport. Apps' tests got it
     # through fastapi[standard]; without it TestClient falls back to httpx with
     # a deprecation warning, which fails a suite run with `-W error`.
-    "httpx2>=2.18.0,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
+    "httpx2>=2.18.2,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230; CVE-2026-147464, CVE-2026-157059
     # application_sdk.testing imports these at module top (testing/fixtures.py,
     # preflight.py, e2e/base.py, sdr/base.py; integration/fixtures.py for
     # pytest-asyncio), so the extra that ships those modules declares them
@@ -1061,7 +1061,7 @@ default-groups = ["dev", "test"]
 constraint-dependencies = [
     "python-multipart>=0.0.31",  # CVE-2026-24486, CVE-2026-40347, CVE-2026-42561, CVE-2026-53537, CVE-2026-53538, CVE-2026-53539, CVE-2026-53540
     "protobuf>=6.33.5",          # CVE-2026-0994
-    "authlib>=1.9.11",  # CVE-2026-96760 (signature bypass), CVE-2026-28802, GHSA-jj8c-mmj3-mmgv, GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3, GHSA-f7j6-p4qx-gq99, GHSA-cg3f-7pqx-v33v, GHSA-2c3j-qwxw-7hg9, GHSA-7j7q-pr24-2r3f, GHSA-j9px-qhmf-w8c3, GHSA-vg67-6p2g-mfhc
+    "authlib>=1.10.0",  # CVE-2026-96760 (signature bypass), CVE-2026-28802, GHSA-jj8c-mmj3-mmgv, GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3, GHSA-f7j6-p4qx-gq99, GHSA-cg3f-7pqx-v33v, GHSA-2c3j-qwxw-7hg9, GHSA-7j7q-pr24-2r3f, GHSA-j9px-qhmf-w8c3, GHSA-vg67-6p2g-mfhc, GHSA-7wgf-r6fq-5h3c
     "pyjwt>=2.12.0",             # CVE-2026-32597
     "python-dotenv>=1.2.2",      # CVE-2026-28684 (symlink file overwrite)
     "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2
@@ -1075,7 +1075,7 @@ constraint-dependencies = [
     # red if grouping breaks. A lock-only constraint: the published `tests`
     # extra keeps `pytest<10` for consumer apps.
     "pytest<9.2",
-    "httpx2>=2.18.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
+    "httpx2>=2.18.2",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230, CVE-2026-147464, CVE-2026-157059
     "pyyaml>=6.0.5",  # CVE-2026-142207
     "urllib3>=2.8.1",  # CVE-2026-141412, CVE-2026-141414, CVE-2026-141415
     "starlette>=1.11.2",  # CVE-2026-152758, CVE-2026-155725, CVE-2026-155940, CVE-2026-156195
