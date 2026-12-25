@@ -36,6 +36,11 @@
 #                                     app has exited, before killing it (default: 30).
 #                                     The app's shutdown budget (ATLAN_SHUTDOWN_GRACE_SECONDS)
 #                                     keeps up to 30s of the pod grace for this step.
+#   DAPR_RESTART_BACKOFF_SECONDS    - Backoff step before restarting daprd when it dies
+#                                     while the app is running: the nth restart in a row
+#                                     waits n times this many seconds, capped at 60s
+#                                     (default: 5). daprd is restarted for as long as the
+#                                     app runs; the container is never restarted for it.
 #
 # Listen addresses (fixed, not configurable):
 #   daprd's HTTP API, gRPC API and internal gRPC API bind to 127.0.0.1 only.
@@ -72,6 +77,19 @@ export DAPR_SCHEDULER_HOST_ADDRESS="${DAPR_SCHEDULER_HOST_ADDRESS:-}"
 # DAPR_STOP_TIMEOUT_SECONDS then caps the wait, so this never extends shutdown.
 export DAPR_GRACEFUL_SHUTDOWN_SECONDS="${DAPR_GRACEFUL_SHUTDOWN_SECONDS:-3600}"
 DAPR_STOP_TIMEOUT_SECONDS="${DAPR_STOP_TIMEOUT_SECONDS:-30}"
+# Backoff step before restarting daprd when it dies while the app runs: the nth
+# restart in a row waits n * step seconds, capped at DAPRD_MAX_BACKOFF_SECONDS.
+# See the supervision loop at the end of the script.
+DAPR_RESTART_BACKOFF_SECONDS="${DAPR_RESTART_BACKOFF_SECONDS:-5}"
+require_non_negative_int() {
+    case "$2" in
+        '' | *[!0-9]*)
+            echo "[entrypoint] ERROR: $1=$2 is not a non-negative integer" >&2
+            exit 1
+            ;;
+    esac
+}
+require_non_negative_int DAPR_RESTART_BACKOFF_SECONDS "${DAPR_RESTART_BACKOFF_SECONDS}"
 
 # daprd binds the internal port first, so a clash kills its API server ~10s
 # later while the app keeps running. Fail here instead, with the cause.
@@ -174,6 +192,9 @@ if [ "$(echo "${ENABLE_ATLAN_UPLOAD:-false}" | tr '[:upper:]' '[:lower:]')" = "t
     fi
 fi
 
+# A function so the supervision loop below can start daprd again with the same
+# command line (forwarder included in SDR mode) after it dies.
+start_daprd() {
 # Intentional unquoted expansion: the forwarder prefix is empty (no-op) when the
 # flag is off, and a multi-word command when on.
 # shellcheck disable=SC2086
@@ -195,6 +216,9 @@ ${DAPR_LOG_FORWARDER} daprd \
     ${DAPR_LOG_FORMAT_FLAG} &
 DAPRD_PID=$!
 echo "[entrypoint] daprd started with PID ${DAPRD_PID}"
+}
+
+start_daprd
 
 # Daprd 1.14+ delays /v1.0/healthz until ALL components finish initializing.
 # Slow components (S3 binding, Kubernetes secretstore) can take > 30s, which
@@ -221,8 +245,66 @@ uv run --no-sync python -m application_sdk.main "$@" &
 APP_PID=$!
 echo "[entrypoint] App started with PID ${APP_PID}"
 
-# Wait for the app to exit. `|| EXIT_CODE=$?` keeps errexit from ending the
-# script on a non-zero exit, so the lines below run for a failing app too.
+# Supervise daprd while the app runs. The startup check above runs once, and
+# daprd can still die later: a component that times out during init (an
+# object-store binding on slow storage, say) is fatal to daprd a few seconds
+# in. Left alone, the app keeps taking Temporal tasks with nothing on the Dapr
+# port, and every credential or object-store call fails with
+# "ConnectError: All connection attempts failed" until the pod goes away.
+#
+# So when daprd dies, start it again in place, for as long as the app runs.
+# The app is never stopped for it: its Dapr calls retry past the gap
+# (retry_past_dapr_cold_start re-arms its cold-start wait once a warm sidecar
+# stops answering), so in-flight activities are not lost. The nth restart in a
+# row waits n * DAPR_RESTART_BACKOFF_SECONDS, capped at DAPRD_MAX_BACKOFF_SECONDS,
+# so a daprd that keeps dying is retried at most once a minute rather than in a
+# tight loop. From restart DAPRD_ERROR_AFTER_RESTARTS in a row the log line is
+# an ERROR, so a daprd that cannot come back is visible to error alerting. The
+# streak resets once daprd has stayed up for DAPRD_STABLE_SECONDS.
+#
+# The PIDs are polled because `wait -n` is not POSIX. Sleeps run as
+# `sleep & wait`, not a foreground `sleep`, so the SIGTERM trap fires on
+# delivery instead of after the sleep. In SDR mode DAPRD_PID is the log
+# forwarder, which exits with daprd's exit code, so the same check covers it.
+DAPRD_MAX_BACKOFF_SECONDS=60
+DAPRD_ERROR_AFTER_RESTARTS=4
+DAPRD_STABLE_SECONDS=600
+daprd_restarts=0
+daprd_up_seconds=0
+while kill -0 "${APP_PID}" 2>/dev/null; do
+    if kill -0 "${DAPRD_PID}" 2>/dev/null; then
+        daprd_up_seconds=$((daprd_up_seconds + 1))
+        if [ "${daprd_up_seconds}" -ge "${DAPRD_STABLE_SECONDS}" ]; then
+            daprd_restarts=0
+        fi
+    else
+        daprd_status=0
+        wait "${DAPRD_PID}" 2>/dev/null || daprd_status=$?
+        daprd_restarts=$((daprd_restarts + 1))
+        restart_delay=$((daprd_restarts * DAPR_RESTART_BACKOFF_SECONDS))
+        if [ "${restart_delay}" -gt "${DAPRD_MAX_BACKOFF_SECONDS}" ]; then
+            restart_delay=${DAPRD_MAX_BACKOFF_SECONDS}
+        fi
+        level=WARN
+        if [ "${daprd_restarts}" -ge "${DAPRD_ERROR_AFTER_RESTARTS}" ]; then
+            level=ERROR
+        fi
+        echo "[entrypoint] ${level}: daprd exited with code ${daprd_status} while the app was running; restarting it in ${restart_delay}s (restart ${daprd_restarts} in a row)" >&2
+        sleep "${restart_delay}" &
+        wait "$!"
+        if ! kill -0 "${APP_PID}" 2>/dev/null; then
+            break
+        fi
+        start_daprd
+        daprd_up_seconds=0
+        continue
+    fi
+    sleep 1 &
+    wait "$!"
+done
+
+# Collect the app's exit status. `|| EXIT_CODE=$?` keeps errexit from ending
+# the script on a non-zero exit, so the lines below run for a failing app too.
 EXIT_CODE=0
 wait "${APP_PID}" || EXIT_CODE=$?
 

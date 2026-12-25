@@ -283,6 +283,181 @@ def test_sigterm_path_graceful_stop_exits_zero(tmp_path: Path, shell: str) -> No
     assert _run_entrypoint_and_sigterm(tmp_path, shell, app_exit_on_term=0) == 0
 
 
+def _supervision_stubs(tmp_path: Path, *, deaths: int) -> tuple[Path, Path]:
+    """Stub daprd and app for the supervision loop.
+
+    daprd counts its starts in a file. Each of the first *deaths* starts waits
+    until the app is running, so it always dies after the entrypoint's startup
+    check however slow the machine is, then exits 1; later starts stay up until
+    SIGTERM. The app runs until daprd has been started ``deaths + 1`` times,
+    then exits 0, and records a SIGTERM if it gets one.
+    """
+    starts = tmp_path / "daprd-starts"
+    stopped = tmp_path / "app-stopped"
+    app_started = tmp_path / "app-started"
+    daprd = tmp_path / "daprd"
+    daprd.write_text(
+        "#!/bin/sh\n"
+        f"n=$(cat '{starts}' 2>/dev/null || echo 0)\n"
+        "n=$((n + 1))\n"
+        # Write then rename, so a reader never sees the file empty mid-write.
+        f"echo \"$n\" > '{starts}.tmp' && mv '{starts}.tmp' '{starts}'\n"
+        f'if [ "$n" -le {deaths} ]; then\n'
+        f"    while [ ! -e '{app_started}' ]; do sleep 0.1; done\n"
+        "    exit 1\n"
+        "fi\n"
+        "trap 'exit 0' TERM\n"
+        'while :; do sleep 1 & wait "$!"; done\n'
+    )
+    daprd.chmod(0o755)
+    uv = tmp_path / "uv"
+    uv.write_text(
+        "#!/bin/sh\n"
+        f"trap \"touch '{stopped}'; exit 143\" TERM\n"
+        f"touch '{app_started}'\n"
+        "while :; do\n"
+        f"    n=$(cat '{starts}' 2>/dev/null || true)\n"
+        f'    [ "${{n:-0}}" -ge {deaths + 1} ] && break\n'
+        '    sleep 1 & wait "$!"\n'
+        "done\n"
+        'sleep 1 & wait "$!"\n'
+        "exit 0\n"
+    )
+    uv.chmod(0o755)
+    return starts, stopped
+
+
+def _run_supervised(tmp_path: Path, shell: str, env: dict[str, str]) -> tuple[int, str]:
+    proc = subprocess.Popen(
+        [shell, str(ENTRYPOINT)],
+        env={
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            "DAPR_STOP_TIMEOUT_SECONDS": "2",
+            "DAPR_RESTART_BACKOFF_SECONDS": "0",
+            **env,
+        },
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        try:
+            _, stderr = proc.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            pytest.fail("entrypoint did not finish")
+        return proc.returncode, stderr
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+
+
+def test_restarts_daprd_in_place_when_it_dies_after_startup(
+    tmp_path: Path, shell: str
+) -> None:
+    """daprd dying after the startup check is started again; the app keeps running."""
+    starts, stopped = _supervision_stubs(tmp_path, deaths=2)
+
+    returncode, stderr = _run_supervised(tmp_path, shell, {})
+
+    assert returncode == 0, stderr
+    assert starts.read_text().strip() == "3"
+    assert (
+        "WARN: daprd exited with code 1 while the app was running; "
+        "restarting it in 0s (restart 1 in a row)"
+    ) in stderr
+    assert "(restart 2 in a row)" in stderr
+    assert not stopped.exists(), "the app was stopped although daprd came back"
+
+
+def test_keeps_restarting_daprd_and_escalates_to_error(
+    tmp_path: Path, shell: str
+) -> None:
+    """A daprd that keeps dying is restarted every time; the app and the
+    container are never stopped for it, and the log turns ERROR from the 4th
+    restart in a row."""
+    starts, stopped = _supervision_stubs(tmp_path, deaths=5)
+
+    returncode, stderr = _run_supervised(tmp_path, shell, {})
+
+    assert returncode == 0, stderr
+    assert starts.read_text().strip() == "6"
+    assert "WARN: daprd exited with code 1" in stderr
+    assert (
+        "WARN: "
+        + "daprd exited with code 1 while the app was running; restarting it in 0s (restart 3 in a row)"
+        in stderr
+    )
+    for n in (4, 5):
+        assert (
+            "ERROR: daprd exited with code 1 while the app was running; "
+            f"restarting it in 0s (restart {n} in a row)"
+        ) in stderr
+    assert "(restart 6 in a row)" not in stderr
+    assert not stopped.exists(), "the app was stopped because daprd kept dying"
+
+
+def test_sigterm_during_restart_backoff_stops_at_once(
+    tmp_path: Path, shell: str
+) -> None:
+    """A SIGTERM that lands in the backoff runs the shutdown trap on delivery.
+
+    A 100s step also shows the backoff is capped at 60s."""
+    starts, stopped = _supervision_stubs(tmp_path, deaths=1)
+    stderr_file = tmp_path / "stderr"
+    # stderr goes to a file, not a pipe: the backoff's `sleep 60` outlives the
+    # script and would hold a pipe open. In a container PID 1 exiting reaps it.
+    with stderr_file.open("w") as stderr_out:
+        proc = subprocess.Popen(
+            [shell, str(ENTRYPOINT)],
+            env={
+                "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+                "DAPR_STOP_TIMEOUT_SECONDS": "2",
+                "DAPR_RESTART_BACKOFF_SECONDS": "100",
+            },
+            stdout=subprocess.DEVNULL,
+            stderr=stderr_out,
+            start_new_session=True,
+        )
+    try:
+        deadline = time.monotonic() + 15
+        while not starts.exists():
+            if time.monotonic() > deadline:
+                pytest.fail("daprd never started")
+            time.sleep(0.1)
+        # daprd's first start dies once the app is up; the backoff starts within ~1s.
+        time.sleep(3)
+        proc.send_signal(signal.SIGTERM)
+        try:
+            returncode = proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pytest.fail("the trap waited out the 60s backoff")
+        stderr = stderr_file.read_text()
+        assert "restarting it in 60s" in stderr
+        assert returncode == 0, stderr
+        assert stopped.exists(), "the app was not told to stop"
+        assert starts.read_text().strip() == "1", "daprd was started during shutdown"
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+
+
+@pytest.mark.parametrize("value", ["-1", "two", "1.5"])
+def test_rejects_malformed_restart_backoff(
+    tmp_path: Path, shell: str, value: str
+) -> None:
+    var = "DAPR_RESTART_BACKOFF_SECONDS"
+    result, args_file = _run_entrypoint(tmp_path, shell, {var: value})
+
+    assert result.returncode == 1
+    assert f"{var}={value} is not a non-negative integer" in result.stderr
+    assert not args_file.exists(), "daprd was started despite a bad setting"
+
+
 def _dockerfile_dapr_env() -> dict[str, str]:
     """``DAPR_*`` values the image's ``ENV`` instructions set."""
     text = DOCKERFILE.read_text().replace("\\\n", " ")
