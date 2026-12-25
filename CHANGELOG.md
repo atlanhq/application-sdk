@@ -2,6 +2,32 @@
 
 Releases from earlier major versions are archived in [docs/changelog/](https://github.com/atlanhq/application-sdk/tree/main/docs/changelog), one file per major.
 
+## v3.68.1 (December 25, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.68.0...v3.68.1
+
+### Bug Fixes
+
+- report a full local volume as disk-full when loading previous state (CONAT-11061) (#5800) (by @mothership-ai[bot] in [23e891a](https://github.com/atlanhq/application-sdk/commit/23e891a))
+- warn on plaintext Temporal auth and plain-HTTP storage bindings (#5815) (by @Lalit3716-atlan in [c40b564](https://github.com/atlanhq/application-sdk/commit/c40b564))
+- report a full local volume as disk-full when writing current state (CONAT-11061) (#5820) (by @vaibhavatlan in [7a22470](https://github.com/atlanhq/application-sdk/commit/7a22470))
+- mask the whole braced password in redact_secrets (#5793) (by @fyzanshaik-atlan in [49d7163](https://github.com/atlanhq/application-sdk/commit/49d7163))
+- stop losing data on delete and copy, and handle keys consistently (#5794) (by @fyzanshaik-atlan in [3a8096a](https://github.com/atlanhq/application-sdk/commit/3a8096a))
+- correct the registry's latest version, deprecate and contract error (#5795) (by @fyzanshaik-atlan in [88aae0a](https://github.com/atlanhq/application-sdk/commit/88aae0a))
+- handle big negative integers and name the asset on a missing sql field (#5796) (by @fyzanshaik-atlan in [6d18120](https://github.com/atlanhq/application-sdk/commit/6d18120))
+
+### Chores
+
+- update marocchino/sticky-pull-request-comment action to v4.0.2 (#5808) (by @renovate[bot] in [0ea2ea9](https://github.com/atlanhq/application-sdk/commit/0ea2ea9))
+- update postgres:19.0 docker digest to a3b4811 (#5812) (by @renovate[bot] in [41ad760](https://github.com/atlanhq/application-sdk/commit/41ad760))
+- update dependency astral-sh/uv to v0.13.16 (#5814) (by @renovate[bot] in [4082f94](https://github.com/atlanhq/application-sdk/commit/4082f94))
+- update dependency astral-sh/uv to v0.13.17 (#5817) (by @renovate[bot] in [91a58af](https://github.com/atlanhq/application-sdk/commit/91a58af))
+- clear 3 vulnerabilities (fastmcp-slim) (#5818) (by @connectivity-ai[bot] in [8e5ee2c](https://github.com/atlanhq/application-sdk/commit/8e5ee2c))
+- stop sending QI and lineage args the apps no longer read, deprecate qi_parsing_mode [FND-6562] (#5821) (by @vaibhavatlan in [430035d](https://github.com/atlanhq/application-sdk/commit/430035d))
+- update dependency pyatlan to >=11.12.0,<12 (#5823) (by @renovate[bot] in [79e3045](https://github.com/atlanhq/application-sdk/commit/79e3045))
+- clear 6 vulnerabilities (authlib, fastmcp-slim, httpx2) (#5824) (by @connectivity-ai[bot] in [c303f03](https://github.com/atlanhq/application-sdk/commit/c303f03))
+
+
 ## v3.68.0 (December 22, 2026)
 
 Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.67.0...v3.68.0
