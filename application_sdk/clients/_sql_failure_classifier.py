@@ -44,6 +44,11 @@ def root_cause(exc: BaseException) -> BaseException:
 # ``lock_timeout`` with SQLSTATE 57014 ("canceling statement due to statement
 # timeout"), raised by psycopg as ``QueryCanceled`` — an ``OperationalError``
 # subclass, so without these phrasings it would read as an unreachable source.
+#
+# python-oracledb raises a bare ``DatabaseError`` for ORA-12170 ("Cannot
+# connect. TCP connect timeout of 20s for host ...", or "TNS:Connect timeout
+# occurred" from thick mode); none of the phrasings above match it, so it read
+# as unclassified and was typed as an Atlan-internal error.
 _TIMEOUT_MSG_HINTS = (
     "timed out",
     "login timeout",
@@ -51,6 +56,8 @@ _TIMEOUT_MSG_HINTS = (
     "hyt00",
     "statement timeout",
     "lock timeout",
+    "connect timeout",
+    "ora-12170",
 )
 
 # Driver error_type for MySQL ``Access denied`` is ``OperationalError`` — that
