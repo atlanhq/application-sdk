@@ -262,6 +262,9 @@ dev = [
     "libcst>=1.4.0,<2.0.0",
 ]
 test = [
+    # store-assert's Avro RECORDS check (count_avro) imports it only when an
+    # app grades Avro; the app installs it, so it is a test-only dependency here.
+    "fastavro>=1.14.0,<2.0.0",
     "mock>=5.1.0,<6.0.0",
     "pytest>=8.3.3,<10.0.0",
     "semver>=3.0.2,<4.0.0",
