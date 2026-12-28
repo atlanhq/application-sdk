@@ -246,8 +246,14 @@ def count_avro(
 
     Records are decoded one at a time, so memory holds one record, not the file.
 
+    fastavro has no common base error: corrupt bytes surface as whatever the
+    codec or decoder hit (``zlib.error``, ``LZMAError``, ``IndexError``,
+    ``KeyError``, ...). Both handlers are therefore broad, and wrap only the
+    fastavro calls, so an error in matching a record still propagates.
+
     Raises:
-        AvroUnavailableError: fastavro is not installed.
+        AvroUnavailableError: fastavro is not installed, or it cannot read the
+            file's compression codec.
         MalformedRecordsError: *data* is not an Avro container file, or a block
             in it cannot be decoded.
     """
@@ -257,7 +263,7 @@ def count_avro(
         raise AvroUnavailableError() from exc
     try:
         records = iter(fastavro.reader(io.BytesIO(data)))
-    except (ValueError, EOFError) as exc:
+    except Exception as exc:
         raise MalformedRecordsError(message="not an Avro container file") from exc
     scanned = matched = 0
     while True:
@@ -267,7 +273,14 @@ def count_avro(
             record = next(records)
         except StopIteration:
             return scanned, matched
-        except (ValueError, EOFError) as exc:
+        except Exception as exc:
+            # An unknown codec, or one whose library is missing, is a plain
+            # ValueError naming it. UnicodeDecodeError also says "codec", but
+            # is a subclass and means corrupt text.
+            if type(exc) is ValueError and "codec" in str(exc):
+                raise AvroUnavailableError(
+                    message="an avro file uses a compression codec this app cannot read"
+                ) from exc
             raise MalformedRecordsError(
                 message="an Avro block could not be decoded"
             ) from exc

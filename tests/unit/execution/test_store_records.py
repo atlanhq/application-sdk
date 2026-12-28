@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import builtins
 import io
+import lzma
 import subprocess
 import sys
+import zlib
 from types import SimpleNamespace
 from typing import Any, ClassVar
 
@@ -18,7 +20,7 @@ import pydantic
 import pytest
 from obstore.store import MemoryStore
 
-from application_sdk.execution._temporal import store_assert
+from application_sdk.execution._temporal import _store_records, store_assert
 from application_sdk.execution._temporal.store_assert import (
     FieldCondition,
     FieldOp,
@@ -93,12 +95,13 @@ def _avro_type(name: str, values: list[Any]) -> Any:
     return ["null", kind]
 
 
-def _avro(rows: list[dict[str, Any]]) -> bytes:
+def _avro(rows: list[dict[str, Any]], codec: str = "null") -> bytes:
     fields = [
         {"name": k, "type": _avro_type(k, [r.get(k) for r in rows])} for k in rows[0]
     ]
     buffer = io.BytesIO()
-    fastavro.writer(buffer, {"type": "record", "name": "row", "fields": fields}, rows)
+    schema = {"type": "record", "name": "row", "fields": fields}
+    fastavro.writer(buffer, schema, rows, codec=codec)
     return buffer.getvalue()
 
 
@@ -289,6 +292,72 @@ async def test_unreadable_content_is_a_problem(
     observation = await evaluate_expectation(_records(fmt, count=0), store)
     assert not observation.passed
     assert problem in observation.problem
+
+
+def _avro_with_corrupt_block(codec: str) -> bytes:
+    """Header and sync markers intact, the compressed block overwritten."""
+    data = bytearray(_avro(ROWS * 50, codec))
+    sync = bytes(data[-16:])
+    # Past the header's sync marker and the block's record count and size.
+    start = data.index(sync) + len(sync) + 8
+    data[start:-16] = b"\xff" * (len(data) - 16 - start)
+    return bytes(data)
+
+
+def _avro_with_bad_enum_index() -> bytes:
+    """One uncompressed record whose enum index is past the last symbol."""
+    enum = {"type": "enum", "name": "kind", "symbols": ["A"]}
+    schema = {"type": "record", "name": "row", "fields": [{"name": "k", "type": enum}]}
+    buffer = io.BytesIO()
+    fastavro.writer(buffer, schema, [{"k": "A"}])
+    data = bytearray(buffer.getvalue())
+    data[-17] = 0x7E  # the record is this one byte, before the sync marker
+    return bytes(data)
+
+
+@pytest.mark.parametrize(
+    ("content", "cause"),
+    [
+        pytest.param(_avro_with_corrupt_block("deflate"), zlib.error, id="deflate"),
+        pytest.param(_avro_with_corrupt_block("bzip2"), OSError, id="bzip2"),
+        pytest.param(_avro_with_corrupt_block("xz"), lzma.LZMAError, id="xz"),
+        pytest.param(_avro_with_bad_enum_index(), IndexError, id="enum-index"),
+        pytest.param(
+            _avro([{"a": "plain"}]).replace(b"plain", b"\xff" * 5),
+            UnicodeDecodeError,
+            id="bad-text-is-not-a-codec-problem",
+        ),
+    ],
+)
+async def test_a_corrupt_avro_block_is_a_problem_not_a_raise(
+    content: bytes, cause: type[Exception]
+) -> None:
+    """fastavro lets each of these through as its own type; none is a ValueError
+    or EOFError except the last."""
+    with pytest.raises(_store_records.MalformedRecordsError) as raised:
+        _store_records.count_avro(content, [], {})
+    assert isinstance(raised.value.__cause__, cause)
+
+    store = MemoryStore()
+    obstore.put(store, f"{ROOT}/x.avro", content)
+    observation = await evaluate_expectation(
+        _records(RecordFormat.AVRO, count=0), store
+    )
+    assert not observation.passed
+    assert "an Avro block could not be decoded" in observation.problem
+
+
+async def test_an_unreadable_avro_codec_is_named_as_the_problem() -> None:
+    content = _avro(ROWS, "deflate").replace(b"deflate", b"unknown", 1)
+    store = MemoryStore()
+    obstore.put(store, f"{ROOT}/x.avro", content)
+    observation = await evaluate_expectation(
+        _records(RecordFormat.AVRO, count=0), store
+    )
+    assert not observation.passed
+    assert observation.problem == (
+        "an avro file uses a compression codec this app cannot read"
+    )
 
 
 def _parquet_with_corrupt_pages() -> bytes:
