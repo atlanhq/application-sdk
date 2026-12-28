@@ -54,8 +54,19 @@ def _run_entrypoint(
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     args_file = tmp_path / "daprd-args"
     stub = tmp_path / "daprd"
-    stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{args_file}"\nexit 1\n')
+    stub.write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "$@" > "{args_file}.tmp"\n'
+        f'mv "{args_file}.tmp" "{args_file}"\nexit 1\n'
+    )
     stub.chmod(0o755)
+    # On a busy machine the stub can outlast the 0.5s startup check, and the app
+    # is launched. It then waits for the arguments, so its exit cannot stop the
+    # stub before they are recorded.
+    app = tmp_path / "uv"
+    app.write_text(
+        f"#!/bin/sh\nwhile [ ! -e '{args_file}' ]; do sleep 0.1; done\nexit 1\n"
+    )
+    app.chmod(0o755)
 
     result = subprocess.run(
         [shell, str(ENTRYPOINT)],
@@ -284,7 +295,7 @@ def test_sigterm_path_graceful_stop_exits_zero(tmp_path: Path, shell: str) -> No
 
 
 def _supervision_stubs(tmp_path: Path, *, deaths: int) -> tuple[Path, Path]:
-    """Stub daprd and app for the supervision loop.
+    """Stub daprd and app for the daprd supervisor.
 
     daprd counts its starts in a file. Each of the first *deaths* starts waits
     until the app is running, so it always dies after the entrypoint's startup
@@ -437,7 +448,9 @@ def test_sigterm_during_restart_backoff_stops_at_once(
         assert "restarting it in 60s" in stderr
         assert returncode == 0, stderr
         assert stopped.exists(), "the app was not told to stop"
-        assert starts.read_text().strip() == "1", "daprd was started during shutdown"
+        assert starts.read_text().strip() == "1", (
+            "daprd was started after the app exited"
+        )
     finally:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -446,7 +459,130 @@ def test_sigterm_during_restart_backoff_stops_at_once(
         proc.wait()
 
 
-@pytest.mark.parametrize("value", ["-1", "two", "1.5"])
+def _run_with_stubs(
+    tmp_path: Path,
+    shell: str,
+    *,
+    daprd: str,
+    app: str,
+    backoff: str,
+    sigterm_when: Path | None = None,
+) -> tuple[int, str, float]:
+    """Run the entrypoint with these stub bodies; return exit code, stderr and
+    how long it took. SIGTERMs it once *sigterm_when* exists, if given."""
+    for name, body in (("daprd", daprd), ("uv", app)):
+        stub = tmp_path / name
+        stub.write_text(f"#!/bin/sh\n{body}")
+        stub.chmod(0o755)
+    # A file, not a pipe: a leftover backoff sleep would hold a pipe open.
+    stderr_file = tmp_path / "stderr"
+    start = time.monotonic()
+    with stderr_file.open("w") as stderr_out:
+        proc = subprocess.Popen(
+            [shell, str(ENTRYPOINT)],
+            env={
+                "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+                "DAPR_STOP_TIMEOUT_SECONDS": "2",
+                "DAPR_RESTART_BACKOFF_SECONDS": backoff,
+            },
+            stdout=subprocess.DEVNULL,
+            stderr=stderr_out,
+            start_new_session=True,
+        )
+    try:
+        if sigterm_when is not None:
+            while not sigterm_when.exists():
+                if proc.poll() is not None or time.monotonic() - start > 15:
+                    pytest.fail(f"never got to SIGTERM: {stderr_file.read_text()}")
+                time.sleep(0.05)
+            proc.send_signal(signal.SIGTERM)
+        try:
+            returncode = proc.wait(timeout=25)
+        except subprocess.TimeoutExpired:
+            pytest.fail(f"entrypoint did not finish: {stderr_file.read_text()}")
+        return returncode, stderr_file.read_text(), time.monotonic() - start
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        proc.wait()
+
+
+def test_restarts_daprd_that_dies_while_the_app_drains(
+    tmp_path: Path, shell: str
+) -> None:
+    """A worker can drain for hours after SIGTERM and still needs daprd."""
+    ready, draining, second = (tmp_path / n for n in ("ready", "draining", "second"))
+    returncode, stderr, _ = _run_with_stubs(
+        tmp_path,
+        shell,
+        daprd=(
+            f"if [ -e '{draining}' ]; then\n"
+            f"    touch '{second}'; trap 'exit 0' TERM\n"
+            '    while :; do sleep 1 & wait "$!"; done\n'
+            "fi\n"
+            f"while [ ! -e '{draining}' ]; do sleep 0.1; done\n"
+            "exit 1\n"
+        ),
+        # The drain ends, with 0, only once a second daprd is up.
+        app=(
+            f"trap \"touch '{draining}'\" TERM\n"
+            f"touch '{ready}'\n"
+            f"while [ ! -e '{second}' ]; do sleep 0.1; done\n"
+            "exit 0\n"
+        ),
+        backoff="1",
+        sigterm_when=ready,
+    )
+
+    assert returncode == 0, stderr
+    assert "restarting it in 1s (restart 1 in a row)" in stderr
+
+
+def test_app_crash_during_restart_backoff_ends_the_container_at_once(
+    tmp_path: Path, shell: str
+) -> None:
+    """The backoff must not delay noticing that the app itself is gone."""
+    app_started = tmp_path / "app-started"
+    returncode, stderr, elapsed = _run_with_stubs(
+        tmp_path,
+        shell,
+        daprd=f"while [ ! -e '{app_started}' ]; do sleep 0.1; done\nexit 1\n",
+        app=(
+            f"touch '{app_started}'\n"
+            f"while ! grep -q restarting '{tmp_path}/stderr'; do sleep 0.1; done\n"
+            "exit 7\n"
+        ),
+        backoff="100",
+    )
+
+    assert returncode == 7, stderr
+    assert "restarting it in 60s" in stderr
+    assert elapsed < 20, "the app's exit waited for the backoff"
+
+
+def test_losing_the_supervisor_does_not_stop_the_app(
+    tmp_path: Path, shell: str
+) -> None:
+    """Supervision is best effort: if it dies, the app must run on to its own exit."""
+    supervisor, finished = tmp_path / "supervisor-pid", tmp_path / "app-finished"
+    returncode, stderr, _ = _run_with_stubs(
+        tmp_path,
+        shell,
+        daprd=f"echo \"$PPID\" > '{supervisor}'\nwhile :; do sleep 1; done\n",
+        app=(
+            f"kill -KILL \"$(cat '{supervisor}')\" || exit 9\n"
+            f"sleep 2\ntouch '{finished}'\nexit 0\n"
+        ),
+        backoff="1",
+    )
+
+    assert returncode == 0, stderr
+    assert finished.exists(), "the container ended before the app did"
+
+
+@pytest.mark.parametrize("value", ["-1", "two", "1.5", "08"])
 def test_rejects_malformed_restart_backoff(
     tmp_path: Path, shell: str, value: str
 ) -> None:
