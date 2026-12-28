@@ -136,6 +136,7 @@ __all__ = [
     "worker_key_pair",
     "worker_key_ring",
     "worker_public_key_advert",
+    "was_sealed",
 ]
 
 logger = get_logger(__name__)
@@ -725,3 +726,14 @@ def open_agent_spec(spec: _S) -> _S:
         )
     _OPENED[id(opened)] = opened
     return opened
+
+
+def was_sealed(spec: AgentCredentialSpec) -> bool:
+    """Whether *spec* arrived sealed: it still is, or :func:`open_agent_spec` opened it.
+
+    Lets a reader behind the one that opened the envelope (a resolver handed
+    an opened spec) tell a sealed delivery from a plaintext one.
+    """
+    if spec.sealed is not None:
+        return True
+    return _OPENED.get(id(spec)) is spec

@@ -682,6 +682,26 @@ Rollout rules, because the producers and the reader ship separately:
 - **Changing the format means a new `v`.** Keep accepting the previous one
   until no producer emits it.
 
+## The SDR secret mode (`ATLAN_SDR_SECRET_MODE`, `secret_mode`)
+
+| | |
+|---|---|
+| **Produced by** | The SDR orchestrator (atlan-local-marketplace-app): `secret_mode` in its config.yaml (Docker) or `sdr.config.secretMode` (Helm), set as `ATLAN_SDR_SECRET_MODE` on every app it deploys. The worker: `secret_mode` on `worker_start` (`WorkerStartEventData`) and every `token_refresh` (`WorkerTokenRefreshEventData`), from `application_sdk/credentials/secret_mode.py` |
+| **Read by** | `current_secret_mode()` here (credential resolution and the SDR preflight row); event-ingress, to keep the mode on the agent's Heracles `specs`; Heracles and the frontend, to label the deployment |
+| **Key** | One of `enterprise`, `atlan_vault`, `local`, or `""` (undeclared). On the wire always a string, never absent on an SDK that has the field |
+| **Pinned by** | `tests/unit/credentials/test_secret_mode.py`, `tests/unit/contracts/test_events.py` |
+
+- **Empty means undeclared, not "none".** The worker resolves credentials as
+  before the setting existed. A reader that wants a label infers it from
+  `secretstore_binding_type` (a cloud or Vault store: enterprise;
+  `secretstores.local.*`: local; none: unknown) and shows it as inferred.
+- **The orchestrator sets the env var only when the mode is declared**, so an
+  orchestrator upgrade does not change the env of running apps (which its
+  drift reconcile would redeploy).
+- **A refusal is `SecretModeViolationError`** (code
+  `INVALID_INPUT_SECRET_MODE`, a `CredentialRoutingError`): the preflight gate
+  blocks on it rather than failing open.
+
 ## The worker's activity-slot limit gauge (`temporal_worker_activity_slots_limit`)
 
 | | |

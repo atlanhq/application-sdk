@@ -265,6 +265,11 @@ class WorkerStartEventData(BaseModel):
             Atlan seals the SDR ``agent_json`` for this worker with it instead
             of sending it in the clear. ``None`` when the worker holds no
             secret to derive the pair from.
+        secret_mode: The SDR deployment's declared secret mode
+            (``ATLAN_SDR_SECRET_MODE``: ``enterprise``, ``atlan_vault`` or
+            ``local``), so Atlan can label the deployment. Empty when
+            undeclared; Atlan then infers the label from
+            ``secretstore_binding_type``.
     """
 
     version: str = WORKER_START_EVENT_VERSION
@@ -292,6 +297,7 @@ class WorkerStartEventData(BaseModel):
     upstream_objectstore_binding_type: str = ""
     secretstore_binding_type: str = ""
     agent_json_public_key: dict[str, Any] | None = None
+    secret_mode: str = ""
 
     @model_serializer(mode="wrap")
     def _omit_absent_key(
@@ -340,6 +346,9 @@ class WorkerTokenRefreshEventData(BaseModel):
         agent_json_key_since: When this process started holding the key
             (``since``), so event-ingress keeps the newest replica's key during
             a rolling rotation. Empty without a key.
+        secret_mode: The declared secret mode (see
+            ``WorkerStartEventData.secret_mode``), repeated so a lost
+            worker_start or a mode change heals within a refresh.
     """
 
     application_name: str
@@ -356,3 +365,4 @@ class WorkerTokenRefreshEventData(BaseModel):
     agent_json_key_kem_kid: str = ""
     agent_json_key_kem_pub: str = ""
     agent_json_key_since: str = ""
+    secret_mode: str = ""

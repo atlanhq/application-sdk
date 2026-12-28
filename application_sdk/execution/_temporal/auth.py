@@ -343,6 +343,9 @@ class TemporalAuthManager:
             from application_sdk.credentials.envelope import (  # noqa: PLC0415 — imported with the events contract below, where the event is built
                 token_refresh_key_fields,
             )
+            from application_sdk.credentials.secret_mode import (  # noqa: PLC0415 — imported with the events contract below, where the event is built
+                reported_secret_mode,
+            )
             from application_sdk.execution._temporal.interceptors.events import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
                 _publish_event_via_binding,
             )
@@ -366,6 +369,8 @@ class TemporalAuthManager:
                 commit_sha=COMMIT_SHA,
                 # The agent-config key, repeated so a lost worker_start heals.
                 **token_refresh_key_fields(),
+                # The declared secret mode, repeated like the key.
+                secret_mode=reported_secret_mode(),
             )
             event = Event(
                 event_type=EventTypes.APPLICATION_EVENT.value,

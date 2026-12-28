@@ -48,6 +48,7 @@ _WIRE = {
     "agent_json_key_kem_kid": "fRS5_82zGO4fYxrK",
     "agent_json_key_kem_pub": _KEM_PUB,
     "agent_json_key_since": "1781519300",
+    "secret_mode": "enterprise",
 }
 
 

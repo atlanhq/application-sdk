@@ -30,10 +30,15 @@ with workflow.unsafe.imports_passed_through():
     from application_sdk.credentials.agent import (
         SecretStoreCheckResult,
         check_secret_store_access,
+        resolve_agent_credential,
     )
     from application_sdk.credentials.envelope import open_agent_spec
     from application_sdk.credentials.ref import CredentialRef
     from application_sdk.credentials.resolver import CredentialResolver
+    from application_sdk.credentials.secret_mode import (
+        SecretMode,
+        current_secret_mode,
+    )
     from application_sdk.credentials.spec import AgentCredentialSpec
     from application_sdk.errors.base import AppError
     from application_sdk.errors.leaves import (
@@ -500,6 +505,13 @@ class SdrCredentialSource:
                     credentials=HandlerCredential.list_from_raw(result.resolved)
                 )
         if secret_store is None:
+            if current_secret_mode() is SecretMode.ATLAN_VAULT:
+                # Atlan Vault: the values travel in the sealed spec, and the
+                # resolver never reads a store in that mode.
+                raw = await resolve_agent_credential(agent_json, None)
+                return ResolvedCredentials(
+                    credentials=HandlerCredential.list_from_raw(raw)
+                )
             raise DependencyUnavailableError(
                 message="No secret store available to resolve SDR agent credentials",
                 service="secret_store",
@@ -737,7 +749,7 @@ def _secret_store_check_row(result: SecretStoreCheckResult) -> PreflightCheck:
                 suggested_action=result.suggested_action,
             )
     return PreflightCheck(
-        name="Secret store",
+        name=result.check_name,
         passed=result.passed,
         message=result.message,
         error=error,

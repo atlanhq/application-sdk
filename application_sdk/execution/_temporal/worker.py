@@ -54,6 +54,7 @@ from application_sdk.contracts.events import (
     WorkerStartEventData,
 )
 from application_sdk.credentials.envelope import worker_public_key_advert
+from application_sdk.credentials.secret_mode import reported_secret_mode
 from application_sdk.errors.categories import FailureCategory
 from application_sdk.execution._temporal._activity_errors import (
     WorkerActivityNameCollisionError,
@@ -617,6 +618,7 @@ async def _emit_worker_start_event(
             UPSTREAM_OBJECT_STORE_NAME, ""
         ),
         secretstore_binding_type=component_types.get(SECRET_STORE_NAME, ""),
+        secret_mode=reported_secret_mode(),
     )
     event = Event(
         event_type=EventTypes.APPLICATION_EVENT.value,

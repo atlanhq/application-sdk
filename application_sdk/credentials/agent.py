@@ -42,17 +42,24 @@ consumable by any SQL, REST, NoSQL, or cloud-storage client whose
 from __future__ import annotations
 
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 import msgspec
 
 from application_sdk.common.transforms import transform_agent_credentials
-from application_sdk.credentials.envelope import open_agent_spec
+from application_sdk.credentials.envelope import open_agent_spec, was_sealed
 from application_sdk.credentials.errors import (
     CredentialError,
     CredentialNotFoundError,
     CredentialParseError,
+)
+from application_sdk.credentials.secret_mode import (
+    SecretMode,
+    SecretModeViolationError,
+    current_secret_mode,
+    enforce_secret_mode,
+    store_sourced_fields,
 )
 from application_sdk.credentials.spec import VALUE_SOURCES_KEY
 from application_sdk.errors import (
@@ -142,7 +149,7 @@ def _is_connection_literal(key: str) -> bool:
 
 async def resolve_agent_credential(
     spec: AgentCredentialSpec,
-    secret_store: SecretStore,
+    secret_store: SecretStore | None,
 ) -> dict[str, Any]:
     """Resolve a typed agent credential spec to a flat dict.
 
@@ -151,7 +158,8 @@ async def resolve_agent_credential(
             input's ``agent_json`` field.
         secret_store: The :class:`SecretStore` injected into the app's
             :class:`~application_sdk.app.context.AppContext` at worker
-            startup.
+            startup. ``None`` only where no store is needed: an Atlan Vault
+            runtime, or a payload that declares no secret refs.
 
     Returns:
         A flat ``dict[str, Any]`` with all ref-keys substituted for
@@ -191,25 +199,56 @@ async def resolve_agent_credential(
         A sealed spec (``agent-json-envelope``) is opened first, here in the
         activity, so the configuration exists in the clear only in memory.
     """
+    sealed = was_sealed(spec)
     spec = open_agent_spec(spec)
     raw = spec.to_raw_dict()
+    mode = current_secret_mode()
 
+    if mode is SecretMode.ATLAN_VAULT:
+        # Values come from Atlan, sealed in the dispatch: no store lookup.
+        enforce_secret_mode(
+            mode,
+            raw,
+            declares_store_refs=_declares_store_refs(spec),
+            was_sealed=sealed,
+        )
+        resolved_flat, _ = await _resolve_declared(None, raw, {})
+        return transform_agent_credentials(resolved_flat)
+
+    store_sourced: set[str]
     if spec.value_sources is not None:
         resolved_flat, _ = await _resolve_declared(
             secret_store, raw, spec.value_sources
         )
-    elif spec.key_type == "single-key":
+        store_sourced = set(spec.value_sources)
+    elif spec.key_type == "single-key" or spec.secret_path:
+        if secret_store is None:
+            raise DependencyUnavailableError(
+                message="No secret store available to resolve agent credentials",
+                service="secret_store",
+            )
         _warn_undeclared_sources()
-        bundle = await _fetch_per_key_bundle(secret_store, raw)
+        if spec.key_type == "single-key":
+            bundle = await _fetch_per_key_bundle(secret_store, raw)
+        else:
+            bundle = await _fetch_bundle(secret_store, spec.secret_path)
         resolved_flat, _ = _substitute(raw, bundle)
-    elif spec.secret_path:
-        _warn_undeclared_sources()
-        bundle = await _fetch_bundle(secret_store, spec.secret_path)
-        resolved_flat, _ = _substitute(raw, bundle)
+        store_sourced = store_sourced_fields(raw, bundle)
     else:
         resolved_flat = raw
+        store_sourced = set()
 
+    # Enterprise / local: a sensitive field must have come from the store.
+    # Undeclared (mode None): a no-op, today's literal fall-through.
+    enforce_secret_mode(mode, raw, store_sourced=store_sourced)
     return transform_agent_credentials(resolved_flat)
+
+
+def _declares_store_refs(spec: AgentCredentialSpec) -> bool:
+    """Whether *spec* (opened) points at a secret in a customer store."""
+    if spec.value_sources is not None:
+        return bool(spec.value_sources)
+    return spec.key_type == "single-key" or bool(spec.secret_path)
 
 
 def _warn_undeclared_sources() -> None:
@@ -745,6 +784,13 @@ class SecretStoreCheckResult:
     # pass. Set per scenario so the caller's typed FailureDetails carries a real
     # remediation instead of cramming it into ``message``.
     suggested_action: str | None = None
+    # The row's name in the preflight output. "Secret store" unless the
+    # deployment's secret mode replaces the customer-store probe (Atlan Vault).
+    check_name: str = "Secret store"
+
+
+#: Row name of the credential-source check on an Atlan Vault runtime.
+ATLAN_VAULT_CHECK_NAME = "Atlan Vault"
 
 
 async def check_secret_store_access(
@@ -782,19 +828,118 @@ async def check_secret_store_access(
     opened spec is not opened twice). That is the one way this raises: an
     envelope that does not open is not a verdict on the store.
 
+    The deployment's secret mode (:func:`current_secret_mode`) changes the row:
+
+    * undeclared -- the probe above, unchanged.
+    * ``enterprise`` / ``local`` -- the same probe; then a sensitive field
+      that carries a typed-in value instead of a store reference fails the row
+      (fatal, ``PRECONDITION``), and a passing row names the mode.
+    * ``atlan_vault`` -- no customer store is contacted. The row is named
+      ``Atlan Vault``: it passes when the config names no customer-store
+      secret and its sensitive values arrived sealed (and opened, above), and
+      fails fatally otherwise.
+
     Raises:
         AgentJsonKeyMismatchError: *spec* is sealed for a key this worker does
             not hold (retryable).
         CredentialParseError: *spec* is sealed and the envelope does not open.
     """
+    sealed = was_sealed(spec)
     spec = open_agent_spec(spec)
+    mode = current_secret_mode()
+    if mode is SecretMode.ATLAN_VAULT:
+        return _check_atlan_vault(spec, sealed=sealed)
+
+    result, store_sourced = await _probe_customer_store(spec, secret_store)
+    if mode is None:
+        return result
+    if not result.fatal:
+        try:
+            enforce_secret_mode(mode, spec.to_raw_dict(), store_sourced=store_sourced)
+        except SecretModeViolationError as exc:
+            return SecretStoreCheckResult(
+                passed=False,
+                store_down=False,
+                fatal=True,
+                substituted=result.substituted,
+                message=exc.message,
+                suggested_action=exc.suggested_action,
+            )
+    return replace(result, message=f"{mode.label}: {result.message}")
+
+
+def _check_atlan_vault(
+    spec: AgentCredentialSpec, *, sealed: bool
+) -> SecretStoreCheckResult:
+    """The credential-source row on an Atlan Vault runtime. Never contacts a store.
+
+    "A secret resolves" here means the sealed configuration opened, which the
+    caller already did (a failure raised there). This checks the config fits the
+    mode: no customer-store reference, and sensitive values that arrived sealed.
+    """
+    raw = spec.to_raw_dict()
+    try:
+        enforce_secret_mode(
+            SecretMode.ATLAN_VAULT,
+            raw,
+            declares_store_refs=_declares_store_refs(spec),
+            was_sealed=sealed,
+        )
+    except SecretModeViolationError as exc:
+        return SecretStoreCheckResult(
+            passed=False,
+            store_down=False,
+            fatal=True,
+            substituted=0,
+            message=exc.message,
+            suggested_action=exc.suggested_action,
+            check_name=ATLAN_VAULT_CHECK_NAME,
+        )
+    flat = {k: v for k, v in raw.items() if k != VALUE_SOURCES_KEY}
+    return SecretStoreCheckResult(
+        passed=True,
+        store_down=False,
+        fatal=False,
+        substituted=0,
+        message=(
+            "Credentials are held in Atlan Vault and delivered sealed to this "
+            "runtime; no customer secret store is read."
+        ),
+        resolved=transform_agent_credentials(flat),
+        check_name=ATLAN_VAULT_CHECK_NAME,
+    )
+
+
+async def _probe_customer_store(
+    spec: AgentCredentialSpec,
+    secret_store: SecretStore | None,
+) -> tuple[SecretStoreCheckResult, set[str]]:
+    """The customer-store probe of :func:`check_secret_store_access`.
+
+    Returns the row and the field paths the store resolved (for the secret
+    mode's enforcement); the paths are empty on every fatal row.
+    """
     if spec.value_sources is not None and (
         secret_store is not None or not spec.value_sources
     ):
         # A format-2 payload declaring no secret refs needs no store at all,
         # so a missing store is not a gap for it.
-        return await _check_declared_sources(spec, secret_store)
+        result = await _check_declared_sources(spec, secret_store)
+        sourced = set(spec.value_sources) if not result.fatal else set()
+        return result, sourced
+    sourced: set[str] = set()
+    return await _probe_legacy_store(spec, secret_store, sourced), sourced
 
+
+async def _probe_legacy_store(
+    spec: AgentCredentialSpec,
+    secret_store: SecretStore | None,
+    sourced: set[str],
+) -> SecretStoreCheckResult:
+    """The probe for a legacy (undeclared-source) payload, or no store.
+
+    Adds to *sourced* the field paths the store resolved.
+    """
     if secret_store is None:
         # No secret store configured is a permanent deployment config gap, not a
         # transient outage — the store doesn't exist, it isn't "down". So this is
@@ -878,6 +1023,7 @@ async def check_secret_store_access(
         )
 
     resolved_flat, substituted = _substitute(raw, bundle)
+    sourced.update(store_sourced_fields(raw, bundle))
     # Same substitution the resolver runs (resolve_agent_credential): return the
     # transformed dict so the caller reuses it instead of re-fetching the bundle.
     resolved = transform_agent_credentials(resolved_flat)
