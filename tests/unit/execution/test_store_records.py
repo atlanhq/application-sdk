@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import builtins
 import io
+import lzma
 import subprocess
 import sys
+import zlib
 from types import SimpleNamespace
 from typing import Any, ClassVar
 
+import fastavro
 import msgspec
 import obstore
 import pyarrow as pa
@@ -17,7 +20,7 @@ import pydantic
 import pytest
 from obstore.store import MemoryStore
 
-from application_sdk.execution._temporal import store_assert
+from application_sdk.execution._temporal import _store_records, store_assert
 from application_sdk.execution._temporal.store_assert import (
     FieldCondition,
     FieldOp,
@@ -79,8 +82,39 @@ def _jsonl(rows: list[dict[str, Any]]) -> bytes:
     return b"\n".join(msgspec.json.encode(r) for r in rows) + b"\n"
 
 
-_ENCODE = {RecordFormat.PARQUET: _parquet, RecordFormat.JSONL: _jsonl}
-_SUFFIX = {RecordFormat.PARQUET: ".parquet", RecordFormat.JSONL: ".json"}
+def _avro_type(name: str, values: list[Any]) -> Any:
+    """A nullable Avro type for one field, from the first non-null value."""
+    sample = next((v for v in values if v is not None), "")
+    if isinstance(sample, dict):
+        fields = [
+            {"name": k, "type": _avro_type(k, [v.get(k) for v in values if v])}
+            for k in sample
+        ]
+        return ["null", {"type": "record", "name": f"r_{name}", "fields": fields}]
+    kind = {bool: "boolean", int: "long", str: "string"}[type(sample)]
+    return ["null", kind]
+
+
+def _avro(rows: list[dict[str, Any]], codec: str = "null") -> bytes:
+    fields = [
+        {"name": k, "type": _avro_type(k, [r.get(k) for r in rows])} for k in rows[0]
+    ]
+    buffer = io.BytesIO()
+    schema = {"type": "record", "name": "row", "fields": fields}
+    fastavro.writer(buffer, schema, rows, codec=codec)
+    return buffer.getvalue()
+
+
+_ENCODE = {
+    RecordFormat.PARQUET: _parquet,
+    RecordFormat.JSONL: _jsonl,
+    RecordFormat.AVRO: _avro,
+}
+_SUFFIX = {
+    RecordFormat.PARQUET: ".parquet",
+    RecordFormat.JSONL: ".json",
+    RecordFormat.AVRO: ".avro",
+}
 
 
 def _store_with(fmt: RecordFormat, rows: list[dict[str, Any]] = ROWS) -> MemoryStore:
@@ -106,6 +140,7 @@ async def _matched(store: MemoryStore, check: StoreRecords) -> int | None:
 FORMATS = [
     pytest.param(RecordFormat.PARQUET, id="parquet"),
     pytest.param(RecordFormat.JSONL, id="jsonl"),
+    pytest.param(RecordFormat.AVRO, id="avro"),
 ]
 
 
@@ -240,6 +275,13 @@ async def test_no_files_counts_zero() -> None:
         pytest.param(RecordFormat.JSONL, b'{"a": 1}\nnot json\n', "not valid JSON"),
         pytest.param(RecordFormat.JSONL, b"[1, 2]\n", "not a JSON object"),
         pytest.param(RecordFormat.PARQUET, b"not parquet", "not a parquet file"),
+        pytest.param(RecordFormat.AVRO, b"not avro", "not an Avro container file"),
+        pytest.param(
+            RecordFormat.AVRO,
+            _avro(ROWS * 50)[:-40],
+            "an Avro block could not be decoded",
+            id="avro-truncated-block",
+        ),
     ],
 )
 async def test_unreadable_content_is_a_problem(
@@ -250,6 +292,72 @@ async def test_unreadable_content_is_a_problem(
     observation = await evaluate_expectation(_records(fmt, count=0), store)
     assert not observation.passed
     assert problem in observation.problem
+
+
+def _avro_with_corrupt_block(codec: str) -> bytes:
+    """Header and sync markers intact, the compressed block overwritten."""
+    data = bytearray(_avro(ROWS * 50, codec))
+    sync = bytes(data[-16:])
+    # Past the header's sync marker and the block's record count and size.
+    start = data.index(sync) + len(sync) + 8
+    data[start:-16] = b"\xff" * (len(data) - 16 - start)
+    return bytes(data)
+
+
+def _avro_with_bad_enum_index() -> bytes:
+    """One uncompressed record whose enum index is past the last symbol."""
+    enum = {"type": "enum", "name": "kind", "symbols": ["A"]}
+    schema = {"type": "record", "name": "row", "fields": [{"name": "k", "type": enum}]}
+    buffer = io.BytesIO()
+    fastavro.writer(buffer, schema, [{"k": "A"}])
+    data = bytearray(buffer.getvalue())
+    data[-17] = 0x7E  # the record is this one byte, before the sync marker
+    return bytes(data)
+
+
+@pytest.mark.parametrize(
+    ("content", "cause"),
+    [
+        pytest.param(_avro_with_corrupt_block("deflate"), zlib.error, id="deflate"),
+        pytest.param(_avro_with_corrupt_block("bzip2"), OSError, id="bzip2"),
+        pytest.param(_avro_with_corrupt_block("xz"), lzma.LZMAError, id="xz"),
+        pytest.param(_avro_with_bad_enum_index(), IndexError, id="enum-index"),
+        pytest.param(
+            _avro([{"a": "plain"}]).replace(b"plain", b"\xff" * 5),
+            UnicodeDecodeError,
+            id="bad-text-is-not-a-codec-problem",
+        ),
+    ],
+)
+async def test_a_corrupt_avro_block_is_a_problem_not_a_raise(
+    content: bytes, cause: type[Exception]
+) -> None:
+    """fastavro lets each of these through as its own type; none is a ValueError
+    or EOFError except the last."""
+    with pytest.raises(_store_records.MalformedRecordsError) as raised:
+        _store_records.count_avro(content, [], {})
+    assert isinstance(raised.value.__cause__, cause)
+
+    store = MemoryStore()
+    obstore.put(store, f"{ROOT}/x.avro", content)
+    observation = await evaluate_expectation(
+        _records(RecordFormat.AVRO, count=0), store
+    )
+    assert not observation.passed
+    assert "an Avro block could not be decoded" in observation.problem
+
+
+async def test_an_unreadable_avro_codec_is_named_as_the_problem() -> None:
+    content = _avro(ROWS, "deflate").replace(b"deflate", b"unknown", 1)
+    store = MemoryStore()
+    obstore.put(store, f"{ROOT}/x.avro", content)
+    observation = await evaluate_expectation(
+        _records(RecordFormat.AVRO, count=0), store
+    )
+    assert not observation.passed
+    assert observation.problem == (
+        "an avro file uses a compression codec this app cannot read"
+    )
 
 
 def _parquet_with_corrupt_pages() -> bytes:
@@ -377,6 +485,27 @@ async def test_without_pyarrow_a_parquet_check_fails_clearly(
     )
 
 
+async def test_without_fastavro_an_avro_check_fails_clearly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = _store_with(RecordFormat.AVRO)
+    real_import = builtins.__import__
+
+    def _no_fastavro(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "fastavro" or name.startswith("fastavro."):
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _no_fastavro)
+    observation = await evaluate_expectation(
+        _records(RecordFormat.AVRO, count=3), store
+    )
+    assert not observation.passed
+    assert observation.problem == (
+        "avro checks need fastavro, which this app does not install"
+    )
+
+
 async def test_a_failed_get_reports_the_type_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -409,10 +538,10 @@ async def test_records_only_list_and_get(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_importing_the_workflow_does_not_load_pyarrow() -> None:
-    """pyarrow is an optional extra; every worker imports store_assert."""
+    """pyarrow and fastavro are not core dependencies; every worker imports store_assert."""
     code = (
         "import sys, application_sdk.execution._temporal.store_assert; "
-        "print('pyarrow' in sys.modules)"
+        "print('pyarrow' in sys.modules or 'fastavro' in sys.modules)"
     )
     out = subprocess.run(
         [sys.executable, "-c", code],

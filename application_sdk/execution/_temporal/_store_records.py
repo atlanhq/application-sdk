@@ -1,15 +1,17 @@
 """Record-level counting for ``sdk:store-assert`` ``RECORDS`` checks (FND-3571).
 
 Pure functions over bytes already fetched from the store: no I/O, no Temporal.
-Parquet and JSONL rows are both turned into plain Python values, so one
-condition means the same thing in either format.
+Parquet, JSONL and Avro rows are all turned into plain Python values, so one
+condition means the same thing in any format.
 
-pyarrow is imported only inside :func:`count_parquet`. It is an optional SDK
-extra, and importing this module (which every worker does) must not load it.
+pyarrow is imported only inside :func:`count_parquet`, and fastavro only inside
+:func:`count_avro`: neither is a core SDK dependency, and importing this module
+(which every worker does) must not load them.
 """
 
 from __future__ import annotations
 
+import io
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Protocol
@@ -33,6 +35,14 @@ class ParquetUnavailableError(UnimplementedError):
 
     code: ClassVar[str] = "UNIMPLEMENTED_STORE_ASSERT_PARQUET"
     message: str = "parquet checks need pyarrow, which this app does not install"
+
+
+@dataclass(kw_only=True)
+class AvroUnavailableError(UnimplementedError):
+    """fastavro is not installed on this worker, so Avro cannot be read."""
+
+    code: ClassVar[str] = "UNIMPLEMENTED_STORE_ASSERT_AVRO"
+    message: str = "avro checks need fastavro, which this app does not install"
 
 
 @dataclass(kw_only=True)
@@ -227,3 +237,54 @@ def _count_parquet_rows(
             for record in batch.to_pylist()
         )
     return rows, matched
+
+
+def count_avro(
+    data: bytes, conditions: Sequence[Condition], partitions: Mapping[str, str]
+) -> tuple[int, int]:
+    """Rows and matching rows in an Avro object container file.
+
+    Records are decoded one at a time, so memory holds one record, not the file.
+
+    fastavro has no common base error: corrupt bytes surface as whatever the
+    codec or decoder hit (``zlib.error``, ``LZMAError``, ``IndexError``,
+    ``KeyError``, ...). Both handlers are therefore broad, and wrap only the
+    fastavro calls, so an error in matching a record still propagates.
+
+    Raises:
+        AvroUnavailableError: fastavro is not installed, or it cannot read the
+            file's compression codec.
+        MalformedRecordsError: *data* is not an Avro container file, or a block
+            in it cannot be decoded.
+    """
+    try:
+        import fastavro  # noqa: PLC0415 — not a core dependency; see module docstring
+    except ImportError as exc:
+        raise AvroUnavailableError() from exc
+    try:
+        records = iter(fastavro.reader(io.BytesIO(data)))
+    except Exception as exc:
+        raise MalformedRecordsError(message="not an Avro container file") from exc
+    scanned = matched = 0
+    while True:
+        # A readable header says nothing about the blocks: a corrupt or
+        # truncated one only fails when it is decoded.
+        try:
+            record = next(records)
+        except StopIteration:
+            return scanned, matched
+        except Exception as exc:
+            # An unknown codec, or one whose library is missing, is a plain
+            # ValueError naming it. UnicodeDecodeError also says "codec", but
+            # is a subclass and means corrupt text.
+            if type(exc) is ValueError and "codec" in str(exc):
+                raise AvroUnavailableError(
+                    message="an avro file uses a compression codec this app cannot read"
+                ) from exc
+            raise MalformedRecordsError(
+                message="an Avro block could not be decoded"
+            ) from exc
+        if not isinstance(record, dict):
+            raise MalformedRecordsError(message="a record is not an Avro record")
+        scanned += 1
+        matched += record_matches(record, conditions, partitions)
