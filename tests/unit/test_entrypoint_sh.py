@@ -467,9 +467,9 @@ def _run_with_stubs(
     app: str,
     backoff: str,
     sigterm_when: Path | None = None,
-) -> tuple[int, str, float]:
-    """Run the entrypoint with these stub bodies; return exit code, stderr and
-    how long it took. SIGTERMs it once *sigterm_when* exists, if given."""
+) -> tuple[int, str]:
+    """Run the entrypoint with these stub bodies; return exit code and stderr.
+    SIGTERMs it once *sigterm_when* exists, if given."""
     for name, body in (("daprd", daprd), ("uv", app)):
         stub = tmp_path / name
         stub.write_text(f"#!/bin/sh\n{body}")
@@ -500,7 +500,7 @@ def _run_with_stubs(
             returncode = proc.wait(timeout=25)
         except subprocess.TimeoutExpired:
             pytest.fail(f"entrypoint did not finish: {stderr_file.read_text()}")
-        return returncode, stderr_file.read_text(), time.monotonic() - start
+        return returncode, stderr_file.read_text()
     finally:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
@@ -514,7 +514,7 @@ def test_restarts_daprd_that_dies_while_the_app_drains(
 ) -> None:
     """A worker can drain for hours after SIGTERM and still needs daprd."""
     ready, draining, second = (tmp_path / n for n in ("ready", "draining", "second"))
-    returncode, stderr, _ = _run_with_stubs(
+    returncode, stderr = _run_with_stubs(
         tmp_path,
         shell,
         daprd=(
@@ -543,9 +543,11 @@ def test_restarts_daprd_that_dies_while_the_app_drains(
 def test_app_crash_during_restart_backoff_ends_the_container_at_once(
     tmp_path: Path, shell: str
 ) -> None:
-    """The backoff must not delay noticing that the app itself is gone."""
+    """The backoff must not delay noticing that the app itself is gone.
+
+    ``_run_with_stubs`` gives up well before the 60s backoff would end."""
     app_started = tmp_path / "app-started"
-    returncode, stderr, elapsed = _run_with_stubs(
+    returncode, stderr = _run_with_stubs(
         tmp_path,
         shell,
         daprd=f"while [ ! -e '{app_started}' ]; do sleep 0.1; done\nexit 1\n",
@@ -559,7 +561,6 @@ def test_app_crash_during_restart_backoff_ends_the_container_at_once(
 
     assert returncode == 7, stderr
     assert "restarting it in 60s" in stderr
-    assert elapsed < 20, "the app's exit waited for the backoff"
 
 
 def test_losing_the_supervisor_does_not_stop_the_app(
@@ -567,7 +568,7 @@ def test_losing_the_supervisor_does_not_stop_the_app(
 ) -> None:
     """Supervision is best effort: if it dies, the app must run on to its own exit."""
     supervisor, finished = tmp_path / "supervisor-pid", tmp_path / "app-finished"
-    returncode, stderr, _ = _run_with_stubs(
+    returncode, stderr = _run_with_stubs(
         tmp_path,
         shell,
         daprd=f"echo \"$PPID\" > '{supervisor}'\nwhile :; do sleep 1; done\n",
