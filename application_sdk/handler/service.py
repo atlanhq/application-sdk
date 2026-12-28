@@ -49,6 +49,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel as PydanticBaseModel
 
 from application_sdk import _deprecation
+from application_sdk._env import SDR_HANDLER_ROUTES_ENV
 from application_sdk._env import dev_local_vault_enabled as _dev_local_vault_enabled
 from application_sdk._runtime.offload import (  # also re-exported (served here before object_routes)
     run_in_thread,
@@ -1259,14 +1260,30 @@ def _register_worker_routes(
     subscriptions: list[SubscriptionConfig],
     normalize: _RequestNormalizer,
     serve_workflow_start: bool,
+    serve_handler_routes: bool = True,
 ) -> None:
     """Register the workflow, config/file, event, metadata and dev routes on *app*.
 
     Every route reads *state*, the service's own config, stores and Temporal
     client. *normalize* is the service's one request normalization, shared
     with the auth / check / metadata routes.
+
+    Without *serve_handler_routes* only the Dapr callbacks are registered, and
+    they answer a loopback peer only (the embedded ``daprd``).
     """
     temporal_client = _service_temporal_client(state)
+    event_source = EventRoutesSource(
+        app_name=app_name,
+        # The same config the client was built from, so the queue an
+        # event starts on is the namespace's queue for this service.
+        workflow_config=lambda: state.workflow_config,
+        temporal_client=temporal_client,
+        event_triggers=event_triggers,
+        subscriptions=subscriptions,
+    )
+    if not serve_handler_routes:
+        register_event_routes(app, event_source, loopback_only=True)
+        return
     register_workflow_routes(
         app,
         WorkflowRoutesSource(
@@ -1278,18 +1295,7 @@ def _register_worker_routes(
         include_start=serve_workflow_start,
     )
     register_object_routes(app, _worker_object_routes_source(state))
-    register_event_routes(
-        app,
-        EventRoutesSource(
-            app_name=app_name,
-            # The same config the client was built from, so the queue an
-            # event starts on is the namespace's queue for this service.
-            workflow_config=lambda: state.workflow_config,
-            temporal_client=temporal_client,
-            event_triggers=event_triggers,
-            subscriptions=subscriptions,
-        ),
-    )
+    register_event_routes(app, event_source)
     register_metadata_routes(
         app,
         _worker_metadata_source(
@@ -1302,6 +1308,43 @@ def _register_worker_routes(
     )
     if _local_vault_route_enabled():
         _register_local_vault_route(app, state)
+
+
+def _register_ui_and_app_routes(
+    app: FastAPI, handler: Handler, app_name: str, frontend_assets_path: str
+) -> None:
+    """The UI home page, the app's own routers and the static asset mount.
+
+    Registered last: the app's routers go after every SDK route (so a
+    redefinition is refused) and before the static mount (which would shadow
+    them).
+    """
+
+    @app.get("/")
+    async def frontend_home() -> HTMLResponse:
+        # Read per request, so a replaced asset is served without a restart,
+        # and in a thread: the read must not block the event loop. Not read
+        # once here either: in combined mode this factory runs on the loop.
+        frontend_html = await run_in_thread(_read_frontend_html, frontend_assets_path)
+        if frontend_html is not None:
+            return HTMLResponse(content=frontend_html)
+        return HTMLResponse(
+            content="<html><body><h1>UI not available</h1></body></html>",
+            status_code=404,
+        )
+
+    # The app's own routers go after every SDK route (so a redefinition is
+    # refused) and before the static mount (which would shadow them).
+    include_app_routers_on(app, handler, app_name)
+
+    static_dir = Path(frontend_assets_path)
+    if static_dir.is_dir():
+        app.mount("/", StaticFiles(directory=str(static_dir)), name="static")
+    else:
+        logger.warning(
+            "Static UI assets not found at %s, skipping static mount",
+            static_dir,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1350,6 +1393,7 @@ def create_app_handler_service(
     workflow_max_timeout_hours: int | None = None,
     worker_health: WorkerHealthServer | None = None,
     serve_workflow_start: bool = False,
+    serve_handler_routes: bool = True,
 ) -> FastAPI:
     """Create a FastAPI app for a single handler.
 
@@ -1398,6 +1442,16 @@ def create_app_handler_service(
             through Automation Engine, which submits to Temporal by task queue.
             ``application_sdk.main`` turns it on in combined mode only (local
             dev and tests), so a handler-mode service answers 404 for it.
+        serve_handler_routes: Register the handler routes: auth, check,
+            warmup, metadata, workflow start/stop/status/result, config, file
+            upload, configmap, manifest, input contract, validate, the UI, the
+            app's own routers and MCP. On by default. ``application_sdk.main``
+            turns it off for a Self-Deployed Runtime worker (see
+            :func:`application_sdk._env.sdr_handler_routes_enabled`): no route
+            has auth, and production reaches that worker only through
+            Temporal. Off, the service answers health, readiness and
+            ``/metrics``, and the Dapr callbacks answer only a loopback peer;
+            every other path is 404. ``serve_workflow_start`` is ignored.
 
     Returns:
         Configured FastAPI application.
@@ -1460,7 +1514,14 @@ def create_app_handler_service(
     fastapi_telemetry: TelemetryConfig = {"auto_configure": False}
 
     mcp_lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None
-    if ENABLE_MCP and app_name:
+    if ENABLE_MCP and app_name and not serve_handler_routes:
+        logger.warning(
+            "ENABLE_MCP is set but the handler routes are off on this "
+            "Self-Deployed Runtime worker, so the MCP server is not mounted. "
+            "Set %s=true to serve them",
+            SDR_HANDLER_ROUTES_ENV,
+        )
+    elif ENABLE_MCP and app_name:
         try:
             from application_sdk.server.mcp import (  # noqa: PLC0415 — cold path: only when ENABLE_MCP set
                 MCPServer,
@@ -1500,12 +1561,20 @@ def create_app_handler_service(
 
         mcp_lifespan = _mcp_lifespan
 
+    # The OpenAPI schema and docs pages describe the handler routes; with those
+    # off they would only advertise a surface the worker does not serve.
+    docs_urls: dict[str, Any] = (
+        {}
+        if serve_handler_routes
+        else {"openapi_url": None, "docs_url": None, "redoc_url": None}
+    )
     app = FastAPI(
         title=title,
         description=description,
         version=version,
         lifespan=_service_lifespan(state, mcp_lifespan),
         telemetry=fastapi_telemetry,
+        **docs_urls,
     )
 
     from opentelemetry.instrumentation.fastapi import (  # noqa: PLC0415 — cold path: FastAPI instrumentor wired at app creation
@@ -1557,23 +1626,26 @@ def create_app_handler_service(
     # error boundary are ONE implementation shared with the consolidated API host
     # (application_sdk.handler.routes). The worker reports /check outcomes through
     # the preflight gate's emitters so the setup funnel keeps its rows.
-    register_handler_routes(
-        app,
-        handler,
-        app_name=app_name,
-        secret_store=state.secret_store,
-        observer=_GatePreflightObserver(app_name),
-        include_app_routers=False,
-        normalize=normalize,
-        warmup_ceiling=(
-            None if app_class is None else app_class.preflight_warmup_ceiling_seconds
-        ),
-        warmup_probe_timeout=(
-            None
-            if app_class is None
-            else app_class.preflight_warmup_probe_timeout_seconds
-        ),
-    )
+    if serve_handler_routes:
+        register_handler_routes(
+            app,
+            handler,
+            app_name=app_name,
+            secret_store=state.secret_store,
+            observer=_GatePreflightObserver(app_name),
+            include_app_routers=False,
+            normalize=normalize,
+            warmup_ceiling=(
+                None
+                if app_class is None
+                else app_class.preflight_warmup_ceiling_seconds
+            ),
+            warmup_probe_timeout=(
+                None
+                if app_class is None
+                else app_class.preflight_warmup_probe_timeout_seconds
+            ),
+        )
 
     _register_worker_routes(
         app,
@@ -1585,6 +1657,7 @@ def create_app_handler_service(
         subscriptions=list(subscriptions or []),
         normalize=normalize,
         serve_workflow_start=serve_workflow_start,
+        serve_handler_routes=serve_handler_routes,
     )
 
     # ------------------------------------------------------------------
@@ -1688,34 +1761,14 @@ def create_app_handler_service(
             media_type="text/plain; version=0.0.4; charset=utf-8",
         )
 
-    # ------------------------------------------------------------------
-    # UI routes
-    # ------------------------------------------------------------------
-
-    @app.get("/")
-    async def frontend_home() -> HTMLResponse:
-        # Read per request, so a replaced asset is served without a restart,
-        # and in a thread: the read must not block the event loop. Not read
-        # once here either: in combined mode this factory runs on the loop.
-        frontend_html = await run_in_thread(_read_frontend_html, frontend_assets_path)
-        if frontend_html is not None:
-            return HTMLResponse(content=frontend_html)
-        return HTMLResponse(
-            content="<html><body><h1>UI not available</h1></body></html>",
-            status_code=404,
-        )
-
-    # The app's own routers go after every SDK route (so a redefinition is
-    # refused) and before the static mount (which would shadow them).
-    include_app_routers_on(app, handler, app_name)
-
-    static_dir = Path(frontend_assets_path)
-    if static_dir.is_dir():
-        app.mount("/", StaticFiles(directory=str(static_dir)), name="static")
+    if serve_handler_routes:
+        _register_ui_and_app_routes(app, handler, app_name, frontend_assets_path)
     else:
-        logger.warning(
-            "Static UI assets not found at %s, skipping static mount",
-            static_dir,
+        logger.info(
+            "Self-Deployed Runtime: serving only health, readiness, /metrics "
+            "and loopback Dapr callbacks over HTTP; the handler routes are off. "
+            "Set %s=true to serve them",
+            SDR_HANDLER_ROUTES_ENV,
         )
 
     # FND-3334: the setup form's SageV2 warmup flag and the handler must agree.

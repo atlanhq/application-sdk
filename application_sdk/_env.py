@@ -456,6 +456,26 @@ def dev_local_vault_enabled() -> bool:
     return env_bool(DEV_LOCAL_VAULT_ENV, False)
 
 
+#: Opt-in that serves the handler routes on a Self-Deployed Runtime worker.
+SDR_HANDLER_ROUTES_ENV = "ATLAN_ENABLE_SDR_HANDLER_ROUTES"
+
+
+def sdr_handler_routes_enabled() -> bool:
+    """Whether a combined-mode worker serves its handler routes over HTTP.
+
+    Always true outside Self-Deployed Runtime (``ENABLE_ATLAN_UPLOAD`` off). In
+    SDR mode the routes are off unless ``ATLAN_ENABLE_SDR_HANDLER_ROUTES`` is
+    true: none of them has auth, and production reaches an SDR worker only
+    through Temporal, so on a customer network they would let anyone who can
+    reach the port start runs, read config or upload files. The SDK's SDR e2e
+    stack sets the opt-in, because its scenarios drive the container over HTTP.
+    Read when the handler service is built, not at import.
+    """
+    if not env_bool("ENABLE_ATLAN_UPLOAD", False):
+        return True
+    return env_bool(SDR_HANDLER_ROUTES_ENV, False)
+
+
 def dapr_components_path() -> str:
     """The directory of Dapr component YAMLs (``DAPR_COMPONENTS_PATH``, default ``./components``).
 

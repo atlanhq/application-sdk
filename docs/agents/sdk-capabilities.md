@@ -7375,7 +7375,7 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 #### `register_event_routes`
 
 - **Import:** `from application_sdk.handler.event_routes import register_event_routes`
-- **Signature:** `register_event_routes(app: FastAPI, source: EventRoutesSource) -> None`
+- **Signature:** `register_event_routes(app: FastAPI, source: EventRoutesSource, *, loopback_only: bool = False) -> None`
 - **Summary:** Register the Dapr subscription, event and subscription-handler routes on *app*.
 - **Defined in:** `application_sdk/handler/event_routes.py`
 

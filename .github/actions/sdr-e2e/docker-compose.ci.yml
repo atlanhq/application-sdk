@@ -38,6 +38,13 @@ services:
       # Disable observability upload — the CI atlan-objectstore S3 config
       # is not set up for external access and will crash the container on startup.
       - ATLAN_ENABLE_OBSERVABILITY_DAPR_SINK=false
+      # The configurator's .env sets ENABLE_ATLAN_UPLOAD=true, so this worker
+      # runs in SDR mode, which serves no handler route over HTTP (none has
+      # auth; customers reach SDR only through Temporal). The SDR scenarios
+      # drive auth / check / metadata / start / status / config over
+      # localhost:8000, so the CI stack opts back in. Customer deployments
+      # never set this.
+      - ATLAN_ENABLE_SDR_HANDLER_ROUTES=true
       # Bridge: configurator → main.py (TLS)
       - ATLAN_TEMPORAL_TLS_ENABLED=true
       # Bridge: ATLAN_BASE_URL → production SDK names

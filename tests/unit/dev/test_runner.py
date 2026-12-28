@@ -631,6 +631,8 @@ class TestRunDevCombinedNamespace:
 class TestRunDevCombinedLocalVaultOptIn:
     """run_dev_combined opts the handler in to the dev-only local-vault route (FND-6129)."""
 
+    opt_in = "ATLAN_ENABLE_DEV_LOCAL_VAULT"
+
     @pytest.fixture(autouse=True)
     def _stub_daemons(self, _stub_embedded_daemons):
         """Stub the embedded daprd + Temporal context managers for every test in this class."""
@@ -640,10 +642,16 @@ class TestRunDevCombinedLocalVaultOptIn:
         import os
 
         monkeypatch.setenv("DAPR_HTTP_PORT", "3500")
+        # run_dev_combined also fills the SDR handler-routes opt-in; registered
+        # here so monkeypatch restores it after the test.
+        monkeypatch.setenv(
+            "ATLAN_ENABLE_SDR_HANDLER_ROUTES",
+            os.environ.get("ATLAN_ENABLE_SDR_HANDLER_ROUTES", ""),
+        )
         seen: list[str | None] = []
 
         async def _record(_config: object) -> None:
-            seen.append(os.environ.get("ATLAN_ENABLE_DEV_LOCAL_VAULT"))
+            seen.append(os.environ.get(self.opt_in))
 
         with (
             patch(
@@ -675,4 +683,25 @@ class TestRunDevCombinedLocalVaultOptIn:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("ATLAN_ENABLE_DEV_LOCAL_VAULT", "false")
+        assert await self._run(monkeypatch) == "false"
+
+
+class TestRunDevCombinedSdrHandlerRoutesOptIn(TestRunDevCombinedLocalVaultOptIn):
+    """run_dev_combined keeps the handler routes on when the run sets ENABLE_ATLAN_UPLOAD."""
+
+    opt_in = "ATLAN_ENABLE_SDR_HANDLER_ROUTES"
+
+    @pytest.mark.parametrize(
+        "preset", [None, "", "  "], ids=["unset", "empty", "blank"]
+    )
+    async def test_sets_the_opt_in_before_the_service_starts(
+        self, monkeypatch: pytest.MonkeyPatch, preset: str | None
+    ) -> None:
+        monkeypatch.setenv(self.opt_in, preset or "")
+        assert await self._run(monkeypatch) == "true"
+
+    async def test_keeps_an_explicit_opt_out(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(self.opt_in, "false")
         assert await self._run(monkeypatch) == "false"

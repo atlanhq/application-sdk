@@ -665,12 +665,15 @@ def _build_handler_app(
     enable_temporal_core_metrics: bool,
     worker_health: WorkerHealthServer | None = None,
     serve_workflow_start: bool = False,
+    serve_handler_routes: bool = True,
 ) -> FastAPI:
     """The handler's FastAPI app, as handler and combined mode both serve it.
 
     *serve_workflow_start* registers ``POST /workflows/v1/start``: combined mode
     (local dev and tests) passes True; handler mode, the deployed shape, leaves
     it off, because production starts runs through Automation Engine.
+    *serve_handler_routes* False (a Self-Deployed Runtime worker) serves only
+    health, readiness, ``/metrics`` and loopback Dapr callbacks.
     """
     from application_sdk.handler import (  # noqa: PLC0415 — cold path: only loaded in handler mode
         create_app_handler_service,
@@ -703,6 +706,7 @@ def _build_handler_app(
         frontend_assets_path=config.frontend_assets_path,
         worker_health=worker_health,
         serve_workflow_start=serve_workflow_start,
+        serve_handler_routes=serve_handler_routes,
     )
 
 
@@ -821,6 +825,9 @@ async def _run_worker_runtime(
     )
     _log_registrations()
 
+    # A Self-Deployed Runtime worker serves no handler route over HTTP unless
+    # opted in: none has auth, and production reaches it through Temporal.
+    serve_handler_routes = _sdk_env.sdr_handler_routes_enabled()
     uvicorn_server = (
         _build_uvicorn_server(
             config,
@@ -833,7 +840,12 @@ async def _run_worker_runtime(
                 enable_temporal_core_metrics=config.enable_temporal_core_metrics,
                 worker_health=health_server,
                 serve_workflow_start=True,
+                serve_handler_routes=serve_handler_routes,
             ),
+            # The Dapr callbacks then answer a loopback peer only, so the peer
+            # address must be the socket's, never one read from
+            # X-Forwarded-For. Nothing proxies an SDR worker.
+            proxy_headers=serve_handler_routes,
         )
         if serve_handler
         else None
@@ -899,7 +911,9 @@ async def _set_up_infrastructure(*, reuse_existing: bool) -> InfrastructureConte
     return infra
 
 
-def _build_uvicorn_server(config: AppConfig, fastapi_app: FastAPI) -> uvicorn.Server:
+def _build_uvicorn_server(
+    config: AppConfig, fastapi_app: FastAPI, *, proxy_headers: bool = True
+) -> uvicorn.Server:
     import uvicorn  # noqa: PLC0415 — cold path: uvicorn only loaded in worker/handler runtime modes
 
     return uvicorn.Server(
@@ -908,6 +922,7 @@ def _build_uvicorn_server(config: AppConfig, fastapi_app: FastAPI) -> uvicorn.Se
             host=config.handler_host,
             port=config.handler_port,
             log_level=config.log_level.lower(),
+            proxy_headers=proxy_headers,
             # Skip uvicorn's logging.config.dictConfig() call - it can deadlock
             # with background gRPC threads from the Temporal SDK on Windows.
             # Uvicorn logs still flow through Python's root logger to our
