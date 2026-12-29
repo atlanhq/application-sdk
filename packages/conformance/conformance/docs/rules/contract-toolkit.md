@@ -736,7 +736,7 @@ customer's fix waits while someone works out how to regenerate.
 ### What correct looks like
 
 - **Compliant example:** atlan-openapi-app pyproject.toml — `[tool.poe.tasks] generate.shell` is the standard
-  task from the SDK's docs/guides/pkl-contracts.md, the same in every app (K036).
+  task from application_sdk docs/guides/pkl-contracts.md, the same in every app (K036).
 - **Fix by:** [`programs/areas/contract-toolkit.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/contract-toolkit.prose.md)
 - **Interacts with:** K012 reports a missing or empty task only. A task that exists but runs something else is
   K036, so the two never report the same repo. Add the standard task as it is, or K036
@@ -1961,7 +1961,7 @@ field or a workflow that fails to start.
 - **Compliant example:** atlan-openapi-app pyproject.toml — `[tool.poe.tasks] generate.shell` is the standard
   task: `set -e`, pkl from `application_sdk.dev.pkl`, one eval of contract/app.pkl into
   the repo root, then the pinned ruff over app/generated. atlan-mysql-app and
-  atlan-metabase-app carry the same lines. The source is the SDK's
+  atlan-metabase-app carry the same lines. The source is application_sdk
   docs/guides/pkl-contracts.md (Step 3).
 - **Fix by:** [`programs/areas/contract-toolkit.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/contract-toolkit.prose.md)
 - **Interacts with:** A missing or empty task is K012's, never both. K037 covers a contract that turns part of
@@ -2034,10 +2034,11 @@ opens nothing.
 
 ### What correct looks like
 
-- **Compliant example:** atlan-metabase-app contract/app.pkl — sets none of `emitAtlanYaml`, `emitAppYaml` and
-  `emitGeneratedArtifacts` to false, so atlan.yaml, app.yaml and app/generated/ all come
-  from the contract, and its .github/workflows/generated-freshness.yaml calls the SDK
-  workflow without `check-freshness`.
+- **Compliant example:** atlan-metabase-app contract/app.pkl — sets `emitAppYaml` to true and leaves
+  `emitAtlanYaml` and `emitGeneratedArtifacts` out, so atlan.yaml, app.yaml and
+  app/generated/ all come from the contract, and its
+  .github/workflows/generated-freshness.yaml calls the SDK workflow without
+  `check-freshness`.
 - **Migrate with:** [`programs/areas/contract-toolkit.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/contract-toolkit.prose.md)
 - **Interacts with:** Deleting the line makes the next generate overwrite the hand-written file, so first
   declare in the contract everything that file holds (deploy block, pools, entrypoints,

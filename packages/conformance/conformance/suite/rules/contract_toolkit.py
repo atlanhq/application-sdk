@@ -1039,8 +1039,8 @@ RULES: tuple[RuleDefinition, ...] = (
         id="K012",
         canonical_reference=(
             "atlan-openapi-app pyproject.toml — `[tool.poe.tasks] generate.shell` is the "
-            "standard task from the SDK's docs/guides/pkl-contracts.md, the same in "
-            "every app (K036)."
+            "standard task from application_sdk docs/guides/pkl-contracts.md, the "
+            "same in every app (K036)."
         ),
         rule_interactions=(
             "K012 reports a missing or empty task only. A task that exists but runs "
@@ -2728,7 +2728,7 @@ RULES: tuple[RuleDefinition, ...] = (
             "the standard task: `set -e`, pkl from `application_sdk.dev.pkl`, one "
             "eval of contract/app.pkl into the repo root, then the pinned ruff over "
             "app/generated. atlan-mysql-app and atlan-metabase-app carry the same "
-            "lines. The source is the SDK's docs/guides/pkl-contracts.md (Step 3)."
+            "lines. The source is application_sdk docs/guides/pkl-contracts.md (Step 3)."
         ),
         rule_interactions=(
             "A missing or empty task is K012's, never both. K037 covers a contract "
@@ -2825,8 +2825,8 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="K037",
         canonical_reference=(
-            "atlan-metabase-app contract/app.pkl — sets none of `emitAtlanYaml`, "
-            "`emitAppYaml` and `emitGeneratedArtifacts` to false, so atlan.yaml, "
+            "atlan-metabase-app contract/app.pkl — sets `emitAppYaml` to true and "
+            "leaves `emitAtlanYaml` and `emitGeneratedArtifacts` out, so atlan.yaml, "
             "app.yaml and app/generated/ all come from the contract, and its "
             ".github/workflows/generated-freshness.yaml calls the SDK workflow "
             "without `check-freshness`."
