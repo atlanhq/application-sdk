@@ -274,7 +274,8 @@ def test_drift_fails_on_any_working_tree_change(
     assert (
         "::error::Regenerating the contract left 1 changed or untracked file(s)" in out
     )
-    assert "contract/post-generate.sh" in out
+    assert "contract/post-generate.sh" not in out
+    assert "express it in contract/app.pkl" in out
     assert f"\n  {listed}\n" in out
     assert content.strip() not in out  # paths only, never contents
 

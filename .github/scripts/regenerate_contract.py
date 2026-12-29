@@ -42,11 +42,11 @@ Safety contract — this can never make CI *worse* than the prior behaviour
   * Drift is warn-only in app-level mode; it never fails the job.
 
 Regeneration *destroys* the committed ``app/generated/``, so anything the app
-does to that output which is not ``contract/post-generate.sh`` is dropped —
-into the image, silently. ``pkl_contract_layout.warn_unwired_post_generate``
-(reached from ``run_post_generate`` on every regeneration path, in both modes)
-warns when an app looks like it post-processes elsewhere, and the drift
-comparison is now formatting-insensitive so it can also run on the image-build
+does to that output outside the contract is dropped — into the image,
+silently. ``pkl_contract_layout.warn_post_processing`` (called on every
+regeneration path, in both modes) warns when an app looks like it
+post-processes, a ``contract/post-generate.sh`` is an error (FND-6586), and the
+drift comparison is formatting-insensitive so it can also run on the image-build
 path, which is the one that bakes the artifacts. See FND-1777.
 
 Regeneration is ``renovate_pkl_sync.regenerate_tree``, the SDK's single shared
@@ -318,16 +318,16 @@ def main(argv: list[str] | None = None) -> int:
             "behaviour)."
         )
         return 0
-    if result.status == "post-generate-failed":
+    if result.status == "post-generate-hook":
         if sdk_mode:
             print(
-                "::error::contract/post-generate.sh failed after regenerating with "
-                "the SDK PR's contract-toolkit, so the toolkit change cannot be "
-                "verified against this connector's real output."
+                "::error::This connector still ships contract/post-generate.sh, "
+                "which the SDK no longer runs, so the toolkit change "
+                "cannot be verified against its real output."
             )
             return 1
         print(
-            "::warning::Regeneration rolled back; tests will run against the "
+            "::warning::Nothing was regenerated; tests will run against the "
             "committed manifest (prior behaviour)."
         )
         return 0
@@ -386,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
     # output, so every SDK-dispatched run would warn and the signal would mean
     # nothing. The class of drift that IS a bug there — the committed tree holds
     # a transformation the fresh output does not — is caught mode-independently
-    # by run_post_generate's unwired-post-processing warning above (FND-1777).
+    # by regenerate_tree's post-processing warning above (FND-1777).
     if args.check_drift == "true" and not sdk_mode:
         warn_on_drift(formatted=formatted)
 

@@ -97,19 +97,16 @@ CALLER_NODE_PATHSPEC = f":(glob){CONTRACT_GENERATED_DIR}/**/{CALLER_NODE_FILENAM
 # never converge; the only stable behavior is to leave it untouched.
 RESERVED_GENERATED_SUBDIRS = ("frontend",)
 
-# Optional app-owned script run after a successful swap, relative to the contract
-# dir. A convention rather than a per-workflow input on purpose: every
-# regeneration entry point picks it up automatically, so they cannot disagree
-# about what "freshly generated" means — an input would have to be threaded
-# through (and kept in sync across) the renovate sync, the freshness gate and the
-# pre-test regeneration, and any mismatch shows up as a gate reporting drift the
-# sync would never produce.
+# The app-owned script, relative to the contract dir, that regeneration used to
+# run over the generated files. It is never run any more: generated artifacts are
+# exactly what ``pkl eval`` emits, and an app that still ships the file is stopped
+# with an error (``reject_post_generate_hook``, FND-6586).
 POST_GENERATE_SCRIPT = "post-generate.sh"
 
 # Where apps put generation helpers their own `poe generate` task calls (e.g.
-# `contract/templates/merge.py`). A file here with no sibling
-# post-generate.sh is the signature of post-processing that works locally and
-# is dropped by every CI regeneration — see ``warn_unwired_post_generate``.
+# `contract/templates/merge.py`). A file here is the signature of
+# post-processing that works locally and is dropped by every CI regeneration —
+# see ``warn_post_processing``.
 POST_GENERATE_HELPER_GLOB = "templates/**/*.py"
 
 # Task names in ``[tool.poe.tasks]`` that regenerate the contract. An app's
@@ -195,11 +192,11 @@ def _task_strings(body: object) -> list[str]:
     return []
 
 
-def unwired_post_generate(
+def post_processing_signals(
     contract_dir: str = "contract", pyproject: str = "pyproject.toml"
 ) -> list[str]:
-    """Signs that this app post-processes its generated output through something
-    other than ``POST_GENERATE_SCRIPT``. Each item is a human-readable signal.
+    """Signs that this app post-processes its generated output outside the
+    contract. Each item is a human-readable signal.
 
     Two signals, both cheap and mode-independent — neither needs the generated
     output, let alone a second eval to compare against:
@@ -210,8 +207,7 @@ def unwired_post_generate(
         task that runs a program over the output (``POST_GENERATE_INTERPRETERS``),
         whether chained with a newline or an ``&&``.
 
-    Only meaningful when there is no ``post-generate.sh``: with one, the app is
-    wired in and whatever it calls runs. Callers check that first.
+    Regeneration runs none of them, so each is a step CI drops.
     """
     signals = []
     for helper in sorted(Path(contract_dir).glob(POST_GENERATE_HELPER_GLOB)):
@@ -231,11 +227,11 @@ def unwired_post_generate(
     return signals
 
 
-def warn_unwired_post_generate(
+def warn_post_processing(
     contract_dir: str = "contract", pyproject: str = "pyproject.toml"
 ) -> bool:
-    """Warn when the app post-processes its generated output but has not wired
-    that step into ``POST_GENERATE_SCRIPT``. Returns True when it warned.
+    """Warn when the app post-processes its generated output outside the
+    contract. Returns True when it warned.
 
     This is the signal FND-1777 was missing. Regeneration *destroys*
     ``app/generated/`` and replaces it with raw ``pkl eval`` output; a
@@ -250,20 +246,19 @@ def warn_unwired_post_generate(
     Warn-only, and deliberately so: the app may have retired the helper, and a
     heuristic that can be wrong must not fail a build. It is emitted on every
     regeneration path — including SDK-level runs, where the drift check is off —
-    because ``run_post_generate`` is the one hook they all share.
+    because ``renovate_pkl_sync.regenerate_tree`` calls it.
     """
-    signals = unwired_post_generate(contract_dir, pyproject)
+    signals = post_processing_signals(contract_dir, pyproject)
     if not signals:
         return False
     print(
-        f"::warning::No {contract_dir}/{POST_GENERATE_SCRIPT}, but this app looks "
-        "like it post-processes its generated contract artifacts: "
+        "::warning::This app looks like it post-processes its generated contract "
+        "artifacts: "
         + ", ".join(signals)
         + f". Regeneration replaces {GENERATED_DIR}/ with raw `pkl eval` output "
-        f"and runs ONLY {contract_dir}/{POST_GENERATE_SCRIPT}, so any such step "
-        "is silently dropped from the artifacts CI tests and the image bakes. "
-        f"Add {contract_dir}/{POST_GENERATE_SCRIPT} invoking it (and have the "
-        "generate task call that script too, so local and CI agree)."
+        "and runs no post-processing, so any such step is silently dropped from "
+        "the artifacts CI tests and the image bakes. Express the step in "
+        f"{contract_dir}/app.pkl and drop it from the generate task."
     )
     return True
 
@@ -546,53 +541,28 @@ def _copy_planned(plan: dict[Path, Path]) -> None:
         shutil.copyfile(src, dest)
 
 
-def run_post_generate(contract_dir: str = "contract") -> bool:
-    """Run ``<contract_dir>/post-generate.sh`` if the app ships one, after
-    ``swap_outputs``. Otherwise — almost every app — a no-op, except that it
-    warns when the app looks like it post-processes through some other path
-    (``warn_unwired_post_generate``).
+def reject_post_generate_hook(contract_dir: str = "contract") -> bool:
+    """True, after an ``::error::``, when the app still ships
+    ``<contract_dir>/post-generate.sh``. The caller then stops before anything is
+    evaluated or placed.
 
-    Placement is layout-aware but content is not app-aware: some apps install a
-    hand-maintained artifact over the toolkit's output for a construct the
-    toolkit cannot yet express (a semicolon-delimited JDBC URL group, conditional
-    file-upload widgets keyed on an auth mode). Without this step a working swap
-    reverts that override and ships the unusable version — so the app owns the
-    step, and every regeneration entry point runs it from the same conventional
-    path. See ``POST_GENERATE_SCRIPT`` for why this is a convention and not an
-    input.
-
-    The script runs from the repo root (cwd) with ``sh``, so it needs no
-    executable bit — one less thing for an app to get wrong. It is app-repo
-    content executed in the app's own CI, the same trust level as the
-    ``contract/app.pkl`` this module just evaluated and the app's own test suite.
-
-    Returns False when the script fails. The caller then treats the whole
-    regeneration as failed and rolls the swap back (``renovate_pkl_sync.
-    regenerate_tree``): raw output without the step drops what it installs
-    (e.g. keys a ``merge.py`` adds to a manifest), so it must never be
-    committed or checked as if it were the app's real output (FND-4736).
-
-    SECURITY: the safety of running app-repo content rests entirely on the
-    caller using a ``push``-triggered (same-repo-branch) workflow, where placing
-    the script already requires push access to that repo. This must never be
-    wired into a ``pull_request`` / ``pull_request_target`` context, where a
-    fork's branch content runs with a token — there the same line is a genuine
-    untrusted-code-execution path."""
+    Regeneration used to run the script so an app could patch what the toolkit
+    could not express. It is never executed now, and it is not ignored either: the
+    app's committed files carry its changes, so regenerating without it would
+    report every one of them as stale, or drop them from an image, without saying
+    why."""
     script = Path(contract_dir) / POST_GENERATE_SCRIPT
     if not script.is_file():
-        # Absent is the norm, but for an app that post-processes elsewhere it is
-        # the FND-1777 silent drop. Every regeneration path reaches this line,
-        # which is why the detection lives here and not in one caller.
-        warn_unwired_post_generate(contract_dir)
-        return True
-    print(f"Running post-generate step: {script}")
-    rc = subprocess.run(["sh", str(script)], text=True).returncode
-    if rc != 0:
-        print(
-            f"::warning::{script} failed (exit {rc}). Without it the generated "
-            "artifacts are raw `pkl eval` output, missing whatever it installs."
-        )
         return False
+    print(
+        f"::error title=post-generate.sh is not supported::{script} is no longer "
+        "run: generated files must be exactly what 'pkl eval' produces from "
+        f"{contract_dir}/app.pkl. Move what the script does into the contract, "
+        "delete the script and the line of the generate task that runs it, then "
+        "run 'uv run poe generate' and commit the result. If the toolkit cannot "
+        "express a step, that is a toolkit gap to report, not a reason to patch "
+        "the output."
+    )
     return True
 
 

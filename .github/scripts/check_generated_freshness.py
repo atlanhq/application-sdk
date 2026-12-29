@@ -21,15 +21,15 @@ Lock drift is owned by K003, so this check does **not** re-resolve; it
 regenerates from the committed lock and diffs the outputs.
 
 Why a script and not inlined YAML (per docs/standards/ci.md): it carries the
-conditional logic (opt-out, missing-contract skip, eval-failure decision, drift
+conditional logic (missing-contract skip, eval-failure decision, drift
 decision) and is unit-tested in
 ``.github/scripts/tests/test_check_generated_freshness.py``.
 
 Exit codes:
-  * 0 — artifacts are fresh, there is no Pkl contract in contract/, or the
-        caller opted out (``--check-freshness false``).
+  * 0 — artifacts are fresh, or there is no Pkl contract in contract/.
   * 1 — anything else: drift; a contract that does not regenerate (a Pkl project
-        without ``contract/app.pkl`` included); or a check that could not run
+        without ``contract/app.pkl``, or one that still ships
+        ``contract/post-generate.sh``, included); or a check that could not run
         (``pkl``, the pinned ruff or ``git`` failed). The last used to pass with
         a warning. A required gate must not turn green because its tool is
         missing, so it fails and says the tool is the problem.
@@ -185,8 +185,6 @@ def check_freshness(contract_dir: str = "contract") -> Freshness:
         return Freshness("na")
 
     try:
-        # Also runs the app's contract/post-generate.sh if present, so this check
-        # and the renovate sync agree on what "freshly generated" means.
         result = regenerate_tree(contract_dir)
     except (OSError, subprocess.CalledProcessError) as exc:
         return Freshness("cannot-check", problem=f"could not regenerate: {exc}")
@@ -227,8 +225,8 @@ _NOT_REGENERATED: dict[str, str] = {
     "root the toolkit regenerates.",
     "swap-refused": "'pkl eval' ran, but it produced no artifacts that belong in "
     "app/generated/.",
-    "post-generate-failed": "contract/post-generate.sh failed, so the app's real "
-    "output is unknown.",
+    "post-generate-hook": "contract/post-generate.sh is no longer supported. Move "
+    "what it does into the contract and delete it.",
 }
 
 
@@ -305,21 +303,7 @@ def main(argv: list[str] | None = None) -> int:
         default="contract",
         help="Directory containing PklProject and app.pkl (default: contract).",
     )
-    parser.add_argument(
-        "--check-freshness",
-        choices=["true", "false"],
-        default="true",
-        help="'true' (default) to run the check; 'false' to opt out (e.g. an app "
-        "with hand-maintained generated config). Mirrors renovate-pkl-sync's "
-        "regenerate-contract opt-out.",
-    )
     args = parser.parse_args(argv)
-
-    if args.check_freshness != "true":
-        print(
-            "::notice::Generated-artifact freshness check opted out (check-freshness=false)."
-        )
-        return 0
 
     result = check_freshness(args.contract_dir)
     if result.status == "na":

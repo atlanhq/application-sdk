@@ -17,10 +17,9 @@ name: Generated Artifact Freshness (reusable)
 # only on PRs that touch the contract. Ending it means editing the caller in
 # every app repo.
 #
-# Opt-out: an app that deliberately hand-maintains its generated artifacts sets
-# `check-freshness: false` on the caller (mirrors renovate-pkl-sync's
-# `regenerate-contract: false`), and this check no-ops. That silences the comment
-# only: the Conformance Gate still enforces freshness.
+# There is no opt-out (FND-6586). `check-freshness` is still declared, and
+# ignored, only because a caller that passes an undeclared input fails at startup
+# with no explanation.
 #
 # Consumer repos call this from their own
 # .github/workflows/generated-freshness.yaml:
@@ -35,9 +34,6 @@ name: Generated Artifact Freshness (reusable)
 #   jobs:
 #     freshness:
 #       uses: atlanhq/application-sdk/.github/workflows/generated-freshness.yaml@main
-#       # hand-generating apps opt out with:
-#       # with:
-#       #   check-freshness: false
 
 on:
   workflow_call:
@@ -54,9 +50,8 @@ on:
         type: string
       check-freshness:
         description: >
-          Run the freshness check. Default true. Set false to opt out (e.g. an
-          app with hand-maintained generated config) — mirrors renovate-pkl-sync's
-          regenerate-contract opt-out.
+          No longer read (FND-6586): the check always runs. Still declared so a
+          caller that sets it keeps starting; `false` gets a warning.
         required: false
         default: true
         type: boolean
@@ -131,14 +126,13 @@ jobs:
           sparse-checkout-cone-mode: false
           path: .sdk-scripts
 
+      - name: Warn that check-freshness is ignored
+        if: "!inputs.check-freshness"
+        run: echo "::warning title=check-freshness is ignored::Generated files can no longer opt out of this check. Remove 'check-freshness' from .github/workflows/generated-freshness.yaml."
+
       - name: Check generated-artifact freshness
         id: freshness
-        env:
-          CHECK_FRESHNESS: ${{ inputs.check-freshness }}
-        run: |
-          python3 .sdk-scripts/.github/scripts/check_generated_freshness.py \
-            --contract-dir contract \
-            --check-freshness "$CHECK_FRESHNESS"
+        run: python3 .sdk-scripts/.github/scripts/check_generated_freshness.py --contract-dir contract
 
       - name: Post sticky comment on failure
         if: failure() && github.event.pull_request.head.repo.fork == false
@@ -159,6 +153,8 @@ jobs:
               only writes files, it never removes one.
             - **Broken contract** — `contract/app.pkl` exists but `pkl eval` failed, so it
               does not regenerate at all (a toolkit bump likely merged without regenerating).
+            - **`contract/post-generate.sh`** — no longer supported and never run. Move
+              what it does into `contract/app.pkl`, then delete it.
             - **Version skew** — the contract uses syntax your local pkl accepts and this
               one does not. pkl is a language, not just a renderer: backslash
               line-continuations inside a multi-line string, for instance, are valid from

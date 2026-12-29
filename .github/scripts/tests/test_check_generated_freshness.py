@@ -4,7 +4,7 @@ Covers the CI freshness gate's decision logic:
 
   * no Pkl contract (no app.pkl, no PklProject) -> na (exit 0)
   * PklProject without app.pkl -> not-regenerated (exit 1, red)
-  * --check-freshness false    -> opted out (exit 0), pkl never invoked
+  * contract/post-generate.sh  -> not-regenerated (exit 1), never run
   * regenerate matches commit  -> clean (exit 0)
   * regenerate changes a file  -> drift (exit 1)
   * regenerate adds a new file -> drift (exit 1, untracked caught)
@@ -27,6 +27,7 @@ from pathlib import Path
 import check_generated_freshness as mod
 import pytest
 import renovate_pkl_sync as sync
+from _workflows import job, load_workflow, steps, triggers
 
 COMMITTED_MANIFEST = '{"app_name": "metabase"}\n'
 COMMITTED_ATLAN = (
@@ -170,19 +171,6 @@ def test_app_owned_files_beside_caller_nodes_are_not_drift(repo, monkeypatch):
     monkeypatch.setattr(sync, "run", _fake_run())
 
     assert mod.main([]) == 0
-
-
-def test_opt_out_skips_check(repo, monkeypatch):
-    called = {"pkl": False}
-
-    def fake_run(cmd, *, check=False):
-        if cmd[0] == "pkl":
-            called["pkl"] = True
-        return subprocess.run(cmd, check=check, text=True, capture_output=True)
-
-    monkeypatch.setattr(sync, "run", fake_run)
-    assert mod.main(["--check-freshness", "false"]) == 0
-    assert not called["pkl"], "pkl must not run when opted out"
 
 
 def test_na_when_no_contract(tmp_path, monkeypatch):
@@ -435,19 +423,34 @@ def test_drift_without_the_pinned_ruff_is_a_tooling_failure(
     assert "could not run" in error and "ruff==" in error
 
 
-@pytest.mark.parametrize("script_exit", [0, 1])
-def test_post_generate_hook_still_runs(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, script_exit: int
+def test_post_generate_hook_fails_and_is_never_run(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Apps that still ship contract/post-generate.sh keep passing: the committed
-    tree is compared with the hook's output. A failing hook fails the check."""
-    _commit(
-        repo,
-        {
-            "contract/post-generate.sh": "echo patched > app/generated/manifest.json\n"
-            f"exit {script_exit}\n",
-            "app/generated/manifest.json": "patched\n",
-        },
-    )
+    """The committed files match the contract, so only the hook can fail this."""
+    _commit(repo, {"contract/post-generate.sh": "echo ran > ran.txt\n"})
     monkeypatch.setattr(sync, "run", _fake_run())
-    assert mod.main([]) == script_exit
+
+    assert mod.main([]) == 1
+
+    assert not (repo / "ran.txt").exists()
+    errors = _errors(capsys.readouterr().out)
+    assert all("contract/post-generate.sh" in e for e in errors) and errors
+    assert "pkl eval' failed" not in "".join(errors)
+
+
+def test_the_retired_opt_out_is_ignored_but_still_accepted() -> None:
+    """`check-freshness` no longer switches the check off. The input stays
+    declared: a caller passing an undeclared one fails at startup, and the shim in
+    every app repo still shows it as a commented-out example."""
+    workflow = load_workflow("generated-freshness.yaml")
+    declared = triggers(workflow)["workflow_call"]["inputs"]["check-freshness"]
+    assert declared["type"] == "boolean" and declared["default"] is True
+
+    job_steps = steps(job(workflow, "freshness"))
+    (check,) = [s for s in job_steps if s.get("id") == "freshness"]
+    assert "if" not in check
+    assert "check-freshness" not in str(check)
+    (warning,) = [s for s in job_steps if "check-freshness" in str(s.get("if", ""))]
+    assert "::warning" in warning["run"]
+    with pytest.raises(SystemExit):
+        mod.main(["--check-freshness", "false"])
