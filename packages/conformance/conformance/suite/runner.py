@@ -57,6 +57,7 @@ from conformance.suite.checks import (
     entrypoint_e2e_coverage,
     error_handling,
     error_seam,
+    fetch_failure_wiring,
     generate_task,
     generated_freshness,
     gitignore_entries,
@@ -237,6 +238,7 @@ _CHECK_MODULES: tuple[ModuleType, ...] = (
     text_io_encoding,
     atomic_publish,
     retry_ladder,
+    fetch_failure_wiring,
 )
 
 _CHECKS: list[CheckRegistration] = [
