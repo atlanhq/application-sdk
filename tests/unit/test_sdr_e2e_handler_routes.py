@@ -50,7 +50,10 @@ def _run_entrypoint(
     )
 
 
-@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("sh") is None,
+    reason="entrypoint.sh is a POSIX shell script; needs a POSIX shell",
+)
 class TestEntrypoint:
     def test_swaps_only_the_python_launch_of_the_shipped_entrypoint(
         self, tmp_path: Path

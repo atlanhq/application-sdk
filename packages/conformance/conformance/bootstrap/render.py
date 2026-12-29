@@ -480,6 +480,7 @@ def render(
     e2e_test_path: str = "",
     source_available: str = "",
     source_available_overrides: str = "",
+    serve_handler_routes: str = "",
     dataforge_datasource: str = "",
     dataforge_mode: str = "",
     dataforge_env_tier: str = "",
@@ -555,8 +556,8 @@ def render(
       ``container_health_timeout_seconds``, ``runtime_sdk_ref``,
       ``harness_sdk_ref``, ``e2e_test_path``, ``source_available``,
       ``source_available_overrides`` (FND-1865 — the per-suite overrides of
-      the repo-wide ``source-available``) and the six ``dataforge_*``
-      values.  All default ``""`` — no line, so the reusable's
+      the repo-wide ``source-available``), ``serve_handler_routes``
+      and the six ``dataforge_*`` values.  All default ``""`` — no line, so the reusable's
       own default applies — and the chain emits nothing at all when every one
       of them is empty, which is what keeps the no-override render
       byte-identical to the pre-FND-1143 one for the whole bootstrapped fleet.
@@ -636,6 +637,7 @@ def render(
         e2e_test_path=e2e_test_path,
         source_available=source_available,
         source_available_overrides=source_available_overrides,
+        serve_handler_routes=serve_handler_routes,
         dataforge_datasource=dataforge_datasource,
         dataforge_mode=dataforge_mode,
         dataforge_env_tier=dataforge_env_tier,
