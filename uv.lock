@@ -254,7 +254,7 @@ wheels = [
 
 [[package]]
 name = "atlan-application-sdk"
-version = "3.68.0"
+version = "3.68.1"
 source = { editable = "." }
 default-groups = ["dev", "test"]
 dependencies = [
@@ -493,7 +493,7 @@ test = [
 
 [[package]]
 name = "atlan-application-sdk-api"
-version = "3.68.0"
+version = "3.68.1"
 source = { editable = "packages/api" }
 dependencies = [
     { name = "anyio" },
@@ -533,7 +533,7 @@ provides-extras = ["sql", "pandas", "aws", "obstore", "pyatlan"]
 
 [[package]]
 name = "atlan-application-sdk-conformance"
-version = "0.69.0"
+version = "0.70.0"
 source = { editable = "packages/conformance" }
 dependencies = [
     { name = "jinja2" },

@@ -1,6 +1,6 @@
 """Renovate must move every generated-Python ruff pin with the ruff group.
 
-``GENERATED_RUFF_VERSION`` and the documented ``poe generate`` task pin ruff in
+CI and the SDK's ``generate`` command each hold a ``GENERATED_RUFF_VERSION``, in
 files the pep621 and pre-commit managers never read. A regex manager in
 renovate.json tracks them under depName ``ruff`` so the ``ruff`` group carries
 them; without it every ruff bump PR fails test_pkl_contract_layout.py, and the
@@ -21,9 +21,7 @@ from _workflows import REPO_ROOT
 
 PINNED_FILES = (
     ".github/scripts/pkl_contract_layout.py",
-    "docs/guides/pkl-contracts.md",
-    "contract-toolkit/README.md",
-    ".claude/skills/make-contract/SKILL.md",
+    "application_sdk/pkl_version.py",
 )
 
 
@@ -82,16 +80,17 @@ def test_no_pin_escapes_the_manager(rel: str):
 
 
 def test_the_title_check_treats_every_pinned_file_as_a_dependency_file():
-    """The ruff group's PR edits these files; the PR title check must not read
-    one (the toolkit README) as a contract-toolkit core change (FND-6530)."""
+    """The ruff group's PR edits these files; the PR title check must know them
+    all as pins (FND-6530)."""
     assert set(PINNED_FILES) <= pr_title_convention.RENOVATE_PIN_PATHS
 
 
-def test_the_ruff_group_pr_is_not_a_toolkit_core_change():
+def test_the_ruff_group_pr_may_be_a_chore():
     """#5752's files: manifests, the hook rev and every pinned file. A chore
-    title must pass; the toolkit README must not demand feat(contract-toolkit)."""
+    title must pass, though one of them is in ``application_sdk/``."""
     files = [".pre-commit-config.yaml", "pyproject.toml", "uv.lock", *PINNED_FILES]
-    assert pr_title_convention.classify_files(files) == "other"
+    zone = pr_title_convention.classify_files(files)
+    assert pr_title_convention.validate(zone, "chore(deps): update ruff") == (False, "")
     assert pr_title_convention.classify_files(["uv.lock", *PINNED_FILES]) == "deps"
 
 

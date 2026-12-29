@@ -153,35 +153,24 @@ then pick the closest [example](#examples).
 ## Step 3 — Add the Generate Task
 
 The SDK does not ship a built-in `generate` poe task — you add it to your
-app's `pyproject.toml`. Use exactly this wiring; it is what the
-`Generated Artifact Freshness` gate runs, and any other command produces output
-the gate reports as stale:
+app's `pyproject.toml`. Use exactly this line. It does what the
+`Generated Artifact Freshness` gate does, and any other command can produce
+output the gate reports as stale:
 
 ```toml
 [tool.poe.tasks]
-generate.shell = """
-  set -e
-  PKL="$(python -m application_sdk.dev.pkl path)"
-  "$PKL" eval --project-dir contract -m . contract/app.pkl
-  uvx ruff==0.17.8 check --fix --quiet --force-exclude app/generated
-  uvx ruff==0.17.8 format --force-exclude app/generated
-"""
+generate = "python -m application_sdk.dev.pkl generate"
 ```
 
-- `set -e` makes a failed `pkl eval` fail the task. Without it the task's exit
-  status is the last ruff command's, so a contract that does not evaluate can
-  still report success.
-- Ruff is pinned to the version the SDK's regeneration uses
-  (`GENERATED_RUFF_VERSION` in `.github/scripts/pkl_contract_layout.py`). A
-  different ruff can format the generated Python differently.
-- Ruff is given the `app/generated` folder, not `app/generated/*.py`: a bundle
-  writes its Python under per-entrypoint subfolders, and a pattern that matches
-  no file makes ruff fail.
-- If the app still has a `contract/post-generate.sh`, the SDK's regeneration
-  runs it after the eval and before ruff, so add `sh contract/post-generate.sh`
-  after the eval line until the hook is removed. Do not add one to a new app:
-  hooks are being removed from the fleet, and their steps move into the
-  contract.
+- The command evaluates `contract/app.pkl` with the SDK's pinned pkl, then runs the
+  SDK's pinned ruff over `app/generated`. It stops at the first failure.
+- Both versions come from the installed SDK. Do not write a pkl or ruff version in
+  your app: bumping `atlan-application-sdk` moves both.
+- `invalid choice: 'generate'` means the installed SDK is older than the command.
+  Bump `atlan-application-sdk`.
+- If the app still has a `contract/post-generate.sh`, the command stops and says
+  so, because it would drop that script's edits. Move its steps into the contract
+  and delete it.
 
 Conformance rule K036 fails a `generate` task that does anything else. It
 compares the commands, not the text, and accepts any pinned ruff version. The one
@@ -196,8 +185,7 @@ Then run:
 uv run poe generate
 ```
 
-Run it from the repo root. `--project-dir contract` is required: pkl looks
-for `PklProject` in the current directory, not next to the module. Do not
+Run it from the repo root. Do not
 move `_input.py` out of `app/generated/` afterwards. In a multi-entrypoint
 app each entry point's `_input.py` is generated into
 `app/generated/<entrypoint_snake>/` (`usage-stats` → `usage_stats`), which
