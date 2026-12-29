@@ -6,6 +6,16 @@ Release notes are generated from [conventional commit](https://www.conventionalc
 messages. Every merge to `main` that touches `contract-toolkit/` files auto-creates or
 updates a release PR — see `.github/workflows/contract-toolkit-release.yml`.
 
+## [1.4.0] - 2026-12-24
+
+### Features
+
+- drop the QI and lineage node args their apps no longer read (#5813) ([308fdef](https://github.com/atlanhq/application-sdk/commit/308fdef))
+
+### Other changes
+
+- chore(deps): update ruff to v0.17.8 (#5752) ([a8ae610](https://github.com/atlanhq/application-sdk/commit/a8ae610))
+
 ## [1.3.0] - 2026-12-18
 
 ### Features
