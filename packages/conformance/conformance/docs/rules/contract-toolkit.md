@@ -44,8 +44,8 @@ Suppress a finding on the violating line or the line directly above it:
 | [K033](#k033) | `UnusedWorkerPool` | `warn` | `app` | `contract-toolkit` | — | 0.62.0 |
 | [K034](#k034) | `WorkerScalingOverride` | `block` | `app` | `contract-toolkit` | — | 0.63.0 |
 | [K035](#k035) | `ToolkitBelowFloor` | `block` | `app` | `contract-toolkit` | — | 0.67.0 |
-| [K036](#k036) | `NonStandardGenerateTask` | `block` | `app` | `contract-toolkit` | yes | 0.70.0 |
-| [K037](#k037) | `GenerationOptOut` | `block` | `app` | `contract-toolkit` | — | 0.70.0 |
+| [K036](#k036) | `NonStandardGenerateTask` | `block` | `app` | `contract-toolkit` | yes | 0.71.0 |
+| [K037](#k037) | `GenerationOptOut` | `block` | `app` | `contract-toolkit` | — | 0.71.0 |
 
 ---
 
@@ -1931,7 +1931,7 @@ comment-only line directly above it) only while a tracked migration keeps the ap
 
 ## K036 — `NonStandardGenerateTask` {#k036}
 
-**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** yes · **Since:** 0.70.0
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** yes · **Since:** 0.71.0
 
 > The `generate` poe task is not the SDK's generate command, so its output can differ from what CI regenerates
 
@@ -2001,7 +2001,7 @@ hand when the toolkit pin changes; it does not belong in the task.  Nor does
 
 ## K037 — `GenerationOptOut` {#k037}
 
-**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.70.0
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.71.0
 
 > A contract or CI setting turns off generating, or checking, the contract's output
 

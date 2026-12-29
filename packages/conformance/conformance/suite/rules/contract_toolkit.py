@@ -2733,7 +2733,7 @@ RULES: tuple[RuleDefinition, ...] = (
         tier=EnforcementTier.BLOCK,
         category="contract-toolkit",
         autofixable=True,
-        since="0.70.0",
+        since="0.71.0",
         orthogonal_gate="tests",
         rationale=(
             "atlan.yaml, app.yaml and app/generated/** must be exactly what `pkl "
@@ -2831,7 +2831,7 @@ RULES: tuple[RuleDefinition, ...] = (
         # Not autofixable: what the hand-written file holds has to move into the
         # contract first, and only the app owner knows which values are meant.
         autofixable=False,
-        since="0.70.0",
+        since="0.71.0",
         orthogonal_gate="pkl-eval",
         rationale=(
             "`emitAtlanYaml = false` and its siblings make the contract stop "
