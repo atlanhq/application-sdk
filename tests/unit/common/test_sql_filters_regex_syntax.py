@@ -6,7 +6,10 @@ dialect accepts are refused; dialect-specific syntax passes through.
 
 import pytest
 
-from application_sdk.common.sql_filters import validate_filter_regex_syntax
+from application_sdk.common.sql_filters import (
+    transform_posix_regex,
+    validate_filter_regex_syntax,
+)
 
 
 @pytest.mark.parametrize(
@@ -70,3 +73,17 @@ def test_json_encoded_filter_map_is_checked() -> None:
 def test_non_string_shapes_pass_through() -> None:
     assert validate_filter_regex_syntax(None) is None
     assert validate_filter_regex_syntax(3) == 3
+
+
+@pytest.mark.parametrize(
+    ("pattern", "expected"),
+    [
+        (r"dev\.*", r"^dev\..*"),
+        (r"^dev\.*", r"^dev\.*"),
+        (r"dev\.*|^qa\.*", r"^dev\..*|^qa\.*"),
+    ],
+)
+def test_posix_transform_leaves_an_anchored_alternative_alone(
+    pattern: str, expected: str
+) -> None:
+    assert transform_posix_regex(pattern) == expected

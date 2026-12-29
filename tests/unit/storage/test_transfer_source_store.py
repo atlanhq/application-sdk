@@ -110,6 +110,42 @@ class TestUploadDirectorySourceStoreReconcile:
         # file_count = 1 local + 1 reconciled from source (disjoint union).
         assert out.ref.file_count == 2
 
+    @pytest.mark.parametrize("source_path", ["src/run", "src/run/f.json"])
+    async def test_target_sidecar_without_data_is_copied_again(
+        self, tmp_path, source_path: str
+    ) -> None:
+        """A retry whose target kept only the ``.sha256`` sidecar copies the data
+        again instead of reporting a hash match; an intact target is skipped."""
+        import obstore
+
+        from application_sdk.contracts.types import FileReference
+        from application_sdk.storage.ops import upload_file
+
+        source = create_memory_store()
+        target = create_memory_store()
+        local = tmp_path / "f.json"
+        local.write_bytes(b"DATA")
+        await upload_file(
+            "src/run/f.json", local_path=local, store=source, normalize=False
+        )
+        target_path = source_path.replace("src/", "dest/")
+
+        async def _upload():
+            return await upload(
+                str(tmp_path / "absent"),
+                storage_path=target_path,
+                store=target,
+                _source_ref=FileReference(storage_path=source_path),
+                _source_store=source,
+            )
+
+        assert (await _upload()).synced is True
+        assert (await _upload()).synced is False
+        await obstore.delete_async(target, "dest/run/f.json")
+
+        assert (await _upload()).synced is True
+        assert await self._read(target, "dest/run/f.json") == b"DATA"
+
     async def test_no_source_store_uploads_local_only(self, tmp_path) -> None:
         """Non-SDR (no source store): behaviour is unchanged — only local files
         are uploaded and no source-store lookup happens."""

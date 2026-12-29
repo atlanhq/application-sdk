@@ -231,6 +231,26 @@ class TestBuildSeedDag:
         node_ids = {c["node_id"] for c in conditions}
         assert node_ids == {"qi", "publish"}
 
+    def test_omits_args_qi_and_lineage_no_longer_read(self) -> None:
+        dag = build_seed_dag(
+            connector_short_name="mysql",
+            extract_task_queue="atlan-mysql-agent-1",
+            connection=_CONNECTION,
+        )
+        qi_args = dag["qi"]["inputs"]["args"]
+        assert not {"timestamp_key", "parsing_mode"} & qi_args.keys()
+        assert "cache_path" not in dag["lineage-app"]["inputs"]["args"]
+
+    def test_qi_parsing_mode_warns_and_is_ignored(self) -> None:
+        with pytest.warns(DeprecationWarning, match="qi_parsing_mode"):
+            dag = build_seed_dag(
+                connector_short_name="mysql",
+                extract_task_queue="atlan-mysql-agent-1",
+                connection=_CONNECTION,
+                qi_parsing_mode="competitive",
+            )
+        assert "parsing_mode" not in dag["qi"]["inputs"]["args"]
+
 
 # ---------------------------------------------------------------------------
 # SQLAppE2ETest

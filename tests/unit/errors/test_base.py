@@ -913,14 +913,29 @@ def test_redact_secrets_braced_pwd_inside_full_dsn() -> None:
     assert "DRIVER={ODBC Driver 18 for SQL Server}" in out
 
 
-def test_redact_secrets_escaped_closing_brace_leaves_no_usable_secret() -> None:
-    """An escaped closing brace (`}}` per the ODBC spec) ends the match at the
-    first `}`. The residue is a brace fragment, not usable secret material."""
-    from application_sdk.errors import redact_secrets
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("UID=u;PWD={FA}}KE};Server=x", "UID=u;PWD=***;Server=x"),
+        ("UID=u;PWD={FA}}K;E};Server=x", "UID=u;PWD=***;Server=x"),
+        ("UID=u;PWD={FA}}}}KE}}};Server=x", "UID=u;PWD=***;Server=x"),
+        ("UID=u;PWD={FA}}KE;Server=x", "UID=u;PWD=***;Server=x"),
+        ("UID=u;PWD={FA}KE;Server=x", "UID=u;PWD=***;Server=x"),
+        ("PWD={FAKE};Database={db}", "PWD=***;Database={db}"),
+        ("PWD={FAKE}} failed\nstate={open}", "PWD=*** failed\nstate={open}"),
+    ],
+)
+def test_braced_value_is_masked_whole_on_the_wire(text: str, expected: str) -> None:
+    """A driver message reaching ``FailureDetails`` keeps no part of a braced ODBC
+    value, and replaying the envelope off the wire leaves it unchanged."""
+    from application_sdk.errors.categories import FailureCategory
+    from application_sdk.errors.wire import FailureDetails
 
-    out = redact_secrets("PWD={pa}}ss};Database=db")
-    assert "PWD=***" in out
-    assert "pa" not in out.split("PWD=***")[1]
+    sent = FailureDetails(
+        category=FailureCategory.AUTH, code="AUTH", retryable=False, message=text
+    )
+    assert sent.message == expected
+    assert FailureDetails.model_validate_json(sent.model_dump_json()) == sent
 
 
 def test_redact_secrets_keeps_correlation_ids() -> None:

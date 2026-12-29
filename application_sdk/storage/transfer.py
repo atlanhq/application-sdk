@@ -21,8 +21,8 @@ Cross-store deduplication (SDR deployments)
 function applies a three-step strategy per file:
 
 1. **Cross-store SHA-256 dedup** — compare the deployment-store sidecar
-   against the upstream-store sidecar; skip if they match (idempotent retry,
-   no bytes transferred).
+   against the upstream-store sidecar; skip if they match and the upstream
+   data object is present (idempotent retry, no bytes transferred).
 2. **Local upload** — if ``local_path`` exists on this pod, upload directly.
 3. **Deployment-store fallback** — if ``local_path`` is absent (cross-pod or
    writer-deleted), stream from the deployment store to the upstream store.
@@ -167,7 +167,9 @@ async def _upload_from_store(
       key-preserving deployment→deployment leg of the ADR-0014 dual write
       (FND-536).
     * Step 1 — cross-store SHA-256 dedup: skips the transfer when both stores
-      already hold the same content at their respective keys.
+      already hold the same content at their respective keys: the sidecars
+      agree and the target's data object is present, since a sidecar can
+      outlive its data.
     * Step 3 — deployment-store fallback: downloads to a temporary local file
       and re-uploads to the target.  Both legs validate: the download against
       the source's sidecar, the upload against what the target reports back,
@@ -211,9 +213,11 @@ async def _upload_from_store(
     matched = await _cross_store_sha256_match(
         source_store, source_key, target_store, target_key
     )
-    if matched is not None:
-        # Two sidecar GETs per key: a fallback reconcile over a large prefix
-        # that skips everything is still forward progress.
+    if matched is not None and await exists(
+        target_key, store=target_store, normalize=False
+    ):
+        # Two sidecar GETs and a HEAD per key: a fallback reconcile over a large
+        # prefix that skips everything is still forward progress.
         current_progress_tracker().mark_progress("storage.copy_file")
         return False, "skipped:hash_match", matched
 

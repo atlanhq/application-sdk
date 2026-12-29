@@ -1427,9 +1427,10 @@ def validate_is_contract(cls: type, context: str = "contract") -> None:
         isinstance(cls, type)
         and issubclass(cls, (Input, Output, HeartbeatDetails, Record))
     ):
+        got = cls.__name__ if isinstance(cls, type) else f"a {type(cls).__name__} value"
         raise ContractDeclarationError(
             message=f"{context} must be a contract class (Input/Output/HeartbeatDetails/Record), "
-            f"got {cls.__name__}",
+            f"got {got}",
             contract_type=context,
         )
 

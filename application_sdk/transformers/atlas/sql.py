@@ -266,7 +266,7 @@ class Schema(assets.Schema):
                 "custom_attributes": schema_custom_attributes,
                 "entity_class": Schema,
             }
-        except AssertionError as exc:
+        except (AssertionError, KeyError) as exc:
             raise TransformSchemaError(cause=exc) from exc
 
 
@@ -502,7 +502,7 @@ class Table(assets.Table):
                 "custom_attributes": custom_attributes,
                 "entity_class": table_type,
             }
-        except AssertionError as exc:
+        except (AssertionError, KeyError) as exc:
             raise TransformTableError(cause=exc) from exc
 
 
@@ -669,7 +669,7 @@ class Column(assets.Column):
                 "custom_attributes": custom_attributes,
                 "entity_class": Column,
             }
-        except AssertionError as exc:
+        except (AssertionError, KeyError) as exc:
             raise TransformColumnError(cause=exc) from exc
 
 
@@ -956,7 +956,7 @@ class Function(assets.Function):
                 "custom_attributes": function_custom_attributes,
                 "entity_class": Function,
             }
-        except AssertionError as exc:
+        except (AssertionError, KeyError) as exc:
             raise TransformFunctionError(cause=exc) from exc
 
 
@@ -1240,5 +1240,5 @@ class TagAttachment(assets.TagAttachment):
                 "custom_attributes": tag_attachment_custom_attributes,
                 "entity_class": TagAttachment,
             }
-        except AssertionError as exc:
+        except (AssertionError, KeyError) as exc:
             raise TransformTagAttachmentError(cause=exc) from exc

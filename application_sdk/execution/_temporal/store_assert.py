@@ -15,7 +15,7 @@ nothing and returns ``enabled=False``. Only the e2e install sets it, per
 tenant, through ``deploy.env_overrides``. Within an enabled run:
 
 * Never PUT or DELETE. ``ABSENT``, ``PRESENT`` and ``COUNT`` only LIST (plus
-  one HEAD for ``ABSENT``); ``RECORDS`` also GETs the parquet / JSONL files
+  one HEAD for ``ABSENT``); ``RECORDS`` also GETs the parquet / JSONL / Avro files
   under its prefix, one at a time, within :data:`MAX_RECORD_FILES`,
   :data:`MAX_RECORD_FILE_BYTES` and :data:`MAX_RECORD_BYTES`.
 * Prefixes must sit strictly below one of :data:`STORE_ASSERT_ROOTS`.
@@ -104,7 +104,7 @@ class StoreExpectationKind(SerializableEnum):
     """Exactly ``count`` objects in the default listing view."""
     RECORDS = "records"
     """A number of records, optionally only those matching conditions, across
-    the parquet or JSONL files under the prefix."""
+    the parquet, JSONL or Avro files under the prefix."""
 
 
 class RecordFormat(SerializableEnum):
@@ -115,11 +115,14 @@ class RecordFormat(SerializableEnum):
     JSONL = "jsonl"
     """``*.jsonl``, ``*.ndjson`` and ``*.json``, one JSON object per line (the
     SDK's JSON writer)."""
+    AVRO = "avro"
+    """``*.avro`` object container files. Needs fastavro on the app's worker."""
 
 
 RECORD_FILE_SUFFIXES: dict[RecordFormat, tuple[str, ...]] = {
     RecordFormat.PARQUET: (".parquet",),
     RecordFormat.JSONL: (".jsonl", ".ndjson", ".json"),
+    RecordFormat.AVRO: (".avro",),
 }
 """Keys under the prefix a ``RECORDS`` check reads; every other key is ignored."""
 
@@ -417,11 +420,11 @@ async def _count_records(
             "RECORDS cannot be graded"
         }
 
-    counter = (
-        _store_records.count_parquet
-        if expectation.format is RecordFormat.PARQUET
-        else _store_records.count_jsonl
-    )
+    counter = {
+        RecordFormat.PARQUET: _store_records.count_parquet,
+        RecordFormat.JSONL: _store_records.count_jsonl,
+        RecordFormat.AVRO: _store_records.count_avro,
+    }[expectation.format]
     scanned = matched = fetched = 0
     for key, _ in files:
         try:
@@ -450,11 +453,11 @@ async def _count_records(
             rows, hits = await run_in_thread(
                 counter, payload, expectation.where, partitions
             )
-        except _store_records.ParquetUnavailableError:
-            return {
-                "problem": "parquet checks need pyarrow, which this app does "
-                "not install"
-            }
+        except (
+            _store_records.ParquetUnavailableError,
+            _store_records.AvroUnavailableError,
+        ) as exc:
+            return {"problem": exc.message}
         except _store_records.MalformedRecordsError as exc:
             return {
                 "problem": f"a {expectation.format.value} file could not be "

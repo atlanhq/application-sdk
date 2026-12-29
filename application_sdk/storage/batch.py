@@ -461,7 +461,9 @@ async def delete_prefix(
 
     Args:
         prefix: Key prefix — all objects under this prefix are deleted.
-            Normalised by default (see :func:`normalize_key`).
+            Normalised by default (see :func:`normalize_key`).  ``"a/b"`` also
+            deletes an object stored at ``a/b`` itself; ``"a/b/"`` deletes that
+            object only when it is a zero-byte directory marker.
         store: An obstore-compatible store instance, or ``None`` to use the
             store from the current infrastructure context.
         normalize: When ``True`` (default), normalise *prefix* before use.
@@ -485,6 +487,7 @@ async def delete_prefix(
     # lists, and so deletes, every object in the bucket (FND-6121).
     require_non_root_key(prefix, field="prefix", normalize=normalize)
     resolved = _resolve_store(store)
+    names_directory = prefix.endswith("/")
     prefix = _normalize_listing_prefix(prefix, normalize)
 
     # include_markers=True so intermediate zero-byte "folder" objects within
@@ -513,8 +516,9 @@ async def delete_prefix(
     root_marker = prefix.rstrip("/")
     if root_marker and root_marker not in paths:
         try:
-            await obstore.head_async(resolved, root_marker)
-            paths.append(root_marker)
+            root = await obstore.head_async(resolved, root_marker)
+            if not names_directory or root["size"] == 0:
+                paths.append(root_marker)
         # conformance: ignore[E004] probe for directory marker existence; not-found is expected and swallowed intentionally
         except Exception as exc:
             # A local store maps the bare marker key onto the directory the

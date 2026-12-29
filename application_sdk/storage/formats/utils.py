@@ -292,12 +292,14 @@ def process_null_fields(
     null_to_empty_dict_fields: list[str] | None = None,
 ) -> Any:
     """
-    By default the method removes null values from dictionaries and lists.
-    Except for the fields specified in preserve_fields.
-    And fields in null_to_empty_dict_fields are replaced with empty dict if null.
+    Remove null values from a dictionary and the dictionaries nested in it.
+
+    Fields in preserve_fields are kept even when null, and fields in
+    null_to_empty_dict_fields become an empty dict when null. A list is returned
+    as is: nulls in it, and in dictionaries inside it, are kept.
 
     Args:
-        obj: The object to clean (dict, list, or other value)
+        obj: The object to clean. Anything but a dict is returned unchanged.
         preserve_fields: Optional list of field names that should be preserved even if they contain null values
         null_to_empty_dict_fields: Optional list of field names that should be replaced with empty dict if null
 

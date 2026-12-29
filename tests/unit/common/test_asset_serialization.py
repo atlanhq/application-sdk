@@ -254,6 +254,28 @@ class TestWideIntegerInNestedBytes:
         assert b"1.8446744073709552e+19" in out
         assert msgspec.json.decode(out)["attributes"]["rowCount"] == float(2**64)
 
+    @pytest.mark.parametrize(
+        ("value", "written"),
+        [
+            (-(2**63) - 1, float(-(2**63) - 1)),
+            (-(2**63), -(2**63)),
+            (2**64 - 1, 2**64 - 1),
+            (2**64, float(2**64)),
+        ],
+    )
+    def test_only_integers_past_the_range_become_floats(self, value, written):
+        class IntBytesAsset:
+            def to_nested_bytes(self) -> bytes:
+                return b'{"typeName":"Table","attributes":{"rowCount":%d}}' % value
+
+        out = msgspec.json.decode(
+            entity_bytes(IntBytesAsset(), envelope=FLATTENED_ENVELOPE)
+        )
+
+        row_count = out["attributes"]["rowCount"]
+        assert row_count == written
+        assert type(row_count) is type(written)
+
     def test_ordinary_digits_in_a_string_are_left_alone(self):
         class LongDigitString:
             def to_nested_bytes(self) -> bytes:

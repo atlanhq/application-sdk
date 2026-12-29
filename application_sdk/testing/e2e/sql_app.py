@@ -118,7 +118,9 @@ class SQLAppE2ETest(BaseE2ETest):
     publish_task_queue: ClassVar[str] = "atlan-publish-production"
     qi_task_queue: ClassVar[str] = "atlan-query-intelligence-production"
     lineage_task_queue: ClassVar[str] = "atlan-lineage-production"
-    qi_parsing_mode: ClassVar[str] = "competitive"
+    # Deprecated and ignored (QI picks its parsing strategy itself); setting it
+    # warns. Will be removed in v4.0.0.
+    qi_parsing_mode: ClassVar[str | None] = None
     qi_input_prefix_field: ClassVar[str] = "view_data_prefix"
 
     agent_name_template: ClassVar[str] = "{connector}-{prefix}-{run_id}"

@@ -71,6 +71,7 @@ CONSUMER_SUPPLIED: dict[str, str] = {
     "pytest": "application_sdk.testing runs under the app's test runner",
     "pytest-asyncio": "application_sdk.testing fixtures, under the app's test runner",
     "hypothesis": "application_sdk.testing.hypothesis strategies, for the app's tests",
+    "fastavro": "store-assert's Avro RECORDS check reads the Avro the app writes, with the app's fastavro",
     "psycopg": "sql_typecasters attaches to the Postgres driver the app ships",
     "psycopg2-binary": "sql_typecasters attaches to the Postgres driver the app ships",
 }

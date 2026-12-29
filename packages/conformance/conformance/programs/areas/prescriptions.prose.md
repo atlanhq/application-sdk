@@ -1795,6 +1795,20 @@ path component, and this rule governs that package's sources too).
   retry.  Propose `# conformance: ignore[P060] <reason>` naming the cadence,
   not a migration.
 
+**Fetch-failure wiring rule (P076)** — suggest-only, scope=app,
+`classification = "judgment"`; backed by `suite.checks.fetch_failure_wiring`.
+
+- **P076 FetchFailuresNotWired** (WARN) — the app calls `record_fetch_failure`
+  with a `scope`, but no publish node in the generated manifests passes both
+  `fetch_failures_path` and `fetch_failure_count`, so Publish still deletes the
+  assets under the scope.  Draft the contract edit: on the publish node that
+  publishes those assets, map both args to the extract node's outputs
+  (`$.extract.outputs.fetch_failures_path`,
+  `$.extract.outputs.fetch_failure_count`; use the real node id), check that the
+  extract output class inherits `PublishInputMixin`, and regenerate.  Never edit
+  the generated `manifest.json`, and never delete the `record_fetch_failure` call
+  to clear the finding.
+
 - **P048 AppDerivedPersistentArtifactPrefix** (WARN) — app code assembles the
   connection-scoped layout `persistent-artifacts/apps/<app>/connection/…`
   itself instead of asking the SDK where a connection's persistent state lives.

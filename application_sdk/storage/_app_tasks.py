@@ -825,7 +825,7 @@ async def verify_refs(
     if store is None:
         raise ObjectStoreNotConfiguredError()
 
-    prefix = input.prefix.strip("/")
+    prefix = normalize_key(input.prefix)
     missing: list[str] = []
     outside: list[str] = []
     verified_file_count = 0
@@ -888,7 +888,7 @@ async def upload_refs(
     input: UploadRefsInput,
 ) -> UploadRefsOutput:
     """Body of :meth:`App.upload_refs`; see its docstring."""
-    prefix = input.prefix.strip("/")
+    prefix = normalize_key(input.prefix)
     if not input.files:
         logger.warning(
             "upload_refs called with an empty declaration; returning an empty "
@@ -897,7 +897,7 @@ async def upload_refs(
         )
         return UploadRefsOutput()
 
-    source_prefix = input.source_prefix.strip("/")
+    source_prefix = normalize_key(input.source_prefix)
 
     # Validate the declaration as one batch, not per file (FND-3414): a
     # fanned-out connector writes one file per typename, so a child's parent
