@@ -177,10 +177,9 @@ generate.shell = """
 - Ruff is given the `app/generated` folder, not `app/generated/*.py`: a bundle
   writes its Python under per-entrypoint subfolders, and a pattern that matches
   no file makes ruff fail.
-- If the app still has a `contract/post-generate.sh`, the SDK's regeneration
-  runs it after the eval and before ruff, so add `sh contract/post-generate.sh`
-  after the eval line until the hook is removed. Do not add one to a new app:
-  hooks are being removed from the fleet, and their steps move into the
+- Nothing changes the files after the eval. Conformance rule K038 blocks a
+  `contract/post-generate.sh` hook, and any other script the task runs that
+  writes `app/generated/`, `atlan.yaml` or `app.yaml`. Move the step into the
   contract.
 
 Then run:

@@ -75,7 +75,11 @@ description: >
   K034 (the main worker overrides the platform's keda or vpa defaults) is a
   migration rule (autofixable = false): whether an override is deliberate is
   the app owner's call, so the lane hands a brief to a human.
-  K001, K002, K003, K009, K011, K012, K015, K032 and K035 are
+  K038 (a post-generate hook, or a script the generate task runs, changes the
+  contract's output after pkl eval) is a migration rule (autofixable = false):
+  each step maps to a different toolkit feature, so the lane hands a brief to a
+  human.
+  K001, K002, K003, K009, K011, K012, K015, K032, K035 and K038 are
   BLOCK-tier (they fail the gate in default mode); the rest of the K-series is WARN.
 ---
 
@@ -89,19 +93,19 @@ findings in the working tree, classified by disposition and remediability.
 The fingerprint-set of all unsuppressed FAILING/WARNING K-series results in the
 current working tree, as reported by `suite.runner --series K`.
 
-All K-series rules are WARN-tier **except K001, K002, K003, K009, K011, K012, K015, K032, and K035 (BLOCK)**.
+All K-series rules are WARN-tier **except K001, K002, K003, K009, K011, K012, K015, K032, K035, and K038 (BLOCK)**.
 So in **default** mode this facet is empty *unless* a K001 (contract built on a
 legacy module), K002 (legacy import), K003 (pin/lock drift),
 K009 (unresolved scaffold placeholder), K011 (missing `app_id`), K012
 (missing `generate` poe task), K015 (legacy-alias contract/code drift), or K032
-(`@task(pool=)` naming an undeployed pool), or K035 (toolkit below the 1.0.0
-floor) finding is present — those are FAILING results
+(`@task(pool=)` naming an undeployed pool), K035 (toolkit below the 1.0.0
+floor), or K038 (post-generate hook) finding is present — those are FAILING results
 that fail the gate and must be remediated in default mode.  In **strict** mode
 the fingerprint-set also includes the unsuppressed WARNING results
 (K004/K005/K007/K008/K010/K014/K016/K017/K018/K019/K020/K021/K029/K030/K031/K033/K034), which is where the rest
 of K-series remediation runs.
 
-The active scope decides which rules can appear: K001–K021, K027 and K029–K035 are all `scope=APP`,
+The active scope decides which rules can appear: K001–K021, K027, K029–K035 and K038 are all `scope=APP`,
 so they surface only on consumer app repos.  The runner auto-detects scope, so
 the SDK repo sees 0 findings.
 
@@ -149,13 +153,13 @@ call detect-fix-recheck
 
 _Read by `remediate-finding` when `finding.area == "contract-toolkit"`._
 
-All K-series rules are **WARN-tier except K001, K002, K003, K009, K011, K012, K015, K032, and K035 (BLOCK)** —
+All K-series rules are **WARN-tier except K001, K002, K003, K009, K011, K012, K015, K032, K035, and K038 (BLOCK)** —
 the WARN rules surface only under `--strict` mode, while K001/K002 (legacy
 contract module or import), K003 (pin/lock drift),
 K009 (unresolved scaffold placeholder), K011 (missing `app_id`), K012
 (missing `generate` poe task), K015 (legacy-alias contract/code drift), and K032
-(`@task(pool=)` naming an undeployed pool), and K035 (toolkit below the 1.0.0
-floor) are FAILING results that must be remediated even
+(`@task(pool=)` naming an undeployed pool), K035 (toolkit below the 1.0.0
+floor), and K038 (post-generate hook) are FAILING results that must be remediated even
 in default mode.
 Before proposing any edit, read the actual lines around `finding.line` in
 `finding.file`.  **Never hand-edit `atlan.yaml`, `app/generated/`, or any other
@@ -163,7 +167,7 @@ generated artifact directly** — those are outputs of `pkl eval`, and K004/K005
 catch the staleness that hand-editing causes.  The *only* sanctioned way to
 change a generated artifact is to regenerate it from the contract.  After every
 edit to `contract/**/*.pkl`, `contract/PklProject`, or the Pkl lock (K001–K005,
-K007–K011, K013, K016, K017, K029, K030, K035), the `pkl-eval` gate runs `pkl eval` to verify the contract compiled
+K007–K011, K013, K016, K017, K029, K030, K035, K038), the `pkl-eval` gate runs `pkl eval` to verify the contract compiled
 and regenerated cleanly.  **K006 and K012 are the exceptions**: K006's fix is a
 plain Python edit and K012's is a `pyproject.toml` edit (both see below), neither
 involving `.pkl` or generated artifacts, so both are verified by the standard
@@ -1323,6 +1327,41 @@ on the line that sets the value: the first pool's `keda` / `vpa` block, or a
    `# conformance: ignore[K034:<setting>] <reason>` on the `atlan.yaml` line,
    where `<setting>` is `keda-disabled`, `min-replicas`, `cooldown` or
    `vpa-disabled`.
+
+---
+
+**K038 PostGenerateHook** — something other than `pkl eval` writes the generated
+files: a `contract/post-generate*` file, or a script the `generate` poe task runs.
+The finding sits on line 1 of the hook, or on the `pyproject.toml` line that runs
+it.  **This is a BLOCK-tier finding**.  `classification = "judgment"`; **requires
+`pkl`**.  `autofixable = false`: the lane applies no edit and hands a brief to a
+human.
+
+*Brief for the human:*
+
+1. Run the repo's current `uv run poe generate` and keep a copy of the output.
+   That is what the new contract has to produce.
+2. List every step of the hook and its helpers.  Find each one's replacement in
+   `contract-toolkit/docs/reference.md`:
+   - a patch to a widget, credential field, DAG node or manifest value → the typed
+     property for it in `contract/app.pkl`;
+   - a `cp` of a hand-kept form or manifest over a generated one → write it as
+     contract widgets and pipeline nodes, so it takes toolkit fixes;
+   - a key the toolkit does not model → a toolkit request (step 5), never a
+     hand-written file;
+   - `ruff`, `isort` or another formatter → nothing: regeneration runs ruff;
+   - a copy of `_input.py` into an app package → import it from
+     `app/generated/<entrypoint_snake>/`, which is importable.
+3. Remove the hook line from the task, regenerate, and compare with the copy from
+   step 1.  Explain every difference left in the pull request.
+4. Delete the script, its helpers and patch data, the tests that only test them,
+   and any other mention.  A task line naming a hook that no longer exists is a
+   finding too: delete the line.
+5. A step the toolkit cannot express is a toolkit request.  Moving it to another
+   script, or to `scripts/`, is not a fix.  Until the toolkit change ships,
+   suppress with its ticket in the reason: `# conformance: ignore[K038] <reason>`
+   in the script's first lines, and on the `pyproject.toml` line.  Route to
+   residue.
 
 ---
 
