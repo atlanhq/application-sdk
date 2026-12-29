@@ -5,6 +5,7 @@ import os
 import threading
 import time
 from collections.abc import Callable
+from urllib.parse import unquote
 
 from opentelemetry.sdk.resources import Resource
 
@@ -263,12 +264,12 @@ def parse_otel_resource_attributes(env_var: str) -> dict[str, str]:
     """Parse 'key=val,key=val' OTEL_RESOURCE_ATTRIBUTES into a dict."""
     try:
         if env_var:
-            attributes = env_var.split(",")
-            return {
-                item.split("=")[0].strip(): item.split("=")[1].strip()
-                for item in attributes
+            pairs = (
+                item.split("=", maxsplit=1)
+                for item in env_var.split(",")
                 if "=" in item
-            }
+            )
+            return {key.strip(): unquote(value.strip()) for key, value in pairs}
     except Exception:
         self_failure_logger.warning(
             "Failed to parse OTLP resource attributes", exc_info=True
