@@ -291,7 +291,7 @@ def _cmd_generate(_args: argparse.Namespace) -> int:
         _progress("uvx not found on PATH. Install uv: https://docs.astral.sh/uv/")
         return 1
 
-    pkl_eval = ["eval", "--project-dir", "contract", "-m", ".", str(_CONTRACT)]
+    pkl_eval = ["eval", "--project-dir", "contract", "-m", ".", _CONTRACT.as_posix()]
     code = subprocess.run([str(ensure_pkl()), *pkl_eval]).returncode
     if code != 0 or not any(_GENERATED_DIR.rglob("*.py")):
         return code
@@ -302,7 +302,7 @@ def _cmd_generate(_args: argparse.Namespace) -> int:
     ruff = [uvx, f"ruff=={GENERATED_RUFF_VERSION}"]
     for step in (["check", "--fix", "--quiet"], ["format"]):
         code = subprocess.run(
-            [*ruff, *step, "--force-exclude", str(_GENERATED_DIR)]
+            [*ruff, *step, "--force-exclude", _GENERATED_DIR.as_posix()]
         ).returncode
         if code != 0:
             return code

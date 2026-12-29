@@ -448,7 +448,7 @@ class TestGenerate:
     """``generate`` is an app's whole ``poe generate`` task."""
 
     EVAL: ClassVar[list[str]] = [
-        "/cache/pkl",
+        str(Path("/cache/pkl")),
         "eval",
         "--project-dir",
         "contract",
