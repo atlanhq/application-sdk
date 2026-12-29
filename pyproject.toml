@@ -80,7 +80,7 @@ dependencies = [
     # observability/logger_adaptor.py, which fails open on AttributeError).
     # Before widening it, check the new minor still has _core.min_level.
     "loguru>=0.8.0,<0.9.0",
-    "python-dotenv>=1.2.2,<2.0.0",  # CVE-2026-28684 (symlink file overwrite)
+    "python-dotenv>=1.2.5,<2.0.0",  # CVE-2026-28684 (symlink file overwrite); CVE-2026-142609
     "pyyaml>=6.0.5,<7.0.0",  # CVE-2026-142207
     "obstore>=0.12.0,<0.13.0",
     # Cloud credential libraries — required at runtime for any storage auth mode;
@@ -1066,7 +1066,7 @@ constraint-dependencies = [
     "protobuf>=6.33.5",          # CVE-2026-0994
     "authlib>=1.10.0",  # CVE-2026-96760 (signature bypass), CVE-2026-28802, GHSA-jj8c-mmj3-mmgv, GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3, GHSA-f7j6-p4qx-gq99, GHSA-cg3f-7pqx-v33v, GHSA-2c3j-qwxw-7hg9, GHSA-7j7q-pr24-2r3f, GHSA-j9px-qhmf-w8c3, GHSA-vg67-6p2g-mfhc, GHSA-7wgf-r6fq-5h3c
     "pyjwt>=2.12.0",             # CVE-2026-32597
-    "python-dotenv>=1.2.2",      # CVE-2026-28684 (symlink file overwrite)
+    "python-dotenv>=1.2.5",  # CVE-2026-28684 (symlink file overwrite), CVE-2026-142609
     "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2
     "filelock>=4.2.1",           # ReadWriteLock SQLite symlink/journal overwrite (dev/test only)
     "dnspython>=2.9.2",          # CVE-2026-128089
