@@ -23,6 +23,9 @@ What each rule catches — all **deterministic, no pkl toolchain required**:
   ``atlan.yaml`` is required of it.  The exemption is keyed on that explicit
   declaration, never on an omission: a system app that simply declares no
   ``inputs`` still needs ``_input.py``, and its finding says to declare them.
+  A bundle entrypoint with no ``contract`` and a tile hidden by
+  ``marketplaceCard = false`` is REST-only: the toolkit lists it in
+  ``atlan.yaml`` and emits nothing else for it, so neither file is required.
 * **K005 GeneratedArtifactBannerStripped** — a generated text artifact is missing
   its ``… DO NOT EDIT …`` provenance banner — a heuristic hand-edit signal.
 * **K007 ToolkitVersionOutdated** — the app's ``app-contract-toolkit`` dependency
@@ -64,6 +67,7 @@ from __future__ import annotations
 
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import msgspec
@@ -201,7 +205,9 @@ _INPUTS_LITERAL_OPENER_RE = re.compile(
 )
 
 
-def _top_level_skeleton(text: str, *, keep_strings: bool = True) -> str:
+def _top_level_skeleton(
+    text: str, *, keep_strings: bool = True, keep_bodies: bool = False
+) -> str:
     r"""*text* with comments and every ``{ … }`` body blanked out.
 
     Pkl allows a top-level property at any indentation, so column position
@@ -212,7 +218,9 @@ def _top_level_skeleton(text: str, *, keep_strings: bool = True) -> str:
     (their value matters, as in ``type = "system"``); pass
     ``keep_strings=False`` to blank them too when matching a declaration's
     *name*, so example text inside a string can't pass for one.  Braces inside
-    any string or comment are ignored.
+    any string or comment are ignored.  ``keep_bodies=True`` keeps the
+    ``{ … }`` bodies, leaving *text* with only its comments (and the strings
+    ``keep_strings`` rules out) blanked.
     """
     out: list[str] = []
     depth = 0
@@ -248,7 +256,7 @@ def _top_level_skeleton(text: str, *, keep_strings: bool = True) -> str:
             continue
         if ch == "{":
             depth += 1
-        keep = ch == "\n" or (depth == 0 and ch != "}")
+        keep = ch == "\n" or keep_bodies or (depth == 0 and ch != "}")
         out.append(ch if keep else " ")
         if ch == "}":
             depth = max(0, depth - 1)
@@ -690,6 +698,17 @@ def _amends_line(text: str) -> int:
 _ENTRYPOINT_NAME_RE = re.compile(r'(?m)^\s*name\s*=\s*"([^"]+)"')
 _MAPPING_KEY_BEFORE_BRACE_RE = re.compile(r'\["([^"]+)"\]\s*$')
 
+# K004 — an entrypoint element written out in full: ``new {``, ``new Entrypoint {``,
+# ``new App.Entrypoint {`` or a mapping key.  An element that amends another object
+# (``(base) { … }``) may inherit a ``contract`` this file can't show.
+_LITERAL_ENTRYPOINT_RE = re.compile(r'(?:\bnew(?:\s+(?:\w+\.)*\w+)?|\["[^"]+"\])\s*$')
+
+# K004 — a ``contract`` assignment or amendment anywhere in an entrypoint's body.
+_CONTRACT_FIELD_RE = re.compile(r"\bcontract\s*(?::[^={\n]*)?[={]")
+
+# K004 — a ``marketplaceCard`` assignment, value captured.
+_MARKETPLACE_CARD_RE = re.compile(r"\bmarketplaceCard\s*=\s*(\w+)")
+
 
 def _matching_brace_end(text: str, open_at: int) -> int | None:
     """Index of the ``}`` that closes the ``{`` at *open_at*, or ``None``."""
@@ -717,6 +736,16 @@ def _entrypoints_block(text: str) -> str | None:
     return rest[: end + 1] if end is not None else rest
 
 
+@dataclass(frozen=True)
+class _EntrypointElement:
+    """One top-level element of the ``entrypoints`` block."""
+
+    name: str
+    #: What precedes the element's ``{`` (``new Entrypoint ``, ``["key"] ``, …).
+    opener: str
+    body: str
+
+
 def _declared_entrypoints(text: str) -> tuple[str, ...] | None:
     """Entrypoint names the contract's ``entrypoints { … }`` block declares.
 
@@ -732,16 +761,21 @@ def _declared_entrypoints(text: str) -> tuple[str, ...] | None:
     not a bundle with missing keys.  Returned names are the directory names
     under ``app/generated/``.
     """
+    return tuple(e.name for e in _entrypoint_elements(text)) or None
+
+
+def _entrypoint_elements(text: str) -> list[_EntrypointElement]:
+    """The named elements of the ``entrypoints`` block, first of each name.
+
+    See :func:`_declared_entrypoints` for the syntax accepted.
+    """
     block = _entrypoints_block(text)
     if block is None:
-        return None
-    names: list[str] = []
-    seen: set[str] = set()
+        return []
+    elements: dict[str, _EntrypointElement] = {}
 
-    def _add(name: str) -> None:
-        if name not in seen:
-            seen.add(name)
-            names.append(name)
+    def _add(name: str, opener: str, body: str) -> None:
+        elements.setdefault(name, _EntrypointElement(name, opener, body))
 
     depth = 0
     for i, ch in enumerate(block):
@@ -763,13 +797,48 @@ def _declared_entrypoints(text: str) -> tuple[str, ...] | None:
                 # Prefer ``name =`` (the directory App.pkl actually emits)
                 # and fall back to a mapping key when the body has no name.
                 if own:
-                    _add(own[0])
+                    _add(own[0], block[:i], body)
                 elif keyed:
-                    _add(keyed.group(1))
+                    _add(keyed.group(1), block[:i], body)
             depth += 1
         elif ch == "}":
             depth -= 1
-    return tuple(names) or None
+    return list(elements.values())
+
+
+def _contractless_entrypoints(text: str) -> dict[str, bool]:
+    """``{name: hidden}`` for each bundle entrypoint that sets no ``contract``.
+
+    The toolkit renders such an entrypoint into ``atlan.yaml`` only: no
+    ``manifest.json``, no ``_input.py``, no setup form, no schedule or event
+    trigger.  *hidden* is whether its marketplace tile is off, by its own
+    ``marketplaceCard`` or, when it sets none, the app's (a system app's tiles
+    are always off).  With no tile and no manifest, only a REST call can start
+    it.
+
+    An element that may take its ``contract`` from somewhere this file does not
+    show — it amends another object — is left out, so K004 keeps requiring its
+    outputs.
+    """
+    root = _top_level_skeleton(text)
+    root_card = _MARKETPLACE_CARD_RE.search(root)
+    hidden_by_default = _SYSTEM_TYPE_RE.search(root) is not None or (
+        root_card is not None and root_card.group(1) == "false"
+    )
+    contractless: dict[str, bool] = {}
+    for element in _entrypoint_elements(text):
+        if _LITERAL_ENTRYPOINT_RE.search(element.opener) is None:
+            continue
+        code = _top_level_skeleton(element.body, keep_strings=False, keep_bodies=True)
+        if _CONTRACT_FIELD_RE.search(code):
+            continue
+        card = _MARKETPLACE_CARD_RE.search(
+            _top_level_skeleton(element.body, keep_strings=False)
+        )
+        contractless[element.name] = (
+            card.group(1) == "false" if card is not None else hidden_by_default
+        )
+    return contractless
 
 
 def _missing_generated_outputs(
@@ -884,6 +953,16 @@ _UNDECLARED_INPUTS_REMEDY = (
 )
 
 
+# K004 — the remedy for a missing output of a bundle entrypoint with a visible
+# tile and no ``contract``: regenerating can't produce it.
+_NO_CONTRACT_REMEDY = (
+    "Entrypoint '{name}' sets no `contract`, so the toolkit generates nothing for "
+    "it. If it runs a workflow from a tile, a schedule or another app, give it a "
+    "`contract` and regenerate; if it is only ever started over REST, set "
+    "`marketplaceCard = false` on it and regenerate."
+)
+
+
 def _required_generated_outputs(
     text: str, entrypoints: tuple[str, ...] | None
 ) -> dict[str, str | None]:
@@ -908,6 +987,34 @@ def _required_generated_outputs(
     return required
 
 
+def _missing_app_outputs(root: Path, text: str) -> list[tuple[str, str | None]]:
+    """``(path, remedy)`` for each ``app/generated/`` output this contract
+    requires and the repo lacks (remedy ``None``: regenerate and commit).
+
+    The path is the one the declared layout puts the file at, so a bundle's
+    finding names the entrypoint that is missing it.
+    """
+    entrypoints = _declared_entrypoints(text)
+    contractless = _contractless_entrypoints(text)
+    missing: list[tuple[str, str | None]] = []
+    for filename, remedy in _required_generated_outputs(text, entrypoints).items():
+        if not entrypoints:
+            missing += [
+                (p, remedy) for p in _missing_generated_outputs(root, filename, None)
+            ]
+            continue
+        for name in entrypoints:
+            hidden = contractless.get(name)
+            if hidden:
+                # REST-only: listed in atlan.yaml, nothing else is generated.
+                continue
+            fix = remedy if hidden is None else _NO_CONTRACT_REMEDY.format(name=name)
+            missing += [
+                (p, fix) for p in _missing_generated_outputs(root, filename, (name,))
+            ]
+    return missing
+
+
 def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
     """K004 — flag expected generated outputs that are absent while the contract
     exists."""
@@ -922,7 +1029,6 @@ def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
     directives = _parse_pkl_directives(text)
     anchor = _amends_line(text)
     rel = "contract/app.pkl"
-    entrypoints = _declared_entrypoints(text)
     findings: list[Finding] = []
 
     def _missing(expected: str, remedy: str | None = None) -> None:
@@ -953,12 +1059,8 @@ def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
         if not (root / expected).is_file():
             _missing(expected)
 
-    for filename, remedy in _required_generated_outputs(text, entrypoints).items():
-        # Name the path the app is actually expected to carry, so the remedy is
-        # actionable for whichever layout the contract declares — and, for a
-        # bundle, names the entrypoint that is actually missing.
-        for path in _missing_generated_outputs(root, filename, entrypoints):
-            _missing(path, remedy)
+    for path, remedy in _missing_app_outputs(root, text):
+        _missing(path, remedy)
 
     return findings
 
