@@ -28,7 +28,7 @@ const local function escapeJsonStr(s: String): String =
 const local function jsonStringArray(values: List<String>): String =
   "[" + values.map((v) -> "\"\(escapeJsonStr(v))\"").join(",") + "]"
 
-/// External link shown inside widgets such as `InfoBanner`.
+/// External link shown inside widgets such as `InfoBanner`, `Banner` and `InstructionList`.
 class WidgetLink {
   /// Button/link label.
   label: String
@@ -36,7 +36,8 @@ class WidgetLink {
   /// Destination URL.
   url: String
 
-  /// Optional frontend icon name, for example `"External"`.
+  /// Optional frontend icon name, for example `"External"`. Read by `InfoBanner`
+  /// only; the instruction widgets always draw the external icon.
   icon: String?
 }
 
@@ -584,6 +585,33 @@ class Widget {
   /// For the multi-line text widget (`TextBoxInput`) — how many rows the box
   /// grows between. Set from `TextBoxInput.autoSize`.
   autoSize: TextAreaAutoSize?
+
+  /// For Banner — the HTML text. Set from `Banner.text`.
+  prefixText: String?
+
+  /// For Banner — which icon to draw. Set from `Banner.category`.
+  category: BannerCategory?
+
+  /// For the instruction list (`nestedList`) — the numbered steps. Set from
+  /// `InstructionList.steps`.
+  orderedList: Listing<InstructionStep>?
+
+  /// For the code box (`CodeBlock`) — text between the heading and the box. Set
+  /// from `CodeSnippet.description`.
+  desc: String?
+
+  /// For the code box — the code. Absent shows the frontend's built-in
+  /// OpenLineage connection-test DAG.
+  code: String?
+
+  /// For the code box — highlight.js language of `code`.
+  language: CodeLanguage?
+
+  /// For the code box — fallback for the `<connector_type>` placeholder.
+  connectorType: String?
+
+  /// For the code box — HTML text under the box.
+  footer: String?
 }
 
 /// Row bounds for a multi-line text box that grows with its content, rendered
@@ -1495,6 +1523,197 @@ class Header extends UIElement {
 
   fixed ui {
     widget = "header"
+  }
+}
+
+/// Icon of a [Banner]. The frontend draws one icon per value; the banner's
+/// colour is the same for all of them.
+typealias BannerCategory = "info"|"warning"|"error"
+
+/// Code languages an instruction's code box can highlight, by highlight.js name.
+/// The frontend passes the name to highlight.js, which throws on one it does not
+/// know, so the set is closed; add a name here when a form needs it.
+typealias CodeLanguage =
+  "bash"|"html"|"ini"|"java"|"json"|"plaintext"|"properties"|"python"|"scala"|"shell"|"sql"|"xml"|"yaml"
+
+/// Setup-form notice with a link: rich text over a "read more" link, on a tinted
+/// background. Use it to point at the vendor or Atlan docs a manual setup needs.
+///
+/// Not the same widget as [InfoBanner], which takes Markdown, has coloured
+/// styles and can do without a link.
+///
+/// Renders `type: "banner"`. It holds no value: `includeInManifest` and
+/// `includeInInput` default to `false`, so it adds no manifest arg and no
+/// `_input.py` field.
+class Banner extends UIElement {
+  fixed type = "banner"
+  required: Boolean? = false
+
+  hidden includeInManifest: Boolean = false
+  hidden includeInInput: Boolean = false
+
+  /// Label above the banner. Default: empty, which draws none.
+  hidden title: String = ""
+
+  /// The notice, as sanitized HTML (`<b>`, `<a>`, `<br>`), not Markdown.
+  /// Rendered as `ui.prefixText`.
+  hidden text: String(!isEmpty)
+
+  /// Icon beside the text, rendered as `ui.category`. Unset (the default) emits
+  /// no key and draws the frontend's announcement icon.
+  hidden category: BannerCategory?
+
+  /// Link under the text, rendered as `ui.link` and opened in a new tab.
+  /// Required: the frontend always draws the link row, so a banner without one
+  /// would show a bare icon that goes nowhere. `WidgetLink.icon` is not read; the
+  /// row always has the "external" icon.
+  hidden link: WidgetLink
+
+  fixed ui {
+    widget = "Banner"
+    prefixText = outer.text
+    category = outer.category
+    link = outer.link
+  }
+}
+
+/// Shared parts of an [InstructionList] entry: a line of text, then optionally a
+/// link beside it and a code box under it.
+abstract class InstructionEntry {
+  /// The instruction, as sanitized HTML (`<b>`, `<code>`), not Markdown.
+  text: String(!isEmpty)
+
+  /// Link after the text, opened in a new tab. `WidgetLink.icon` is not read.
+  link: WidgetLink?
+
+  /// Code shown under the text in a box with a copy button. The frontend replaces
+  /// `<host>` (the tenant's hostname), `<connection-name>` and `<connector_type>`
+  /// (the connection the form is creating) in it. Default: no code box.
+  code: String(!isEmpty)?
+
+  /// Highlighting of [code]. Default: unset, which the frontend reads as `python`.
+  language: CodeLanguage?
+
+  /// Show the frontend's built-in OpenLineage connection-test DAG (Airflow,
+  /// Python) in the code box. Refused together with [code], which would win.
+  /// Leave unset otherwise.
+  showTestConnectionCode: Boolean(!this || code == null)?
+}
+
+/// Bullet under an [InstructionStep].
+class InstructionItem extends InstructionEntry {
+  /// Short value shown after the text with a copy button, e.g. a setting's name.
+  copyText: String(!isEmpty)?
+}
+
+/// Numbered step of an [InstructionList].
+class InstructionStep extends InstructionEntry {
+  /// Bullets under the step, after its code box. Default: none.
+  hidden items: Listing<InstructionItem>
+
+  /// (Generated) The wire form of [items]; omitted when there are none.
+  fixed unorderedList: Listing<InstructionItem>? = if (items.isEmpty) null else items
+}
+
+/// Numbered manual steps in a setup form, each with optional link, code to copy
+/// and bullets. Use it when the user must change something in the source system
+/// that the app cannot do itself (add a package, set environment variables).
+///
+/// `title` is drawn as a heading over the list (`ui.title`), not as a field
+/// label, so `helpText`, which hangs off the label, is not shown.
+///
+/// To switch instructions on a choice, put one list per choice in a
+/// [NestedInput] and show each with a [UIRule] on the [Radio]. The rule matches
+/// the radio's *value*, which may be any string; the pane's own key is only a
+/// name and stays snake_case or kebab-case:
+///
+/// ```pkl
+/// ["steps-2-7"] = new NestedInput { ... inputs { ["steps"] = new InstructionList { ... } } }
+/// // rules
+/// new UIRule { whenInputs { ["airflow-version"] = ">=2.7.0" }; required { "steps-2-7" } }
+/// ```
+///
+/// Renders `ui.widget = "nestedList"` with the steps as `ui.orderedList`. It
+/// holds no value: `includeInManifest` and `includeInInput` default to `false`
+/// (set both to `false` on a `NestedInput` that holds nothing else, too).
+class InstructionList extends UIElement {
+  fixed type = "list"
+  required: Boolean? = false
+
+  hidden includeInManifest: Boolean = false
+  hidden includeInInput: Boolean = false
+  hidden emitUiLabel: Boolean = false
+
+  /// The steps, in order.
+  hidden steps: Listing<InstructionStep>(!isEmpty)
+
+  fixed ui {
+    widget = "nestedList"
+    title = if (outer.title.isEmpty) null else outer.title
+    orderedList = outer.steps
+  }
+}
+
+/// Code box with a copy button in a setup form, with a heading, a description
+/// and optionally a link and a footer.
+///
+/// Set exactly one of [code] and [showTestConnectionCode]. With no code the
+/// frontend falls back to its built-in Airflow DAG whatever the app is, so
+/// leaving both unset is refused.
+///
+/// `title` is drawn as a heading over the box (`ui.title`), not as a field label,
+/// so `helpText`, which hangs off the label, is not shown; use [description].
+///
+/// Renders `type: "code"`. It holds no value: `includeInManifest` and
+/// `includeInInput` default to `false`.
+class CodeSnippet extends UIElement {
+  fixed type = "code"
+  required: Boolean? = false
+
+  hidden includeInManifest: Boolean = false
+  hidden includeInInput: Boolean = false
+  hidden emitUiLabel: Boolean = false
+
+  /// Plain text between the heading and the box. Rendered as `ui.desc`.
+  hidden description: String?
+
+  /// Link after [description], opened in a new tab. `WidgetLink.icon` is not read.
+  hidden link: WidgetLink?
+
+  /// The code. The frontend replaces `<host>`, `<connection-name>` and
+  /// `<connector_type>` in it, as for [InstructionEntry.code].
+  hidden code: String(!isEmpty)?
+
+  /// Highlighting of [code]. Default: unset, which the frontend reads as `python`.
+  hidden language: CodeLanguage?
+
+  /// Show the frontend's built-in OpenLineage connection-test DAG (Airflow,
+  /// Python) instead of [code]. The app does not ship or version that DAG: the
+  /// frontend renders it when `ui.code` is absent, which is what this emits.
+  hidden showTestConnectionCode: Boolean = false
+
+  /// What `<connector_type>` becomes while the form has no connection yet.
+  /// Rendered as `ui.connectorType`. A form with a `ConnectionCreator` uses that
+  /// connection's connector instead. Default: unset, which leaves it empty.
+  hidden connectorType: String?
+
+  /// Text under the box, as sanitized HTML. Default: none.
+  hidden footer: String?
+
+  fixed ui {
+    widget = "CodeBlock"
+    title = if (outer.title.isEmpty) null else outer.title
+    desc = outer.description
+    link = outer.link
+    code =
+      if (outer.code != null && outer.showTestConnectionCode)
+        throw("CodeSnippet \"\(outer.title)\" sets both `code` and `showTestConnectionCode`; the frontend would show only `code`. Set one.")
+      else if (outer.code == null && !outer.showTestConnectionCode)
+        throw("CodeSnippet \"\(outer.title)\" has no code. Set `code`, or `showTestConnectionCode = true` for the frontend's built-in OpenLineage connection-test DAG, which is what it would show instead.")
+      else outer.code
+    language = outer.language
+    connectorType = outer.connectorType
+    footer = outer.footer
   }
 }
 

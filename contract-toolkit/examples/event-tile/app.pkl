@@ -1,0 +1,140 @@
+/// Event-tile example: a setup form for a source that pushes events to Atlan
+/// instead of being crawled. It creates a connection and an event credential and
+/// tells the user what to change in the source; there is no work to run, so the
+/// manifest's DAG is empty.
+///
+/// - `credentialEventRouting`: the URL the source posts to and the Kafka topic
+///   its events go to, stored hidden in the credential.
+/// - `Banner`: a notice with a docs link.
+/// - `InstructionList`: numbered steps with code to copy, one list per source
+///   version. A `UIRule` picks the list by the radio's value, which can be any
+///   string; the pane keys stay plain names.
+/// - `CodeSnippet`: a code box, here the frontend's built-in connection-test DAG.
+amends "../../src/App.pkl"
+
+name = "event-tile"
+displayName = "Event Tile Example"
+icon = "https://assets.atlan.com/assets/airflow.svg"
+connector = Connectors.AIRFLOW
+
+pipeline { extract = null; publish = null }
+
+credentialConnectorType = "event"
+credentialConnectorTypeDefault = "event"
+credentialEventRouting = new EventRouting {
+  urlPath = "/events/openlineage/airflow/api/v1/lineage"
+  topic = "openlineage_airflow"
+}
+credentialCommonFields {
+  new FieldSpec { name = "host"; displayName = "Host"; placeholder = "https://airflow.example.com"; required = false; width = 6 }
+  new FieldSpec { name = "port"; displayName = "Port"; fieldType = "number"; defaultValue = "443"; required = false; width = 2 }
+}
+credentialAuthOptions {
+  ["atlan_api_key"] = new AuthOption { label = "API token"; fields {} }
+}
+
+local function transportJson(): String = """
+  {
+    "type": "http",
+    "url": "https://<host>",
+    "endpoint": "events/openlineage/<connector_type>/api/v1/lineage"
+  }
+  """
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Create connection"] {
+      idOverride = "connection"
+      description = "Name the connection the events belong to"
+      inputs {
+        ["connection"] = new ConnectionCreator { title = "" }
+        ["credential-guid"] = new CredentialInput { credType = "atlan-connectors-event-tile" }
+      }
+    }
+    ["Configure Airflow"] {
+      idOverride = "configure"
+      description = "Send OpenLineage events to Atlan"
+      inputs {
+        ["docs-info"] = new Banner {
+          category = "info"
+          text = "You need permission to change the Airflow configuration."
+          link { label = "View docs"; url = "https://docs.atlan.com" }
+        }
+        ["airflow-version"] = new Radio {
+          title = "Airflow version"
+          possibleValues {
+            [">=2.5.0 and <2.7.0"] = "2.5.0 to 2.6.x"
+            [">=2.7.0"] = "2.7.0 or later"
+          }
+          default = ">=2.7.0"
+        }
+        ["steps-before-2-7"] = new NestedInput {
+          title = ""
+          includeInManifest = false
+          includeInInput = false
+          inputs {
+            ["steps"] = new InstructionList {
+              title = "Configure Airflow 2.5.0 to 2.6.x"
+              steps {
+                new {
+                  text = "Install the OpenLineage package"
+                  code = "openlineage-airflow"
+                  language = "plaintext"
+                }
+                new {
+                  text = "Set these environment variables"
+                  items {
+                    new { text = "Tenant URL"; copyText = "OPENLINEAGE_URL"; code = "https://<host>"; language = "plaintext" }
+                    new { text = "Connection name"; copyText = "OPENLINEAGE_NAMESPACE"; code = "<connection-name>"; language = "plaintext" }
+                  }
+                }
+              }
+            }
+          }
+        }
+        ["steps-from-2-7"] = new NestedInput {
+          title = ""
+          includeInManifest = false
+          includeInInput = false
+          inputs {
+            ["steps"] = new InstructionList {
+              title = "Configure Airflow 2.7.0 or later"
+              steps {
+                new {
+                  text = "Install the OpenLineage provider"
+                  code = "apache-airflow-providers-openlineage"
+                  language = "plaintext"
+                  link { label = "Provider docs"; url = "https://airflow.apache.org/docs/apache-airflow-providers-openlineage" }
+                }
+                new {
+                  text = "Set <b>AIRFLOW__OPENLINEAGE__TRANSPORT</b> to"
+                  code = transportJson()
+                  language = "json"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    ["Verify connection"] {
+      idOverride = "verify"
+      description = "Send a test event"
+      inputs {
+        ["test-dag"] = new CodeSnippet {
+          title = "Run this DAG in Airflow"
+          description = "It sends one event to the connection you created."
+          showTestConnectionCode = true
+        }
+        ["trouble"] = new Banner {
+          text = "Do the events not arrive?"
+          link { label = "Troubleshooting"; url = "https://docs.atlan.com" }
+        }
+      }
+    }
+  }
+  rules {
+    new UIRule { whenInputs { ["airflow-version"] = ">=2.5.0 and <2.7.0" }; required { "steps-before-2-7" } }
+    new UIRule { whenInputs { ["airflow-version"] = ">=2.7.0" }; required { "steps-from-2-7" } }
+  }
+}

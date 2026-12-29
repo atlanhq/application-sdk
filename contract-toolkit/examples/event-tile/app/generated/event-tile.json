@@ -1,0 +1,242 @@
+{
+  "id": "event-tile",
+  "name": "Event Tile Example",
+  "logo": "https://assets.atlan.com/assets/airflow.svg",
+  "config": {
+    "properties": {
+      "connection": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "connection",
+          "label": "",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "connector": "airflow"
+        }
+      },
+      "credential-guid": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "credential",
+          "label": "",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "credentialType": "atlan-connectors-event-tile",
+          "isTestAuthenticationDisabled": false
+        }
+      },
+      "docs-info": {
+        "type": "banner",
+        "required": false,
+        "ui": {
+          "widget": "Banner",
+          "label": "",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "link": {
+            "label": "View docs",
+            "url": "https://docs.atlan.com"
+          },
+          "prefixText": "You need permission to change the Airflow configuration.",
+          "category": "info"
+        }
+      },
+      "airflow-version": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "radio",
+          "label": "Airflow version",
+          "hidden": false,
+          "help": "",
+          "grid": 8
+        },
+        "default": ">=2.7.0",
+        "enum": [
+          ">=2.5.0 and <2.7.0",
+          ">=2.7.0"
+        ],
+        "enumNames": [
+          "2.5.0 to 2.6.x",
+          "2.7.0 or later"
+        ]
+      },
+      "steps-before-2-7": {
+        "type": "object",
+        "required": false,
+        "ui": {
+          "widget": "nested",
+          "label": "",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "nestedValue": false
+        },
+        "properties": {
+          "steps": {
+            "type": "list",
+            "required": false,
+            "ui": {
+              "widget": "nestedList",
+              "title": "Configure Airflow 2.5.0 to 2.6.x",
+              "hidden": false,
+              "help": "",
+              "grid": 8,
+              "orderedList": [
+                {
+                  "text": "Install the OpenLineage package",
+                  "code": "openlineage-airflow",
+                  "language": "plaintext"
+                },
+                {
+                  "text": "Set these environment variables",
+                  "unorderedList": [
+                    {
+                      "text": "Tenant URL",
+                      "code": "https://<host>",
+                      "language": "plaintext",
+                      "copyText": "OPENLINEAGE_URL"
+                    },
+                    {
+                      "text": "Connection name",
+                      "code": "<connection-name>",
+                      "language": "plaintext",
+                      "copyText": "OPENLINEAGE_NAMESPACE"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "steps-from-2-7": {
+        "type": "object",
+        "required": false,
+        "ui": {
+          "widget": "nested",
+          "label": "",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "nestedValue": false
+        },
+        "properties": {
+          "steps": {
+            "type": "list",
+            "required": false,
+            "ui": {
+              "widget": "nestedList",
+              "title": "Configure Airflow 2.7.0 or later",
+              "hidden": false,
+              "help": "",
+              "grid": 8,
+              "orderedList": [
+                {
+                  "text": "Install the OpenLineage provider",
+                  "link": {
+                    "label": "Provider docs",
+                    "url": "https://airflow.apache.org/docs/apache-airflow-providers-openlineage"
+                  },
+                  "code": "apache-airflow-providers-openlineage",
+                  "language": "plaintext"
+                },
+                {
+                  "text": "Set <b>AIRFLOW__OPENLINEAGE__TRANSPORT</b> to",
+                  "code": "{\n  \"type\": \"http\",\n  \"url\": \"https://<host>\",\n  \"endpoint\": \"events/openlineage/<connector_type>/api/v1/lineage\"\n}",
+                  "language": "json"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "test-dag": {
+        "type": "code",
+        "required": false,
+        "ui": {
+          "widget": "CodeBlock",
+          "title": "Run this DAG in Airflow",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "desc": "It sends one event to the connection you created."
+        }
+      },
+      "trouble": {
+        "type": "banner",
+        "required": false,
+        "ui": {
+          "widget": "Banner",
+          "label": "",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "link": {
+            "label": "Troubleshooting",
+            "url": "https://docs.atlan.com"
+          },
+          "prefixText": "Do the events not arrive?"
+        }
+      }
+    },
+    "anyOf": [
+      {
+        "properties": {
+          "airflow-version": {
+            "const": ">=2.5.0 and <2.7.0"
+          }
+        },
+        "required": [
+          "steps-before-2-7"
+        ]
+      },
+      {
+        "properties": {
+          "airflow-version": {
+            "const": ">=2.7.0"
+          }
+        },
+        "required": [
+          "steps-from-2-7"
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "title": "Create connection",
+        "description": "Name the connection the events belong to",
+        "id": "connection",
+        "properties": [
+          "connection",
+          "credential-guid"
+        ]
+      },
+      {
+        "title": "Configure Airflow",
+        "description": "Send OpenLineage events to Atlan",
+        "id": "configure",
+        "properties": [
+          "docs-info",
+          "airflow-version",
+          "steps-before-2-7",
+          "steps-from-2-7"
+        ]
+      },
+      {
+        "title": "Verify connection",
+        "description": "Send a test event",
+        "id": "verify",
+        "properties": [
+          "test-dag",
+          "trouble"
+        ]
+      }
+    ]
+  }
+}
