@@ -21,6 +21,7 @@ Each rule names the hook in `.pre-commit-config.yaml`, or the ruff code that hoo
 Nothing fails these for you; check them yourself.
 
 - **No customer names** - Never reference customer names, tenant names, run IDs, or any customer-identifiable information in code, comments, docstrings, commit messages, or PR descriptions. Use generic language: "a production incident", "a prior RCA".
+- **The SDK stays generic** - What only one source or app needs (a driver's error code, a vendor branch or default, a workaround for one connector's bug) goes in that connector, not in `application_sdk/`. If the connector has no way to supply it, add a generic hook here and the specifics there. lens reviews for this (`.github/lens/cards/sdk-stays-generic.md`).
 - **ASCII in `print()` output** - Prefer ASCII (`PASS`, `FAIL`, `WARNING`) over emojis such as `✓` or `❌` in `print()` calls. A console that is not UTF-8, as on some Windows runners, can raise `UnicodeEncodeError` printing them. The tree has existing non-ASCII `print()` calls; no check rejects them.
 
 ## Log Levels: WARNING Handled, ERROR Failed
