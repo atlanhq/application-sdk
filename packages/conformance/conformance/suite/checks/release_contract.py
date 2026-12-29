@@ -6,8 +6,9 @@ the GM; an empty value returns 404 and the release never reaches the
 marketplace).
 
 K012 ``GeneratePoeTaskMissing``: ``pyproject.toml`` must define a ``generate``
-poe task (the SDK Certify step runs ``uv run poe generate`` and hard-fails
-without it, aborting the publish with ``Unrecognized task 'generate'``).
+poe task: the one local command that writes the files the SDK's checks
+regenerate and compare. Whether it runs the standard commands is K036
+(``generate_task``).
 
 K014 ``ReleaseModelUndeclared``: ``atlan.yaml`` must declare a top-level
 ``release_model`` with an allowed value. A missing key is read as ``cd``, so
@@ -256,10 +257,10 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
                     column=1,
                     message=(
                         "pyproject.toml defines no [tool.poe.tasks.generate] task. "
-                        "The SDK Certify step runs 'uv run poe generate' and "
-                        "hard-fails without it, aborting the marketplace publish "
-                        "(Unrecognized task 'generate'). Add a generate task "
-                        "mirroring the Makefile target."
+                        "Without it no local command writes the generated files "
+                        "the way the SDK's checks regenerate them. Add the standard "
+                        "generate task from the SDK's "
+                        "docs/guides/pkl-contracts.md (Step 3)."
                     ),
                     suppressions=parse_toml_suppressions(text),
                 )

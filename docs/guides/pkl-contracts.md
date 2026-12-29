@@ -183,6 +183,13 @@ generate.shell = """
   hooks are being removed from the fleet, and their steps move into the
   contract.
 
+Conformance rule K036 fails a `generate` task that does anything else. It
+compares the commands, not the text, and accepts any pinned ruff version. The one
+addition it allows is installing the app playground into the git-ignored
+`app/generated/frontend`. Rule K037 fails the settings that turn the output off:
+`emitAtlanYaml`, `emitAppYaml` or `emitGeneratedArtifacts` set to `false`, and
+`check-freshness: false` on the freshness workflow.
+
 Then run:
 
 ```bash

@@ -75,7 +75,13 @@ description: >
   K034 (the main worker overrides the platform's keda or vpa defaults) is a
   migration rule (autofixable = false): whether an override is deliberate is
   the app owner's call, so the lane hands a brief to a human.
-  K001, K002, K003, K009, K011, K012, K015, K032 and K035 are
+  K036 (the generate poe task is not the standard one) is a pyproject.toml edit
+  verified by the test-suite gate, like K012.  K037 (emitAtlanYaml, emitAppYaml
+  or emitGeneratedArtifacts set to false, or check-freshness: false on the
+  freshness workflow) is a migration rule (autofixable = false): what the
+  hand-written file holds has to move into the contract first, so the lane hands
+  a brief to a human.
+  K001, K002, K003, K009, K011, K012, K015, K032, K035, K036 and K037 are
   BLOCK-tier (they fail the gate in default mode); the rest of the K-series is WARN.
 ---
 
@@ -89,19 +95,20 @@ findings in the working tree, classified by disposition and remediability.
 The fingerprint-set of all unsuppressed FAILING/WARNING K-series results in the
 current working tree, as reported by `suite.runner --series K`.
 
-All K-series rules are WARN-tier **except K001, K002, K003, K009, K011, K012, K015, K032, and K035 (BLOCK)**.
+All K-series rules are WARN-tier **except K001, K002, K003, K009, K011, K012, K015, K032, K035, K036, and K037 (BLOCK)**.
 So in **default** mode this facet is empty *unless* a K001 (contract built on a
 legacy module), K002 (legacy import), K003 (pin/lock drift),
 K009 (unresolved scaffold placeholder), K011 (missing `app_id`), K012
 (missing `generate` poe task), K015 (legacy-alias contract/code drift), or K032
-(`@task(pool=)` naming an undeployed pool), or K035 (toolkit below the 1.0.0
-floor) finding is present — those are FAILING results
+(`@task(pool=)` naming an undeployed pool), K035 (toolkit below the 1.0.0
+floor), K036 (non-standard `generate` task), or K037 (generation opt-out)
+finding is present — those are FAILING results
 that fail the gate and must be remediated in default mode.  In **strict** mode
 the fingerprint-set also includes the unsuppressed WARNING results
 (K004/K005/K007/K008/K010/K014/K016/K017/K018/K019/K020/K021/K029/K030/K031/K033/K034), which is where the rest
 of K-series remediation runs.
 
-The active scope decides which rules can appear: K001–K021, K027 and K029–K035 are all `scope=APP`,
+The active scope decides which rules can appear: K001–K021, K027 and K029–K037 are all `scope=APP`,
 so they surface only on consumer app repos.  The runner auto-detects scope, so
 the SDK repo sees 0 findings.
 
@@ -149,13 +156,13 @@ call detect-fix-recheck
 
 _Read by `remediate-finding` when `finding.area == "contract-toolkit"`._
 
-All K-series rules are **WARN-tier except K001, K002, K003, K009, K011, K012, K015, K032, and K035 (BLOCK)** —
+All K-series rules are **WARN-tier except K001, K002, K003, K009, K011, K012, K015, K032, K035, K036, and K037 (BLOCK)** —
 the WARN rules surface only under `--strict` mode, while K001/K002 (legacy
 contract module or import), K003 (pin/lock drift),
 K009 (unresolved scaffold placeholder), K011 (missing `app_id`), K012
 (missing `generate` poe task), K015 (legacy-alias contract/code drift), and K032
-(`@task(pool=)` naming an undeployed pool), and K035 (toolkit below the 1.0.0
-floor) are FAILING results that must be remediated even
+(`@task(pool=)` naming an undeployed pool), K035 (toolkit below the 1.0.0
+floor), K036 (non-standard `generate` task), and K037 (generation opt-out) are FAILING results that must be remediated even
 in default mode.
 Before proposing any edit, read the actual lines around `finding.line` in
 `finding.file`.  **Never hand-edit `atlan.yaml`, `app/generated/`, or any other
@@ -163,10 +170,10 @@ generated artifact directly** — those are outputs of `pkl eval`, and K004/K005
 catch the staleness that hand-editing causes.  The *only* sanctioned way to
 change a generated artifact is to regenerate it from the contract.  After every
 edit to `contract/**/*.pkl`, `contract/PklProject`, or the Pkl lock (K001–K005,
-K007–K011, K013, K016, K017, K029, K030, K035), the `pkl-eval` gate runs `pkl eval` to verify the contract compiled
-and regenerated cleanly.  **K006 and K012 are the exceptions**: K006's fix is a
-plain Python edit and K012's is a `pyproject.toml` edit (both see below), neither
-involving `.pkl` or generated artifacts, so both are verified by the standard
+K007–K011, K013, K016, K017, K029, K030, K035, K037), the `pkl-eval` gate runs `pkl eval` to verify the contract compiled
+and regenerated cleanly.  **K006, K012 and K036 are the exceptions**: K006's fix is a
+plain Python edit and K012's and K036's are `pyproject.toml` edits (all see below), none
+involving `.pkl` or generated artifacts, so all are verified by the standard
 test-suite gate instead of `pkl-eval`.  **K014 and K015 are either**, decided per
 finding: K014's contract route regenerates and is verified by `pkl-eval`, while its
 hand-owned-atlan.yaml route touches no `.pkl` and is verified by the test-suite gate.
@@ -574,24 +581,31 @@ note naming what to look up.
 ---
 
 **K012 GeneratePoeTaskMissing** — `pyproject.toml` defines no
-`[tool.poe.tasks.generate]` task, so the SDK Certify step's `uv run poe generate`
-aborts the publish (`Unrecognized task 'generate'`).  **This is a BLOCK-tier
-finding**.  `classification = "mechanical"`; **does not require `pkl`** (it is a
+`[tool.poe.tasks.generate]` task, so no local command writes the generated files
+the way the SDK's checks regenerate them.  **This is a BLOCK-tier finding**.  `classification = "mechanical"`; **does not require `pkl`** (it is a
 `pyproject.toml` edit).
 
 *Procedure:*
 
-1. Read the repo's `Makefile` `generate` target (or the `pkl eval` invocation the
-   app already uses to regenerate) and mirror it as a poe task:
+1. Add the standard task.  Copy it from the SDK's `docs/guides/pkl-contracts.md`
+   (Step 3), which carries the current ruff version; do not mirror the repo's
+   `Makefile`:
 
    ```
    [tool.poe.tasks]
-   generate = "pkl eval --project-dir contract -m . contract/app.pkl"
+   generate.shell = """
+     set -e
+     PKL="$(python -m application_sdk.dev.pkl path)"
+     "$PKL" eval --project-dir contract -m . contract/app.pkl
+     uvx ruff==<version> check --fix --quiet --force-exclude app/generated
+     uvx ruff==<version> format --force-exclude app/generated
+   """
    ```
 
-   Include every `.pkl` the `Makefile` evaluates (e.g. a credential contract such
-   as `contract/csa-connectors-objectstore.pkl`) so `poe generate` and
-   `make generate` stay equivalent.
+   Any other task is a K036 finding.  When the `Makefile` evaluates a second
+   `.pkl` (e.g. a standalone credential contract), that contract belongs in
+   `contract/app.pkl` as an `additionalCredentialConfigs` entry: set
+   `classification = "judgment"` and route to residue.
 2. Verify with `uv run poe generate`: it must succeed and leave the generated
    tree unchanged.  Stage `pyproject.toml` (and any regenerated artifacts).
 3. Suppress only for an app never published through the marketplace pipeline:
@@ -1326,10 +1340,79 @@ on the line that sets the value: the first pool's `keda` / `vpa` block, or a
 
 ---
 
+**K036 NonStandardGenerateTask** — the `generate` poe task in `pyproject.toml`
+does not run the standard commands, so its output differs from what CI
+regenerates.  The finding lists the missing and the extra commands.  **This is a
+BLOCK-tier finding**.  `classification = "mechanical"` when every extra command
+only prepares or repeats what the standard task does (see step 1), else
+`"judgment"`.
+
+*Procedure:*
+
+1. Sort the commands the finding lists as extra.  These go away with no
+   replacement:
+   - `pkl project resolve` and a bare `pkl`: `application_sdk.dev.pkl` returns the
+     pinned pkl, and the lock is refreshed only when the toolkit pin changes;
+   - `--ca-certificates` and any code that builds a CA bundle: CI does not need it.
+     A developer behind a TLS-inspecting proxy puts the certificate in pkl's own
+     `cacerts` directory (see pkl's CLI documentation), once per machine.  Say so
+     in the pull request;
+   - `rm -rf app/generated`, `mkdir`, `echo`, and an eval into a scratch folder
+     that is then copied back: the eval writes into place.  Deleting first also
+     deletes the installed playground;
+   - an unpinned `ruff`, `ruff` with `--select`, or `ruff` over a `*.py` pattern.
+
+   A command that changes what the files contain does not: a copy into
+   `app/generated/` from another folder, a patch script, `make`, a copy of
+   `_input.py` into an app package.  Its effect has to come from
+   `contract/app.pkl` first.  Set `classification = "judgment"`, say which command
+   it is and what it changes, and route to residue.
+2. Replace the whole task with the standard one (K012 step 1).  Keep an
+   `npm exec --yes -- @atlanhq/app-playground@<version> install-to
+   app/generated/frontend/static` line as the last command; drop nothing else
+   silently.  Keep a `sh contract/post-generate.sh` line where it is, between the
+   eval and ruff, while the hook exists.
+3. Run `uv run poe generate`.  If a committed file changes, it was stale or
+   hand-edited: read the difference.  A formatting change is expected.  A changed
+   value is not: route it to residue with the difference.  Stage `pyproject.toml`
+   and the regenerated files.
+4. Suppress only while a tracked toolkit change is needed:
+   `# conformance: ignore[K036] <reason>` on the line that defines the task or the
+   line above, with the ticket in the reason, and route to residue.
+
+---
+
+**K037 GenerationOptOut** — a contract sets `emitAtlanYaml`, `emitAppYaml` or
+`emitGeneratedArtifacts` to `false`, or the repo passes `check-freshness: false`
+to the generated-freshness workflow.  **This is a BLOCK-tier finding**.
+`classification = "judgment"`; **requires `pkl`**.  `autofixable = false`: the
+lane applies no edit and hands a brief to a human.  Deleting the line alone makes
+the next generate overwrite the hand-written file, and with it values that may
+exist nowhere else.
+
+*Brief for the human:*
+
+1. For `emit… = false`, evaluate the contract into a scratch folder with the line
+   removed and compare the result with the committed file, key by key.  Move every
+   value that is meant into `contract/app.pkl`: the typed property when the toolkit
+   has one (`deploy`, `pools`, `entrypoints`, `metadata`, `argoPackageNames`),
+   `deploy.overrides` for a chart key it does not type.
+2. Repeat until every remaining difference is a deliberate one, delete the line,
+   run `uv run poe generate` and commit.  The hand-written comments go with the
+   file; move the ones worth keeping into the contract.
+3. For `check-freshness: false`, remove the input, run `uv run poe generate` and
+   commit what changes.  A file that has to stay different is a contract gap:
+   treat it as step 1.
+4. A value the toolkit cannot express is a toolkit request.  Until it ships,
+   suppress with the ticket in the reason: `// conformance: ignore[K037] <reason>`
+   in the contract, `# conformance: ignore[K037] <reason>` in the workflow.
+
+---
+
 **Suppress outcome (strict mode only, WARNING-tier findings)**: the model may
 propose an inline suppression comment — `// conformance: ignore[Kxxx]
 <8–40 word justification>` for the `.pkl`-source / `PklProject`-anchored rules
-(K001–K005, K007, K008, K010, K029, K030, K031, K033 and K034 contract; `//` comments) or `# conformance: ignore[Kxxx]
+(K001–K005, K007, K008, K010, K029, K030, K031, K033, K034 and K037 contract; `//` comments) or `# conformance: ignore[Kxxx]
 <8–40 word justification>` for the artifact/Python-anchored rules (K006, K016 and
 K017 Python, K018, K021, K027,
 K009 text artifact, K014, K029, K030, K031, K033 and K034 `atlan.yaml`, K032 Python; `#` comments) — on the violating line or

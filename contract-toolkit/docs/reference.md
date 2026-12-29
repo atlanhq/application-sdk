@@ -4644,8 +4644,19 @@ Have your `generate` task call the same script, so local and CI agree:
 
 ```toml
 [tool.poe.tasks]
-generate.shell = "pkl project resolve contract && pkl eval --project-dir contract -m . contract/app.pkl && sh contract/post-generate.sh"
+generate.shell = """
+  set -e
+  PKL="$(python -m application_sdk.dev.pkl path)"
+  "$PKL" eval --project-dir contract -m . contract/app.pkl
+  sh contract/post-generate.sh
+  uvx ruff==<version> check --fix --quiet --force-exclude app/generated
+  uvx ruff==<version> format --force-exclude app/generated
+"""
 ```
+
+That is the standard task plus the hook line. Take the ruff version from
+[PKL Contracts](https://github.com/atlanhq/application-sdk/blob/main/docs/guides/pkl-contracts.md),
+Step 3.
 
 Wiring the step **only** into a `poe`/`make` task is the trap: it works
 perfectly locally and is silently dropped by every CI regeneration, so the
