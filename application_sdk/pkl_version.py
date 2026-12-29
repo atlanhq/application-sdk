@@ -70,4 +70,13 @@ Read it from an app rather than assuming a floor:
 ``python -m application_sdk.dev.pkl path`` for the cached binary itself.
 """
 
-__all__ = ["PKL_VERSION"]
+# The ruff that CI formats a contract's generated Python with. It equals
+# GENERATED_RUFF_VERSION in .github/scripts/pkl_contract_layout.py, which CI has
+# to keep separately because the fleet gate checks out only .github/scripts.
+# Renovate's `ruff` group moves both, and
+# .github/scripts/tests/test_pkl_contract_layout.py fails if they differ. Keep it
+# a plain unannotated literal: that is the shape the Renovate manager matches.
+GENERATED_RUFF_VERSION = "0.17.8"
+"""The ruff version ``python -m application_sdk.dev.pkl generate`` formats with."""
+
+__all__ = ["GENERATED_RUFF_VERSION", "PKL_VERSION"]

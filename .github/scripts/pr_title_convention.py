@@ -81,6 +81,7 @@ LOCK_DERIVED_PATHS = frozenset(
 RENOVATE_PIN_PATHS = frozenset(
     {
         ".github/scripts/pkl_contract_layout.py",
+        "application_sdk/pkl_version.py",
         "docs/guides/pkl-contracts.md",
         "contract-toolkit/README.md",
         ".claude/skills/make-contract/SKILL.md",

@@ -21,6 +21,7 @@ from _workflows import REPO_ROOT
 
 PINNED_FILES = (
     ".github/scripts/pkl_contract_layout.py",
+    "application_sdk/pkl_version.py",
     "docs/guides/pkl-contracts.md",
     "contract-toolkit/README.md",
     ".claude/skills/make-contract/SKILL.md",
@@ -91,7 +92,8 @@ def test_the_ruff_group_pr_is_not_a_toolkit_core_change():
     """#5752's files: manifests, the hook rev and every pinned file. A chore
     title must pass; the toolkit README must not demand feat(contract-toolkit)."""
     files = [".pre-commit-config.yaml", "pyproject.toml", "uv.lock", *PINNED_FILES]
-    assert pr_title_convention.classify_files(files) == "other"
+    zone = pr_title_convention.classify_files(files)
+    assert pr_title_convention.validate(zone, "chore(deps): update ruff") == (False, "")
     assert pr_title_convention.classify_files(["uv.lock", *PINNED_FILES]) == "deps"
 
 
