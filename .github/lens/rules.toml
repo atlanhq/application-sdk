@@ -1,6 +1,8 @@
 # First matching [[path]] entry wins; `cards` lists card ids.
 # Globs: `**` crosses directories, `*` does not, `**/` may match zero dirs. No {a,b} braces.
 # Keep specific entries above general ones and at most 4 cards per entry, most relevant first.
+# "sdk-stays-generic" comes on top of those 4: every `application_sdk/` entry but testing/ has it
+# (.github/scripts/tests/test_lens_generic_sdk.py), since a connector's quirk can land in any of them.
 # Every glob must match a tracked file and win for at least one of them
 # (.github/scripts/tests/test_lens_diff_tools.py checks both), so a moved directory cannot
 # leave an entry that silently routes nothing, or routes a card to the wrong place.
@@ -8,51 +10,51 @@
 # --- application_sdk: specific areas first ---------------------------------
 [[path]]
 glob = "application_sdk/credentials/**"
-cards = ["security", "error-handling-and-logging", "python-correctness", "public-api-and-deprecation"]
+cards = ["security", "error-handling-and-logging", "python-correctness", "public-api-and-deprecation", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/storage/**"
-cards = ["security", "storage-io", "error-handling-and-logging", "performance"]
+cards = ["security", "storage-io", "error-handling-and-logging", "performance", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/outputs/**"
-cards = ["storage-io", "performance", "error-handling-and-logging", "python-correctness"]
+cards = ["storage-io", "performance", "error-handling-and-logging", "python-correctness", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/handler/**"
-cards = ["api-distribution", "security", "error-handling-and-logging", "public-api-and-deprecation"]
+cards = ["api-distribution", "security", "error-handling-and-logging", "public-api-and-deprecation", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/server/**"
-cards = ["security", "error-handling-and-logging", "python-correctness", "performance"]
+cards = ["security", "error-handling-and-logging", "python-correctness", "performance", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/clients/**"
-cards = ["security", "performance", "error-handling-and-logging", "python-correctness"]
+cards = ["security", "performance", "error-handling-and-logging", "python-correctness", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/app/**"
-cards = ["v3-architecture", "performance", "public-api-and-deprecation", "error-handling-and-logging"]
+cards = ["v3-architecture", "performance", "public-api-and-deprecation", "error-handling-and-logging", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/execution/**"
-cards = ["v3-architecture", "error-handling-and-logging", "performance", "python-correctness"]
+cards = ["v3-architecture", "error-handling-and-logging", "performance", "python-correctness", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/infrastructure/**"
-cards = ["v3-architecture", "security", "error-handling-and-logging", "python-correctness"]
+cards = ["v3-architecture", "security", "error-handling-and-logging", "python-correctness", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/observability/**"
-cards = ["observability", "error-handling-and-logging", "security", "performance"]
+cards = ["observability", "error-handling-and-logging", "security", "performance", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/errors/**"
-cards = ["error-handling-and-logging", "public-api-and-deprecation", "api-distribution", "python-correctness"]
+cards = ["error-handling-and-logging", "public-api-and-deprecation", "api-distribution", "python-correctness", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/contracts/**"
-cards = ["v3-architecture", "public-api-and-deprecation", "storage-io", "python-correctness"]
+cards = ["v3-architecture", "public-api-and-deprecation", "storage-io", "python-correctness", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/testing/**"
@@ -60,32 +62,32 @@ cards = ["tests", "public-api-and-deprecation", "python-correctness", "v3-archit
 
 [[path]]
 glob = "application_sdk/transformers/**"
-cards = ["performance", "python-correctness", "v3-architecture", "error-handling-and-logging"]
+cards = ["performance", "python-correctness", "v3-architecture", "error-handling-and-logging", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/templates/**"
-cards = ["v3-architecture", "performance", "public-api-and-deprecation", "error-handling-and-logging"]
+cards = ["v3-architecture", "performance", "public-api-and-deprecation", "error-handling-and-logging", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/common/**/*.py"
-cards = ["python-correctness", "storage-io", "public-api-and-deprecation", "error-handling-and-logging"]
+cards = ["python-correctness", "storage-io", "public-api-and-deprecation", "error-handling-and-logging", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/constants.py"
-cards = ["public-api-and-deprecation", "security", "python-correctness"]
+cards = ["public-api-and-deprecation", "security", "python-correctness", "sdk-stays-generic"]
 
 # Private helpers the api wheel ships (_logging, _install, _context_errors, _runtime).
 [[path]]
 glob = "application_sdk/_runtime/**"
-cards = ["api-distribution", "performance", "python-correctness"]
+cards = ["api-distribution", "performance", "python-correctness", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/_*.py"
-cards = ["api-distribution", "python-correctness", "error-handling-and-logging"]
+cards = ["api-distribution", "python-correctness", "error-handling-and-logging", "sdk-stays-generic"]
 
 [[path]]
 glob = "application_sdk/**/*.py"
-cards = ["python-correctness", "v3-architecture", "error-handling-and-logging", "public-api-and-deprecation"]
+cards = ["python-correctness", "v3-architecture", "error-handling-and-logging", "public-api-and-deprecation", "sdk-stays-generic"]
 
 # --- CI --------------------------------------------------------------------
 [[path]]
