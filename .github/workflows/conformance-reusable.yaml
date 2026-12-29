@@ -3,7 +3,8 @@
 # Reusable workflow: full conformance suite gate.
 #
 # ONE job runs every rule series (C, E, P, F, O, L, T, I, B, K, S, D) in
-# sequence, plus the contract-ledger guard, and reports as the required check:
+# sequence, plus the contract-ledger guard and the generated-artifact freshness
+# check (FND-6585), and reports as the required check:
 #   Conformance / suite / Conformance Gate
 # (ruleset context `suite / Conformance Gate`: the caller's job id `suite`, then
 # this job's name).
@@ -476,6 +477,12 @@ jobs:
             # caught on push to main.  Acceptable at WARN tier.
             dependency:
               - "**/pyproject.toml"
+            # Not a rule series: the generated-artifact freshness check at the
+            # end of this job (FND-6585).  Exactly the `paths:` of the bootstrap
+            # generated-freshness.yaml shim, so both fire on the same PRs;
+            # test_conformance_generated_freshness.py holds them equal.
+            freshness:
+              - "{contract/**,atlan.yaml,app.yaml,app/generated/**}"
 
       # Unconditional: the ledger guard needs uv on every non-push event, and
       # a run where every series is skipped is a few seconds either way.
@@ -1124,6 +1131,64 @@ jobs:
           && (steps.ledger-published.outcome == 'failure' || steps.ledger-ref.outcome == 'failure')
         run: echo "::error title=Contract ledger guard::An entry was removed from, a recorded type changed in, an entry moved straight from active to sunset in, or a field became required on an existing contract in, the contract ledger. Not merge-blocking; see the guard step's log."
 
+      # ── Generated-artifact freshness (FND-6585) ─────────────────────────────
+      # Regenerate the contract artifacts and fail this gate if the committed
+      # ones differ, if the contract no longer produces one of them, or if the
+      # contract does not evaluate.
+      #
+      # Why it lives here: the standalone generated-freshness.yaml check runs
+      # only on PRs matching its `paths:`, so requiring it in a ruleset would
+      # leave every other PR waiting on a check that never reports.  This job
+      # runs on every PR and is already required.  The standalone check stays as
+      # the owner of the sticky PR comment, which needs `pull-requests: write`.
+      #
+      # Same relevance gate as a series: its own filter, push, or force-all.  A
+      # repo with no Pkl contract (the SDK included) skips all of it.
+      #
+      # Deliberately not softened by `exit-zero`, `CONFORMANCE_SINCE` or
+      # `CONFORMANCE_SOFT_PRS`, and not `continue-on-error`: those excuse a
+      # backlog of findings, and a generated file is either current or not.
+      #
+      # It runs in a git worktree of the checked-out commit, outside the
+      # workspace: the driver writes the regenerated files into its tree, and
+      # `.venv/` or anything else an earlier step left behind must not reach it.
+      # The commit is the one every series reads: the PR merge commit, the queue
+      # commit, or the pushed one.
+      #
+      # The driver comes from this workflow's own commit.  Absolute ref for the
+      # action: a relative one resolves against the caller's workspace, which has
+      # no copy of it.  Its default version is the SDK's pkl pin; the ruff pin is
+      # in the driver (pkl_contract_layout.GENERATED_RUFF_VERSION).
+      - name: "Freshness · fetch the driver"
+        if: >-
+          !cancelled() && hashFiles('contract/app.pkl', 'contract/PklProject') != ''
+          && (steps.changes.outputs.freshness == 'true' || inputs.event_name == 'push' || inputs.force-all)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: atlanhq/application-sdk
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+          path: .sdk-freshness
+          persist-credentials: false
+
+      - name: "Freshness · install pkl"
+        if: >-
+          !cancelled() && hashFiles('contract/app.pkl', 'contract/PklProject') != ''
+          && (steps.changes.outputs.freshness == 'true' || inputs.event_name == 'push' || inputs.force-all)
+        uses: atlanhq/application-sdk/.github/actions/install-pkl@main
+
+      - name: "Freshness · generated artifacts match the contract"
+        id: freshness
+        if: >-
+          !cancelled() && hashFiles('contract/app.pkl', 'contract/PklProject') != ''
+          && (steps.changes.outputs.freshness == 'true' || inputs.event_name == 'push' || inputs.force-all)
+        run: |
+          set -euo pipefail
+          git worktree add --quiet --detach "$RUNNER_TEMP/freshness" HEAD
+          cd "$RUNNER_TEMP/freshness"
+          python3 "$GITHUB_WORKSPACE/.sdk-freshness/.github/scripts/check_generated_freshness.py" --contract-dir contract
+
       # Per-series visibility in one place.  Straight-line by design
       # (docs/standards/ci.md): an outcome is `success`, `failure` or `skipped`
       # (nothing relevant changed), passed through env and printed as-is.
@@ -1144,6 +1209,7 @@ jobs:
           D_OUTCOME: ${{ steps.detect-dependency.outcome }}
           # A skipped step's outcome is the truthy 'skipped', so pick the one that ran.
           LEDGER_OUTCOME: ${{ inputs.conformance-ref == '' && steps.ledger-published.outcome || steps.ledger-ref.outcome }}
+          FRESHNESS_OUTCOME: ${{ steps.freshness.outcome }}
         run: |
           set -euo pipefail
           printf '### Conformance series\n\n| Series | Name | Result |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
@@ -1160,3 +1226,4 @@ jobs:
           printf '| %s | %s | %s |\n' S "Security" "${S_OUTCOME:-skipped}" >> "$GITHUB_STEP_SUMMARY"
           printf '| %s | %s | %s |\n' D "Dependencies" "${D_OUTCOME:-skipped}" >> "$GITHUB_STEP_SUMMARY"
           printf '| — | Contract ledger | %s |\n' "${LEDGER_OUTCOME:-skipped}" >> "$GITHUB_STEP_SUMMARY"
+          printf '| — | Generated-artifact freshness | %s |\n' "${FRESHNESS_OUTCOME:-skipped}" >> "$GITHUB_STEP_SUMMARY"

@@ -3,13 +3,15 @@
 Covers the CI freshness gate's decision logic:
 
   * no Pkl contract (no app.pkl, no PklProject) -> na (exit 0)
-  * PklProject without app.pkl -> eval_failed (exit 1, red)
+  * PklProject without app.pkl -> not-regenerated (exit 1, red)
   * --check-freshness false    -> opted out (exit 0), pkl never invoked
   * regenerate matches commit  -> clean (exit 0)
   * regenerate changes a file  -> drift (exit 1)
   * regenerate adds a new file -> drift (exit 1, untracked caught)
-  * pkl eval fails (contract present) -> eval_failed (exit 1, red)
-  * no contract / git failure  -> na (exit 0, genuinely inconclusive)
+  * a committed file the contract no longer produces -> drift, named as leftover
+  * app/generated/frontend     -> ignored
+  * pkl eval fails (contract present) -> not-regenerated (exit 1, red)
+  * pkl, git or the pinned ruff cannot run -> cannot-check (exit 1, red)
 
 `pkl` and `uvx` are stubbed (regeneration is reused from renovate_pkl_sync);
 `git` runs for real against a throwaway repo in tmp_path so the diff/untracked
@@ -197,19 +199,24 @@ def test_eval_failure_with_contract_fails_red(repo, monkeypatch):
     assert mod.main([]) == 1
 
 
-def test_na_when_pkl_not_installed(repo, monkeypatch):
-    # OSError from spawning pkl (binary absent) is an infra gap, not a broken
-    # contract — stays inconclusive (exit 0), distinct from an eval failure.
+def test_fails_when_pkl_not_installed(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # OSError from spawning pkl (binary absent): nothing was checked, so a
+    # required gate must not go green. The message blames the tool.
     def raise_oserror(cmd, *, check=False):
         if cmd[0] == "pkl":
             raise OSError("pkl: command not found")
         return subprocess.run(cmd, check=check, text=True, capture_output=True)
 
     monkeypatch.setattr(sync, "run", raise_oserror)
-    assert mod.main([]) == 0
+    assert mod.main([]) == 1
+    out = capsys.readouterr().out
+    assert "Freshness check could not run" in out
+    assert "out of date" not in out
 
 
-def test_na_when_git_diff_fails(repo, monkeypatch):
+def test_fails_when_git_diff_fails(repo, monkeypatch):
     monkeypatch.setattr(sync, "run", _fake_run())
     real_run = subprocess.run
 
@@ -221,13 +228,13 @@ def test_na_when_git_diff_fails(repo, monkeypatch):
         return real_run(cmd, **kwargs)
 
     monkeypatch.setattr(mod.subprocess, "run", fake_subprocess_run)
-    # a broken git invocation is inconclusive, not silently "clean" — non-blocking.
-    assert mod.main([]) == 0
+    # a broken git invocation must never read as "no changes".
+    assert mod.main([]) == 1
 
 
-def test_na_when_git_ls_files_fails(repo, monkeypatch):
-    # Symmetric to test_na_when_git_diff_fails: the untracked-file lookup
-    # (`git ls-files --others`) failing is also inconclusive, not "clean".
+def test_fails_when_git_ls_files_fails(repo, monkeypatch):
+    # Symmetric to test_fails_when_git_diff_fails, for the untracked-file lookup
+    # (`git ls-files --others`).
     monkeypatch.setattr(sync, "run", _fake_run())
     real_run = subprocess.run
 
@@ -239,7 +246,7 @@ def test_na_when_git_ls_files_fails(repo, monkeypatch):
         return real_run(cmd, **kwargs)
 
     monkeypatch.setattr(mod.subprocess, "run", fake_subprocess_run)
-    assert mod.main([]) == 0
+    assert mod.main([]) == 1
 
 
 def test_untracked_output_ignored_by_gitignore_still_caught(repo, monkeypatch):
@@ -288,7 +295,8 @@ def test_pkl_project_without_app_pkl_fails_red(
 
     monkeypatch.setattr(sync, "run", no_eval)
 
-    assert mod.check_freshness("contract") == ("eval_failed", [])
+    result = mod.check_freshness("contract")
+    assert (result.status, result.regeneration) == ("not-regenerated", "no-app-pkl")
     assert "has no app.pkl (found: crawler.pkl)" in capsys.readouterr().out
 
 
@@ -296,5 +304,150 @@ def test_no_evaluable_root_is_still_na(repo, monkeypatch):
     """No app.pkl and no PklProject: not a Pkl contract, still a pass."""
     (repo / "contract" / "app.pkl").unlink()
     (repo / "contract" / "credentials.pkl").write_text('name = "creds"\n')
-    monkeypatch.setattr(mod, "regenerate", lambda d: pytest.fail("must not regenerate"))
-    assert mod.check_freshness("contract") == ("na", [])
+    monkeypatch.setattr(
+        mod, "regenerate_tree", lambda d: pytest.fail("must not regenerate")
+    )
+    assert mod.check_freshness("contract").status == "na"
+
+
+# ── files the contract no longer produces (FND-6533) ─────────────────────────
+
+
+def _commit(repo: Path, files: dict[str, str]) -> None:
+    for name, content in files.items():
+        target = repo / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "more files")
+
+
+def _errors(out: str) -> list[str]:
+    return [line for line in out.splitlines() if line.startswith("::error")]
+
+
+def test_removed_entry_point_folder_fails_and_is_named(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An entry point was removed from the contract but its generated folder is
+    still committed. `poe generate` leaves it there, so the failure has to name
+    the files and say to delete them."""
+    leftover = ("app/generated/miner/_input.py", "app/generated/miner/manifest.json")
+    _commit(repo, dict.fromkeys(leftover, "{}\n"))
+    monkeypatch.setattr(sync, "run", _fake_run())
+
+    result = mod.check_freshness("contract")
+    assert result.status == "drift"
+    assert result.drift == mod.Drift(leftover=leftover)
+
+    _git(repo, "checkout", "-q", "--", ".")
+    assert mod.main([]) == 1
+    (error,) = _errors(capsys.readouterr().out)
+    assert "Leftover generated files" in error
+    assert all(path in error for path in leftover)
+    assert "Delete them" in error
+
+
+def test_leftover_files_of_a_root_only_contract_are_named(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A contract that emits only root files places nothing over app/generated/,
+    so there is no diff: the refusal carries the files instead."""
+
+    def fake_run(
+        cmd: list[str], *, check: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        if cmd[:2] == ["pkl", "eval"]:
+            (Path(cmd[cmd.index("-m") + 1]) / "atlan.yaml").write_text(COMMITTED_ATLAN)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(sync, "run", fake_run)
+    assert mod.main([]) == 1
+    (error,) = _errors(capsys.readouterr().out)
+    assert "Leftover generated files" in error
+    assert "app/generated/manifest.json" in error
+
+
+@pytest.mark.parametrize(
+    ("opted_out", "expected"), [(set(), "drift"), ({"app.yaml"}, "clean")]
+)
+def test_root_file_the_contract_does_not_emit(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    opted_out: set[str],
+    expected: str,
+) -> None:
+    """Root files are only ever copied, so a committed one that is not emitted
+    shows no diff. It is leftover, unless the contract asks the toolkit not to
+    emit it (`emitAppYaml = false`)."""
+    _commit(repo, {"app.yaml": "name: demo\n"})
+    monkeypatch.setattr(sync, "run", _fake_run())
+    monkeypatch.setattr(mod, "opted_out_root_files", lambda _dir, _names: opted_out)
+
+    result = mod.check_freshness("contract")
+    assert result.status == expected
+    assert result.drift.leftover == (("app.yaml",) if expected == "drift" else ())
+
+
+def test_edited_uncommitted_and_leftover_files_are_told_apart(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _commit(repo, {"app/generated/old.json": "{}\n"})
+    (repo / "app/generated/manifest.json").unlink()
+    _git(repo, "rm", "-q", "--cached", "app/generated/manifest.json")
+    _git(repo, "commit", "-qm", "drop manifest")
+    monkeypatch.setattr(sync, "run", _fake_run(atlan="deploy: false\n"))
+
+    assert mod.check_freshness("contract").drift == mod.Drift(
+        differs=("atlan.yaml",),
+        uncommitted=("app/generated/manifest.json",),
+        leftover=("app/generated/old.json",),
+    )
+
+
+def test_frontend_is_ignored(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """app/generated/frontend is built by the playground CLI, not the contract:
+    committed, edited or new files there are never drift."""
+    _commit(repo, {"app/generated/frontend/static/a.js": "1\n"})
+    (repo / "app/generated/frontend/static/a.js").write_text("2\n")
+    (repo / "app/generated/frontend/static/b.js").write_text("new\n")
+    monkeypatch.setattr(sync, "run", _fake_run())
+    assert mod.check_freshness("contract").status == "clean"
+
+
+def test_drift_without_the_pinned_ruff_is_a_tooling_failure(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Formatting is best-effort, so a ruff that cannot be fetched makes fresh
+    Python look stale. Do not tell the author to regenerate for that."""
+    fake = _fake_run(manifest="changed\n")
+
+    def no_ruff(
+        cmd: list[str], *, check: bool = False
+    ) -> subprocess.CompletedProcess[str] | types.SimpleNamespace:
+        if cmd[0] == "uvx":
+            return types.SimpleNamespace(returncode=2)
+        return fake(cmd, check=check)
+
+    monkeypatch.setattr(sync, "run", no_ruff)
+    assert mod.main([]) == 1
+    (error,) = _errors(capsys.readouterr().out)
+    assert "could not run" in error and "ruff==" in error
+
+
+@pytest.mark.parametrize("script_exit", [0, 1])
+def test_post_generate_hook_still_runs(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, script_exit: int
+) -> None:
+    """Apps that still ship contract/post-generate.sh keep passing: the committed
+    tree is compared with the hook's output. A failing hook fails the check."""
+    _commit(
+        repo,
+        {
+            "contract/post-generate.sh": "echo patched > app/generated/manifest.json\n"
+            f"exit {script_exit}\n",
+            "app/generated/manifest.json": "patched\n",
+        },
+    )
+    monkeypatch.setattr(sync, "run", _fake_run())
+    assert mod.main([]) == script_exit
