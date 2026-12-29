@@ -708,6 +708,17 @@ outcome mirroring the error-handling shape in the reference app named by
   Classification is `"mechanical"` for a read whose only use is `.code`, and
   `"judgment"` otherwise.
 
+- **E024 ResponseErrorIgnored** — the source answered with a success status, the
+  body carries an error, and the code only logs it or skips the row.  Decide what
+  the error means before you draft.  If the whole request failed, raise a typed
+  error (see E012 for the category).  If part of the source is missing, call
+  `record_fetch_failure` with `scope=FetchFailureScope(prefix=...)` for the
+  smallest part that covers the missing assets, and keep the skip.  If no asset
+  is lost, or an earlier step already recorded the error, propose
+  `# conformance: ignore[E024] <reason>` that says which.  Never turn a per-row
+  skip into a raise by default, and never remove the check or the log line to
+  clear the finding.  Classification is always `"judgment"`.
+
 - **E013 LegacyAtlanErrorRaise** — the code raises a deprecated `AtlanError`
   subclass.  Consult the `/typed-failures` prescription: propose replacing
   with the appropriate `AppError` subclass from
