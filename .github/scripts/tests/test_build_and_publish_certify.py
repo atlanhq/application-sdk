@@ -133,7 +133,9 @@ def test_the_seam_is_the_freshness_checks_regeneration() -> None:
     check and Renovate's toolkit bump use, not a copy and not the app's poe."""
     eval_roots, regenerate = certify._sdk_regeneration()
     assert regenerate is renovate_pkl_sync.regenerate
-    assert regenerate is check_generated_freshness.regenerate
+    assert (
+        check_generated_freshness.regenerate_tree is renovate_pkl_sync.regenerate_tree
+    )
     assert eval_roots is renovate_pkl_sync.eval_roots
 
 

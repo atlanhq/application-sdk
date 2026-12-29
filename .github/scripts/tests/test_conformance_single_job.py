@@ -142,8 +142,10 @@ def test_every_series_is_present_once(job: dict) -> None:
 
 
 def test_every_series_has_its_own_filter(job: dict) -> None:
-    """One named filter per slug, and no filter that nothing reads."""
-    assert set(filters(job)) == set(EXPECTED_SERIES.values())
+    """One named filter per slug, and no filter that nothing reads. `freshness`
+    is the one that is not a series: test_conformance_generated_freshness.py
+    covers the steps that read it."""
+    assert set(filters(job)) == {*EXPECTED_SERIES.values(), "freshness"}
     for entry in series(job):
         assert entry.globs, f"{entry.letter}-series has no paths filter"
 
