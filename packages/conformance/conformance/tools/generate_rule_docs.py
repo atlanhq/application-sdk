@@ -591,6 +591,9 @@ _PYTHON_ANCHORED_RULES: frozenset[str] = frozenset({"K032"})
 # every finding of the rule in the app, not one line.
 _CONTRACT_SUPPRESSED_RULES: frozenset[str] = frozenset({"P075"})
 
+# Rules whose checker ignores directives, so a page must not offer one.
+_UNSUPPRESSIBLE_RULES: frozenset[str] = frozenset({"K036"})
+
 
 def _rule_suppression_example(meta: SeriesMeta, rule: RuleDefinition) -> str:
     """The series' suppression directive, re-pointed at exactly ``rule``.
@@ -648,7 +651,11 @@ def _render_rule_file(meta: SeriesMeta, rule: RuleDefinition) -> str:
     )
     lines.append("")
     successor = _successor(rule)
-    if successor is None and rule.id in _CONTRACT_SUPPRESSED_RULES:
+    if successor is None and rule.id in _UNSUPPRESSIBLE_RULES:
+        lines.append(
+            f"This rule cannot be suppressed: `ignore[{rule.id}]` has no effect."
+        )
+    elif successor is None and rule.id in _CONTRACT_SUPPRESSED_RULES:
         lines.append(
             "Findings anchor on generated JSON, which holds no comment. Suppress a "
             "deliberate exception with a line of its own in any `contract/*.pkl`; it "

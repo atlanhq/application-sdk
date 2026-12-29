@@ -6,15 +6,11 @@ so a repo whose own ``generate`` task does something else, or that turns part of
 the output off, ends up with files CI can't reproduce or never looks at.
 
 * **K036 NonStandardGenerateTask** — the ``generate`` poe task in
-  ``pyproject.toml`` is not the standard one
-  (``docs/guides/pkl-contracts.md``): ``set -e``, pkl from
-  ``application_sdk.dev.pkl``, one eval of ``contract/app.pkl`` into the repo
-  root, then a pinned ruff over ``app/generated``. Commands are compared after
-  normalisation, so layout, quoting, option order, ``-q``/``--quiet`` and the
-  ruff version do not matter. Installing the app playground into the ignored
-  ``app/generated/frontend`` is allowed. A ``contract/post-generate.sh`` line is
-  not reported either: the SDK's regeneration still runs that hook, so a task
-  without the line would differ from CI. A missing task is K012's.
+  ``pyproject.toml`` is not the SDK command ``python -m application_sdk.dev.pkl
+  generate``, which runs the pinned pkl and ruff of the installed SDK. Installing
+  the app playground into the ignored ``app/generated/frontend`` afterwards is
+  allowed. K036 cannot be suppressed: a second way to generate is what it exists
+  to stop. A missing task is K012's.
 * **K037 GenerationOptOut** — ``emitAtlanYaml``, ``emitAppYaml`` or
   ``emitGeneratedArtifacts`` set to ``false`` in a contract, or
   ``check-freshness: false`` passed to the generated-freshness workflow.
@@ -27,7 +23,6 @@ from __future__ import annotations
 import re
 import shlex
 import sys
-from collections import Counter
 from pathlib import Path
 
 from conformance.suite.checks._ast_common import (
@@ -42,7 +37,6 @@ from conformance.suite.checks._ast_common import (
     strip_yaml_comment,
 )
 from conformance.suite.checks._ast_common._poe import (
-    ShellCommand,
     poe_config,
     poe_task_line,
     poe_tasks,
@@ -58,97 +52,26 @@ __all__ = ["SERIES", "discover", "main", "scan_all"]
 # K036 — the standard generate task
 # ---------------------------------------------------------------------------
 
-#: The five steps of the standard task, in order, and how a finding names one
-#: that is missing.
-_STEPS: dict[str, str] = {
-    "errexit": "`set -e`",
-    "pkl-path": '`PKL="$(python -m application_sdk.dev.pkl path)"`',
-    "eval": '`"$PKL" eval --project-dir contract -m . contract/app.pkl`',
-    "ruff-check": (
-        "`uvx ruff==<version> check --fix --quiet --force-exclude app/generated`"
-    ),
-    "ruff-format": "`uvx ruff==<version> format --force-exclude app/generated`",
-}
+#: The whole standard task (``docs/guides/pkl-contracts.md``, Step 3).
+_COMMAND = "python -m application_sdk.dev.pkl generate"
 
-#: Allowed on top of the standard steps, and never required.
-_IGNORED = "ignored"
-
-_QUIET = frozenset({"-q", "--quiet", "-s", "--silent"})
 _ERREXIT_RE = re.compile(r"set (?:-[a-z]*e[a-z]*(?: pipefail)?|-o errexit)")
-_PKL_PATH_RE = re.compile(
-    r'(?P<var>\w+)=(?P<q>"?)\$\(\s*python -m application_sdk\.dev\.pkl path\s*\)(?P=q)'
-)
-_PINNED_RUFF_RE = re.compile(r"ruff==\d+(?:\.\d+)+\w*")
 _PLAYGROUND_RE = re.compile(
     r"(?:npm exec (?:(?:--yes|-y) )?-- |npx (?:(?:--yes|-y) )?)"
     r"@atlanhq/app-playground(?:@\S+)? install-to app/generated/frontend(?:/[\w-]+)*"
 )
-_HOOK_RE = re.compile(r"(?:(?:sh|bash) )?contract/post-generate\.sh")
 
-#: Task keys that don't change what the ``shell`` script does.
-_NEUTRAL_KEYS = frozenset({"shell", "help", "verbosity"})
+#: Task keys that hold the command or don't change what it does.
+_NEUTRAL_KEYS = frozenset({"cmd", "shell", "help", "verbosity"})
 _POSIX_INTERPRETERS = frozenset({"posix", "sh", "bash", "zsh"})
 
 
-def _path(token: str) -> str:
-    """*token* without the leading ``./`` and trailing ``/`` that name the same path."""
-    return token.removeprefix("./").rstrip("/") or token
-
-
-def _is_standard_eval(args: list[str]) -> bool:
-    """True for the arguments of the one standard eval, in any order."""
-    options: list[tuple[str, str]] = []
-    positional: list[str] = []
-    rest = iter(args)
-    for token in rest:
-        if not token.startswith("-"):
-            positional.append(_path(token))
-            continue
-        name, sep, value = token.partition("=")
-        name = "-m" if name == "--multiple-file-output-path" else name
-        options.append((name, _path(value if sep else next(rest, ""))))
-    return positional == ["contract/app.pkl"] and sorted(options) == [
-        ("--project-dir", "contract"),
-        ("-m", "."),
-    ]
-
-
-def _ruff_step(args: list[str]) -> str | None:
-    """The ruff step the arguments after ``uvx ruff==<version>`` make, if standard."""
-    normalised = sorted(_path(a) for a in args[1:])
-    if args[:1] == ["check"]:
-        wanted = ["--fix", "--force-exclude", "app/generated"]
-        return "ruff-check" if normalised == wanted else None
-    if args[:1] == ["format"]:
-        wanted = ["--force-exclude", "app/generated"]
-        return "ruff-format" if normalised == wanted else None
-    return None
-
-
-def _step(command: str, pkl_vars: set[str]) -> str | None:
-    """Which standard (or ignored) step *command* is; ``None`` for any other.
-
-    *pkl_vars* collects the variables holding the SDK's pkl, so the eval is
-    recognised whatever the variable is called.
-    """
-    assigned = _PKL_PATH_RE.fullmatch(command)
-    if assigned is not None:
-        pkl_vars.add(assigned.group("var"))
-        return "pkl-path"
+def _normalised(command: str) -> str | None:
+    """*command* with one space between words and no quotes; ``None`` if unbalanced."""
     try:
-        tokens = [t for t in shlex.split(command) if t not in _QUIET]
-    except ValueError:  # an unbalanced quote
+        return " ".join(shlex.split(command))
+    except ValueError:
         return None
-    joined = " ".join(tokens)
-    if _ERREXIT_RE.fullmatch(joined):
-        return "errexit"
-    if _PLAYGROUND_RE.fullmatch(joined) or _HOOK_RE.fullmatch(joined):
-        return _IGNORED
-    if tokens[1:2] == ["eval"] and tokens[0].strip("${}") in pkl_vars:
-        return "eval" if _is_standard_eval(tokens[2:]) else None
-    if tokens[:1] == ["uvx"] and _PINNED_RUFF_RE.fullmatch("".join(tokens[1:2])):
-        return _ruff_step(tokens[2:])
-    return None
 
 
 def _shown(command: str) -> str:
@@ -157,50 +80,61 @@ def _shown(command: str) -> str:
     return f"`{flat if len(flat) <= 60 else flat[:57] + '...'}`"
 
 
-def _command_problems(commands: list[ShellCommand]) -> list[str]:
-    """What keeps *commands* from being the standard task, ``[]`` when nothing does."""
-    pkl_vars: set[str] = set()
-    steps: list[str] = []
-    extra: list[str] = []
-    for command in commands:
-        step = _step(command.text, pkl_vars)
-        if step is None:
-            extra.append(_shown(command.text))
-        elif step != _IGNORED:
-            steps.append(step)
+def _shell_problems(script: str) -> list[str]:
+    """What keeps a shell task from being the SDK command, ``[]`` when nothing does.
+
+    The one thing allowed after the command is the playground install. ``set -e``
+    is then required, or the install's exit status would hide a failed generate.
+    """
+    commands = shell_commands(script)
+    texts = [_normalised(c.text) for c in commands]
+    errexit = bool(texts and texts[0] and _ERREXIT_RE.fullmatch(texts[0]))
+    if errexit:
+        commands, texts = commands[1:], texts[1:]
 
     problems: list[str] = []
-    counts = Counter(steps)
-    missing = [text for step, text in _STEPS.items() if not counts[step]]
-    if missing:
-        problems.append("it does not run " + ", ".join(missing))
-    repeated = [text for step, text in _STEPS.items() if counts[step] > 1]
-    if repeated:
-        problems.append("it repeats " + ", ".join(repeated))
+    if _COMMAND not in texts:
+        problems.append(f"it does not run `{_COMMAND}`")
+    elif texts[0] != _COMMAND or texts.count(_COMMAND) > 1:
+        problems.append(f"`{_COMMAND}` has to come first and only once")
+    extra = [
+        _shown(command.text)
+        for command, text in zip(commands, texts, strict=True)
+        if text is None or (text != _COMMAND and not _PLAYGROUND_RE.fullmatch(text))
+    ]
     if extra:
         more = f" and {len(extra) - 3} more" if len(extra) > 3 else ""
         problems.append("it also runs " + ", ".join(extra[:3]) + more)
-    if not problems and steps != list(_STEPS):
-        problems.append("its steps are out of order")
+    if problems:
+        return problems
     chained = sorted({c.terminator for c in commands} - {"\n", ";", ""})
     if chained:
         problems.append(
             f"it joins commands with {', '.join(f'`{op}`' for op in chained)}, "
-            "which hides a failure from `set -e`"
+            "which can hide a failure"
         )
+    elif len(commands) > 1 and not errexit:
+        problems.append("it has no `set -e`, so a failed generate is hidden")
     return problems
 
 
 def _task_problems(task: object, default_type: object) -> list[str]:
     """What keeps the ``generate`` *task* from being the standard one."""
-    if isinstance(task, str) and default_type == "shell":
-        task = {"shell": task}
-    if not isinstance(task, dict) or not isinstance(task.get("shell"), str):
-        return ["it is not a `shell` task"]
-    problems = _command_problems(shell_commands(task["shell"]))
-    interpreter = task.get("interpreter", "posix")
-    if interpreter not in _POSIX_INTERPRETERS:
-        problems.insert(0, f"it runs under the `{interpreter}` interpreter")
+    if isinstance(task, str):
+        task = {str(default_type or "cmd"): task}
+    if not isinstance(task, dict):
+        return [f"it does not run `{_COMMAND}`"]
+    cmd, shell = task.get("cmd"), task.get("shell")
+    if isinstance(cmd, str):
+        ok = _normalised(cmd) == _COMMAND
+        problems = [] if ok else [f"it runs {_shown(cmd)}"]
+    elif isinstance(shell, str):
+        problems = _shell_problems(shell)
+        interpreter = task.get("interpreter", "posix")
+        if interpreter not in _POSIX_INTERPRETERS:
+            problems.insert(0, f"it runs under the `{interpreter}` interpreter")
+    else:
+        return [f"it does not run `{_COMMAND}`"]
     keys = sorted(set(task) - _NEUTRAL_KEYS - {"interpreter"})
     if keys:
         problems.append("it sets " + ", ".join(f"`{k}`" for k in keys))
@@ -208,7 +142,11 @@ def _task_problems(task: object, default_type: object) -> list[str]:
 
 
 def _scan_generate_task(root: Path) -> list[Finding]:
-    """K036 — the ``generate`` task exists but is not the standard one."""
+    """K036 — the ``generate`` task exists but is not the SDK command.
+
+    Built without reading suppressions, so an ``ignore[K036]`` comment has no
+    effect: a pull request cannot excuse its own change to the task.
+    """
     text = safe_read_text(root / "pyproject.toml")
     if text is None:
         return []
@@ -219,22 +157,20 @@ def _scan_generate_task(root: Path) -> list[Finding]:
     if not problems:
         return []
     return [
-        make_toml_finding(
+        Finding(
             rule_id="K036",
             file="pyproject.toml",
             line=poe_task_line(text, "generate"),
             column=1,
             message=(
-                "The `generate` poe task is not the standard one: "
+                "The `generate` poe task is not the SDK's: "
                 + "; ".join(problems)
-                + ". Replace it with the task in the SDK's "
-                "docs/guides/pkl-contracts.md (Step 3), which is what the "
-                "freshness gate runs, then run `uv run poe generate` and commit "
-                "what changes. Move anything else the task did into "
-                "contract/app.pkl. "
-                "Suppress with: # conformance: ignore[K036] <reason>"
+                + f'. Replace the whole task with `generate = "{_COMMAND}"`, which '
+                "does what the freshness gate does with the pkl and ruff the SDK "
+                "pins. If it fails with `invalid choice`, bump "
+                "atlan-application-sdk first. Move anything else the task did into "
+                "contract/app.pkl. This rule cannot be suppressed."
             ),
-            suppressions=parse_toml_suppressions(text),
         )
     ]
 

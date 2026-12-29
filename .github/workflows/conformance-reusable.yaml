@@ -463,9 +463,11 @@ jobs:
             # (K004/K005): a hand-edit to atlan.yaml or app/generated/** with no
             # contract/ change must still trigger K.  It also watches Python:
             # K032 reads `@task(pool=)` from app source, so a PR that only
-            # misspells a pool name must still trigger K.
+            # misspells a pool name must still trigger K.  And
+            # `**/pyproject.toml` + `.github/**`: K036 blocks a PR that changes
+            # the `generate` task, K037 one that turns the freshness check off.
             contract-toolkit:
-              - "{contract/**,atlan.yaml,app.yaml,app/generated/**,**/*.py}"
+              - "{contract/**,atlan.yaml,app.yaml,app/generated/**,**/*.py,**/pyproject.toml,.github/**}"
             # S-series (secret hygiene): S001 is 'both'; S002 is APP-scoped.
             security:
               - "**/*.py"

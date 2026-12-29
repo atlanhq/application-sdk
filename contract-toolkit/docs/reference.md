@@ -4640,23 +4640,8 @@ cannot disagree about what "freshly generated" means:
 python contract/templates/merge.py
 ```
 
-Have your `generate` task call the same script, so local and CI agree:
-
-```toml
-[tool.poe.tasks]
-generate.shell = """
-  set -e
-  PKL="$(python -m application_sdk.dev.pkl path)"
-  "$PKL" eval --project-dir contract -m . contract/app.pkl
-  sh contract/post-generate.sh
-  uvx ruff==<version> check --fix --quiet --force-exclude app/generated
-  uvx ruff==<version> format --force-exclude app/generated
-"""
-```
-
-That is the standard task plus the hook line. Take the ruff version from
-[PKL Contracts](https://github.com/atlanhq/application-sdk/blob/main/docs/guides/pkl-contracts.md),
-Step 3.
+The SDK's `generate` command stops when it finds this script, and conformance rule
+K036 blocks any other `generate` task, so a hook cannot be added to a new app.
 
 Wiring the step **only** into a `poe`/`make` task is the trap: it works
 perfectly locally and is silently dropped by every CI regeneration, so the

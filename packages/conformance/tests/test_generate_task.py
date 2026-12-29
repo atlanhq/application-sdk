@@ -19,11 +19,14 @@ from conformance.suite.schema.findings import Finding
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 
-_PKL = 'PKL="$(python -m application_sdk.dev.pkl path)"'
-_EVAL = '"$PKL" eval --project-dir contract -m . contract/app.pkl'
-_CHECK = "uvx ruff==0.17.8 check --fix --quiet --force-exclude app/generated"
-_FORMAT = "uvx ruff==0.17.8 format --force-exclude app/generated"
-_STANDARD = ("set -e", _PKL, _EVAL, _CHECK, _FORMAT)
+_COMMAND = "python -m application_sdk.dev.pkl generate"
+_SPELLED_OUT = (
+    "set -e",
+    'PKL="$(python -m application_sdk.dev.pkl path)"',
+    '"$PKL" eval --project-dir contract -m . contract/app.pkl',
+    "uvx ruff==0.17.8 check --fix --quiet --force-exclude app/generated",
+    "uvx ruff==0.17.8 format --force-exclude app/generated",
+)
 _PLAYGROUND = (
     "npm exec --yes -- @atlanhq/app-playground@3 "
     "install-to app/generated/frontend/static"
@@ -62,55 +65,35 @@ def _k036(tmp_path: Path, pyproject: str) -> list[Finding]:
 @pytest.mark.parametrize(
     "pyproject",
     [
-        _shell_task(*_STANDARD),
-        _shell_task(*_STANDARD, _PLAYGROUND),
-        _shell_task(
-            *_STANDARD,
-            "npx -y @atlanhq/app-playground install-to app/generated/frontend/static",
-        ),
-        _shell_task(*(c.replace("0.17.8", "0.19.1") for c in _STANDARD)),
-        _shell_task(*(c.replace(" --quiet", "") for c in _STANDARD)),
-        _shell_task(*_STANDARD[:-1], _FORMAT + " -q"),
-        _shell_task("set -euo pipefail", *_STANDARD[1:]),
+        _HEADER + f'generate = "{_COMMAND}"\n',
+        _HEADER + f'generate.cmd = "{_COMMAND}"\ngenerate.help = "Regenerate."\n',
+        _HEADER + f'generate = {{ cmd = "{_COMMAND}", help = "Regenerate." }}\n',
+        f'[tool.poe.tasks.generate]\ncmd = "{_COMMAND}"\nhelp = "x"\n',
+        _shell_task(_COMMAND),
+        _shell_task("set -e", _COMMAND),
+        _shell_task("set -e", _COMMAND, _PLAYGROUND),
         _shell_task(
             "# Regenerate everything.",
-            "set -e; " + _PKL,
-            "'${PKL}' eval \\".replace("'", '"'),
-            "  contract/app.pkl --multiple-file-output-path=. \\",
-            "  --project-dir=contract   # one root",
-            _CHECK + "/",
-            _FORMAT,
+            "set -euo pipefail; python  -m \\",
+            "  application_sdk.dev.pkl generate  # one root",
+            "npx -y @atlanhq/app-playground install-to app/generated/frontend/static",
         ),
-        _shell_task(*(c.replace("PKL", "pkl_bin") for c in _STANDARD)),
-        _shell_task(*_STANDARD[:3], "sh contract/post-generate.sh", *_STANDARD[3:]),
-        _HEADER
-        + 'generate = { help = "Regenerate.", interpreter = "bash", shell = """\n'
-        + "\n".join(_STANDARD).replace("\\", "\\\\")
-        + '\n""" }\n',
-        "[tool.poe.tasks.generate]\nhelp = 'x'\nshell = '''\n"
-        + "\n".join(_STANDARD)
-        + "\n'''\n",
-        "[tool.poe]\ndefault_task_type = 'shell'\n[tool.poe.tasks]\ngenerate = '''\n"
-        + "\n".join(_STANDARD)
-        + "\n'''\n",
+        "[tool.poe]\ndefault_task_type = 'shell'\n[tool.poe.tasks]\n"
+        f"generate = '''\nset -e\n{_COMMAND}\n{_PLAYGROUND}\n'''\n",
     ],
     ids=[
         "documented",
-        "playground",
-        "playground-npx",
-        "another-ruff-version",
-        "not-quiet",
-        "quieter",
-        "stricter-set",
-        "same-commands-other-layout",
-        "another-variable-name",
-        "hook-is-reported-elsewhere",
+        "cmd-with-help",
         "inline-table",
         "own-table",
+        "shell",
+        "shell-set-e",
+        "playground",
+        "playground-other-layout",
         "default-task-type-shell",
     ],
 )
-def test_k036_standard_task_passes(tmp_path: Path, pyproject: str) -> None:
+def test_k036_sdk_command_passes(tmp_path: Path, pyproject: str) -> None:
     assert _k036(tmp_path, pyproject) == []
 
 
@@ -125,7 +108,7 @@ def test_k036_standard_task_passes(tmp_path: Path, pyproject: str) -> None:
 def test_k036_accepts_the_task_the_docs_show(tmp_path: Path, rel: str) -> None:
     """The task an author copies from the docs must be the one the rule wants."""
     text = (_REPO_ROOT / rel).read_text(encoding="utf-8")
-    tasks = re.findall(r'^generate\.shell = """\n.*?^"""', text, re.S | re.M)
+    tasks = re.findall(r"^generate\b.*$", text, re.M)
     assert tasks, f"{rel} shows no generate task"
     for task in tasks:
         assert _k036(tmp_path, f"[tool.poe.tasks]\n{task}\n") == []
@@ -139,93 +122,58 @@ def test_k036_accepts_the_task_the_docs_show(tmp_path: Path, rel: str) -> None:
 @pytest.mark.parametrize(
     ("pyproject", "expected"),
     [
-        (_shell_task(*_STANDARD[1:]), "does not run `set -e`"),
+        (_shell_task(*_SPELLED_OUT), f"does not run `{_COMMAND}`"),
+        (_HEADER + 'generate = "make generate"\n', "it runs `make generate`"),
         (
-            _shell_task("set -e", "PKL=pkl", *_STANDARD[2:]),
-            "does not run `PKL=",
+            _HEADER + f'generate = "{_COMMAND} --force"\n',
+            f"it runs `{_COMMAND} --force`",
         ),
         (
-            _shell_task("set -e", _EVAL.replace('"$PKL"', "pkl"), _CHECK, _FORMAT),
-            "also runs `pkl eval --project-dir contract -m . contract/app.pkl`",
+            _HEADER + f'generate = "{_COMMAND} && cp a b"\n',
+            "it runs `",
         ),
         (
-            _shell_task(*_STANDARD[:3], _EVAL, *_STANDARD[3:]),
-            'repeats `"$PKL" eval',
+            _HEADER + 'generate = "python -m application_sdk.dev.pkl path"\n',
+            "it runs `python -m application_sdk.dev.pkl path`",
+        ),
+        (_HEADER + 'generate = "python \'x"\n', "it runs `python 'x`"),
+        (_HEADER + f'generate.sequence = ["{_COMMAND}"]\n', "does not run"),
+        (_HEADER + f'generate = ["{_COMMAND}"]\n', "does not run"),
+        (
+            "[tool.poe]\ndefault_task_type = 'script'\n[tool.poe.tasks]\n"
+            f"generate = '{_COMMAND}'\n",
+            "does not run",
         ),
         (
-            _shell_task(
-                *_STANDARD[:3], '"$PKL" eval -m . contract/creds.pkl', *_STANDARD[3:]
-            ),
-            'also runs `"$PKL" eval -m . contract/creds.pkl`',
-        ),
-        (
-            _shell_task(
-                "set -e", _PKL, _EVAL.replace("-m .", "-m build"), _CHECK, _FORMAT
-            ),
-            'also runs `"$PKL" eval --project-dir contract -m build',
-        ),
-        (
-            _shell_task(*(c.replace("ruff==0.17.8", "ruff") for c in _STANDARD)),
-            "also runs `uvx ruff check",
-        ),
-        (
-            _shell_task(*(c.replace("==0.17.8", "@latest") for c in _STANDARD)),
-            "also runs `uvx ruff@latest check",
-        ),
-        (
-            _shell_task(
-                *(c.replace("app/generated", "app/generated/*.py") for c in _STANDARD)
-            ),
-            "also runs `uvx ruff==0.17.8 check",
-        ),
-        (
-            _shell_task(*(c.replace("--force-exclude ", "") for c in _STANDARD)),
-            "does not run `uvx ruff==<version> check",
-        ),
-        (
-            _shell_task(
-                *(c.replace("--fix", "--fix --select F401") for c in _STANDARD)
-            ),
-            "--select F401",
-        ),
-        (_shell_task(*_STANDARD[:3]), "does not run `uvx ruff==<version> check"),
-        (
-            _shell_task("set -e", "rm -rf app/generated", *_STANDARD[1:]),
-            "also runs `rm -rf app/generated`",
-        ),
-        (
-            _shell_task(*_STANDARD, "cp app/generated/_input.py app/inputs.py"),
+            _shell_task("set -e", _COMMAND, "cp app/generated/_input.py app/inputs.py"),
             "also runs `cp app/generated/_input.py app/inputs.py`",
         ),
         (
-            _shell_task(*_STANDARD, _PLAYGROUND.replace("frontend/static", "../ui")),
+            _shell_task("set -e", _COMMAND, "sh contract/post-generate.sh"),
+            "also runs `sh contract/post-generate.sh`",
+        ),
+        (
+            _shell_task("set -e", _COMMAND, "uvx ruff==0.17.8 format app/generated"),
+            "also runs `uvx ruff==0.17.8 format app/generated`",
+        ),
+        (
+            _shell_task(
+                "set -e", _COMMAND, _PLAYGROUND.replace("frontend/static", "../ui")
+            ),
             "also runs `npm exec",
         ),
+        (_shell_task("set -e", _PLAYGROUND, _COMMAND), "has to come first"),
+        (_shell_task("set -e", _COMMAND, _COMMAND), "only once"),
+        (_shell_task(_COMMAND, _PLAYGROUND), "no `set -e`"),
+        (_shell_task("set -e", f"{_COMMAND} || {_PLAYGROUND}"), "with `||`"),
+        (_shell_task("set -e", f"{_COMMAND} | {_PLAYGROUND}"), "with `|`"),
+        (_shell_task(_COMMAND) + "generate.ignore_fail = true\n", "sets `ignore_fail`"),
         (
-            _shell_task("set -e", _PKL, _EVAL, _FORMAT, _CHECK),
-            "out of order",
+            _HEADER + f'generate = {{ cmd = "{_COMMAND}", cwd = "x" }}\n',
+            "sets `cwd`",
         ),
         (
-            _shell_task("set -e", _PKL, f"{_EVAL} && {_CHECK} && {_FORMAT}"),
-            "joins commands with `&&`",
-        ),
-        (
-            _shell_task("set -e", _PKL, _EVAL, _CHECK + " || true", _FORMAT),
-            "joins commands with `||`",
-        ),
-        (
-            _HEADER
-            + 'generate = "pkl eval --project-dir contract -m . contract/app.pkl"\n',
-            "not a `shell` task",
-        ),
-        (_HEADER + 'generate = "make generate"\n', "not a `shell` task"),
-        (_HEADER + 'generate.sequence = ["_eval", "_format"]\n', "not a `shell` task"),
-        (
-            _shell_task(*_STANDARD) + "generate.ignore_fail = true\n",
-            "sets `ignore_fail`",
-        ),
-        (
-            _shell_task(*_STANDARD) + 'generate.interpreter = "python"\n',
+            _shell_task(_COMMAND) + 'generate.interpreter = "python"\n',
             "runs under the `python` interpreter",
         ),
     ],
@@ -235,7 +183,6 @@ def test_k036_other_tasks_fire(tmp_path: Path, pyproject: str, expected: str) ->
     assert len(findings) == 1
     assert expected in findings[0].message
     assert findings[0].file == "pyproject.toml"
-    assert not findings[0].suppressed
 
 
 @pytest.mark.parametrize(
@@ -267,21 +214,23 @@ def test_k036_malformed_pyproject_is_not_its_concern(tmp_path: Path) -> None:
     assert _k036(tmp_path, "[tool.poe.tasks\n") == []
 
 
-def test_k036_anchors_and_suppresses_on_the_task_line(tmp_path: Path) -> None:
+@pytest.mark.parametrize("directive", ["ignore[K036]", "ignore"])
+def test_k036_cannot_be_suppressed(tmp_path: Path, directive: str) -> None:
+    """A pull request must not be able to excuse its own change to the task."""
     pyproject = (
         _HEADER
         + "start = 'x'\n"
-        + "# conformance: ignore[K036] the toolkit change is tracked\n"
+        + f"# conformance: {directive} we need our own steps\n"
         + 'generate = "make generate"\n'
     )
     (finding,) = _k036(tmp_path, pyproject)
     assert pyproject.splitlines()[finding.line - 1] == 'generate = "make generate"'
-    assert finding.suppressed
+    assert not finding.suppressed
 
 
 def test_k036_long_extra_commands_are_cut(tmp_path: Path) -> None:
     extras = [f"echo {'x' * 80}{i}" for i in range(5)]
-    (finding,) = _k036(tmp_path, _shell_task(*_STANDARD, *extras))
+    (finding,) = _k036(tmp_path, _shell_task("set -e", _COMMAND, *extras))
     assert "and 2 more" in finding.message
     assert "x" * 60 not in finding.message
 

@@ -172,12 +172,12 @@ generate = "python -m application_sdk.dev.pkl generate"
   so, because it would drop that script's edits. Move its steps into the contract
   and delete it.
 
-Conformance rule K036 fails a `generate` task that does anything else. It
-compares the commands, not the text, and accepts any pinned ruff version. The one
-addition it allows is installing the app playground into the git-ignored
-`app/generated/frontend`. Rule K037 fails the settings that turn the output off:
-`emitAtlanYaml`, `emitAppYaml` or `emitGeneratedArtifacts` set to `false`, and
-`check-freshness: false` on the freshness workflow.
+Conformance rule K036 blocks a pull request whose `generate` task is anything
+else, and it cannot be suppressed. The one addition it allows is installing the
+app playground into the git-ignored `app/generated/frontend` afterwards, in a
+`shell` task that starts with `set -e`. Rule K037 blocks the settings that turn
+the output off: `emitAtlanYaml`, `emitAppYaml` or `emitGeneratedArtifacts` set to
+`false`, and `check-freshness: false` on the freshness workflow.
 
 Then run:
 

@@ -75,7 +75,7 @@ description: >
   K034 (the main worker overrides the platform's keda or vpa defaults) is a
   migration rule (autofixable = false): whether an override is deliberate is
   the app owner's call, so the lane hands a brief to a human.
-  K036 (the generate poe task is not the standard one) is a pyproject.toml edit
+  K036 (the generate poe task is not the SDK command) is a pyproject.toml edit
   verified by the test-suite gate, like K012.  K037 (emitAtlanYaml, emitAppYaml
   or emitGeneratedArtifacts set to false, or check-freshness: false on the
   freshness workflow) is a migration rule (autofixable = false): what the
@@ -587,19 +587,11 @@ the way the SDK's checks regenerate them.  **This is a BLOCK-tier finding**.  `c
 
 *Procedure:*
 
-1. Add the standard task.  Copy it from the SDK's `docs/guides/pkl-contracts.md`
-   (Step 3), which carries the current ruff version; do not mirror the repo's
-   `Makefile`:
+1. Add the SDK's command; do not mirror the repo's `Makefile`:
 
    ```
    [tool.poe.tasks]
-   generate.shell = """
-     set -e
-     PKL="$(python -m application_sdk.dev.pkl path)"
-     "$PKL" eval --project-dir contract -m . contract/app.pkl
-     uvx ruff==<version> check --fix --quiet --force-exclude app/generated
-     uvx ruff==<version> format --force-exclude app/generated
-   """
+   generate = "python -m application_sdk.dev.pkl generate"
    ```
 
    Any other task is a K036 finding.  When the `Makefile` evaluates a second
@@ -1341,44 +1333,46 @@ on the line that sets the value: the first pool's `keda` / `vpa` block, or a
 ---
 
 **K036 NonStandardGenerateTask** — the `generate` poe task in `pyproject.toml`
-does not run the standard commands, so its output differs from what CI
-regenerates.  The finding lists the missing and the extra commands.  **This is a
-BLOCK-tier finding**.  `classification = "mechanical"` when every extra command
-only prepares or repeats what the standard task does (see step 1), else
-`"judgment"`.
+is not `python -m application_sdk.dev.pkl generate`, so its output can differ from
+what CI regenerates.  The finding says what the task runs instead.  **This is a
+BLOCK-tier finding and it cannot be suppressed**.  `classification = "mechanical"`
+when the old commands only prepare or repeat what the SDK command does (see step
+1), else `"judgment"`.
 
 *Procedure:*
 
-1. Sort the commands the finding lists as extra.  These go away with no
-   replacement:
-   - `pkl project resolve` and a bare `pkl`: `application_sdk.dev.pkl` returns the
-     pinned pkl, and the lock is refreshed only when the toolkit pin changes;
+1. Sort what the old task runs.  These go away with no replacement:
+   - the standard steps spelled out: `pkl eval` of `contract/app.pkl`, `ruff` over
+     `app/generated`, whatever the version, options or pattern;
+   - `pkl project resolve`: the lock is refreshed only when the toolkit pin
+     changes;
    - `--ca-certificates` and any code that builds a CA bundle: CI does not need it.
-     A developer behind a TLS-inspecting proxy puts the certificate in pkl's own
-     `cacerts` directory (see pkl's CLI documentation), once per machine.  Say so
-     in the pull request;
+     A developer behind a TLS-inspecting proxy puts the certificate in
+     `~/.config/pkl/cacerts/`, once per machine.  Say so in the pull request;
    - `rm -rf app/generated`, `mkdir`, `echo`, and an eval into a scratch folder
-     that is then copied back: the eval writes into place.  Deleting first also
-     deletes the installed playground;
-   - an unpinned `ruff`, `ruff` with `--select`, or `ruff` over a `*.py` pattern.
+     that is then copied back: the command writes into place.
 
    A command that changes what the files contain does not: a copy into
-   `app/generated/` from another folder, a patch script, `make`, a copy of
-   `_input.py` into an app package.  Its effect has to come from
-   `contract/app.pkl` first.  Set `classification = "judgment"`, say which command
-   it is and what it changes, and route to residue.
-2. Replace the whole task with the standard one (K012 step 1).  Keep an
-   `npm exec --yes -- @atlanhq/app-playground@<version> install-to
-   app/generated/frontend/static` line as the last command; drop nothing else
-   silently.  Keep a `sh contract/post-generate.sh` line where it is, between the
-   eval and ruff, while the hook exists.
-3. Run `uv run poe generate`.  If a committed file changes, it was stale or
+   `app/generated/` from another folder, `sh contract/post-generate.sh`, a patch
+   script, `make`, a copy of `_input.py` into an app package.  Its effect has to
+   come from `contract/app.pkl` first.  Set `classification = "judgment"`, say
+   which command it is and what it changes, and route to residue.
+2. Replace the whole task with the one line (K012 step 1).  If the old task
+   installs the app playground, keep that as the last command of a `shell` task:
+
+   ```
+   generate.shell = """
+     set -e
+     python -m application_sdk.dev.pkl generate
+     npm exec --yes -- @atlanhq/app-playground@3 install-to app/generated/frontend/static
+   """
+   ```
+3. Run `uv run poe generate`.  `invalid choice: 'generate'` means the locked SDK is
+   older than the command: route to residue and ask for an
+   `atlan-application-sdk` bump.  If a committed file changes, it was stale or
    hand-edited: read the difference.  A formatting change is expected.  A changed
    value is not: route it to residue with the difference.  Stage `pyproject.toml`
    and the regenerated files.
-4. Suppress only while a tracked toolkit change is needed:
-   `# conformance: ignore[K036] <reason>` on the line that defines the task or the
-   line above, with the ticket in the reason, and route to residue.
 
 ---
 
