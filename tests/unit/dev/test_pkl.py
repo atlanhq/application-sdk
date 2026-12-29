@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import stat
 import urllib.error
+from collections.abc import Iterator
 from pathlib import Path
 from typing import ClassVar
 from unittest.mock import MagicMock, patch
@@ -468,7 +469,7 @@ class TestGenerate:
     FORMAT: ClassVar[list[str]] = [*RUFF, "format", "--force-exclude", "app/generated"]
 
     @pytest.fixture
-    def app(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    def app(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         """An app repo root with a contract and nested generated Python."""
         (tmp_path / "contract").mkdir()
         (tmp_path / "contract" / "app.pkl").write_text("")
@@ -477,8 +478,9 @@ class TestGenerate:
         (generated / "_input.py").write_text("")
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(pkl_mod, "ensure_pkl", lambda: Path("/cache/pkl"))
-        monkeypatch.setattr(pkl_mod.shutil, "which", lambda name: f"/bin/{name}")
-        return tmp_path
+        with private_stdlib(pkl_mod, "shutil") as local_shutil:
+            monkeypatch.setattr(local_shutil, "which", lambda name: f"/bin/{name}")
+            yield tmp_path
 
     @staticmethod
     def _record(monkeypatch: pytest.MonkeyPatch, *codes: int) -> list[list[str]]:
@@ -546,8 +548,9 @@ class TestGenerate:
     def test_fails_before_writing_anything_without_uvx(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        monkeypatch.setattr(pkl_mod.shutil, "which", lambda name: None)
         calls = self._record(monkeypatch)
-        assert pkl_mod.main(["generate"]) == 1
+        with private_stdlib(pkl_mod, "shutil") as local_shutil:
+            monkeypatch.setattr(local_shutil, "which", lambda name: None)
+            assert pkl_mod.main(["generate"]) == 1
         assert calls == []
         assert "uvx not found" in capsys.readouterr().err
