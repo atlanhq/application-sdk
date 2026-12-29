@@ -2079,9 +2079,10 @@ credentialEventRouting = new EventRouting {
   `extra` section, which is created if there are no `credentialSharedExtraFields`.
 - **Unchanged:** the visible form, `_input.py`, the manifest and
   `_e2e_credential.py`, whose body has no event fields.
-- **Refused:** a credential not stored as `event` (`credentialConnectorTypeDefault`,
-  or `credentialConnectorType` when that is unset); a shared extra field named
-  `events`; `credentialUrlGroup`; a contract that emits no primary credential config.
+- **Refused:** `credentialConnectorTypeDefault` other than `"event"`, because that
+  default is what the form stores (`credentialConnectorType` alone sets only the
+  envelope); a shared extra field named `events`; `credentialUrlGroup`; a contract
+  that emits no primary credential config.
 - **Caveats:** a credential keeps the values it was created with, so changing
   `topic` or `urlPath` does not move existing connections. This neither creates the
   topic nor subscribes the app to it; that is `events`.

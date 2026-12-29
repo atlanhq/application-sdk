@@ -697,6 +697,7 @@ credentialSharedExtraPosition: SharedExtraPosition = "afterAuthOptions"
 ///
 /// ```pkl
 /// credentialConnectorType = "event"
+/// credentialConnectorTypeDefault = "event"
 /// credentialEventRouting = new EventRouting {
 ///   urlPath = "/events/openlineage/spark/api/v1/lineage"
 ///   topic = "openlineage_spark"
@@ -710,9 +711,9 @@ credentialSharedExtraPosition: SharedExtraPosition = "afterAuthOptions"
 /// `events.topic` and `events.urlPath` in its `extra`, which the tenant's event
 /// proxy reads to build its URL-to-topic routes.
 ///
-/// Refused when the credential would not be stored as an `event` one (the proxy
-/// ignores every other connector type): `credentialConnectorTypeDefault`, or
-/// `credentialConnectorType` when that is unset, must be `"event"`. Also refused
+/// Refused unless `credentialConnectorTypeDefault` is `"event"`: the proxy
+/// ignores other credentials, and that default is what the form stores
+/// (`credentialConnectorType` alone sets only the envelope). Also refused
 /// with a `credentialSharedExtraFields` field named `events`, with
 /// `credentialUrlGroup`, and when no primary credential config is emitted.
 ///
@@ -2115,8 +2116,9 @@ class EventRouting {
   /// exactly, so it must equal the path the source is configured with.
   urlPath: String(matches(Regex(#"/[^\s?#]+"#)))
 
-  /// Kafka topic the proxy writes the events to.
-  topic: String(matches(Regex(#"[A-Za-z0-9._-]+"#)))
+  /// Kafka topic the proxy writes the events to. Must be a valid topic name: up
+  /// to 249 letters, digits, `.`, `_` and `-`, and not `.` or `..`.
+  topic: String(matches(Regex(#"[A-Za-z0-9._-]{1,249}"#)), this != ".", this != "..")
 
   /// Whether lineage may point at assets Atlan has not cataloged, shown as
   /// partial assets. Default `true`, which is also what the event processors
@@ -4541,7 +4543,6 @@ local function hasSharedExtra(c: CredentialConfig): Boolean =
 /// Refuse event routing the event proxy would never read, or that another part
 /// of the form would overwrite.
 local function eventRoutingCheck(c: CredentialConfig, urlGroup: AdvancedJDBCUrlGroup?, label: String): Any =
-  let (storedType = c.connectorTypeDefault ?? c.connectorType ?? "rest")
   if (c.eventRouting == null) null
   else if (urlGroup != null)
     throw("\(label): credentialEventRouting cannot be combined with credentialUrlGroup. The JDBC "
@@ -4550,10 +4551,14 @@ local function eventRoutingCheck(c: CredentialConfig, urlGroup: AdvancedJDBCUrlG
   else if (c.sharedExtraFields.toList().any((f) -> f.name == eventsGroupName))
     throw("\(label): the event routing and the shared extra field `\(eventsGroupName)` both write "
       + "`extra.\(eventsGroupName)`. Remove the field; the routing renders all of it.")
-  else if (storedType != "event")
-    throw("\(label): event routing needs an event credential, but this one is stored with connector "
-      + "type \"\(storedType)\", which the event proxy ignores. Set credentialConnectorType = \"event\" "
-      + "(and credentialConnectorTypeDefault, if set).")
+  // Only the hidden `connectorType` property's default reaches the stored
+  // credential; the envelope's `defaultConnectorType` does not.
+  else if (c.connectorTypeDefault != "event")
+    throw("\(label): event routing needs the form to store the credential with connector type \"event\", "
+      + "but the default of its hidden `connectorType` property is "
+      + (if (c.connectorTypeDefault == null) "not set" else "\"\(c.connectorTypeDefault)\"")
+      + ". The event proxy ignores other credentials. Set credentialConnectorTypeDefault = \"event\" "
+      + "(CredentialConfig.connectorTypeDefault on an additional config).")
   else null
 
 /// The hidden `extra.events` group. The frontend stores each field as

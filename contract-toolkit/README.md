@@ -211,7 +211,7 @@ two and the `full` example the third. See
 that pushes events to Atlan, such as an OpenLineage producer. It stores the URL
 path the source posts to (`urlPath`) and the Kafka topic its events go to
 (`topic`) as a hidden `extra.events` group, which the tenant's event proxy reads.
-The credential must be an `"event"` one, or evaluation fails. Default: unset, and
+It needs `credentialConnectorTypeDefault = "event"`, or evaluation fails. Default: unset, and
 output is unchanged. See
 [Event routing](docs/reference.md#credentialeventrouting--credentialconfigeventrouting).
 
