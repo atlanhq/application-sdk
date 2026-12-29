@@ -1,0 +1,17 @@
+# CI-only: serve the handler routes on the SDR worker under test.
+#
+# Applied only when the sdr-e2e composite's `serve-handler-routes` input is
+# true. A Self-Deployed Runtime worker answers only health, readiness, /metrics
+# and loopback Dapr callbacks, on a customer's machine and in e2e alike. A suite
+# that must drive the worker over HTTP opts out of that here: the launcher is
+# mounted from the runner, so nothing in the SDK or the published image can turn
+# the routes on.
+#
+# GITHUB_ACTION_PATH is the sdr-e2e action's directory, set by GitHub Actions on
+# every step of a composite action.
+
+services:
+  atlan-app:
+    volumes:
+      - ${GITHUB_ACTION_PATH}/handler-routes:/sdr-e2e/handler-routes:ro
+    entrypoint: ["sh", "/sdr-e2e/handler-routes/entrypoint.sh"]

@@ -303,6 +303,15 @@ on:
           subscribe to `labeled`; the current scaffold passes false, because
           e2e is a `/e2e` comment now and a stale label must not start e2e in
           the PR's own run. Removed once the fleet has resynced.
+      serve-handler-routes:
+        required: false
+        type: boolean
+        default: false
+        description: |
+          Serve the SDR worker's handler routes over HTTP in the e2e job —
+          forwarded to the sdr-e2e action's input of the same name. Default
+          false: e2e tests the worker as customers run it, reachable only
+          through Temporal. CI-only; the SDK has no setting for this.
       two-store:
         required: false
         type: boolean
@@ -1518,6 +1527,7 @@ jobs:
       lfs: ${{ inputs.lfs }}
       private-git-deps: ${{ inputs.private-git-deps }}
       runtime-sdk-ref: ${{ inputs.runtime-sdk-ref }}
+      serve-handler-routes: ${{ inputs.serve-handler-routes }}
       two-store: ${{ inputs.two-store }}
       e2e-matrix: ${{ needs.discover-e2e.outputs.matrix }}
       e2e-cloud-matrix: ${{ needs.discover-e2e.outputs.cloud-matrix }}

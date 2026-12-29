@@ -152,20 +152,15 @@ class TestRunCombinedMode:
         combined_patches["close_infra"].assert_awaited_once()
 
     @pytest.mark.parametrize(
-        ("upload", "opt_in", "served"),
-        [
-            ("false", None, True),
-            ("true", None, False),
-            ("true", "true", True),
-        ],
-        ids=["non-sdr", "sdr", "sdr-opted-in"],
+        ("upload", "served"),
+        [("false", True), ("true", False)],
+        ids=["non-sdr", "sdr"],
     )
-    async def test_sdr_worker_serves_no_handler_route_unless_opted_in(
+    async def test_sdr_worker_serves_no_handler_route(
         self,
         combined_patches,
         monkeypatch: pytest.MonkeyPatch,
         upload: str,
-        opt_in: str | None,
         served: bool,
     ) -> None:
         """An SDR worker serves health, readiness and loopback Dapr callbacks only.
@@ -174,10 +169,6 @@ class TestRunCombinedMode:
         since the Dapr callbacks trust a loopback peer.
         """
         monkeypatch.setenv("ENABLE_ATLAN_UPLOAD", upload)
-        if opt_in is None:
-            monkeypatch.delenv("ATLAN_ENABLE_SDR_HANDLER_ROUTES", raising=False)
-        else:
-            monkeypatch.setenv("ATLAN_ENABLE_SDR_HANDLER_ROUTES", opt_in)
 
         with patch("uvicorn.Config") as uvicorn_config:
             await run_combined_mode(

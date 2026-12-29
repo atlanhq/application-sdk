@@ -246,3 +246,43 @@ def test_main_full_dag_flag(tmp_path: Path, capsys) -> None:
     assert rc == 0
     out = capsys.readouterr().out
     assert out.strip() == f"files=-f {base} -f {sdk} -f {full_dag}"
+
+
+def test_handler_routes_sits_above_app_overlay_below_two_store(tmp_path: Path) -> None:
+    # It replaces the container entrypoint, so an app overlay must not undo it.
+    overlay = tmp_path / "app-overlay.yaml"
+    overlay.write_text("services: {}")
+
+    files = build_compose_files(
+        Path("base"),
+        Path("sdk"),
+        str(overlay),
+        "",
+        two_store=True,
+        two_store_compose=Path("two-store"),
+        handler_routes=True,
+        handler_routes_compose=Path("handler-routes"),
+    )
+
+    assert files == ["base", "sdk", str(overlay), "handler-routes", "two-store"]
+
+
+def test_handler_routes_requires_compose_path() -> None:
+    with pytest.raises(ValueError, match="handler_routes_compose is required"):
+        build_compose_files(
+            Path("a"), Path("b"), "", "", two_store=False, handler_routes=True
+        )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("true", "files=-f a -f b -f routes"), ("false", "files=-f a -f b")],
+)
+def test_main_handler_routes_flag(
+    value: str, expected: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    argv = ["--base-compose", "a", "--sdk-compose", "b"]
+    argv += ["--handler-routes", value, "--handler-routes-compose", "routes"]
+
+    assert main(argv) == 0
+    assert capsys.readouterr().out.strip() == expected

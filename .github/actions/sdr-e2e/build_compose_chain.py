@@ -11,7 +11,10 @@ Layering order (later files win on conflicting keys):
      override it.
   4. optional app-level overlay (explicit ``compose-overlay`` input, else the
      ``<sdr-config-dir>/docker-compose.ci.yml`` convention)
-  5. two-store overlay (``docker-compose.two-store.yml``), only when two-store
+  5. handler-routes overlay (``docker-compose.handler-routes.yml``), only when a
+     suite asks for the SDR worker's handler routes over HTTP. Above the app
+     overlay because it replaces the container entrypoint.
+  6. two-store overlay (``docker-compose.two-store.yml``), only when two-store
      mode is enabled — applied LAST so ``ENABLE_ATLAN_UPLOAD`` /
      ``ATLAN_DEPLOYMENT_ARTIFACT_DUAL_WRITE`` always win over anything an app
      overlay might set.
@@ -39,6 +42,8 @@ def build_compose_files(
     two_store_compose: Path | None = None,
     full_dag: bool = False,
     full_dag_compose: Path | None = None,
+    handler_routes: bool = False,
+    handler_routes_compose: Path | None = None,
 ) -> list[str]:
     """Return the ordered list of docker compose file paths to layer.
 
@@ -46,10 +51,10 @@ def build_compose_files(
     they arrive from GitHub Actions inputs/env — empty means "not set",
     not "a file named ''".
 
-    Raises ``ValueError`` if *two_store* is true but *two_store_compose*
-    wasn't supplied, or if *full_dag* is true but *full_dag_compose* wasn't
-    supplied — both overlays are SDK-owned and always expected to exist, so a
-    missing path here is a caller bug, not a per-app condition.
+    Raises ``ValueError`` if *two_store*, *full_dag* or *handler_routes* is true
+    but its compose path wasn't supplied — these overlays are SDK-owned and
+    always expected to exist, so a missing path here is a caller bug, not a
+    per-app condition.
     """
     files = [str(base_compose), str(sdk_compose)]
 
@@ -63,6 +68,13 @@ def build_compose_files(
     )
     if overlay and Path(overlay).is_file():
         files.append(overlay)
+
+    if handler_routes:
+        if handler_routes_compose is None:
+            raise ValueError(
+                "handler_routes_compose is required when handler_routes=True"
+            )
+        files.append(str(handler_routes_compose))
 
     if two_store:
         if two_store_compose is None:
@@ -109,6 +121,18 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         default=None,
         help="Path to docker-compose.full-dag.yml; required when --full-dag=true.",
     )
+    parser.add_argument(
+        "--handler-routes",
+        choices=("true", "false"),
+        default="false",
+        help="Serve the SDR worker's handler routes over HTTP (default: false).",
+    )
+    parser.add_argument(
+        "--handler-routes-compose",
+        type=Path,
+        default=None,
+        help="Path to docker-compose.handler-routes.yml; required when --handler-routes=true.",
+    )
     return parser.parse_args(argv)
 
 
@@ -116,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(sys.argv[1:] if argv is None else argv)
     two_store = args.two_store == "true"
     full_dag = args.full_dag == "true"
+    handler_routes = args.handler_routes == "true"
 
     try:
         files = build_compose_files(
@@ -127,6 +152,8 @@ def main(argv: list[str] | None = None) -> int:
             two_store_compose=args.two_store_compose,
             full_dag=full_dag,
             full_dag_compose=args.full_dag_compose,
+            handler_routes=handler_routes,
+            handler_routes_compose=args.handler_routes_compose,
         )
     except ValueError as exc:
         print(f"::error::{exc}", file=sys.stderr)
@@ -135,6 +162,11 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Effective compose chain: {' '.join(files)}", file=sys.stderr)
     if full_dag:
         print("full-DAG mode: inserted docker-compose.full-dag.yml", file=sys.stderr)
+    if handler_routes:
+        print(
+            "handler routes on: added docker-compose.handler-routes.yml",
+            file=sys.stderr,
+        )
     if two_store:
         print("two-store mode: appended docker-compose.two-store.yml", file=sys.stderr)
     print(f"files={_compose_flags(files)}")

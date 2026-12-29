@@ -825,8 +825,8 @@ async def _run_worker_runtime(
     )
     _log_registrations()
 
-    # A Self-Deployed Runtime worker serves no handler route over HTTP unless
-    # opted in: none has auth, and production reaches it through Temporal.
+    # A Self-Deployed Runtime worker serves no handler route over HTTP: none
+    # has auth, and production reaches it through Temporal.
     serve_handler_routes = _sdk_env.sdr_handler_routes_enabled()
     uvicorn_server = (
         _build_uvicorn_server(

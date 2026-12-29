@@ -394,7 +394,7 @@ A Self-Deployed Runtime (SDR) worker runs in combined mode with `ENABLE_ATLAN_UP
 - `/health`, `/server/health`, `/ready`, `/server/ready` (the orchestrator's probes) and `/metrics`, to any peer;
 - the Dapr callbacks (`/dapr/subscribe`, `/events/v1/*`, `/subscriptions/v1/*`), to a loopback peer only, which is the embedded `daprd`.
 
-Every other path, the `Handler` routes above included, answers 404, and Uvicorn's proxy headers are off so a request cannot claim a loopback address through `X-Forwarded-For`. `ATLAN_ENABLE_SDR_HANDLER_ROUTES=true` serves them again. The SDK's SDR e2e stack and `run_dev_combined()` set it, because they drive the worker over HTTP; a customer deployment never should. Handler mode and non-SDR combined mode are unaffected. See [configuration](../configuration.md).
+Every other path, the `Handler` routes above included, answers 404, and Uvicorn's proxy headers are off so a request cannot claim a loopback address through `X-Forwarded-For`. No setting turns them back on. Two things outside a deployment serve them with `ENABLE_ATLAN_UPLOAD=true`: the local dev server, `run_dev_combined()`, and an SDR e2e run whose `tests.yaml` passes `serve-handler-routes: true`, which mounts a CI-only launcher. Prefer testing an SDR worker through Temporal, as production reaches it. Handler mode and non-SDR combined mode are unaffected.
 
 To define a custom handler using the convention-based approach:
 

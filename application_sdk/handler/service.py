@@ -49,7 +49,6 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel as PydanticBaseModel
 
 from application_sdk import _deprecation
-from application_sdk._env import SDR_HANDLER_ROUTES_ENV
 from application_sdk._env import dev_local_vault_enabled as _dev_local_vault_enabled
 from application_sdk._runtime.offload import (  # also re-exported (served here before object_routes)
     run_in_thread,
@@ -1517,9 +1516,7 @@ def create_app_handler_service(
     if ENABLE_MCP and app_name and not serve_handler_routes:
         logger.warning(
             "ENABLE_MCP is set but the handler routes are off on this "
-            "Self-Deployed Runtime worker, so the MCP server is not mounted. "
-            "Set %s=true to serve them",
-            SDR_HANDLER_ROUTES_ENV,
+            "Self-Deployed Runtime worker, so the MCP server is not mounted"
         )
     elif ENABLE_MCP and app_name:
         try:
@@ -1766,9 +1763,7 @@ def create_app_handler_service(
     else:
         logger.info(
             "Self-Deployed Runtime: serving only health, readiness, /metrics "
-            "and loopback Dapr callbacks over HTTP; the handler routes are off. "
-            "Set %s=true to serve them",
-            SDR_HANDLER_ROUTES_ENV,
+            "and loopback Dapr callbacks over HTTP; the handler routes are off"
         )
 
     # FND-3334: the setup form's SageV2 warmup flag and the handler must agree.

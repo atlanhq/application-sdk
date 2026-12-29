@@ -3,9 +3,9 @@
 Every SDR container runs in combined mode, and none of the handler routes has
 auth. Production reaches an SDR worker only through Temporal, so in SDR mode
 (``ENABLE_ATLAN_UPLOAD``) the worker serves health, readiness and ``/metrics``,
-and the Dapr callbacks answer only the embedded ``daprd`` over loopback. The
-handler routes come back on ``ATLAN_ENABLE_SDR_HANDLER_ROUTES``, which the SDK's
-SDR e2e stack sets.
+and the Dapr callbacks answer only the embedded ``daprd`` over loopback. No
+setting brings the handler routes back; only the local dev server and the sdr-e2e
+action's CI-only launcher do.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from application_sdk._env import SDR_HANDLER_ROUTES_ENV, sdr_handler_routes_enabled
+from application_sdk._env import sdr_handler_routes_enabled
 from application_sdk.handler.contracts import EventTriggerConfig, SubscriptionConfig
 from application_sdk.handler.event_routes import (
     EventRoutesSource,
@@ -83,35 +83,18 @@ def _paths(app: FastAPI) -> set[str]:
     return {path for route in app.routes if (path := getattr(route, "path", None))}
 
 
-class TestSdrHandlerRoutesEnabled:
-    @pytest.mark.parametrize(
-        ("upload", "opt_in", "expected"),
-        [
-            (None, None, True),
-            ("false", "false", True),
-            ("true", None, False),
-            ("true", "", False),
-            ("true", "false", False),
-            ("true", "true", True),
-        ],
-    )
-    def test_off_only_in_sdr_mode_without_the_opt_in(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        upload: str | None,
-        opt_in: str | None,
-        expected: bool,
-    ) -> None:
-        for name, value in (
-            ("ENABLE_ATLAN_UPLOAD", upload),
-            (SDR_HANDLER_ROUTES_ENV, opt_in),
-        ):
-            if value is None:
-                monkeypatch.delenv(name, raising=False)
-            else:
-                monkeypatch.setenv(name, value)
+@pytest.mark.parametrize(
+    ("upload", "expected"), [(None, True), ("false", True), ("true", False)]
+)
+def test_handler_routes_are_off_only_in_sdr_mode(
+    monkeypatch: pytest.MonkeyPatch, upload: str | None, expected: bool
+) -> None:
+    if upload is None:
+        monkeypatch.delenv("ENABLE_ATLAN_UPLOAD", raising=False)
+    else:
+        monkeypatch.setenv("ENABLE_ATLAN_UPLOAD", upload)
 
-        assert sdr_handler_routes_enabled() is expected
+    assert sdr_handler_routes_enabled() is expected
 
 
 class TestRestrictedService:
@@ -175,7 +158,7 @@ class TestRestrictedService:
 
 
 class TestDefaultService:
-    """Outside SDR, or with the opt-in, the service is unchanged."""
+    """Outside SDR, or on the dev server, the service is unchanged."""
 
     def test_serves_every_handler_route(self) -> None:
         paths = _paths(_service(serve_handler_routes=True))

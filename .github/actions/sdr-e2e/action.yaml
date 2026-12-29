@@ -266,6 +266,17 @@ inputs:
       Leave "false" (default) for the pure-SDR / worker-up pipelines.
     required: false
     default: "false"
+  serve-handler-routes:
+    description: |
+      Serve the handler routes (auth, check, start, ...) on the SDR worker under
+      test. "false" (default) tests the worker as customers run it: health,
+      readiness, /metrics and loopback Dapr callbacks only. Set "true" only for
+      a suite that must drive the worker over HTTP and cannot go through
+      Temporal. Mounts a CI-only launcher (docker-compose.handler-routes.yml);
+      the SDK itself has no setting for this. Needs the app-runtime-base
+      entrypoint.
+    required: false
+    default: "false"
   extra-env:
     description: |
       JSON object of extra environment variables to export before the secrets
@@ -622,7 +633,7 @@ runs:
           --two-store "${TWO_STORE}"
 
     # Order: configurator-generated base → SDK CI overrides → optional app
-    # layer → two-store overlay (only when enabled, always last — see
+    # layer → handler-routes (opt-in) → two-store overlay (only when enabled, always last — see
     # build_compose_chain.py). Branching logic lives in the tested script
     # per docs/standards/ci.md; this step is straight-line.
     - name: Build compose -f chain
@@ -633,6 +644,7 @@ runs:
         APP_COMPOSE: ${{ inputs.compose-overlay }}
         TWO_STORE: ${{ inputs.enable-two-store }}
         FULL_DAG: ${{ inputs.full-dag }}
+        HANDLER_ROUTES: ${{ inputs.serve-handler-routes }}
       run: |
         OUT=$(python3 "$SDR_E2E_ROOT/build_compose_chain.py" \
           --base-compose ci-deploy/docker-compose.yaml \
@@ -642,7 +654,9 @@ runs:
           --two-store "${TWO_STORE}" \
           --two-store-compose "$SDR_E2E_ROOT/docker-compose.two-store.yml" \
           --full-dag "${FULL_DAG}" \
-          --full-dag-compose "$SDR_E2E_ROOT/docker-compose.full-dag.yml")
+          --full-dag-compose "$SDR_E2E_ROOT/docker-compose.full-dag.yml" \
+          --handler-routes "${HANDLER_ROUTES}" \
+          --handler-routes-compose "$SDR_E2E_ROOT/docker-compose.handler-routes.yml")
         echo "$OUT" >> "$GITHUB_OUTPUT"
 
     # GH-runner docker bridges have no global IPv6 routing, but
