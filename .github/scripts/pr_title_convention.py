@@ -73,18 +73,14 @@ LOCK_DERIVED_PATHS = frozenset(
 
 # Files a renovate.json regex manager rewrites when it moves a dependency pin
 # that lives outside any manifest: the ruff the contract freshness gate formats
-# generated Python with, and the docs that show that pin (FND-6530). Like the
-# lock-derived files they are dependency files only beside a manifest/lock
-# (and zone-neutral there otherwise), so the `ruff` group's PR stays a chore rather than reading as
-# a contract-toolkit core change because it edits the toolkit README.
+# generated Python with, in CI and in the SDK command apps run (FND-6530,
+# FND-6590). Like the lock-derived files they are dependency files only beside a
+# manifest/lock.
 # test_renovate_generated_ruff_manager.py keeps this in step with renovate.json.
 RENOVATE_PIN_PATHS = frozenset(
     {
         ".github/scripts/pkl_contract_layout.py",
         "application_sdk/pkl_version.py",
-        "docs/guides/pkl-contracts.md",
-        "contract-toolkit/README.md",
-        ".claude/skills/make-contract/SKILL.md",
     }
 )
 

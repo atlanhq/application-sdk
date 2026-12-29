@@ -1038,13 +1038,7 @@ dev = [
 ]
 
 [tool.poe.tasks]
-generate.shell = """
-  set -e
-  PKL="$(python -m application_sdk.dev.pkl path)"
-  "$PKL" eval --project-dir contract -m . contract/app.pkl
-  uvx ruff==0.17.8 check --fix --quiet --force-exclude app/generated
-  uvx ruff==0.17.8 format --force-exclude app/generated
-"""
+generate = "python -m application_sdk.dev.pkl generate"
 ```
 
 Use exactly this task. It is the one in the SDK's
@@ -1055,10 +1049,10 @@ run the SDK-pinned `pkl eval` and then ruff on the generated Python. None of
 them runs the app's own task, so a task that does anything else produces
 output those checks report as stale.
 
-- **The pinned Pkl.** `python -m application_sdk.dev.pkl path` prints the Pkl
-  build the installed SDK pins (it downloads it on first use). A bare `pkl`
-  is whatever is on `PATH`, and Pkl syntax accepted by one release is
-  rejected by another.
+- **No versions in the app.** `python -m application_sdk.dev.pkl generate` runs
+  the Pkl and ruff builds the installed SDK pins (it downloads Pkl on first
+  use), so bumping the SDK moves both. A bare `pkl` is whatever is on `PATH`, and
+  Pkl syntax accepted by one release is rejected by another.
 - **No resolve step.** The task evaluates against the committed
   `contract/PklProject.deps.json`, as the checks do. Run
   `pkl project resolve contract` only after you change `contract/PklProject`,
@@ -1067,19 +1061,15 @@ output those checks report as stale.
   every app repo documents.
 - **Commit everything it writes**, and check `git status --short` is empty
   afterwards.
-- **`set -e`, pinned ruff, the whole folder.** `set -e` makes a failed eval
-  fail the task instead of being hidden by the ruff commands after it. Ruff is
-  pinned to the version the SDK's regeneration uses (`GENERATED_RUFF_VERSION`
-  in `.github/scripts/pkl_contract_layout.py`). It is given `app/generated`,
-  not `app/generated/*.py`, because a bundle writes its Python in
-  per-entrypoint subfolders.
+- **It stops at the first failure**, so a contract that does not evaluate is never
+  reported as success.
 - **Nothing after it.** Do not copy, move, patch or delete what the eval
   wrote. A step the SDK's regeneration does not run is dropped from every
-  artifact CI builds and tests. The one step it does run is
-  `contract/post-generate.sh`, after the eval and before ruff: an app that
-  still has one adds `sh contract/post-generate.sh` after the eval line until
-  the hook is removed. Do not add one to a new app; hooks are being removed
-  from the fleet and their steps moved into the contract.
+  artifact CI builds and tests. The command refuses to run in an app that still
+  has a `contract/post-generate.sh`; move that script's steps into the contract
+  and delete it.
+- **`invalid choice: 'generate'`** means the installed SDK is older than the
+  command. Bump `atlan-application-sdk`.
 
 Avoid the older per-app variant that evals into a subfolder and copies `*.json`
 up: outputs it doesn't copy (`_input.py`, `atlan.yaml`, nested entrypoint dirs)
