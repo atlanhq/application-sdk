@@ -44,7 +44,7 @@ Suppress a finding on the violating line or the line directly above it:
 | [K033](#k033) | `UnusedWorkerPool` | `warn` | `app` | `contract-toolkit` | — | 0.62.0 |
 | [K034](#k034) | `WorkerScalingOverride` | `block` | `app` | `contract-toolkit` | — | 0.63.0 |
 | [K035](#k035) | `ToolkitBelowFloor` | `block` | `app` | `contract-toolkit` | — | 0.67.0 |
-| [K038](#k038) | `PostGenerateHook` | `block` | `app` | `contract-toolkit` | — | 0.70.0 |
+| [K038](#k038) | `PostGenerateHook` | `block` | `app` | `contract-toolkit` | — | 0.71.0 |
 
 ---
 
@@ -1933,7 +1933,7 @@ comment-only line directly above it) only while a tracked migration keeps the ap
 
 ## K038 — `PostGenerateHook` {#k038}
 
-**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.70.0
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.71.0
 
 > A post-generate hook or script changes the contract's generated files after pkl eval
 

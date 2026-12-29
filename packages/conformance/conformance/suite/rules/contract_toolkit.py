@@ -2742,7 +2742,7 @@ RULES: tuple[RuleDefinition, ...] = (
         # Not autofixable: each step maps to a different toolkit feature, and a step
         # with no equivalent is a toolkit request, not an app edit.
         autofixable=False,
-        since="0.70.0",
+        since="0.71.0",
         orthogonal_gate="pkl-eval",
         rationale=(
             "A hook makes the generated files something the contract does not "
