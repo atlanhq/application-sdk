@@ -826,7 +826,7 @@ async def test_delete_returns_false_on_404() -> None:
     store = MagicMock()
     with patch(
         "application_sdk.storage.ops.obstore.delete_async",
-        new=AsyncMock(side_effect=RuntimeError("status code: 404 Not Found")),
+        new=AsyncMock(side_effect=FileNotFoundError("k")),
     ):
         assert await delete("k", store, normalize=False) is False
 
@@ -835,7 +835,7 @@ async def test_exists_returns_false_on_404() -> None:
     store = MagicMock()
     with patch(
         "application_sdk.storage.ops.obstore.head_async",
-        new=AsyncMock(side_effect=RuntimeError("not found")),
+        new=AsyncMock(side_effect=FileNotFoundError("k")),
     ):
         assert await exists("k", store, normalize=False) is False
 
@@ -889,7 +889,7 @@ async def test_download_file_translates_404_to_not_found(tmp_path) -> None:
     with (
         patch(
             "application_sdk.storage.ops.obstore.get_async",
-            new=AsyncMock(side_effect=RuntimeError("Key not found")),
+            new=AsyncMock(side_effect=FileNotFoundError("k")),
         ),
         pytest.raises(StorageNotFoundError),
     ):

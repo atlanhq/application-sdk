@@ -75,7 +75,12 @@ _GCS_CLIENT_ERROR = "Client error with status 403 Forbidden: <Code>AccessDenied<
             404,
             "ContainerNotFound",
         ),
-        (RuntimeError(_NO_SUCH_KEY), StorageFailureKind.NOT_FOUND, 404, "NoSuchKey"),
+        (
+            FileNotFoundError(_NO_SUCH_KEY),
+            StorageFailureKind.NOT_FOUND,
+            404,
+            "NoSuchKey",
+        ),
         (FileNotFoundError("k"), StorageFailureKind.NOT_FOUND, None, None),
         (
             obstore.exceptions.NotFoundError("k"),
@@ -111,10 +116,10 @@ def test_the_gateway_no_route_404_is_never_a_missing_object() -> None:
 
 
 def test_a_missing_container_is_not_read_as_a_missing_object() -> None:
-    """Its text also matches the not-found fallback; the container rule wins."""
-    assert is_not_found(RuntimeError(_CONTAINER_MISSING))
+    """obstore types it as not-found too; the container rule wins."""
+    assert is_not_found(FileNotFoundError(_CONTAINER_MISSING))
     assert (
-        classify_storage_failure(RuntimeError(_CONTAINER_MISSING)).kind
+        classify_storage_failure(FileNotFoundError(_CONTAINER_MISSING)).kind
         is StorageFailureKind.AZURE_CONTAINER_MISSING
     )
 
@@ -137,7 +142,7 @@ def test_the_worker_routes_through_the_same_table() -> None:
         "1005",
     )
     assert _ops_seam._is_gateway_no_route(RuntimeError(_NO_ROUTE))
-    assert _ops_errors._is_not_found(RuntimeError(_NO_SUCH_KEY))
+    assert _ops_errors._is_not_found(FileNotFoundError(_NO_SUCH_KEY))
     assert _ops_seam._GATEWAY_NO_ROUTE_RETRY_DELAYS == GATEWAY_NO_ROUTE_RETRY_DELAYS
     assert integrity.sidecar_key("a/b.csv") == "a/b.csv.sha256"
     assert integrity.SIDECAR_SUFFIX == _storage_classify.SIDECAR_SUFFIX

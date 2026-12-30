@@ -163,13 +163,13 @@ def _is_obstore_not_found_class(exc: BaseException) -> bool:
 def is_not_found(exc: BaseException) -> bool:
     """True when *exc* says the requested object is missing.
 
-    Recognises the built-in :class:`FileNotFoundError` (what current obstore
-    raises) and ``obstore.exceptions.NotFoundError`` (older obstore). For any
-    other error the parsed HTTP status decides; its text is read only when it
-    has no status (S3's per-key ``NoSuchKey`` in a bulk delete). The digits
-    ``404`` alone never decide: the text quotes the object key and the request
-    id. The gateway's "no Route matched" 404 is excluded first: the key is not
-    missing, the serving gateway instance has not loaded its routes.
+    The error class decides: the built-in :class:`FileNotFoundError` (what
+    current obstore raises) or ``obstore.exceptions.NotFoundError`` (older
+    obstore). The one text it reads is S3's per-key ``NoSuchKey`` code, which a
+    bulk delete reports in a generic error. Nothing else in the text counts: it
+    quotes the object key, the request id and credential failures. The gateway's
+    "no Route matched" 404 is excluded first: the key is not missing, the
+    serving gateway instance has not loaded its routes.
 
     A missing bucket or container also answers 404, which this cannot tell
     apart from a missing object. A caller that must (the host's config read)
@@ -180,16 +180,7 @@ def is_not_found(exc: BaseException) -> bool:
         return False
     if isinstance(exc, FileNotFoundError) or _is_obstore_not_found_class(exc):
         return True
-    http_status, _ = http_evidence(exc)
-    if http_status is not None:
-        return http_status == 404
-    msg = str(exc).lower()
-    return (
-        "not found" in msg
-        or "no such file" in msg
-        or "does not exist" in msg
-        or "key not found" in msg
-    )
+    return "(code: NoSuchKey)" in str(exc)
 
 
 # --- the table --------------------------------------------------------------------
@@ -221,7 +212,7 @@ class StorageFailure:
 
 # Order is load-bearing: each rule is exact, so a broader one reaching a
 # failure first could only lose information. The container rule precedes
-# NOT_FOUND because its text ("does not exist") also matches that fallback.
+# NOT_FOUND because obstore types a missing container as not-found too.
 _RULES: tuple[tuple[StorageFailureKind, Callable[[BaseException], bool]], ...] = (
     (StorageFailureKind.AZURE_CONTAINER_MISSING, is_azure_container_missing),
     (StorageFailureKind.GATEWAY_AUTH_UNAVAILABLE, is_gateway_auth_unavailable),

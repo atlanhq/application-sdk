@@ -44,9 +44,9 @@ def _error(code: str, message: str = "") -> str:
     )
 
 
-def _delete_result(code: str, message: str) -> str:
+def _delete_result(code: str, message: str, key: str = _KEY) -> str:
     return (
-        f"<DeleteResult><Error><Key>{_KEY}</Key><Code>{code}</Code>"
+        f"<DeleteResult><Error><Key>{key}</Key><Code>{code}</Code>"
         f"<Message>{message}</Message></Error></DeleteResult>"
     )
 
@@ -153,12 +153,29 @@ async def test_an_unreachable_store_raises(tmp_path: Path, op: str) -> None:
         await _OPS[op](_s3_store(endpoint), tmp_path)
 
 
-async def test_a_per_key_delete_refusal_raises(s3: tuple[_FakeS3, S3Store]) -> None:
+@pytest.mark.parametrize("key", [_KEY, "runs/not found/data.json"])
+async def test_a_per_key_delete_refusal_raises(
+    s3: tuple[_FakeS3, S3Store], key: str
+) -> None:
     """S3 answers a bulk delete 200 and puts each refusal in the body."""
     bucket, store = s3
-    bucket.reply = (200, _delete_result("AccessDenied", "Access Denied"))
+    bucket.reply = (200, _delete_result("AccessDenied", "Access Denied", key))
     with pytest.raises(StorageError):
-        await delete(_KEY, store=store)
+        await delete(key, store=store)
+
+
+async def test_a_missing_credential_file_is_not_a_missing_object(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The client says "No such file or directory" about its token file."""
+    monkeypatch.delenv("AWS_ACCESS_KEY_ID", raising=False)
+    monkeypatch.delenv("AWS_SECRET_ACCESS_KEY", raising=False)
+    monkeypatch.setenv("AWS_WEB_IDENTITY_TOKEN_FILE", str(tmp_path / "absent"))
+    monkeypatch.setenv("AWS_ROLE_ARN", "arn:aws:iam::123456789012:role/example")
+    store = S3Store("b", region="us-east-1", retry_config={"max_retries": 0})
+    with pytest.raises(StorageError, match="Failed to check existence") as raised:
+        await exists("runs/data.json", store=store)
+    assert "token file" in str(raised.value.__cause__)
 
 
 async def test_a_missing_object_still_reads_as_missing(
@@ -175,12 +192,10 @@ async def test_a_missing_object_still_reads_as_missing(
             await _OPS[op](store, tmp_path)
 
 
+@pytest.mark.parametrize("message", ["The specified key does not exist.", ""])
 async def test_a_per_key_no_such_key_still_reads_as_missing(
-    s3: tuple[_FakeS3, S3Store],
+    s3: tuple[_FakeS3, S3Store], message: str
 ) -> None:
     bucket, store = s3
-    bucket.reply = (
-        200,
-        _delete_result("NoSuchKey", "The specified key does not exist."),
-    )
+    bucket.reply = (200, _delete_result("NoSuchKey", message))
     assert await delete(_KEY, store=store) is False

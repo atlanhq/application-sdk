@@ -52,16 +52,8 @@ def _azure_container_not_found_message(key: str) -> str:
 def _is_not_found(exc: BaseException) -> bool:
     """Return True if the exception indicates a missing key.
 
-    The shared table's rule
-    (:func:`application_sdk._storage_classify.is_not_found`), which the API
-    host uses too: the built-in :class:`FileNotFoundError` (current obstore),
-    ``obstore.exceptions.NotFoundError`` (older obstore), then the parsed HTTP
-    status, and the text only for an error that has no status.
-
-    The gateway's transient ``404 "no Route matched"`` is excluded first: the
-    key is not missing, the gateway instance has not loaded its routes, so
-    callers fall through to ``_storage_error_for`` and raise the retryable
-    ``StorageGatewayNoRouteError`` instead of reporting the key absent.
+    The shared table's rule, which the API host uses too:
+    :func:`application_sdk._storage_classify.is_not_found`.
     """
     return _storage_classify.is_not_found(exc)
 
