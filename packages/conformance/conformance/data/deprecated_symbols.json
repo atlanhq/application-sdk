@@ -3083,6 +3083,26 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
+      "message": "make_azure_certificate_provider is deprecated; use application_sdk.storage._worker_credential_providers.make_azure_certificate_provider — azure-identity is not in the api distribution. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._credential_providers",
+      "owner": null,
+      "removal_version": "4.0.0",
+      "symbol": "make_azure_certificate_provider"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "make_gcs_adc_provider is deprecated; use application_sdk.storage._worker_credential_providers.make_gcs_adc_provider — google-auth is not in the api distribution. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._credential_providers",
+      "owner": null,
+      "removal_version": "4.0.0",
+      "symbol": "make_gcs_adc_provider"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
       "message": "AzureStoreSettings is deprecated; use application_sdk._obstore_config.AzureStoreSettings. Will be removed in v4.0.0.",
       "migration_target": true,
       "module": "application_sdk.storage._obstore_config",
