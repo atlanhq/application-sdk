@@ -55,15 +55,13 @@ def _is_not_found(exc: BaseException) -> bool:
     The shared table's rule
     (:func:`application_sdk._storage_classify.is_not_found`), which the API
     host uses too: the built-in :class:`FileNotFoundError` (current obstore),
-    ``obstore.exceptions.NotFoundError`` (older obstore), and a substring
-    fallback for a generic error that carries only the status in its text.
-    Class-based detection runs first.
+    ``obstore.exceptions.NotFoundError`` (older obstore), then the parsed HTTP
+    status, and the text only for an error that has no status.
 
-    The gateway's transient ``404 "no Route matched"`` is excluded before the
-    substring fallback: the key is not missing, the gateway instance has not
-    loaded its routes, so callers fall through to ``_storage_error_for`` and
-    raise the retryable ``StorageGatewayNoRouteError`` instead of reporting
-    the key absent.
+    The gateway's transient ``404 "no Route matched"`` is excluded first: the
+    key is not missing, the gateway instance has not loaded its routes, so
+    callers fall through to ``_storage_error_for`` and raise the retryable
+    ``StorageGatewayNoRouteError`` instead of reporting the key absent.
     """
     return _storage_classify.is_not_found(exc)
 

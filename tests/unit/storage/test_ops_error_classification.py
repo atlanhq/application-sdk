@@ -60,10 +60,10 @@ class TestIsNotFound:
         assert _is_not_found(PermissionError("denied")) is False
 
     def test_substring_fallback_still_works(self) -> None:
-        """Generic obstore errors carrying 404 strings remain identifiable."""
+        """A generic error is identified by its 404 status, or by its words."""
         from application_sdk.storage.ops import _is_not_found
 
-        assert _is_not_found(RuntimeError("got HTTP 404 from S3")) is True
+        assert _is_not_found(RuntimeError("status code: 404 Not Found")) is True
         assert _is_not_found(RuntimeError("key not found in bucket")) is True
 
     @pytest.mark.parametrize(

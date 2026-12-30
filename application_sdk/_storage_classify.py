@@ -84,7 +84,7 @@ def is_internal_key(key: str) -> bool:
 # Two shapes reach here: the backend-response form above ("non-2xx status
 # code: 403 ...") and the retry layer's "Client error with status 403
 # Forbidden: ...", which is how GCS client errors arrive.
-_HTTP_STATUS_RE = re.compile(r"status(?: code:)?\s*(\d{3})\b")
+_HTTP_STATUS_RE = re.compile(r"status(?: code:)?\s+(\d{3})\b")
 _PROVIDER_CODE_RE = re.compile(r"<Code>([^<>]{1,64})</Code>")
 # Atlan's ``/api/blobstorage`` proxy is a Kong plugin that rejects before the
 # request reaches a bucket, in its own JSON shape
@@ -164,10 +164,12 @@ def is_not_found(exc: BaseException) -> bool:
     """True when *exc* says the requested object is missing.
 
     Recognises the built-in :class:`FileNotFoundError` (what current obstore
-    raises), ``obstore.exceptions.NotFoundError`` (older obstore), and a
-    substring fallback for a generic error that carries only the status in its
-    text. The gateway's "no Route matched" 404 is excluded first: the key is
-    not missing, the serving gateway instance has not loaded its routes.
+    raises) and ``obstore.exceptions.NotFoundError`` (older obstore). For any
+    other error the parsed HTTP status decides; its text is read only when it
+    has no status (S3's per-key ``NoSuchKey`` in a bulk delete). The digits
+    ``404`` alone never decide: the text quotes the object key and the request
+    id. The gateway's "no Route matched" 404 is excluded first: the key is not
+    missing, the serving gateway instance has not loaded its routes.
 
     A missing bucket or container also answers 404, which this cannot tell
     apart from a missing object. A caller that must (the host's config read)
@@ -178,12 +180,14 @@ def is_not_found(exc: BaseException) -> bool:
         return False
     if isinstance(exc, FileNotFoundError) or _is_obstore_not_found_class(exc):
         return True
+    http_status, _ = http_evidence(exc)
+    if http_status is not None:
+        return http_status == 404
     msg = str(exc).lower()
     return (
         "not found" in msg
         or "no such file" in msg
         or "does not exist" in msg
-        or "404" in msg
         or "key not found" in msg
     )
 

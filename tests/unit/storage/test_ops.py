@@ -826,7 +826,7 @@ async def test_delete_returns_false_on_404() -> None:
     store = MagicMock()
     with patch(
         "application_sdk.storage.ops.obstore.delete_async",
-        new=AsyncMock(side_effect=RuntimeError("404")),
+        new=AsyncMock(side_effect=RuntimeError("status code: 404 Not Found")),
     ):
         assert await delete("k", store, normalize=False) is False
 

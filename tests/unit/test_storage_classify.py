@@ -119,6 +119,12 @@ def test_a_missing_container_is_not_read_as_a_missing_object() -> None:
     )
 
 
+def test_a_key_that_looks_like_a_status_is_not_read_as_one() -> None:
+    denied = RuntimeError(f"path art/status404.json: {_GCS_CLIENT_ERROR}")
+    assert http_evidence(denied) == (403, "AccessDenied")
+    assert not is_not_found(denied)
+
+
 def test_evidence_parsing_never_raises() -> None:
     assert http_evidence(Exception()) == (None, None)
 
