@@ -33,7 +33,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 157 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 51 |
-| `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
+| `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 2 |
 | `application_sdk.preflight` | _(no description)_ | 78 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 31 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 150 |
@@ -9683,6 +9683,13 @@ Output collectors and record models for Automation Engine
 The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate
 
 ### Constants and Enums
+
+#### `GENERATED_RUFF_VERSION`
+
+- **Import:** `from application_sdk.pkl_version import GENERATED_RUFF_VERSION`
+- **Signature:** `GENERATED_RUFF_VERSION`
+- **Summary:** The ruff version ``python -m application_sdk.dev.pkl generate`` formats with.
+- **Defined in:** `application_sdk/pkl_version.py`
 
 #### `PKL_VERSION`
 

@@ -158,6 +158,12 @@ def test_t_series_watches_dot_github(legs: dict[str, str]) -> None:
     )
 
 
+def test_k_series_watches_the_generate_task(legs: dict[str, str]) -> None:
+    """K036 blocks a PR that changes the ``generate`` task, which is often a PR
+    that edits ``pyproject.toml`` and nothing else (FND-6590)."""
+    assert "**/pyproject.toml" in _glob_alternatives(legs["K"])
+
+
 def test_wildcard_prefix_does_not_count_as_covering_a_dot_root() -> None:
     """The helper must not accept ``**/…`` as covering ``.github``.
 

@@ -107,6 +107,8 @@ NAMED_ABSENT: Mapping[tuple[str, str], Absent] = {
     ("K001", "NativeApp.pkl"): Absent("no app contract uses it", REFERENCE_APPS),
     ("K001", "NativeAppBundle.pkl"): Absent("no app contract uses it", REFERENCE_APPS),
     ("K031", "ATLAN_TASK_QUEUE"): Absent("the reference's env never pins it"),
+    ("K037", "emitAtlanYaml"): Absent("the contract keeps the default, true"),
+    ("K037", "emitGeneratedArtifacts"): Absent("the contract keeps the default, true"),
     ("L015", "logging"): Absent("run_dev.py imports no logging"),
     ("P055", "metabase_questions"): Absent("the mapper never populates it"),
     ("P059", "json.dumps"): Absent("no field holds a json.dumps string"),

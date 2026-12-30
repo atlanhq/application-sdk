@@ -74,16 +74,15 @@ silently broken a real semver release:
   app's ``atlan.yaml`` became fully pkl-generated and the ``app_id`` — which
   had been hand-carried in the file — was dropped because the pkl ``metadata``
   block never declared it.
-* K012 — ``pyproject.toml`` must define a ``generate`` poe task. The SDK
-  Certify step runs ``uv run poe generate`` and hard-fails when the task is
-  absent, aborting the publish before it starts (``Unrecognized task
-  'generate'``). Apps that defined generation only in a ``Makefile`` had no
-  such task.
+* K012 — ``pyproject.toml`` must define a ``generate`` poe task: the one local
+  command that writes what CI regenerates.  Certify ran the task when this rule
+  was added, and a missing one aborted the publish; it now regenerates through
+  the SDK's own function (FND-4244), so a missing task shows up as generated
+  files that don't match CI's.  K036 checks what the task runs.
 
-Both are BLOCK-tier: unlike the WARN hygiene rules above, a violation here does
-not degrade quality — it silently prevents the app from ever reaching the
-marketplace, so it must fail the PR that introduces it rather than surface at
-release time.
+Both are BLOCK-tier: a K011 violation silently keeps the app from ever reaching
+the marketplace, and either one is cheaper to fix in the PR that introduces it
+than at release time.
 
 Scope
 -----
@@ -1039,19 +1038,16 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="K012",
         canonical_reference=(
-            "atlan-metabase-app pyproject.toml — `[tool.poe.tasks] generate` evaluates "
-            "contract/app.pkl into a temporary tree and copies it back. atlan-mysql-app "
-            "pyproject.toml shows the narrower variant that copies only "
-            "app/generated/*.json. The SDK Certify step invokes this task by name, so its "
-            "absence aborts the publish."
+            "atlan-openapi-app pyproject.toml — `[tool.poe.tasks] generate` is the SDK "
+            "command from application_sdk docs/guides/pkl-contracts.md, the same in "
+            "every app (K036)."
         ),
         rule_interactions=(
-            "The finding may anchor on generated output (app/generated/**), which is "
-            "not editable — a hand-edit is erased by the next regeneration and turns "
-            "the freshness gate red. Fix contract/*.pkl instead, then run the repo's "
-            "OWN generate task: a bare `pkl eval` skips the post-processing step and "
-            "rewrites unrelated generated files. Diff atlan.yaml afterwards, which "
-            "regeneration can silently strip hand-written comments from."
+            "K012 reports a missing or empty task only. A task that exists but runs "
+            "something else is K036, so the two never report the same repo. Add the "
+            "standard task as it is, or K036 fires next. If running it changes "
+            "committed files, they were stale or hand-edited: diff atlan.yaml before "
+            "committing, since regeneration drops hand-written comments."
         ),
         fix_locus=FixLocus.CONTRACT,
         scope=RuleScope.APP,
@@ -1062,44 +1058,41 @@ RULES: tuple[RuleDefinition, ...] = (
         since="0.14.0",
         orthogonal_gate="tests",
         rationale=(
-            "The SDK build-and-publish Certify step runs ``uv run poe generate`` "
-            "to prove the committed generated artifacts match what regenerating "
-            "the contract today would produce, and it hard-fails (exit 1) when "
-            "the task does not exist -- ``Error: Unrecognized task 'generate'``. "
-            "That aborts Certify before the publish job runs, so a missing task "
-            "blocks every marketplace release. Apps whose contract generation "
-            "lived only in a Makefile target (``make generate``) had no poe task "
-            "of that name, so the check passed locally yet the release died in "
-            "CI. A one-line poe alias mirroring the Makefile target closes the "
-            "gap. BLOCK-tier because, like K011, the only outcome of the missing "
-            "piece is a broken release rather than degraded quality. "
-            "Customer impact: every marketplace release of the app is dead on arrival "
-            "until someone reads the failed Certify log — including the urgent one that "
-            "carries a fix a customer is actively blocked on."
+            "``uv run poe generate`` is how a developer turns a contract change into "
+            "the committed atlan.yaml, app.yaml and app/generated/**. CI does not run "
+            "it: the freshness gate, Renovate's toolkit bump, certify and the image "
+            "build regenerate through the SDK's own function and compare or replace "
+            "the committed files. Without the task there is no local command that "
+            "predicts their result, so people run whatever ``pkl eval`` they remember, "
+            "copy part of its output, or edit a generated file by hand, and find out "
+            "from a red check. BLOCK-tier because the fix is one copied line and "
+            "every other generated-file rule tells the reader to run this task. "
+            "Customer impact: a contract change whose files were not regenerated the "
+            "way CI does it is held up at certify, so the release carrying a "
+            "customer's fix waits while someone works out how to regenerate."
         ),
         short_description=(
-            "pyproject.toml defines no [tool.poe.tasks.generate] task — the SDK "
-            "Certify step will abort the publish"
+            "pyproject.toml defines no [tool.poe.tasks.generate] task, so nothing "
+            "regenerates the contract's output locally the way CI does"
         ),
         full_description=(
             "``pyproject.toml`` has a contract (a ``contract/`` directory exists) "
-            "but ``[tool.poe.tasks]`` defines no ``generate`` task. The SDK "
-            "Certify step (``build-and-publish-app.yaml``) runs ``uv run poe "
-            "generate`` and fails the whole publish run with ``Unrecognized task "
-            "'generate'`` when the task is absent.\n"
+            "but ``[tool.poe.tasks]`` defines no ``generate`` task, or an empty one. "
+            "Developers have no command that writes the files the SDK's checks "
+            "regenerate and compare.\n"
             "\n"
-            "Add a ``generate`` poe task that regenerates the contract artifacts, "
-            "mirroring the repo's ``Makefile`` target — for the common "
-            "single-contract layout:\n"
+            "Add the SDK's command (``docs/guides/pkl-contracts.md``, Step 3):\n"
+            "\n"
+            ".. code-block:: toml\n"
             "\n"
             "    [tool.poe.tasks]\n"
-            '    generate = "pkl eval --project-dir contract -m . '
-            'contract/app.pkl"\n'
+            '    generate = "python -m application_sdk.dev.pkl generate"\n'
             "\n"
-            "Include every ``.pkl`` the ``Makefile`` evaluates (e.g. a credential "
-            "contract such as ``contract/csa-connectors-objectstore.pkl``) so "
-            "``poe generate`` and ``make generate`` stay equivalent. Verify with "
-            "``uv run poe generate`` — it must succeed and leave the generated "
+            "``contract/app.pkl`` is the only root it evaluates.  A second "
+            "credential contract a ``Makefile`` evaluates on its own belongs in "
+            "``contract/app.pkl`` as an ``additionalCredentialConfigs`` entry.  "
+            "Point a ``make generate`` target at ``uv run poe generate``.  Verify "
+            "with ``uv run poe generate``: it must succeed and leave the generated "
             "tree unchanged.\n"
             "\n"
             "**Suppress** with ``# conformance: ignore[K012] <reason>`` on the "
@@ -2713,6 +2706,179 @@ RULES: tuple[RuleDefinition, ...] = (
             "**Suppress** with ``// conformance: ignore[K035] <reason>`` on the "
             "``uri`` line (or the comment-only line directly above it) only "
             "while a tracked migration keeps the app on 0.x.\n"
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.GUIDE,
+            target="programs/areas/contract-toolkit.prose.md",
+        ),
+    ),
+    RuleDefinition(
+        id="K036",
+        canonical_reference=(
+            "atlan-openapi-app pyproject.toml — `[tool.poe.tasks] generate` is the one "
+            "line `python -m application_sdk.dev.pkl generate`. atlan-mysql-app and "
+            "atlan-metabase-app carry the same line. The source is application_sdk "
+            "docs/guides/pkl-contracts.md (Step 3)."
+        ),
+        rule_interactions=(
+            "A missing or empty task is K012's, never both. K037 covers a contract "
+            "that turns part of the output off, and is usually why a task copies or "
+            "keeps files by hand. The SDK command refuses to run while the app has a "
+            "`contract/post-generate.sh`, so move that script's steps into the "
+            "contract first."
+        ),
+        fix_locus=FixLocus.CONTRACT,
+        scope=RuleScope.APP,
+        name="NonStandardGenerateTask",
+        tier=EnforcementTier.BLOCK,
+        category="contract-toolkit",
+        autofixable=True,
+        since="0.71.0",
+        orthogonal_gate="tests",
+        rationale=(
+            "atlan.yaml, app.yaml and app/generated/** must be exactly what `pkl "
+            "eval contract/app.pkl` writes. CI regenerates them one way, with the pkl "
+            "and ruff the SDK pins; the fleet's generate tasks had grown dozens of "
+            "others. A task that spells the steps out also carries its own copy of "
+            "those versions, and that copy stays behind when the SDK moves, so a "
+            "developer's output no longer matches what CI expects. One SDK command "
+            "holds the steps and the versions, and an SDK bump updates every app "
+            "(FND-6455, FND-6584, FND-6590). "
+            "BLOCK from its first release, and not suppressible, by owner decision: "
+            "every app is moved to the command before the rule ships (FND-6583), so "
+            "any difference is one a pull request adds. "
+            "Customer impact: an app whose generate task hides a failed eval, or "
+            "drops part of the output, ships a manifest or setup form that does not "
+            "match its contract, and the customer meets it as a missing field or a "
+            "workflow that fails to start."
+        ),
+        short_description=(
+            "The `generate` poe task is not the SDK's generate command, so its output "
+            "can differ from what CI regenerates"
+        ),
+        full_description=(
+            "``pyproject.toml`` defines a ``generate`` poe task that is not the "
+            "SDK's command:\n"
+            "\n"
+            ".. code-block:: toml\n"
+            "\n"
+            "    [tool.poe.tasks]\n"
+            '    generate = "python -m application_sdk.dev.pkl generate"\n'
+            "\n"
+            "The command evaluates ``contract/app.pkl`` and formats the generated "
+            "Python with the pkl and ruff the installed SDK pins.\n"
+            "\n"
+            "**What fires:** any other command, including the same steps spelled "
+            "out (``pkl eval`` and ``uvx ruff==<version>``), extra arguments, a "
+            "``sequence`` task, and keys such as ``deps``, ``cwd``, ``env`` or "
+            "``ignore_fail``.\n"
+            "\n"
+            "**What is allowed:** ``help``, writing it as a ``cmd`` or ``shell`` "
+            "task, and installing the app playground afterwards into "
+            "``app/generated/frontend``, because git ignores that folder.  That "
+            "needs a ``shell`` task with ``set -e``:\n"
+            "\n"
+            ".. code-block:: toml\n"
+            "\n"
+            '    generate.shell = """\n'
+            "      set -e\n"
+            "      python -m application_sdk.dev.pkl generate\n"
+            "      npm exec --yes -- @atlanhq/app-playground@3 install-to "
+            "app/generated/frontend/static\n"
+            '    """\n'
+            "\n"
+            "The rule skips a repo without ``contract/app.pkl``.\n"
+            "\n"
+            "**Fix:** replace the task with the line above, run ``uv run poe "
+            "generate`` and commit what changes.  ``invalid choice: 'generate'`` "
+            "means the installed SDK is older than the command: bump "
+            "``atlan-application-sdk``.  Refresh the lock with ``pkl project "
+            "resolve`` by hand when the toolkit pin changes; it does not belong in "
+            "the task.  Nor does ``--ca-certificates``: behind a TLS-inspecting "
+            "proxy, put the certificate in ``~/.config/pkl/cacerts/``.  Anything "
+            "else the old task did to the files has to come from "
+            "``contract/app.pkl``.\n"
+            "\n"
+            "**This rule cannot be suppressed.**  An ``ignore[K036]`` comment has no "
+            "effect.\n"
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.PRESCRIPTION,
+            target="programs/areas/contract-toolkit.prose.md",
+        ),
+    ),
+    RuleDefinition(
+        id="K037",
+        canonical_reference=(
+            "atlan-metabase-app contract/app.pkl — sets `emitAppYaml` to true and "
+            "leaves `emitAtlanYaml` and `emitGeneratedArtifacts` out, so atlan.yaml, "
+            "app.yaml and app/generated/ all come from the contract, and its "
+            ".github/workflows/generated-freshness.yaml calls the SDK workflow "
+            "without `check-freshness`."
+        ),
+        rule_interactions=(
+            "Deleting the line makes the next generate overwrite the hand-written "
+            "file, so first declare in the contract everything that file holds "
+            "(deploy block, pools, entrypoints, metadata). K005 may already report "
+            "the hand-written file's missing banner, and K029-K034 may read "
+            "different values once the contract renders the deploy block."
+        ),
+        fix_locus=FixLocus.CONTRACT,
+        scope=RuleScope.APP,
+        name="GenerationOptOut",
+        tier=EnforcementTier.BLOCK,
+        category="contract-toolkit",
+        # Not autofixable: what the hand-written file holds has to move into the
+        # contract first, and only the app owner knows which values are meant.
+        autofixable=False,
+        since="0.71.0",
+        orthogonal_gate="pkl-eval",
+        rationale=(
+            "`emitAtlanYaml = false` and its siblings make the contract stop "
+            "writing a file the platform still reads, so the repo carries a "
+            "hand-written copy. Nothing compares that copy with the contract: "
+            "toolkit fixes do not reach it, and it drifts from the names, pools and "
+            "entrypoints the contract declares. `check-freshness: false` has the "
+            "same effect on every file at once, by turning off the only check that "
+            "regenerates and compares (FND-6584). The toolkit can now express what "
+            "the hand-written files held, so no app needs an opt-out. "
+            "BLOCK from its first release, by owner decision: the remaining opt-outs "
+            "are removed before the rule ships, so it only stops a new one. "
+            "Customer impact: a hand-written atlan.yaml that has drifted deploys the "
+            "app with the wrong pools, names or entrypoints, which the customer sees "
+            "as a workflow that never starts or a tile that opens nothing."
+        ),
+        short_description=(
+            "A contract or CI setting turns off generating, or checking, the "
+            "contract's output"
+        ),
+        full_description=(
+            "The repo opts out of having its generated files come from, or be "
+            "compared with, the contract:\n"
+            "\n"
+            "* ``emitAtlanYaml = false``, ``emitAppYaml = false`` or "
+            "``emitGeneratedArtifacts = false`` in any hand-written "
+            "``contract/**/*.pkl``.\n"
+            "* ``check-freshness: false`` passed to the SDK's "
+            "``generated-freshness.yaml`` workflow.\n"
+            "\n"
+            "``true`` is the default and never fires, nor does a commented-out line "
+            "or the word inside a string.\n"
+            "\n"
+            "**Fix (contract):** move what the hand-written file holds into "
+            "``contract/app.pkl`` (``deploy``, ``pools``, ``entrypoints``, "
+            "``metadata``, ``deploy.overrides`` for keys with no typed property), "
+            "delete the line, and run ``uv run poe generate``.  Compare the "
+            "generated file with the old one key by key: every difference must be "
+            "one you mean to ship.\n"
+            "\n"
+            "**Fix (workflow):** remove the input, run ``uv run poe generate`` and "
+            "commit what changes.\n"
+            "\n"
+            "**Suppress** with ``// conformance: ignore[K037] <reason>`` in the "
+            "contract, or ``# conformance: ignore[K037] <reason>`` in the workflow, "
+            "on the line or the line above, only while a tracked toolkit gap keeps "
+            "the file hand-written.\n"
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,

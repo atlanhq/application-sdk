@@ -163,6 +163,10 @@ def test_by_id_file_prints_a_directive_for_its_own_rule(tmp_path) -> None:
     g.main(["--outdir", str(tmp_path)])
     for rule_id, rule in CATALOG.items():
         text = (tmp_path / "by-id" / f"{rule_id}.md").read_text()
+        if rule_id in g._UNSUPPRESSIBLE_RULES:
+            assert "conformance: ignore[" not in text, rule_id
+            assert "cannot be suppressed" in text, rule_id
+            continue
         # A rule another rule took over reports nothing: its file prints the
         # successor's directive, the only one that suppresses its findings.
         target = rule_id

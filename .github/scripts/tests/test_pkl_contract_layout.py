@@ -542,6 +542,18 @@ def test_format_generated_python_runs_the_sdk_pinned_ruff(
     assert [cmd[:2] for cmd in calls] == [["uvx", expected], ["uvx", expected]]
 
 
+def test_apps_and_ci_format_with_the_same_ruff() -> None:
+    """``python -m application_sdk.dev.pkl generate`` reads its own copy of the
+    version, because CI checks out only ``.github/scripts`` and an installed SDK
+    has no ``.github``. If the two differ, an app's local output can fail the
+    freshness gate."""
+    pins = _SDK_PYPROJECT.parent / "application_sdk" / "pkl_version.py"
+    found = re.findall(
+        r'^GENERATED_RUFF_VERSION = "([^"]+)"$', pins.read_text(), re.MULTILINE
+    )
+    assert found == [mod.GENERATED_RUFF_VERSION]
+
+
 @pytest.mark.parametrize(
     ("stdout", "warns"),
     [
