@@ -458,15 +458,21 @@ class TestGenerate:
         "contract/app.pkl",
     ]
     RUFF: ClassVar[list[str]] = ["/bin/uvx", f"ruff=={GENERATED_RUFF_VERSION}"]
+    # By name: ruff skips a folder that the app's ``include`` leaves out, and CI
+    # passes files, so a folder here would leave output CI reports as stale.
+    FILES: ClassVar[list[str]] = [
+        "app/generated/_e2e_base.py",
+        "app/generated/crawler/_input.py",
+    ]
     CHECK: ClassVar[list[str]] = [
         *RUFF,
         "check",
         "--fix",
         "--quiet",
         "--force-exclude",
-        "app/generated",
+        *FILES,
     ]
-    FORMAT: ClassVar[list[str]] = [*RUFF, "format", "--force-exclude", "app/generated"]
+    FORMAT: ClassVar[list[str]] = [*RUFF, "format", "--force-exclude", *FILES]
 
     @pytest.fixture
     def app(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
@@ -476,6 +482,7 @@ class TestGenerate:
         generated = tmp_path / "app" / "generated" / "crawler"
         generated.mkdir(parents=True)
         (generated / "_input.py").write_text("")
+        (generated.parent / "_e2e_base.py").write_text("")
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(pkl_mod, "ensure_pkl", lambda: Path("/cache/pkl"))
         with private_stdlib(pkl_mod, "shutil") as local_shutil:
@@ -515,7 +522,8 @@ class TestGenerate:
     def test_skips_ruff_when_no_python_is_generated(
         self, app: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        (app / "app" / "generated" / "crawler" / "_input.py").unlink()
+        for path in self.FILES:
+            (app / path).unlink()
         calls = self._record(monkeypatch, 0)
         assert pkl_mod.main(["generate"]) == 0
         assert calls == [self.EVAL]

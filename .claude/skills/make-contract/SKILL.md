@@ -214,6 +214,10 @@ variant only refreshes the files it copies, so outputs it skips (`_input.py`,
   artifact CI builds and tests. The command refuses to run in an app that still
   has a `contract/post-generate.sh`: move that script's steps into the contract
   and delete it.
+- **Before you replace an existing task, check what else it runs.** The command
+  runs only the eval and ruff, and cannot see steps that were in the old task. Move
+  the effect of a merge script (such as `contract/templates/merge.py`), a copy or a
+  patch into the contract first, or it disappears from the output without an error.
 - **The task is named `generate`.** Keep a `generate-contract` alias only if
   existing scripts call it.
 - **No resolve step in the task.** It evaluates against the committed

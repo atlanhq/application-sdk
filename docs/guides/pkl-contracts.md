@@ -168,6 +168,10 @@ generate = "python -m application_sdk.dev.pkl generate"
   your app: bumping `atlan-application-sdk` moves both.
 - `invalid choice: 'generate'` means the installed SDK is older than the command.
   Bump `atlan-application-sdk`.
+- **Before you replace an existing task, check what else it runs.** The command
+  runs only the eval and ruff, and cannot see steps that were in the old task. Move
+  the effect of a merge script (such as `contract/templates/merge.py`), a copy or a
+  patch into the contract first, or it disappears from the output without an error.
 - If the app still has a `contract/post-generate.sh`, the command stops and says
   so, because it would drop that script's edits. Move its steps into the contract
   and delete it.

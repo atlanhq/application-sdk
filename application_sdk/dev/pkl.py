@@ -293,17 +293,17 @@ def _cmd_generate(_args: argparse.Namespace) -> int:
 
     pkl_eval = ["eval", "--project-dir", "contract", "-m", ".", _CONTRACT.as_posix()]
     code = subprocess.run([str(ensure_pkl()), *pkl_eval]).returncode
-    if code != 0 or not any(_GENERATED_DIR.rglob("*.py")):
+    files = sorted(p.as_posix() for p in _GENERATED_DIR.rglob("*.py"))
+    if code != 0 or not files:
         return code
 
     # The arguments have to match format_generated_python() in
     # .github/scripts/pkl_contract_layout.py: no --select, so the app's own rules
-    # apply, and --force-exclude, so its excludes hold for this explicit path.
+    # apply; each file by name, because ruff skips a folder that the app's
+    # `include` leaves out; and --force-exclude, so its excludes still hold.
     ruff = [uvx, f"ruff=={GENERATED_RUFF_VERSION}"]
     for step in (["check", "--fix", "--quiet"], ["format"]):
-        code = subprocess.run(
-            [*ruff, *step, "--force-exclude", _GENERATED_DIR.as_posix()]
-        ).returncode
+        code = subprocess.run([*ruff, *step, "--force-exclude", *files]).returncode
         if code != 0:
             return code
     return 0
