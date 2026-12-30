@@ -166,10 +166,11 @@ def is_not_found(exc: BaseException) -> bool:
     The error class decides: the built-in :class:`FileNotFoundError` (what
     current obstore raises) or ``obstore.exceptions.NotFoundError`` (older
     obstore). The one text it reads is S3's per-key ``NoSuchKey`` code, which a
-    bulk delete reports in a generic error. Nothing else in the text counts: it
-    quotes the object key, the request id and credential failures. The gateway's
-    "no Route matched" 404 is excluded first: the key is not missing, the
-    serving gateway instance has not loaded its routes.
+    bulk delete reports at the end of the first line of a generic error. Nothing
+    else in the text counts: it quotes the object key, the request id and
+    credential failures. The gateway's "no Route matched" 404 is excluded first:
+    the key is not missing, the serving gateway instance has not loaded its
+    routes.
 
     A missing bucket or container also answers 404, which this cannot tell
     apart from a missing object. A caller that must (the host's config read)
@@ -180,7 +181,7 @@ def is_not_found(exc: BaseException) -> bool:
         return False
     if isinstance(exc, FileNotFoundError) or _is_obstore_not_found_class(exc):
         return True
-    return "(code: NoSuchKey)" in str(exc)
+    return str(exc).partition("\n")[0].endswith("(code: NoSuchKey)")
 
 
 # --- the table --------------------------------------------------------------------

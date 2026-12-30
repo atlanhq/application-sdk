@@ -153,7 +153,9 @@ async def test_an_unreachable_store_raises(tmp_path: Path, op: str) -> None:
         await _OPS[op](_s3_store(endpoint), tmp_path)
 
 
-@pytest.mark.parametrize("key", [_KEY, "runs/not found/data.json"])
+@pytest.mark.parametrize(
+    "key", [_KEY, "runs/not found/data.json", "runs/(code: NoSuchKey)/data.json"]
+)
 async def test_a_per_key_delete_refusal_raises(
     s3: tuple[_FakeS3, S3Store], key: str
 ) -> None:
