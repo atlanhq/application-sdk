@@ -117,19 +117,11 @@ def test_list_candidate_repos_admits_the_allowlisted_template():
     assert got == ["atlanhq/atlan-mysql-app", "atlanhq/atlan-app-template"]
 
 
-def test_allowlist_holds_exactly_the_named_consumers():
+def test_every_allowlist_entry_is_one_the_pattern_misses():
     # Every entry is a full owner/name the pattern cannot match, so the
-    # allowlist never duplicates or widens it.
-    assert doc.FLEET_REPO_ALLOWLIST == frozenset(
-        {
-            "atlanhq/app-runtime-test-suite",
-            "atlanhq/atlan-app-template",
-            "atlanhq/custom-agent-marketplace",
-            "atlanhq/global-marketplace",
-            "atlanhq/native-migration-app",
-            "atlanhq/service-now-frontend-app",
-        }
-    )
+    # allowlist never duplicates or widens it. The entries themselves are not
+    # pinned: connector-pulse's daily scan opens PRs that add to them.
+    assert doc.FLEET_REPO_ALLOWLIST
     for repo in doc.FLEET_REPO_ALLOWLIST:
         owner, name = repo.split("/")
         assert owner == "atlanhq"
@@ -190,6 +182,7 @@ def test_is_fleet_name_reads_pattern_and_allowlist():
     assert doc.is_fleet_name("atlanhq/atlan-mysql-app")
     assert doc.is_fleet_name("atlanhq/atlan-app-template")
     assert doc.is_fleet_name("atlanhq/custom-agent-marketplace")
+    assert doc.is_fleet_name("atlanhq/atlan-tag-propagator")
     assert not doc.is_fleet_name("atlanhq/some-unlisted-tool")
     assert not doc.is_fleet_name("other-org/custom-agent-marketplace")
     assert not doc.is_fleet_name("atlanhq/application-sdk")
