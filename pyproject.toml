@@ -64,7 +64,7 @@ dependencies = [
     "protobuf>=6.33.5,<8",  # CVE-2026-0994
     "pyjwt>=2.12.0,<3",  # CVE-2026-32597
     # anyio arrives via httpx / starlette, urllib3 via requests (pyatlan).
-    "anyio>=4.14.2",  # CVE-2026-63349, CVE-2026-63374, CVE-2026-64847
+    "anyio>=4.17.0",  # CVE-2026-63349, CVE-2026-63374, CVE-2026-64847; GHSA-g36m-r6gw-cj73
     "urllib3>=2.8.1",  # CVE-2026-97687, CVE-2026-97688, CVE-2026-97689; CVE-2026-141412, CVE-2026-141414, CVE-2026-141415
     # fastapi's File/Form parsing (handler/object_routes.py); fastapi imports
     # it, so it has no import site here. The floor is a CVE floor, and the api
@@ -194,7 +194,7 @@ mcp = [
     "dnspython>=2.9.2",  # CVE-2026-128089
     # Published CVE floor: arrives via fastmcp (its HTTP client), so apps that
     # install [mcp] carry it at runtime, not only in tests.
-    "httpx2>=2.18.2,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230; CVE-2026-147464, CVE-2026-157059
+    "httpx2>=2.18.4,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230; CVE-2026-147464, CVE-2026-157059; CVE-2026-161138
 ]
 tests = [
     "pandera[io]>=0.37.1,<0.38.0",
@@ -202,7 +202,7 @@ tests = [
     # starlette's TestClient (fastapi.testclient) transport. Apps' tests got it
     # through fastapi[standard]; without it TestClient falls back to httpx with
     # a deprecation warning, which fails a suite run with `-W error`.
-    "httpx2>=2.18.2,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230; CVE-2026-147464, CVE-2026-157059
+    "httpx2>=2.18.4,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230; CVE-2026-147464, CVE-2026-157059; CVE-2026-161138
     # application_sdk.testing imports these at module top (testing/fixtures.py,
     # preflight.py, e2e/base.py, sdr/base.py; integration/fixtures.py for
     # pytest-asyncio), so the extra that ships those modules declares them
@@ -1078,11 +1078,12 @@ constraint-dependencies = [
     # red if grouping breaks. A lock-only constraint: the published `tests`
     # extra keeps `pytest<10` for consumer apps.
     "pytest<9.2",
-    "httpx2>=2.18.2",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230, CVE-2026-147464, CVE-2026-157059
+    "httpx2>=2.18.4",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230, CVE-2026-147464, CVE-2026-157059, CVE-2026-161138
     "pyyaml>=6.0.5",  # CVE-2026-142207
     "urllib3>=2.8.1",  # CVE-2026-141412, CVE-2026-141414, CVE-2026-141415
     "starlette>=1.11.2",  # CVE-2026-152758, CVE-2026-155725, CVE-2026-155940, CVE-2026-156195
     "fastmcp-slim>=4.2.11",  # GHSA-7mhg-vrpr-rxvq, GHSA-c2xp-w798-5c6j, GHSA-qj57-rjw3-rgx3
+    "anyio>=4.17.0",  # GHSA-g36m-r6gw-cj73
 ]
 
 # packages/conformance is a workspace member, so this uv.lock is the only lock
