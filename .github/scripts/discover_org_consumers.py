@@ -73,10 +73,12 @@ FLEET_REPO_ALLOWLIST = frozenset(
     {
         "atlanhq/app-runtime-test-suite",
         "atlanhq/atlan-app-template",
+        "atlanhq/atlan-tag-propagator",
         "atlanhq/custom-agent-marketplace",
         "atlanhq/global-marketplace",
         "atlanhq/native-migration-app",
         "atlanhq/service-now-frontend-app",
+        "atlanhq/sony-relational-asset-build",
     }
 )
 
