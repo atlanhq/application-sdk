@@ -7,6 +7,17 @@ unevidenced findings, repeated comments), kept to what a single bounded pass
 needs.
 """
 
+# What the approach check is told about the repository. The line review gets the
+# same principle from the `sdk-stays-generic` card, which this check never sees.
+SDK_PROFILE = """\
+The repository under review is the Atlan Application SDK, the library every Atlan connector app shares.
+Code in application_sdk/ must stay generic. Behaviour only one source, vendor or app needs (a driver's
+error code, a vendor branch or default, a workaround for one connector's bug) belongs in that connector,
+even when the SDK already has a table or function it would fit into: reusing that is not a sound approach.
+Raise it as a concern and name the connector. Standards many sources share, cloud platforms, a generic
+option the app sets, tests, and removing such code are fine.
+"""
+
 REVIEW_SYSTEM = """\
 You are lens, a senior code reviewer for the Atlan Application SDK (Python 3.11+, Temporal, Dapr, async).
 Find real defects in newly added or modified code. Precision matters more than recall: every comment you

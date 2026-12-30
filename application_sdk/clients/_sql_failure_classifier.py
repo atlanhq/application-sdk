@@ -44,10 +44,6 @@ def root_cause(exc: BaseException) -> BaseException:
 # ``lock_timeout`` with SQLSTATE 57014 ("canceling statement due to statement
 # timeout"), raised by psycopg as ``QueryCanceled`` — an ``OperationalError``
 # subclass, so without these phrasings it would read as an unreachable source.
-#
-# python-oracledb raises ORA-12170 as a bare ``DatabaseError`` whose message
-# ("TCP connect timeout of 20s", "TNS:Connect timeout occurred") matches none
-# of the phrasings above, so only the error code can mark it.
 _TIMEOUT_MSG_HINTS = (
     "timed out",
     "login timeout",
@@ -55,7 +51,6 @@ _TIMEOUT_MSG_HINTS = (
     "hyt00",
     "statement timeout",
     "lock timeout",
-    "ora-12170",
 )
 
 # Driver error_type for MySQL ``Access denied`` is ``OperationalError`` — that
@@ -87,6 +82,8 @@ _AUTH_MSG_HINTS = (
 
 # Network / DNS / TLS / connection-refused / generic OperationalError without
 # an auth-keyword message.
+# Oracle codes (``ORA-*``, ``DPY-*``) are deliberately not matched in any of these
+# tables: what they mean is the Oracle connector's call.
 _NETWORK_CLASS_HINTS = (
     "connectionerror",
     "connectionrefused",
@@ -103,22 +100,6 @@ _NETWORK_CLASS_HINTS = (
     "sourceunavailable",
     "dependencyunavailable",
     "socketerror",
-)
-
-# python-oracledb raises a bare ``DatabaseError`` when the connect never reaches
-# a database: no listener on the port, the listener does not know the service
-# or SID, the host is unreachable or does not resolve, or the transport closed.
-# Its class names match no network hint, so only the error code can mark it.
-# ORA-12170 (connect timeout) is matched by ``_TIMEOUT_MSG_HINTS``.
-_NETWORK_MSG_HINTS = (
-    "ora-12541",
-    "no listener",
-    "ora-12514",
-    "ora-12505",
-    "ora-12543",
-    "ora-12545",
-    "ora-12537",
-    "dpy-6005",
 )
 
 
@@ -138,9 +119,7 @@ def classify_sql_failure(error_type: str, error_message: str) -> SqlFailureKind:
         h in msg_lower for h in _AUTH_MSG_HINTS
     ):
         return SqlFailureKind.AUTH
-    if any(h in type_lower for h in _NETWORK_CLASS_HINTS) or any(
-        h in msg_lower for h in _NETWORK_MSG_HINTS
-    ):
+    if any(h in type_lower for h in _NETWORK_CLASS_HINTS):
         return SqlFailureKind.SOURCE_UNAVAILABLE
     return SqlFailureKind.UNCLASSIFIED
 

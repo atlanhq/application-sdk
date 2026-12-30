@@ -44,7 +44,7 @@ one process):
 |---|---|---|---|
 | Log, trace and comment prefix; User-Agent; prompt-cache key prefix; gateway key variable | `identity.Identity`, held in each reviewer's `identity.py` (`IDENTITY`, and its `trace`) | `lens`, `LENS_GATEWAY_KEY` | `connector-reviewer`, `CONNECTOR_REVIEWER_GATEWAY_KEY` |
 | Where the reviewed repo keeps its source (bundle clusters) and whether it is a public Python API | `bundle.Layout` (`LAYOUT` in `identity.py`) | `application_sdk/`, public: `context.public_api` flags a changed public symbol, and the approach check gets `<public_api>` | `app/` (and a `tests/app/` tier), `contract/` one cluster, root build files one cluster; no public API |
-| The approach check's prompt, lookups, names and layout | `holistic.Approach` (`review.APPROACH`), its prompt from `holistic.system_prompt` | no profile, "a public contract", the `<public_api>` rule | `prompts.CONNECTOR_PROFILE`, the Pkl and workflow contracts, no `<public_api>` rule |
+| The approach check's prompt, lookups, names and layout | `holistic.Approach` (`review.APPROACH`), its prompt from `holistic.system_prompt` | `prompts.SDK_PROFILE`, "a public contract", the `<public_api>` rule | `prompts.CONNECTOR_PROFILE`, the Pkl and workflow contracts, no `<public_api>` rule |
 | Files never reviewed | `select.DEFAULT_EXCLUDE`, plus the reviewer's own | adds `docs/agents/sdk-capabilities.md` (`lens.config.DEFAULT_EXCLUDE`) | the shared list |
 
 The engine is connector-reviewer's copy of each module at the move, so it carries

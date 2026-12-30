@@ -125,7 +125,7 @@ from .tools import TOOL_SCHEMAS, Workspace, run_tool
 APPROACH = holistic.Approach(
     identity=IDENTITY,
     system=holistic.system_prompt(
-        profile="", contract="a public contract", public_api=True
+        profile=prompts.SDK_PROFILE, contract="a public contract", public_api=True
     ),
     lookups=Lookups(TOOL_SCHEMAS, run_tool),
     layout=LAYOUT,
