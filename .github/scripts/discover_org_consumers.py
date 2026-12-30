@@ -65,14 +65,18 @@ DEFAULT_NAME_PATTERN = r"^atlan-[a-z0-9-]+-app$"
 # its entry fleet Renovate never ran there and its contract toolkit fell twelve
 # minors behind the fleet (FND-5596).
 #
-# The other entries are SDK consumers that do not extend the preset yet. Their
-# entries do nothing until they do; listing them now means adopting the preset
-# is the only step a repo needs to join the fleet, not a second edit here that
-# is easy to miss.
+# An entry for an SDK consumer that does not extend the preset yet does nothing
+# until it does; listing it now means adopting the preset is the only step a
+# repo needs to join the fleet, not a second edit here that is easy to miss.
+#
+# connector-pulse's daily scan (scripts/sync_sdk_fleet_allowlist.py there) opens
+# a PR adding any tracked SDK consumer missing here. It inserts one quoted entry
+# per line, so keep this a plain sorted literal (FND-4749).
 FLEET_REPO_ALLOWLIST = frozenset(
     {
         "atlanhq/app-runtime-test-suite",
         "atlanhq/atlan-app-template",
+        "atlanhq/atlan-tag-propagator",
         "atlanhq/custom-agent-marketplace",
         "atlanhq/global-marketplace",
         "atlanhq/native-migration-app",
