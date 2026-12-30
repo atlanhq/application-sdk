@@ -384,6 +384,15 @@ def api_legs(
             10_000,
             "full",
         ),
+        # Only the cloudstore extra: a customer's bucket opens without what the
+        # worker alone installs (azure-identity, google-auth).
+        ApiLeg(
+            "api [cloudstore]",
+            f"atlan-application-sdk-api[cloudstore] @ {uri}",
+            modules(lambda g: bool(g & {"core", "cloudstore"})),
+            10_000,
+            "full",
+        ),
         # Every extra installed: every listed module must import and serve.
         ApiLeg(
             f"api [{every}]",

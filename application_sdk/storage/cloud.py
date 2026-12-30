@@ -74,6 +74,7 @@ from obstore.exceptions import (  # noqa: F401 — importable from here in past 
 from obstore.store import ObjectStore
 
 from application_sdk import _deprecation
+from application_sdk._install import worker_only_missing
 from application_sdk._obstore_config import (
     AzureStoreSettings,
     GCSStoreSettings,
@@ -91,7 +92,6 @@ from application_sdk.storage._classify import denied_evidence as _denied_evidenc
 from application_sdk.storage._ops_errors import _store_target
 from application_sdk.storage._positional import keyword_only_after
 from application_sdk.storage.batch import DataObject, _download_listed, _upload_tree
-from application_sdk.storage.binding import _with_gcs_adc_provider
 from application_sdk.storage.errors import (
     StorageAuthError,
     StorageConfigError,
@@ -1012,11 +1012,21 @@ def _create_gcs_store(
         {"X-Goog-Storage-Class": storage_class} if storage_class else None
     )
 
-    # No key: Application Default Credentials, with the google-auth provider
-    # for a Workload Identity Federation file, exactly as the binding does.
-    settings = _with_gcs_adc_provider(
-        GCSStoreSettings(bucket=bucket, service_account_key=creds.get("password") or "")
+    settings = GCSStoreSettings(
+        bucket=bucket, service_account_key=creds.get("password") or ""
     )
+    # No key: Application Default Credentials, with the google-auth provider
+    # for a Workload Identity Federation file, exactly as the binding does. The
+    # API host has no such file, so there obstore resolves the ambient identity.
+    try:
+        from application_sdk.storage.binding import (  # noqa: PLC0415
+            _with_gcs_adc_provider,
+        )
+    except ModuleNotFoundError as exc:
+        if not worker_only_missing(exc):
+            raise
+    else:
+        settings = _with_gcs_adc_provider(settings)
     return build_gcs_store(settings, label="cloud-gcs"), put_attrs
 
 

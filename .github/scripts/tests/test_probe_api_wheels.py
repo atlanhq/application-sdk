@@ -195,12 +195,14 @@ _LISTED = [
     "application_sdk/handler/base.py",
     "application_sdk/_obstore_config.py",
     "application_sdk/storage/ops.py",
+    "application_sdk/storage/cloud.py",
     "application_sdk/clients/sql.py",
 ]
 _GROUPS = {
     "application_sdk/handler/base.py": {"core"},
     "application_sdk/_obstore_config.py": {"core", "obstore"},
-    "application_sdk/storage/ops.py": {"obstore"},
+    "application_sdk/storage/ops.py": {"obstore", "cloudstore"},
+    "application_sdk/storage/cloud.py": {"cloudstore"},
     "application_sdk/clients/sql.py": {"sql"},
 }
 
@@ -225,9 +227,25 @@ def test_the_obstore_leg_installs_only_that_extra(tmp_path: Path) -> None:
     assert leg.store_mode == "full"
 
 
+def test_the_cloudstore_leg_installs_only_that_extra(tmp_path: Path) -> None:
+    leg = _legs(tmp_path)["api [cloudstore]"]
+    assert leg.requirement.startswith("atlan-application-sdk-api[cloudstore] @ file:")
+    assert leg.modules.split(",") == [
+        "application_sdk.handler.base",
+        "application_sdk._obstore_config",
+        "application_sdk.storage.ops",
+        "application_sdk.storage.cloud",
+    ]
+
+
 def test_the_core_and_all_extras_legs_are_unchanged(tmp_path: Path) -> None:
     legs = _legs(tmp_path)
-    assert list(legs) == ["api core", "api [obstore]", "api [obstore,sql]"]
+    assert list(legs) == [
+        "api core",
+        "api [obstore]",
+        "api [cloudstore]",
+        "api [obstore,sql]",
+    ]
     core = legs["api core"]
     assert core.requirement == str(
         tmp_path / "atlan_application_sdk_api-1.0-py3-none-any.whl"

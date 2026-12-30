@@ -100,9 +100,10 @@ from application_sdk._install import lazy_getattr
 
 # Eager: the read and write path. These ship in the api distribution's
 # ``obstore`` extra, so the API host's config and file routes call the worker's
-# own primitives. Everything else here (Dapr binding parsing, ``CloudStore``,
-# the SDR preflight, the batch helpers) is worker code the host does not ship:
-# it loads on first use, through ``_LAZY`` below.
+# own primitives. Everything else here loads on first use, through ``_LAZY``
+# below: the Dapr binding parsing and the SDR preflight are worker code the host
+# does not ship, and ``CloudStore`` with the batch helpers needs its
+# ``cloudstore`` extra.
 from application_sdk.storage.errors import (
     ObjectStorePreflightConfigError,
     ObjectStorePreflightError,

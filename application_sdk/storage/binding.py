@@ -608,7 +608,7 @@ def _build_azure_config(
             raise StorageConfigError(
                 f"[{name}] Azure certificate auth requires azureTenantId and azureClientId"
             )
-        from application_sdk.storage._credential_providers import (  # noqa: PLC0415
+        from application_sdk.storage._worker_credential_providers import (  # noqa: PLC0415
             make_azure_certificate_provider,
         )
 
@@ -765,7 +765,7 @@ def _with_gcs_adc_provider(settings: GCSStoreSettings) -> GCSStoreSettings:
         or not _adc_is_external_account()
     ):
         return settings
-    from application_sdk.storage._credential_providers import (  # noqa: PLC0415
+    from application_sdk.storage._worker_credential_providers import (  # noqa: PLC0415
         make_gcs_adc_provider,
     )
 

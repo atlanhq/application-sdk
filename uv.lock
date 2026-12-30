@@ -513,24 +513,27 @@ requires-dist = [
     { name = "anyio", specifier = ">=4.17.0" },
     { name = "authlib", marker = "extra == 'pyatlan'", specifier = ">=1.10.0,<2" },
     { name = "boto3", marker = "extra == 'aws'", specifier = ">=1.38.6,<2.0.0" },
+    { name = "boto3", marker = "extra == 'cloudstore'", specifier = ">=1.38.6,<2.0.0" },
     { name = "certifi", specifier = ">=2026.10.19" },
     { name = "fastapi", specifier = ">=0.168.0,<0.169.0" },
     { name = "httpx", specifier = ">=0.29.0,<1" },
     { name = "httpx", marker = "extra == 'aws'", specifier = ">=0.29.0,<1" },
     { name = "httpx", marker = "extra == 'sql'", specifier = ">=0.29.0,<1" },
     { name = "msgspec", specifier = ">=0.23.0,<1.0.0" },
+    { name = "obstore", marker = "extra == 'cloudstore'", specifier = ">=0.12.0,<0.13.0" },
     { name = "obstore", marker = "extra == 'obstore'", specifier = ">=0.12.0,<0.13.0" },
     { name = "opentelemetry-api", specifier = ">=1.46.1,<1.47.0" },
     { name = "pandas", marker = "extra == 'pandas'", specifier = ">=2.2.3,<4.0.0" },
     { name = "pyatlan", marker = "extra == 'pyatlan'", specifier = ">=11.13.0,<12" },
     { name = "pydantic", specifier = ">=2.10.6,<3.0.0" },
     { name = "python-dotenv", marker = "extra == 'aws'", specifier = ">=1.2.5,<2.0.0" },
+    { name = "python-dotenv", marker = "extra == 'cloudstore'", specifier = ">=1.2.5,<2.0.0" },
     { name = "python-dotenv", marker = "extra == 'sql'", specifier = ">=1.2.5,<2.0.0" },
     { name = "python-multipart", specifier = ">=0.0.31" },
     { name = "sqlalchemy", extras = ["asyncio"], marker = "extra == 'sql'", specifier = ">=2.0.42,<3.0.0" },
     { name = "typing-extensions", specifier = ">=4.12.2,<5" },
 ]
-provides-extras = ["sql", "pandas", "aws", "obstore", "pyatlan"]
+provides-extras = ["sql", "pandas", "aws", "obstore", "cloudstore", "pyatlan"]
 
 [[package]]
 name = "atlan-application-sdk-conformance"

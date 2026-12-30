@@ -52,7 +52,7 @@ from application_sdk.common._listing import (
     prune_internal_dirs,
 )
 from application_sdk.common.atomic import atomic_write
-from application_sdk.observability.logger_adaptor import get_logger
+from application_sdk.common.logger import get_logger
 from application_sdk.storage import _settings
 from application_sdk.storage._concurrency import _run_bounded, _run_drained
 from application_sdk.storage._ops_seam import _past_gateway_no_route

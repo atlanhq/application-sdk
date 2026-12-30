@@ -458,7 +458,7 @@ def test_core_for_an_api_file_is_the_api_distributions_core() -> None:
     assert api_file in _api_files()
     assert "obstore" not in _core_for(api_file)
     assert "certifi" in _core_for(api_file)
-    assert "obstore" in _core_for("application_sdk/storage/cloud.py")
+    assert "obstore" in _core_for("application_sdk/storage/binding.py")
 
 
 def test_guarded_imports_resolves_aliased_import_error_handlers() -> None:

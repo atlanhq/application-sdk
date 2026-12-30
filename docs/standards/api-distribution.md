@@ -98,7 +98,12 @@ that needs a declared dependency or a guarded fallback.
     patch it), else the same variable with the same default. They log
     through `application_sdk._logging`, and `application_sdk/storage/__init__.py`
     imports the Dapr binding parsing, `CloudStore`, the SDR preflight and the
-    batch helpers lazily (`_LAZY`), so the host loads none of them;
+    batch helpers lazily (`_LAZY`), so the host's own store loads none of them;
+  - `cloudstore`: `CloudStore`, for a handler that opens a customer's bucket with
+    the customer's credential (S3 keys or a role with an external ID, GCS, ADLS).
+    It adds boto3, which calls `sts:AssumeRole`. Keyless GCS through a Workload
+    Identity Federation file stays worker-only. The first S3 role credential
+    imports boto3, so a handler builds the store in `run_in_thread`;
   - `pandas`: for SQL result frames.
 
   - `pyatlan`: only for `ConnectionRef`'s Atlas helpers, which the host never
