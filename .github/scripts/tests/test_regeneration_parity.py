@@ -22,8 +22,9 @@ SCRIPTS = Path(__file__).parent.parent
 
 def test_every_entry_point_imports_the_shared_regeneration() -> None:
     assert regenerate_contract.regenerate_tree is renovate_pkl_sync.regenerate_tree
-    # Certify imports this same name from renovate_pkl_sync.
-    assert check_generated_freshness.regenerate is renovate_pkl_sync.regenerate
+    assert (
+        check_generated_freshness.regenerate_tree is renovate_pkl_sync.regenerate_tree
+    )
 
 
 def _calls_pkl_eval(path: Path) -> bool:

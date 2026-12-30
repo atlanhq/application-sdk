@@ -25,8 +25,8 @@ Subcommands (each one is a former inline ``run:`` block):
 
 ``contract-drift``
     Enforced. In the app checkout, regenerate the contract with the SDK's own
-    regeneration (``renovate_pkl_sync.regenerate``: ``pkl eval``, then
-    ``contract/post-generate.sh`` if present, then ruff on generated Python),
+    regeneration (``renovate_pkl_sync.regenerate``: ``pkl eval``, then ruff on
+    generated Python; a ``contract/post-generate.sh`` is an error, FND-6586),
     the same function the generated-freshness check and Renovate's toolkit
     bump use. It must leave the whole working tree clean: no modified tracked
     file and no new untracked file, anywhere (``app/generated/``, root
@@ -121,8 +121,8 @@ def contract_drift(contract_dir: str = "contract") -> int:
         return 1
     if not regenerated:
         print(
-            "::error::The committed contract does not regenerate (see the pkl "
-            "eval error above), so contract drift could not be checked."
+            "::error::The committed contract does not regenerate (see the error "
+            "above), so contract drift could not be checked."
         )
         return 1
     status = _bap.run(
@@ -138,9 +138,9 @@ def contract_drift(contract_dir: str = "contract") -> int:
     print(
         f"::error::Regenerating the contract left {len(changed)} changed or "
         "untracked file(s) in the working tree. Run 'pkl eval --project-dir "
-        "contract -m . contract/app.pkl' (and contract/post-generate.sh if the "
-        "app has one), commit the result, and move any other post-processing "
-        "into contract/post-generate.sh. Gitignore output that is not meant to "
+        "contract -m . contract/app.pkl', delete any file listed as removed, and "
+        "commit the result. Nothing may change the output after the eval: "
+        "express it in contract/app.pkl. Gitignore output that is not meant to "
         "be committed."
     )
     for line in changed[:_MAX_LISTED_PATHS]:

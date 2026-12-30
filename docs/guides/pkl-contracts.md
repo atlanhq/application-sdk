@@ -177,11 +177,10 @@ generate.shell = """
 - Ruff is given the `app/generated` folder, not `app/generated/*.py`: a bundle
   writes its Python under per-entrypoint subfolders, and a pattern that matches
   no file makes ruff fail.
-- If the app still has a `contract/post-generate.sh`, the SDK's regeneration
-  runs it after the eval and before ruff, so add `sh contract/post-generate.sh`
-  after the eval line until the hook is removed. Do not add one to a new app:
-  hooks are being removed from the fleet, and their steps move into the
-  contract.
+- Nothing runs after the eval except ruff. The SDK regenerates contracts itself
+  and does not run this task, so any other step is lost in CI. If the contract
+  cannot express something, that is a toolkit gap: report it instead of patching
+  the output.
 
 Then run:
 
@@ -300,7 +299,7 @@ zero-out stays off — do not build an empty spec to disable it.
 
 Do **not** hand-write this as a raw JSON string in Pkl: a string is spliced
 unparsed, so a typo yields a broken manifest with no error at generation time,
-and it needs a post-generate merge script that CI's single hook may not run. The
+and merging it in would take a script after the eval, which CI does not run. The
 typed spec type-checks and needs no post-processing. See
 [the toolkit reference](https://github.com/atlanhq/application-sdk/blob/main/contract-toolkit/docs/reference.md)
 for the full semantics, including why `attrs` is a value map rather than a list
@@ -342,7 +341,25 @@ Changes per version are in the toolkit
 
 ## Verification
 
-Before pushing, reproduce what the freshness gate checks:
+Stale generated files block the merge. On a pull request that touches
+`contract/**`, `atlan.yaml`, `app.yaml` or `app/generated/**`, on every push to
+`main` and on the scheduled run, the required `suite / Conformance Gate`
+regenerates the contract and fails when:
+
+- a committed file differs from what the contract generates, or a generated file
+  is not committed;
+- a committed file is one the contract no longer generates, such as the folder of
+  an entry point you removed. Delete it yourself: `poe generate` only writes
+  files, it never removes one;
+- the contract does not evaluate;
+- the repo has a `contract/post-generate.sh`. The SDK no longer runs that script.
+  Move what it does into the contract and delete it.
+
+`exit-zero` does not soften it, and there is no opt-out. `app/generated/frontend/` is ignored. The separate
+`Generated Artifact Freshness` check runs the same comparison and posts the pull
+request comment that explains a failure.
+
+Before pushing, reproduce what the gate checks:
 
 ```bash
 python -m application_sdk.dev.pkl check   # local pkl matches CI's pin

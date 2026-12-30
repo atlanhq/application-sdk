@@ -1074,12 +1074,9 @@ output those checks report as stale.
   not `app/generated/*.py`, because a bundle writes its Python in
   per-entrypoint subfolders.
 - **Nothing after it.** Do not copy, move, patch or delete what the eval
-  wrote. A step the SDK's regeneration does not run is dropped from every
-  artifact CI builds and tests. The one step it does run is
-  `contract/post-generate.sh`, after the eval and before ruff: an app that
-  still has one adds `sh contract/post-generate.sh` after the eval line until
-  the hook is removed. Do not add one to a new app; hooks are being removed
-  from the fleet and their steps moved into the contract.
+  wrote. The SDK's regeneration does not run the step, so it is dropped from
+  every artifact CI builds and tests. A `contract/post-generate.sh` is not
+  supported: a repo that has one fails the checks above.
 
 Avoid the older per-app variant that evals into a subfolder and copies `*.json`
 up: outputs it doesn't copy (`_input.py`, `atlan.yaml`, nested entrypoint dirs)

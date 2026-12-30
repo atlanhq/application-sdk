@@ -1,38 +1,38 @@
 #!/usr/bin/env python3
 """Generated-artifact freshness check driver (BLDX-1414).
 
-Invoked by ``.github/workflows/generated-freshness.yaml`` on app pull requests.
-Regenerates the contract artifacts from the *committed* pkl root(s) +
-lock and fails if the working tree changed — i.e. the committed
-``app/generated/**`` / ``atlan.yaml`` / ``app.yaml`` are stale or were
-hand-edited relative to what ``pkl eval`` produces today.
+Regenerates the contract artifacts from the *committed* pkl root + lock and
+fails if the working tree changed: the committed ``app/generated/**`` /
+``atlan.yaml`` / ``app.yaml`` are stale, were hand-edited, or include files the
+contract no longer produces.
 
-This is the CI half of BLDX-1414.  It is the only check that can prove *content*
-freshness: the static conformance rules K003/K004/K005 catch a stale lock, a
-missing output, or a stripped provenance banner, but a hand-edit that keeps the
-banner is invisible to them — only regenerate-and-diff catches it.  Lock drift is
-owned by K003, so this gate does **not** re-resolve; it regenerates from the
-committed lock and diffs the outputs.
+Two workflows run it on app repos:
+
+  * ``conformance-reusable.yaml``, inside the required ``suite / Conformance
+    Gate`` (FND-6585). This is the one that blocks a merge.
+  * ``generated-freshness.yaml``, on pull requests that touch the contract. It
+    has ``pull-requests: write``, which the gate does not, so it owns the sticky
+    comment.
+
+It is the only check that can prove *content* freshness: the static conformance
+rules K003/K004/K005 catch a stale lock, a missing output, or a stripped
+provenance banner, but a hand-edit that keeps the banner is invisible to them.
+Lock drift is owned by K003, so this check does **not** re-resolve; it
+regenerates from the committed lock and diffs the outputs.
 
 Why a script and not inlined YAML (per docs/standards/ci.md): it carries the
-conditional logic (opt-out gate, missing-contract skip, eval-failure decision,
-drift decision) and is unit-tested in
+conditional logic (missing-contract skip, eval-failure decision, drift
+decision) and is unit-tested in
 ``.github/scripts/tests/test_check_generated_freshness.py``.
 
 Exit codes:
-  * 0 — artifacts are fresh, OR the check is genuinely not-applicable (no
-        Pkl contract in contract/, ``pkl`` not installed, or a ``git`` invocation
-        failed — all infra/absence, not a broken contract), OR opted out
-        (``--check-freshness false``).
-  * 1 — the contract cannot be verified fresh (a Pkl project without
-        ``contract/app.pkl`` included): either drift (regeneration
-        changed tracked files or produced untracked ones under the
-        generated-output paths) OR an evaluable root exists but ``pkl eval``
-        failed, so it does not regenerate at all. The latter used to degrade to
-        exit 0, which silently shipped stale artifacts on every toolkit bump
-        (the failure mode this gate exists to catch); it now fails red. The
-        check is not a required status by default, so red surfaces the breakage
-        without hard-blocking — a repo opts into blocking via branch protection.
+  * 0 — artifacts are fresh, or there is no Pkl contract in contract/.
+  * 1 — anything else: drift; a contract that does not regenerate (a Pkl project
+        without ``contract/app.pkl``, or one that still ships
+        ``contract/post-generate.sh``, included); or a check that could not run
+        (``pkl``, the pinned ruff or ``git`` failed). The last used to pass with
+        a warning. A required gate must not turn green because its tool is
+        missing, so it fails and says the tool is the problem.
 
 The regeneration itself is reused verbatim from ``renovate_pkl_sync`` (same
 ``pkl eval`` invocation, the same ``uvx ruff`` formatting of generated Python,
@@ -45,12 +45,70 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 # Reuse the exact regeneration primitive + output list the renovate sync uses,
 # so "regenerate" means the same thing in both places.
 sys.path.insert(0, str(Path(__file__).parent))
-from renovate_pkl_sync import OUTPUT_PATHS, eval_roots, regenerate  # noqa: E402
+import renovate_pkl_sync  # noqa: E402
+from pkl_contract_layout import (  # noqa: E402
+    GENERATED_DIR,
+    RESERVED_GENERATED_SUBDIRS,
+    UVX_RUFF,
+)
+from regenerate_contract import opted_out_root_files  # noqa: E402
+from renovate_pkl_sync import (  # noqa: E402
+    OUTPUT_PATHS,
+    RegenerationStatus,
+    eval_roots,
+    regenerate_tree,
+)
+
+# What the diff looks at: every generated output, minus the subdirectories no
+# contract emits into (``app/generated/frontend``, built by the playground CLI).
+DIFF_PATHSPECS = [
+    *OUTPUT_PATHS,
+    *(f":(exclude){GENERATED_DIR}/{name}" for name in RESERVED_GENERATED_SUBDIRS),
+]
+
+# An annotation shows only its first lines; the log carries the whole list.
+_MAX_ANNOTATED_PATHS = 10
+
+
+@dataclass(frozen=True)
+class Drift:
+    """How the committed tree differs from a fresh regeneration."""
+
+    differs: tuple[str, ...] = ()
+    """Committed, and the contract produces different content."""
+    uncommitted: tuple[str, ...] = ()
+    """The contract produces it, but it is not committed."""
+    leftover: tuple[str, ...] = ()
+    """Committed, but the contract no longer produces it."""
+
+    def __bool__(self) -> bool:
+        return bool(self.differs or self.uncommitted or self.leftover)
+
+
+@dataclass(frozen=True)
+class Freshness:
+    """Outcome of ``check_freshness``.
+
+    ``status`` is one of:
+      * ``"clean"``           — regeneration produced no changes.
+      * ``"na"``              — no Pkl contract, so nothing to check.
+      * ``"drift"``           — see ``drift``.
+      * ``"not-regenerated"`` — the contract does not regenerate; ``regeneration``
+                                says at which step it stopped.
+      * ``"cannot-check"``    — a tool failed; ``problem`` says which.
+    """
+
+    status: Literal["clean", "na", "drift", "not-regenerated", "cannot-check"]
+    drift: Drift = Drift()
+    regeneration: RegenerationStatus = "ok"
+    problem: str = ""
 
 
 def _pkl_runtime_label() -> str:
@@ -70,101 +128,172 @@ def _pkl_runtime_label() -> str:
     return banner[0] if banner else "an unidentifiable pkl (empty version banner)"
 
 
-def _changed_output_paths() -> list[str] | None:
-    """Return generated-output paths that regeneration changed or created.
+def _git_lines(*args: str) -> list[str]:
+    """stdout lines of a git query. Raises ``RuntimeError`` when git fails, so a
+    broken git is never read as "no changes"."""
+    result = subprocess.run(["git", *args], text=True, capture_output=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"'git {args[0]}' failed: {result.stderr.strip()}")
+    return [line for line in result.stdout.splitlines() if line.strip()]
 
-    Combines tracked modifications (``git diff``) with untracked additions
-    (``git ls-files --others``), both scoped to ``OUTPUT_PATHS``, so a brand-new
-    generated file that was never committed is caught alongside edits.
+
+def _drift() -> Drift:
+    """What regeneration changed, created or removed under the generated outputs.
 
     ``--exclude-standard`` is deliberately omitted from the untracked lookup: a
-    ``.gitignore`` rule covering ``OUTPUT_PATHS`` would otherwise hide a
-    brand-new generated file from this check, silently defeating the "never
-    committed" case this function exists to catch.
-
-    Returns ``None`` if a git invocation fails, so a broken/absent git command
-    degrades to inconclusive rather than being silently read as "no changes".
+    ``.gitignore`` rule covering the outputs would otherwise hide a brand-new
+    generated file from this check, silently defeating the "never committed"
+    case it exists to catch. ``--no-renames`` keeps a moved file as one leftover
+    and one uncommitted file.
     """
-    changed: set[str] = set()
-    tracked = subprocess.run(
-        ["git", "diff", "--name-only", "--", *OUTPUT_PATHS],
-        text=True,
-        capture_output=True,
+    differs: list[str] = []
+    leftover: list[str] = []
+    for line in _git_lines(
+        "diff", "--name-status", "--no-renames", "--", *DIFF_PATHSPECS
+    ):
+        status, path = line.split("\t", 1)
+        (leftover if status == "D" else differs).append(path)
+    uncommitted = _git_lines("ls-files", "--others", "--", *DIFF_PATHSPECS)
+    return Drift(
+        differs=tuple(sorted(differs)),
+        uncommitted=tuple(sorted(uncommitted)),
+        leftover=tuple(sorted(leftover)),
     )
-    if tracked.returncode != 0:
-        print(
-            f"::warning::'git diff' failed ({tracked.stderr.strip()}); freshness check skipped."
-        )
-        return None
-    changed.update(line for line in tracked.stdout.splitlines() if line.strip())
-
-    untracked = subprocess.run(
-        ["git", "ls-files", "--others", "--", *OUTPUT_PATHS],
-        text=True,
-        capture_output=True,
-    )
-    if untracked.returncode != 0:
-        print(
-            f"::warning::'git ls-files' failed ({untracked.stderr.strip()}); freshness check skipped."
-        )
-        return None
-    changed.update(line for line in untracked.stdout.splitlines() if line.strip())
-    return sorted(changed)
 
 
-def check_freshness(contract_dir: str = "contract") -> tuple[str, list[str]]:
-    """Return ``(status, changed_paths)``.
+def _pinned_ruff_runs() -> bool:
+    """Whether the ruff that formats generated Python can run here. Formatting is
+    best-effort in the shared regeneration, so without this a failed ruff
+    download would be reported as stale artifacts."""
+    try:
+        return renovate_pkl_sync.run([*UVX_RUFF, "--version"]).returncode == 0
+    except OSError:
+        return False
 
-    ``status`` is one of:
-      * ``"clean"``       — regeneration produced no changes.
-      * ``"drift"``       — regeneration changed/created output files (``changed_paths``).
-      * ``"eval_failed"`` — an evaluable contract exists but ``pkl eval`` failed,
-                            so it does not regenerate. A real breakage → fails red.
-      * ``"na"``          — genuinely nothing to check: no Pkl contract,
-                            ``pkl`` not installed (``OSError``), or a ``git``
-                            invocation failed. Infra/absence, treated as pass.
-    """
+
+def check_freshness(contract_dir: str = "contract") -> Freshness:
+    """Regenerate in place and compare with what is committed."""
     # Ask eval_roots, not for app.pkl: a Pkl project WITHOUT app.pkl must reach
-    # regenerate(), which fails it as an error, instead of returning "na" (a
-    # silent pass) here. The skip has to be decided by the same discovery the
-    # regeneration uses, or the two disagree about what "nothing to generate"
-    # means.
-    roots = eval_roots(contract_dir)
-    if not roots:
+    # the regeneration, which fails it as an error, instead of passing as "na"
+    # here. The skip has to be decided by the same discovery the regeneration
+    # uses, or the two disagree about what "nothing to generate" means.
+    if not eval_roots(contract_dir):
         print(
             f"::notice::No evaluable pkl root in {contract_dir}/ — "
             "no generated artifacts to check."
         )
-        return ("na", [])
+        return Freshness("na")
 
     try:
-        # `regenerate` also runs the app's contract/post-generate.sh if present,
-        # so this gate and the renovate sync agree on what "freshly generated"
-        # means; without it an app that installs a hand-maintained artifact over
-        # the toolkit output would read as permanently drifted.
-        regenerated = regenerate(contract_dir)
-    except OSError as exc:
-        # pkl / uvx not installed or not runnable — an infra gap, not a broken
-        # contract. Inconclusive, never block.
-        print(f"::warning::Could not run pkl eval ({exc}); freshness check skipped.")
-        return ("na", [])
+        result = regenerate_tree(contract_dir)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return Freshness("cannot-check", problem=f"could not regenerate: {exc}")
 
-    if not regenerated:
-        # a root exists (checked above) and regenerate() did not raise OSError
-        # (pkl is runnable), so it returned False because contract/app.pkl is
-        # missing, or `pkl eval` (or the swap) failed — the committed contract
-        # does not regenerate. That is the exact silent-degrade this gate must
-        # catch, not an inconclusive skip: fail red. regenerate() already logged the eval
-        # error and main() emits the actionable ::error::, so no annotation here
-        # (avoids a duplicate). On a Renovate toolkit bump, renovate_pkl_sync
-        # fails too, which holds the PR on the required Tests Gate; this gate is
-        # what catches the same breakage on a human PR.
-        return ("eval_failed", [])
+    if not result.placed:
+        if result.leftover:
+            return Freshness("drift", drift=Drift(leftover=result.leftover))
+        return Freshness("not-regenerated", regeneration=result.status)
 
-    changed = _changed_output_paths()
-    if changed is None:
-        return ("na", [])
-    return ("drift" if changed else "clean", changed)
+    try:
+        drift = _drift()
+    except (OSError, RuntimeError) as exc:
+        return Freshness("cannot-check", problem=str(exc))
+
+    # swap_outputs only copies root files, so one the contract stopped emitting
+    # leaves no diff. A contract can also ask the toolkit not to emit it
+    # (emitAtlanYaml / emitAppYaml = false), which is supported.
+    missing = list(result.missing_root_files)
+    if missing:
+        opted_out = opted_out_root_files(contract_dir, missing)
+        lost = tuple(name for name in missing if name not in opted_out)
+        drift = Drift(
+            drift.differs, drift.uncommitted, tuple(sorted({*drift.leftover, *lost}))
+        )
+
+    if not drift:
+        return Freshness("clean")
+    if not _pinned_ruff_runs():
+        return Freshness(
+            "cannot-check",
+            problem=f"'{' '.join(UVX_RUFF)}', which formats generated Python, did not run",
+        )
+    return Freshness("drift", drift=drift)
+
+
+_NOT_REGENERATED: dict[str, str] = {
+    "no-app-pkl": "contract/ is a Pkl project without contract/app.pkl, the only "
+    "root the toolkit regenerates.",
+    "swap-refused": "'pkl eval' ran, but it produced no artifacts that belong in "
+    "app/generated/.",
+    "post-generate-hook": "contract/post-generate.sh is no longer supported. Move "
+    "what it does into the contract and delete it.",
+}
+
+
+def _report_not_regenerated(status: RegenerationStatus) -> None:
+    if status in _NOT_REGENERATED:
+        print(
+            "::error title=Contract does not regenerate::"
+            f"{_NOT_REGENERATED[status]} The reason is in the log above."
+        )
+        return
+    # Name BOTH causes, and name the pkl version. The message used to assert
+    # a single one ("almost certainly stale — a toolkit bump merged without
+    # regenerating"), which misdirected the FND-1864 report outright: the
+    # contract was fine and freshly generated, and the eval failed only
+    # because this runner's pkl was four minor versions behind the
+    # contributor's and rejected syntax theirs accepted. A gate whose value
+    # is that a local run predicts it must say which pkl it ran.
+    print(
+        "::error title=Contract does not regenerate::'pkl eval' failed "
+        f"with {_pkl_runtime_label()}, so the committed generated artifacts "
+        f"cannot be verified. Two causes, both worth checking: (1) VERSION SKEW "
+        f"— pkl is a language, and syntax your local pkl accepts can be "
+        f"rejected here (backslash line-continuations inside a multi-line "
+        f"string are valid from 0.28 on and an 'Invalid character escape "
+        f"sequence' before it); render with this exact version via "
+        f"'python -m application_sdk.dev.pkl run -- eval --project-dir contract "
+        f"-m . contract/app.pkl'. (2) A STALE CONTRACT — a toolkit bump merged "
+        f"without regenerating. The eval error itself is logged above; fix it, "
+        f"then commit the refreshed output."
+    )
+
+
+def _annotated(paths: tuple[str, ...]) -> str:
+    more = len(paths) - _MAX_ANNOTATED_PATHS
+    return ", ".join(paths[:_MAX_ANNOTATED_PATHS]) + (
+        f" (+{more} more, listed in the log)" if more > 0 else ""
+    )
+
+
+def _report_drift(drift: Drift) -> None:
+    changed = (*drift.differs, *drift.uncommitted)
+    if changed:
+        print(
+            "::error title=Generated artifacts are out of date::"
+            f"Not what contract/app.pkl generates: {_annotated(changed)}. "
+            "Do not edit generated files: change the contract, run "
+            "'uv run poe generate' and commit the result."
+        )
+    if drift.leftover:
+        print(
+            "::error title=Leftover generated files::contract/app.pkl no longer "
+            f"generates {_annotated(drift.leftover)}. Delete them and commit: "
+            "'uv run poe generate' only writes files, it never removes one."
+        )
+    for heading, paths in (
+        ("Differ from a fresh regeneration:", drift.differs),
+        ("Generated by the contract but not committed:", drift.uncommitted),
+        ("Not generated by the contract, delete them:", drift.leftover),
+    ):
+        if paths:
+            print(heading)
+            for path in paths:
+                print(f"  - {path}")
+    print(
+        "On a pull request this checks your branch merged with its base. If you "
+        "cannot reproduce it locally, merge the base branch first."
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -172,65 +301,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--contract-dir",
         default="contract",
-        help="Directory containing PklProject and the pkl root(s) (default: contract).",
-    )
-    parser.add_argument(
-        "--check-freshness",
-        choices=["true", "false"],
-        default="true",
-        help="'true' (default) to run the check; 'false' to opt out (e.g. an app "
-        "with hand-maintained generated config). Mirrors renovate-pkl-sync's "
-        "regenerate-contract opt-out.",
+        help="Directory containing PklProject and app.pkl (default: contract).",
     )
     args = parser.parse_args(argv)
 
-    if args.check_freshness != "true":
-        print(
-            "::notice::Generated-artifact freshness check opted out (check-freshness=false)."
-        )
+    result = check_freshness(args.contract_dir)
+    if result.status == "na":
         return 0
-
-    status, changed = check_freshness(args.contract_dir)
-
-    if status == "eval_failed":
-        # Name BOTH causes, and name the pkl version. The message used to assert
-        # a single one ("almost certainly stale — a toolkit bump merged without
-        # regenerating"), which misdirected the FND-1864 report outright: the
-        # contract was fine and freshly generated, and the eval failed only
-        # because this runner's pkl was four minor versions behind the
-        # contributor's and rejected syntax theirs accepted. A gate whose value
-        # is that a local run predicts it must say which pkl it ran.
-        print(
-            f"::error::the contract has an evaluable pkl root but 'pkl eval' failed "
-            f"with {_pkl_runtime_label()}, so the committed generated artifacts "
-            f"cannot be verified. Two causes, both worth checking: (1) VERSION SKEW "
-            f"— pkl is a language, and syntax your local pkl accepts can be "
-            f"rejected here (backslash line-continuations inside a multi-line "
-            f"string are valid from 0.28 on and an 'Invalid character escape "
-            f"sequence' before it); render with this exact version via "
-            f"'python -m application_sdk.dev.pkl run -- eval --project-dir contract "
-            f"-m . contract/app.pkl'. (2) A STALE CONTRACT — a toolkit bump merged "
-            f"without regenerating. The eval error itself is logged above; fix it, "
-            f"then commit the refreshed output."
-        )
-        return 1
-
-    if status == "drift":
-        print("::error::Committed generated artifacts are stale or hand-edited.")
-        print(
-            "The following files differ from a fresh 'pkl eval -m . contract/app.pkl':"
-        )
-        for path in changed:
-            print(f"  - {path}")
-        print(
-            "Regenerate with 'pkl eval -m . contract/app.pkl' "
-            "(or 'uv run poe generate') and commit the result."
-        )
-        return 1
-
-    if status == "clean":
+    if result.status == "clean":
         print("Generated artifacts are up to date.")
-    return 0
+        return 0
+    if result.status == "drift":
+        _report_drift(result.drift)
+    elif result.status == "not-regenerated":
+        _report_not_regenerated(result.regeneration)
+    else:
+        print(
+            "::error title=Freshness check could not run::"
+            f"{result.problem}. This is a tooling failure, not a stale artifact: "
+            "re-run the job."
+        )
+    return 1
 
 
 if __name__ == "__main__":

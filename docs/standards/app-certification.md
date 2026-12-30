@@ -60,10 +60,11 @@ the app's own CI (`tests.yaml`, the marketplace-releases e2e reusables, …).
 From the app checkout's root, the step regenerates the contract with the SDK's
 own regeneration: the same function the generated-freshness check and
 Renovate's toolkit bump use (`renovate_pkl_sync.regenerate`). That is
-`pkl eval` of `contract/app.pkl` (a Pkl project without one fails), then the app's
-`contract/post-generate.sh` if it has one, then ruff on generated Python. It
-never runs the app's own `poe generate`: that is app-defined shell, and a
-second generator is how committed output drifted from what the gates expect.
+`pkl eval` of `contract/app.pkl` (a Pkl project without one fails), then ruff on
+generated Python. It never runs the app's own `poe generate`: that is app-defined
+shell, and a second generator is how committed output drifted from what the gates
+expect. A repo that still has a `contract/post-generate.sh` fails this step: the
+script is no longer run, and what it did belongs in the contract.
 Then it runs:
 
 ```
@@ -80,12 +81,10 @@ one directory:
 Files matched by the app's `.gitignore` don't count. The `::error::`
 annotation lists the offending paths (at most 50) and never their contents.
 
-To fix a failure, run `pkl eval --project-dir contract -m . contract/app.pkl`
-(then `contract/post-generate.sh`, if the app has one) and commit the result.
-Any post-processing an app does to generated output (moving a file, a second
-eval, installing a frontend bundle) must live in the contract's output paths or
-in `contract/post-generate.sh`; anything else is undone by regeneration and
-fails this check. If the output is genuinely build-time only and must not be
+To fix a failure, run `uv run poe generate`, delete the files the contract no
+longer generates, and commit the result. Anything an app does to generated output
+after the eval (moving a file, a second eval, patching JSON) is undone by
+regeneration and fails this check: express it in `contract/app.pkl`. If the output is genuinely build-time only and must not be
 committed, add it to `.gitignore`.
 
 ## Install environment

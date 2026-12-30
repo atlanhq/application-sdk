@@ -3330,7 +3330,7 @@ A raw `ZeroOutSpec` dropped straight into an `args` mapping would render with
 Pkl property names (`rootAttrs`, not `root_attrs`) and with its zero values
 stripped — a manifest that generates cleanly and then misbehaves in publish — so
 generation fails with a pointer to `zeroOutConfig` instead. Apps that previously
-hand-wrote this JSON as a raw Pkl string plus a post-generate merge script should
+hand-wrote this JSON as a raw Pkl string plus a merge script should
 delete both and set the typed property; a hand-written string is spliced
 unparsed, so a typo produces a broken manifest with no error at eval time.
 
@@ -4620,52 +4620,30 @@ Do not use it for nested selections; use `treeSelection` on an apitree for those
 - The default (`false`) keeps the existing `dict[str, Any]` type and the shared coercion, so existing contracts generate byte-identical output.
 ---
 
-## Post-processing generated output (`contract/post-generate.sh`)
+## Generated output is not post-processed
 
-CI regenerates an app's contract artifacts on several paths — before the
-integration tests, before the **image build** (so the manifest baked into the
-image comes from the current contract, not a stale committed copy), on a
-Renovate toolkit bump, and in the generated-freshness gate. Every one of those
-**replaces `app/generated/` with raw `pkl eval` output**.
+The SDK regenerates an app's contract itself, with `pkl eval` and then ruff on the
+generated Python: before the integration tests, before the **image build**, on a
+Renovate toolkit bump, in the Conformance Gate and in certify. Each of these
+replaces `app/generated/` with that output and runs nothing else from the app.
 
-If your app transforms that output — a merge step, a hand-maintained artifact
-installed over the toolkit's version, anything at all — the transformation must
-live in **`contract/post-generate.sh`**. That path is a convention, not a
-per-workflow input, so every regeneration entry point picks it up and they
-cannot disagree about what "freshly generated" means:
+So a step that changes generated files after the eval, in a `poe` or `make` task
+or in a script, works locally and is missing from everything CI builds. Put it in
+`contract/app.pkl` instead. If the toolkit has no property for it, report that as a
+toolkit gap.
 
-```sh
-# contract/post-generate.sh — run from the repo root, with `sh`, after
-# regeneration has placed fresh pkl eval output.
-python contract/templates/merge.py
-```
+`contract/post-generate.sh`, a script the SDK used to run after the eval, is not
+supported. A repo that still has one gets an error that names the file: the
+Conformance Gate and certify fail, and a Renovate toolkit bump is held. The script
+is never run. To remove one:
 
-Have your `generate` task call the same script, so local and CI agree:
+1. Express each of its steps in `contract/app.pkl`.
+2. Delete the script and the line of the `generate` task that runs it.
+3. Run `uv run poe generate`, check the diff is what you expect, and commit it.
 
-```toml
-[tool.poe.tasks]
-generate.shell = "pkl project resolve contract && pkl eval --project-dir contract -m . contract/app.pkl && sh contract/post-generate.sh"
-```
-
-Wiring the step **only** into a `poe`/`make` task is the trap: it works
-perfectly locally and is silently dropped by every CI regeneration, so the
-image that ships to a tenant carries the untransformed artifact. Regeneration
-warns when it sees the signature of this (a `contract/templates/*.py`, or a
-command after the `pkl eval` line in a `generate` task, with no
-`post-generate.sh` beside it), but the warning is a heuristic — the
-`post-generate.sh` is the fix.
-
-Notes:
-
-- It runs with `sh` from the repo root, so no executable bit is needed and its
-  paths are the same ones you would use locally.
-- It runs **after** placement and is best-effort: a non-zero exit warns and
-  leaves fresh toolkit output in the tree rather than failing the job.
-- On a Renovate toolkit bump, a generated file whose committed content differs
-  from what the *previous* pin emitted is detected as app-maintained and
-  preserved, so an override survives even before you add the script. That
-  detection needs a baseline pin and therefore does not apply on the test and
-  image-build paths — `post-generate.sh` is what covers those.
+Regeneration also warns when an app looks like it post-processes some other way: a
+`contract/templates/**/*.py` file, or a program after the `pkl eval` line of a
+`generate` task.
 
 ---
 
