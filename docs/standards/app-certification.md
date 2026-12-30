@@ -82,10 +82,9 @@ annotation lists the offending paths (at most 50) and never their contents.
 
 To fix a failure, run `pkl eval --project-dir contract -m . contract/app.pkl`
 (then `contract/post-generate.sh`, if the app has one) and commit the result.
-Any post-processing an app does to generated output (moving a file, a second
-eval, installing a frontend bundle) must live in the contract's output paths or
-in `contract/post-generate.sh`; anything else is undone by regeneration and
-fails this check. If the output is genuinely build-time only and must not be
+Generated output must come from the contract alone. Post-processing it (moving a
+file, a second eval, a patch script) is undone by regeneration and fails this
+check, and conformance rule K038 blocks a `contract/post-generate.sh` hook. If the output is genuinely build-time only and must not be
 committed, add it to `.gitignore`.
 
 ## Install environment

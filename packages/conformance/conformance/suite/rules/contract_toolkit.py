@@ -2719,4 +2719,80 @@ RULES: tuple[RuleDefinition, ...] = (
             target="programs/areas/contract-toolkit.prose.md",
         ),
     ),
+    RuleDefinition(
+        id="K038",
+        canonical_reference=(
+            "atlan-metabase-app contract/app.pkl — with PklProject and "
+            "PklProject.deps.json, the only files in the contract folder: no "
+            "post-generate script, and the `generate` task in pyproject.toml runs "
+            "none, so everything under app/generated/ comes from `pkl eval`."
+        ),
+        rule_interactions=(
+            "The generated-freshness check runs contract/post-generate.sh before it "
+            "compares, so it stays green while a hook changes the output; K038 is "
+            "what reports the hook. K005 (stripped banner) can fire on a file the "
+            "hook copies over a generated one. Commands written straight into the "
+            "generate task are not K038's, only code in a file of its own."
+        ),
+        fix_locus=FixLocus.CONTRACT,
+        scope=RuleScope.APP,
+        name="PostGenerateHook",
+        tier=EnforcementTier.BLOCK,
+        category="contract-toolkit",
+        # Not autofixable: each step maps to a different toolkit feature, and a step
+        # with no equivalent is a toolkit request, not an app edit.
+        autofixable=False,
+        since="0.71.0",
+        orthogonal_gate="pkl-eval",
+        rationale=(
+            "A hook makes the generated files something the contract does not "
+            "describe. A toolkit release that changes a widget or a DAG node reaches "
+            "the app only as far as the hook's patches still apply, and a patch that no "
+            "longer matches can silently do nothing. "
+            "The copied files behind a hook miss toolkit fixes altogether. Nobody "
+            "reading contract/app.pkl can tell what ships (FND-6110, FND-6584). "
+            "BLOCK from its first release, by owner decision: the rule is merged only "
+            "after the last hook is removed, so it stops a new one and carries no "
+            "backlog. "
+            "Customer impact: a hook that stops matching after a toolkit bump ships "
+            "a setup form or manifest without the patched field, and the customer "
+            "sees a missing input or a workflow that ignores what they entered."
+        ),
+        short_description=(
+            "A post-generate hook or script changes the contract's generated files "
+            "after pkl eval"
+        ),
+        full_description=(
+            "``atlan.yaml``, ``app.yaml`` and ``app/generated/**`` must be exactly "
+            "what ``pkl eval`` writes from ``contract/app.pkl``.  The rule reports:\n"
+            "\n"
+            "* a hook file: ``contract/post-generate.sh``, or any other "
+            "``contract/post-generate*`` or ``contract/post_generate*`` file;\n"
+            "* a ``generate`` poe task that runs one, even if the file is gone;\n"
+            "* a ``generate`` poe task that runs another script of the repo which "
+            "writes ``app/generated/``, ``atlan.yaml`` or ``app.yaml`` after the "
+            "eval.  Moving a hook to ``scripts/`` does not clear the finding.\n"
+            "\n"
+            "The task is read together with the tasks it refers to (``sequence``, "
+            "``ref``, ``deps``, ``uses``).  A script that only reads the generated "
+            "files, or writes somewhere else, does not fire.\n"
+            "\n"
+            "**Fix:** move each step into the contract, using the toolkit feature "
+            "that replaces it (``contract-toolkit/docs/reference.md``): a patched "
+            "widget or DAG node has a typed property, and a whole hand-kept form is "
+            "written as contract widgets.  A key the toolkit does not model is a "
+            "toolkit request.  Run ``uv run poe generate`` and check the output is what the hook produced, "
+            "then delete the script, its helpers and the task line.  A formatting "
+            "step needs no replacement: regeneration already runs ruff.\n"
+            "\n"
+            "**Suppress** with ``# conformance: ignore[K038] <reason>`` in the first "
+            "lines of the script, or on (or directly above) the ``pyproject.toml`` "
+            "line that runs it, only while a tracked toolkit change is needed to "
+            "remove it.\n"
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.GUIDE,
+            target="programs/areas/contract-toolkit.prose.md",
+        ),
+    ),
 )

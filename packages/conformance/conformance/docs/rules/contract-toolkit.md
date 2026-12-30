@@ -5,7 +5,7 @@
 
 # Contract-Toolkit Conformance Rules (K-series)
 
-**29 rules** · Checker: `suite.checks.legacy_contract` (K001–K002, pkl-source regex, scans ``contract/**/*.pkl`` and every directory whose ``PklProject`` depends on the toolkit), `suite.checks.generated_freshness` (K003–K005, scans ``contract/PklProject``, ``contract/PklProject.deps.json``, ``atlan.yaml``, ``app.yaml``, and ``app/generated/**``), `suite.checks.manifest_contract` (K006/K015, cross-references ``app/generated/**/manifest.json`` against Python ``Output`` contracts and the SDK ``App``'s ``legacy_workflow_types`` declaration)
+**30 rules** · Checker: `suite.checks.legacy_contract` (K001–K002, pkl-source regex, scans ``contract/**/*.pkl`` and every directory whose ``PklProject`` depends on the toolkit), `suite.checks.generated_freshness` (K003–K005, scans ``contract/PklProject``, ``contract/PklProject.deps.json``, ``atlan.yaml``, ``app.yaml``, and ``app/generated/**``), `suite.checks.manifest_contract` (K006/K015, cross-references ``app/generated/**/manifest.json`` against Python ``Output`` contracts and the SDK ``App``'s ``legacy_workflow_types`` declaration)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -44,6 +44,7 @@ Suppress a finding on the violating line or the line directly above it:
 | [K033](#k033) | `UnusedWorkerPool` | `warn` | `app` | `contract-toolkit` | — | 0.62.0 |
 | [K034](#k034) | `WorkerScalingOverride` | `block` | `app` | `contract-toolkit` | — | 0.63.0 |
 | [K035](#k035) | `ToolkitBelowFloor` | `block` | `app` | `contract-toolkit` | — | 0.67.0 |
+| [K038](#k038) | `PostGenerateHook` | `block` | `app` | `contract-toolkit` | — | 0.71.0 |
 
 ---
 
@@ -1927,5 +1928,60 @@ the bump and regeneration; it cannot do the App.pkl move.
 **Suppress** with `// conformance: ignore[K035] <reason>` on the `uri` line (or the
 comment-only line directly above it) only while a tracked migration keeps the app on
 0.x.
+
+---
+
+## K038 — `PostGenerateHook` {#k038}
+
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.71.0
+
+> A post-generate hook or script changes the contract's generated files after pkl eval
+
+**Rationale:** A hook makes the generated files something the contract does not describe. A toolkit
+release that changes a widget or a DAG node reaches the app only as far as the hook's
+patches still apply, and a patch that no longer matches can silently do nothing. The
+copied files behind a hook miss toolkit fixes altogether. Nobody reading
+contract/app.pkl can tell what ships (FND-6110, FND-6584). BLOCK from its first release,
+by owner decision: the rule is merged only after the last hook is removed, so it stops a
+new one and carries no backlog. Customer impact: a hook that stops matching after a
+toolkit bump ships a setup form or manifest without the patched field, and the customer
+sees a missing input or a workflow that ignores what they entered.
+
+### What correct looks like
+
+- **Compliant example:** atlan-metabase-app contract/app.pkl — with PklProject and PklProject.deps.json, the only
+  files in the contract folder: no post-generate script, and the `generate` task in
+  pyproject.toml runs none, so everything under app/generated/ comes from `pkl eval`.
+- **Migrate with:** [`programs/areas/contract-toolkit.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/contract-toolkit.prose.md)
+- **Interacts with:** The generated-freshness check runs contract/post-generate.sh before it compares, so it
+  stays green while a hook changes the output; K038 is what reports the hook. K005
+  (stripped banner) can fire on a file the hook copies over a generated one. Commands
+  written straight into the generate task are not K038's, only code in a file of its
+  own.
+
+`atlan.yaml`, `app.yaml` and `app/generated/**` must be exactly what `pkl eval` writes
+from `contract/app.pkl`.  The rule reports:
+
+* a hook file: `contract/post-generate.sh`, or any other `contract/post-generate*` or
+  `contract/post_generate*` file;
+* a `generate` poe task that runs one, even if the file is gone;
+* a `generate` poe task that runs another script of the repo which writes
+  `app/generated/`, `atlan.yaml` or `app.yaml` after the eval.  Moving a hook to
+  `scripts/` does not clear the finding.
+
+The task is read together with the tasks it refers to (`sequence`, `ref`, `deps`,
+`uses`).  A script that only reads the generated files, or writes somewhere else, does
+not fire.
+
+**Fix:** move each step into the contract, using the toolkit feature that replaces it
+(`contract-toolkit/docs/reference.md`): a patched widget or DAG node has a typed
+property, and a whole hand-kept form is written as contract widgets.  A key the toolkit
+does not model is a toolkit request.  Run `uv run poe generate` and check the output is
+what the hook produced, then delete the script, its helpers and the task line.  A
+formatting step needs no replacement: regeneration already runs ruff.
+
+**Suppress** with `# conformance: ignore[K038] <reason>` in the first lines of the
+script, or on (or directly above) the `pyproject.toml` line that runs it, only while a
+tracked toolkit change is needed to remove it.
 
 ---

@@ -202,8 +202,7 @@ generate.shell = """
 Then `uv run poe generate` regenerates in one step, with the Pkl build the SDK
 pins and the same ruff pass the SDK's checks apply. Replace any other variant
 with it: a task that calls a bare `pkl`, one that evals into a subfolder and
-copies the output up, or one that runs any script after the eval other than
-the app's existing `contract/post-generate.sh`. A copying
+copies the output up, or one that runs any script after the eval. A copying
 variant only refreshes the files it copies, so outputs it skips (`_input.py`,
 `atlan.yaml`, nested entrypoint dirs) go stale without a diff.
 
@@ -219,10 +218,9 @@ variant only refreshes the files it copies, so outputs it skips (`_input.py`,
   per-entrypoint subfolders and an unmatched pattern makes ruff fail.
 - **Nothing after the eval.** Do not copy, move, patch or delete what the eval
   wrote. A step the SDK's regeneration does not run is dropped from every
-  artifact CI builds and tests. The one step it does run is
-  `contract/post-generate.sh`, after the eval and before ruff: an app that
-  still has one adds `sh contract/post-generate.sh` after the eval line until
-  the hook is removed. Never add one; move the step into the contract instead.
+  artifact CI builds and tests. Conformance rule K038 blocks a
+  `contract/post-generate.sh` hook, and any other script that rewrites the
+  output: move the step into the contract instead.
 - **The task is named `generate`.** Keep a `generate-contract` alias only if
   existing scripts call it.
 - **No resolve step in the task.** It evaluates against the committed
