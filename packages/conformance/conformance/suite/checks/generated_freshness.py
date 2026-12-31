@@ -23,6 +23,12 @@ What each rule catches — all **deterministic, no pkl toolchain required**:
   ``atlan.yaml`` is required of it.  The exemption is keyed on that explicit
   declaration, never on an omission: a system app that simply declares no
   ``inputs`` still needs ``_input.py``, and its finding says to declare them.
+  A bundle entrypoint with no ``contract`` and a tile hidden by
+  ``marketplaceCard = false`` is REST-only: the toolkit lists it in
+  ``atlan.yaml`` and emits nothing else for it, so neither file is required.
+  An entrypoint whose own ``contract`` is a system contract with no ``uiConfig``
+  has no manifest either.  When the contract builds its entrypoints with a
+  function, their names are read from ``atlan.yaml``.
 * **K005 GeneratedArtifactBannerStripped** — a generated text artifact is missing
   its ``… DO NOT EDIT …`` provenance banner — a heuristic hand-edit signal.
 * **K007 ToolkitVersionOutdated** — the app's ``app-contract-toolkit`` dependency
@@ -64,6 +70,7 @@ from __future__ import annotations
 
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import msgspec
@@ -73,6 +80,7 @@ from conformance.suite.checks._ast_common import (
     _make_pkl_finding_suppressed,
     _parse_pkl_directives,
     make_cli_main,
+    safe_read_text,
     yaml_comment_start,
 )
 from conformance.suite.checks._toolkit_baseline import ToolkitBaseline, load_baseline
@@ -173,6 +181,7 @@ _ENTRYPOINTS_RE = re.compile(r"(?m)^\s*entrypoints\b")
 # Matched against ``_top_level_skeleton`` output, so a nested ``type = …`` inside
 # an object body does not count however it is indented.
 _SYSTEM_TYPE_RE = re.compile(r'(?m)^\s*type\s*=\s*"system"')
+_TYPE_KEY_RE = re.compile(r"\s*type\s*=")
 
 # K004 — a top-level ``uiConfig`` declaration other than ``= null``.  App.pkl
 # emits a single-entrypoint ``manifest.json`` only ``when (uiConfig != null)``.
@@ -201,7 +210,9 @@ _INPUTS_LITERAL_OPENER_RE = re.compile(
 )
 
 
-def _top_level_skeleton(text: str, *, keep_strings: bool = True) -> str:
+def _top_level_skeleton(
+    text: str, *, keep_strings: bool = True, keep_bodies: bool = False
+) -> str:
     r"""*text* with comments and every ``{ … }`` body blanked out.
 
     Pkl allows a top-level property at any indentation, so column position
@@ -212,7 +223,9 @@ def _top_level_skeleton(text: str, *, keep_strings: bool = True) -> str:
     (their value matters, as in ``type = "system"``); pass
     ``keep_strings=False`` to blank them too when matching a declaration's
     *name*, so example text inside a string can't pass for one.  Braces inside
-    any string or comment are ignored.
+    any string or comment are ignored.  ``keep_bodies=True`` keeps the
+    ``{ … }`` bodies, leaving *text* with only its comments (and the strings
+    ``keep_strings`` rules out) blanked.
     """
     out: list[str] = []
     depth = 0
@@ -248,7 +261,7 @@ def _top_level_skeleton(text: str, *, keep_strings: bool = True) -> str:
             continue
         if ch == "{":
             depth += 1
-        keep = ch == "\n" or (depth == 0 and ch != "}")
+        keep = ch == "\n" or keep_bodies or (depth == 0 and ch != "}")
         out.append(ch if keep else " ")
         if ch == "}":
             depth = max(0, depth - 1)
@@ -690,6 +703,22 @@ def _amends_line(text: str) -> int:
 _ENTRYPOINT_NAME_RE = re.compile(r'(?m)^\s*name\s*=\s*"([^"]+)"')
 _MAPPING_KEY_BEFORE_BRACE_RE = re.compile(r'\["([^"]+)"\]\s*$')
 
+# K004 — an entrypoint element written out in full: ``new {``, ``new Entrypoint {``,
+# ``new App.Entrypoint {`` or a mapping key.  An element that amends another object
+# (``(base) { … }``) may inherit a ``contract`` this file can't show.
+_LITERAL_ENTRYPOINT_RE = re.compile(r'(?:\bnew(?:\s+(?:\w+\.)*\w+)?|\["[^"]+"\])\s*$')
+
+# K004 — a ``contract`` assignment or amendment anywhere in an entrypoint's body.
+_CONTRACT_FIELD_RE = re.compile(r"\bcontract\s*(?::[^={\n]*)?[={]")
+
+# K004 — ``contract = Ident`` in an entrypoint's body, and the import it names.
+_CONTRACT_REFERENCE_RE = re.compile(r"\bcontract\s*=\s*(\w+)\s*(?:$|[;}\n])")
+_PKL_IMPORT_RE = re.compile(r'(?m)^\s*import\s+"([^"@:]+\.pkl)"(?:\s+as\s+(\w+))?')
+_AMENDS_APP_PKL_RE = re.compile(r'(?m)^\s*amends\s+"[^"]*/App\.pkl"')
+
+# K004 — a ``marketplaceCard`` assignment, value captured.
+_MARKETPLACE_CARD_RE = re.compile(r"\bmarketplaceCard\s*=\s*(\w+)")
+
 
 def _matching_brace_end(text: str, open_at: int) -> int | None:
     """Index of the ``}`` that closes the ``{`` at *open_at*, or ``None``."""
@@ -717,6 +746,16 @@ def _entrypoints_block(text: str) -> str | None:
     return rest[: end + 1] if end is not None else rest
 
 
+@dataclass(frozen=True)
+class _EntrypointElement:
+    """One top-level element of the ``entrypoints`` block."""
+
+    name: str
+    #: What precedes the element's ``{`` (``new Entrypoint ``, ``["key"] ``, …).
+    opener: str
+    body: str
+
+
 def _declared_entrypoints(text: str) -> tuple[str, ...] | None:
     """Entrypoint names the contract's ``entrypoints { … }`` block declares.
 
@@ -732,16 +771,21 @@ def _declared_entrypoints(text: str) -> tuple[str, ...] | None:
     not a bundle with missing keys.  Returned names are the directory names
     under ``app/generated/``.
     """
+    return tuple(e.name for e in _entrypoint_elements(text)) or None
+
+
+def _entrypoint_elements(text: str) -> list[_EntrypointElement]:
+    """The named elements of the ``entrypoints`` block, first of each name.
+
+    See :func:`_declared_entrypoints` for the syntax accepted.
+    """
     block = _entrypoints_block(text)
     if block is None:
-        return None
-    names: list[str] = []
-    seen: set[str] = set()
+        return []
+    elements: dict[str, _EntrypointElement] = {}
 
-    def _add(name: str) -> None:
-        if name not in seen:
-            seen.add(name)
-            names.append(name)
+    def _add(name: str, opener: str, body: str) -> None:
+        elements.setdefault(name, _EntrypointElement(name, opener, body))
 
     depth = 0
     for i, ch in enumerate(block):
@@ -763,13 +807,62 @@ def _declared_entrypoints(text: str) -> tuple[str, ...] | None:
                 # Prefer ``name =`` (the directory App.pkl actually emits)
                 # and fall back to a mapping key when the body has no name.
                 if own:
-                    _add(own[0])
+                    _add(own[0], block[:i], body)
                 elif keyed:
-                    _add(keyed.group(1))
+                    _add(keyed.group(1), block[:i], body)
             depth += 1
         elif ch == "}":
             depth -= 1
-    return tuple(names) or None
+    return list(elements.values())
+
+
+def _is_system_app(text: str) -> bool:
+    """True when the contract's own ``type`` is ``"system"``.
+
+    The declaration is located with strings blanked, so an example inside a
+    string value can't pass for it, and its value is then read from *text*.
+    """
+    code = _top_level_skeleton(text, keep_strings=False)
+    return any(
+        _TYPE_KEY_RE.match(code, match.start()) is not None
+        for match in _SYSTEM_TYPE_RE.finditer(_top_level_skeleton(text))
+    )
+
+
+def _contractless_entrypoints(text: str) -> dict[str, bool]:
+    """``{name: hidden}`` for each bundle entrypoint that sets no ``contract``.
+
+    The toolkit renders such an entrypoint into ``atlan.yaml`` only: no
+    ``manifest.json``, no ``_input.py``, no setup form, no schedule or event
+    trigger.  *hidden* is whether its marketplace tile is off, by its own
+    ``marketplaceCard`` or, when it sets none, the app's (a system app's tiles
+    are always off).  With no tile and no manifest, only a REST call can start
+    it.
+
+    An element that may take its ``contract`` from somewhere this file does not
+    show — it amends another object — is left out, so K004 keeps requiring its
+    outputs.
+    """
+    root_card = _MARKETPLACE_CARD_RE.search(
+        _top_level_skeleton(text, keep_strings=False)
+    )
+    hidden_by_default = _is_system_app(text) or (
+        root_card is not None and root_card.group(1) == "false"
+    )
+    contractless: dict[str, bool] = {}
+    for element in _entrypoint_elements(text):
+        if _LITERAL_ENTRYPOINT_RE.search(element.opener) is None:
+            continue
+        code = _top_level_skeleton(element.body, keep_strings=False, keep_bodies=True)
+        if _CONTRACT_FIELD_RE.search(code):
+            continue
+        card = _MARKETPLACE_CARD_RE.search(
+            _top_level_skeleton(element.body, keep_strings=False)
+        )
+        contractless[element.name] = (
+            card.group(1) == "false" if card is not None else hidden_by_default
+        )
+    return contractless
 
 
 def _missing_generated_outputs(
@@ -822,10 +915,8 @@ def _emits_no_manifest(text: str, entrypoints: tuple[str, ...] | None) -> bool:
     """
     if entrypoints:
         return False
-    skeleton = _top_level_skeleton(text)
     return (
-        _SYSTEM_TYPE_RE.search(skeleton) is not None
-        and _UI_CONFIG_RE.search(skeleton) is None
+        _is_system_app(text) and _UI_CONFIG_RE.search(_top_level_skeleton(text)) is None
     )
 
 
@@ -884,6 +975,25 @@ _UNDECLARED_INPUTS_REMEDY = (
 )
 
 
+# K004 — the remedy for a missing output of a bundle entrypoint with a visible
+# tile and no ``contract``: regenerating can't produce it.
+_NO_CONTRACT_REMEDY = (
+    "Entrypoint '{name}' sets no `contract`, so the toolkit generates nothing for "
+    "it. If it runs a workflow from a tile, a schedule or another app, give it a "
+    "`contract` and regenerate; if it is only ever started over REST, set "
+    "`marketplaceCard = false` on it and regenerate."
+)
+
+
+# K004 — the remedy when neither the contract nor ``atlan.yaml`` names a bundle's
+# entrypoints, so there is no directory to look in.
+_UNNAMED_ENTRYPOINTS_REMEDY = (
+    "The contract builds its entrypoints with an expression, and atlan.yaml names "
+    "none of them. Regenerate with 'pkl eval -m . contract/app.pkl' and commit the "
+    "result, atlan.yaml included."
+)
+
+
 def _required_generated_outputs(
     text: str, entrypoints: tuple[str, ...] | None
 ) -> dict[str, str | None]:
@@ -908,6 +1018,132 @@ def _required_generated_outputs(
     return required
 
 
+def _generated_entrypoints(root: Path, text: str) -> dict[str, bool] | None:
+    """``{entrypoint: needs a manifest}`` for a bundle, or ``None`` when it is not one.
+
+    A contract may build its entrypoints with a function
+    (``csaEntrypoint("export", …)``), which names nothing this scan can read.
+    When the ``entrypoints`` block has content but no readable element, the names
+    the toolkit rendered into ``atlan.yaml`` are used.  An empty mapping means a
+    bundle whose entrypoints neither source names.
+    """
+    declared = _declared_entrypoints(text)
+    if declared:
+        return dict.fromkeys(declared, True)
+    code = _top_level_skeleton(text, keep_strings=False, keep_bodies=True)
+    block = _entrypoints_block(code)
+    if block is None or not block.strip("{} \t\r\n"):
+        return None
+    return _rendered_entrypoints(root, system_app=_is_system_app(text))
+
+
+def _rendered_entrypoints(root: Path, *, system_app: bool) -> dict[str, bool]:
+    """``{entrypoint: needs a manifest}`` as ``atlan.yaml`` names them.
+
+    The ``entrypoints`` list holds every entrypoint of an ordinary app, but only
+    those with a schedule or event of a system app, which may have no such list
+    at all.  ``names.by_entrypoint`` holds them all, and is absent from files an
+    older toolkit wrote.  A system app's entrypoint that only the second names is
+    started by its callers and may have no manifest, so none is required of it.
+    """
+    rendered = safe_read_text(root / "atlan.yaml")
+    try:
+        document = msgspec.yaml.decode(rendered or "")
+    except (msgspec.DecodeError, ValueError):
+        return {}
+    if not isinstance(document, dict):
+        return {}
+    listed = document.get("entrypoints")
+    names = document.get("names")
+    keyed = names.get("by_entrypoint") if isinstance(names, dict) else None
+    entrypoints = {
+        entry["name"]: True
+        for entry in (listed if isinstance(listed, list) else ())
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+    }
+    for name in keyed if isinstance(keyed, dict) else ():
+        if isinstance(name, str):
+            entrypoints.setdefault(name, not system_app)
+    entrypoints.pop("", None)
+    return entrypoints
+
+
+def _no_manifest_contracts(root: Path, text: str) -> dict[str, str]:
+    """``{entrypoint: contract text}`` for entrypoints whose own contract has no manifest.
+
+    App.pkl renders an entrypoint's ``manifest.json`` from its ``contract``, and
+    only when that contract sets ``uiConfig``.  A system sub-contract with none
+    has no manifest, exactly as a single-entrypoint system app has none (see
+    :func:`_emits_no_manifest`).  Only ``contract = Name`` bound by a relative
+    ``import`` of a file that amends App.pkl directly counts: any other shape may
+    take a ``uiConfig`` from a file this scan does not read.
+    """
+    imports = {
+        alias or Path(target).stem: target
+        for target, alias in _PKL_IMPORT_RE.findall(_top_level_skeleton(text))
+    }
+    contracts: dict[str, str] = {}
+    for element in _entrypoint_elements(text):
+        body = _top_level_skeleton(element.body, keep_strings=False)
+        reference = _CONTRACT_REFERENCE_RE.search(body)
+        target = imports.get(reference.group(1)) if reference else None
+        if target is None:
+            continue
+        contract = safe_read_text(root / "contract" / target)
+        if (
+            contract is not None
+            and _AMENDS_APP_PKL_RE.search(_top_level_skeleton(contract))
+            and _emits_no_manifest(contract, None)
+        ):
+            contracts[element.name] = contract
+    return contracts
+
+
+def _missing_app_outputs(root: Path, text: str) -> list[tuple[str, str | None]]:
+    """``(path, remedy)`` for each ``app/generated/`` output this contract
+    requires and the repo lacks (remedy ``None``: regenerate and commit).
+
+    The path is the one the declared layout puts the file at, so a bundle's
+    finding names the entrypoint that is missing it.
+    """
+    bundle = _generated_entrypoints(root, text)
+    if bundle == {}:
+        # Root-level files don't count: a bundle has none, so any that exist are
+        # left over from before the app became one.
+        return [
+            (f"app/generated/<entrypoint>/{filename}", _UNNAMED_ENTRYPOINTS_REMEDY)
+            for filename in _EXPECTED_GENERATED_OUTPUTS
+            if filename != "manifest.json" or not _is_system_app(text)
+        ]
+    entrypoints = tuple(bundle) if bundle else None
+    contractless = _contractless_entrypoints(text)
+    no_manifest = _no_manifest_contracts(root, text) if entrypoints else {}
+    missing: list[tuple[str, str | None]] = []
+    for filename, remedy in _required_generated_outputs(text, entrypoints).items():
+        if not bundle:
+            missing += [
+                (p, remedy) for p in _missing_generated_outputs(root, filename, None)
+            ]
+            continue
+        for name, needs_manifest in bundle.items():
+            if filename == "manifest.json" and not needs_manifest:
+                continue
+            hidden = contractless.get(name)
+            if hidden:
+                # REST-only: listed in atlan.yaml, nothing else is generated.
+                continue
+            if name in no_manifest:
+                own = _required_generated_outputs(no_manifest[name], None)
+                if filename not in own:
+                    continue
+                remedy = own[filename]
+            fix = remedy if hidden is None else _NO_CONTRACT_REMEDY.format(name=name)
+            missing += [
+                (p, fix) for p in _missing_generated_outputs(root, filename, (name,))
+            ]
+    return missing
+
+
 def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
     """K004 — flag expected generated outputs that are absent while the contract
     exists."""
@@ -922,7 +1158,6 @@ def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
     directives = _parse_pkl_directives(text)
     anchor = _amends_line(text)
     rel = "contract/app.pkl"
-    entrypoints = _declared_entrypoints(text)
     findings: list[Finding] = []
 
     def _missing(expected: str, remedy: str | None = None) -> None:
@@ -953,12 +1188,8 @@ def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
         if not (root / expected).is_file():
             _missing(expected)
 
-    for filename, remedy in _required_generated_outputs(text, entrypoints).items():
-        # Name the path the app is actually expected to carry, so the remedy is
-        # actionable for whichever layout the contract declares — and, for a
-        # bundle, names the entrypoint that is actually missing.
-        for path in _missing_generated_outputs(root, filename, entrypoints):
-            _missing(path, remedy)
+    for path, remedy in _missing_app_outputs(root, text):
+        _missing(path, remedy)
 
     return findings
 

@@ -321,7 +321,17 @@ output (`atlan.yaml`, `app/generated/manifest.json`, `app/generated/_input.py`)
 is absent.  `classification = "mechanical"`; **requires `pkl`**.
 A single-entrypoint system app (`type = "system"`) with no `uiConfig` is not
 expected to carry `manifest.json` — the toolkit never emits one for it, so the
-rule does not ask for it.  Never hand-write a `manifest.json` to clear K004.
+rule does not ask for it.  Nor is a REST-only entrypoint of a bundle: one that
+sets no `contract` and has its tile off (`marketplaceCard = false`).  Nor is an
+entrypoint whose `contract` is a system contract with no `uiConfig`.  Never
+hand-write a `manifest.json` to clear K004.
+
+When the finding says the entrypoint "sets no `contract`", regenerating cannot
+produce the file, so skip the procedure below and set `classification =
+"judgment"`.  Read how the entrypoint is started: a workflow behind a tile, a
+schedule or another app's DAG needs a `contract` (look at a sibling entrypoint's);
+one that only the app's own REST route starts needs `marketplaceCard = false`.
+Hiding the tile of an entrypoint that users open is not a fix.
 
 *Procedure:*
 

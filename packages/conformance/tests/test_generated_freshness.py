@@ -719,6 +719,97 @@ def test_k004_toolkit_handler_example_no_finding(tmp_path: Path) -> None:
     assert _k004_messages(tmp_path, files) == []
 
 
+def _rest_only_messages(
+    tmp_path: Path, second_entrypoint: str, root: str = ""
+) -> list[str]:
+    """K004 messages for a generated ``crawler`` plus *second_entrypoint*, for
+    which nothing exists under ``app/generated/``."""
+    files = _bundle_files()
+    files["contract/app.pkl"] = (
+        'amends "@app-contract-toolkit/App.pkl"\n\nname = "demo"\n'
+        + root
+        + "\nentrypoints {\n"
+        + '  new Entrypoint {\n    name = "crawler"\n    contract = Crawler\n  }\n'
+        + second_entrypoint
+        + "}\n"
+    )
+    return _k004_messages(tmp_path, files)
+
+
+@pytest.mark.parametrize(
+    ("entrypoint", "root"),
+    [
+        (
+            '  new Entrypoint {\n    name = "run-rules"\n    marketplaceCard = false\n  }\n',
+            "",
+        ),
+        (
+            '  new App.Entrypoint {\n    name = "run-rules"\n    // contract = RunRules\n'
+            '    description = "has no contract = X"\n    marketplaceCard = false\n  }\n',
+            "",
+        ),
+        (
+            '  ["run-rules"] {\n    name = "run-rules"\n  }\n',
+            "marketplaceCard = false\n",
+        ),
+        ('  new {\n    name = "run-rules"\n  }\n', 'type = "system"\n'),
+    ],
+    ids=["own-card-off", "commented-contract", "app-card-off", "system-app"],
+)
+def test_k004_rest_only_entrypoint_no_finding(
+    tmp_path: Path, entrypoint: str, root: str
+) -> None:
+    """A bundle entrypoint with no contract and no tile emits nothing — no K004.
+
+    Regression (FND-6536): the rule asked for a manifest and an ``_input.py`` the
+    toolkit never writes for it, and "regenerate" could not clear the finding.
+    """
+    assert _rest_only_messages(tmp_path, entrypoint, root) == []
+
+
+def test_k004_contractless_entrypoint_with_a_tile_still_fires(tmp_path: Path) -> None:
+    """A visible tile starts a workflow, so a forgotten ``contract`` is reported,
+    with a remedy that can clear it."""
+    messages = _rest_only_messages(
+        tmp_path, '  new Entrypoint {\n    name = "miner"\n  }\n'
+    )
+    assert len(messages) == 2
+    assert all("Entrypoint 'miner' sets no `contract`" in m for m in messages)
+    assert not any("Regenerate with" in m for m in messages)
+
+
+def test_k004_entrypoint_card_overrides_the_app_card(tmp_path: Path) -> None:
+    """The app hides its tiles, but this entrypoint turns its own back on."""
+    messages = _rest_only_messages(
+        tmp_path,
+        '  new Entrypoint {\n    name = "miner"\n    marketplaceCard = true\n  }\n',
+        "marketplaceCard = false\n",
+    )
+    assert len(messages) == 2
+
+
+@pytest.mark.parametrize(
+    "entrypoint",
+    [
+        '  new Entrypoint {\n    name = "miner"\n    marketplaceCard = false\n    contract = Miner\n  }\n',
+        '  new Entrypoint {\n    name = "miner"\n    marketplaceCard = false\n    contract {\n    }\n  }\n',
+        '  new Entrypoint {\n    name = "miner"\n    marketplaceCard = false\n'
+        "    when (enabled) {\n      contract = Miner\n    }\n  }\n",
+        '  (minerBase) {\n    name = "miner"\n    marketplaceCard = false\n  }\n',
+    ],
+    ids=["assigned", "amended", "conditional", "amends-another-object"],
+)
+def test_k004_hidden_entrypoint_with_a_contract_still_fires(
+    tmp_path: Path, entrypoint: str
+) -> None:
+    """Hiding the tile exempts nothing by itself: an entrypoint that has, or may
+    inherit, a contract is a workflow whose manifest was never generated."""
+    messages = _rest_only_messages(tmp_path, entrypoint)
+    assert len(messages) == 2
+    assert any("app/generated/miner/manifest.json" in m for m in messages)
+    assert all("Regenerate with" in m for m in messages)
+
+
 # ---------------------------------------------------------------------------
 # K005 — stripped provenance banner
 # ---------------------------------------------------------------------------
