@@ -798,7 +798,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "build and dev tooling that never reaches the error envelope and are not\n"
             "checked; an app package with the same name (``app/tools/``) still is.\n"
             "Nor is a nested package whose own ``pyproject.toml`` does not depend on\n"
-            "``atlan-application-sdk``: it cannot import the typed leaves.\n"
+            "``atlan-application-sdk``, or a file that opens with\n"
+            "``# Databricks notebook source``: neither can import the typed leaves.\n"
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.PRESCRIPTION,

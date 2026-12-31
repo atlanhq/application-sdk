@@ -272,7 +272,8 @@ report that site the same way.
   plain comment or blank line 1), and a suppression directive
   belongs on that same line.  The rule does not report a nested package whose own
   `pyproject.toml` does not depend on `atlan-application-sdk`; do not add the SDK
-  to one to reach the adapter.
+  to one to reach the adapter.  Nor does it report a Databricks notebook (first line
+  `# Databricks notebook source`), which runs where the SDK is not installed.
 
 - **L005 PrintInProductionCode** — replace `print(...)` with a logger call.
   Choose level from context:

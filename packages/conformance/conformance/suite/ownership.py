@@ -1,6 +1,6 @@
 """Findings in source the scanned repo does not own, or that cannot use the SDK.
 
-Two kinds of directory hold Python the repo's own rules misjudge:
+Three kinds of source hold Python the repo's own rules misjudge:
 
 * **Vendored trees** — a copy of another project's source, kept in step with
   its upstream.  The fix a style or error-handling rule asks for has to be made
@@ -10,8 +10,11 @@ Two kinds of directory hold Python the repo's own rules misjudge:
   ``pyproject.toml`` that does not depend on ``atlan-application-sdk``.  A rule
   whose only fix is an SDK import cannot be satisfied there, so it does not
   apply and its findings are dropped.
+* **Databricks notebooks** — a file that opens with the ``# Databricks notebook
+  source`` marker is shipped to a Databricks workspace and runs on that
+  cluster, outside the app and without the SDK.  The same rules do not apply.
 
-Both are recognised by what the repo declares, never by a per-repo list.
+All are recognised by what the repo declares, never by a per-repo list.
 """
 
 from __future__ import annotations
@@ -49,6 +52,9 @@ VENDORED_EXEMPT_RULES: frozenset[str] = frozenset(
         "P023",
     }
 )
+
+#: First line Databricks requires of a notebook kept as a ``.py`` file.
+_DATABRICKS_NOTEBOOK_MARKER = "# Databricks notebook source"
 
 #: Rules whose only fix is an import from ``application_sdk``.
 SDK_ONLY_RULES: frozenset[str] = frozenset({"E012", "L002"})
@@ -135,12 +141,21 @@ def _in_sdk_free_package(root: Path, file: str) -> bool:
     )
 
 
+def _is_databricks_notebook(root: Path, file: str) -> bool:
+    text = safe_read_text(root / file)
+    return (
+        text is not None
+        and text.split("\n", 1)[0].rstrip() == _DATABRICKS_NOTEBOOK_MARKER
+    )
+
+
 def apply_ownership(findings: list[Finding], root: Path) -> list[Finding]:
     """Suppress or drop the findings *root* cannot act on (see the module docstring)."""
     kept: list[Finding] = []
     for finding in findings:
-        if finding.rule_id in SDK_ONLY_RULES and _in_sdk_free_package(
-            root, finding.file
+        if finding.rule_id in SDK_ONLY_RULES and (
+            _in_sdk_free_package(root, finding.file)
+            or _is_databricks_notebook(root, finding.file)
         ):
             continue
         if not finding.suppressed and finding.rule_id in VENDORED_EXEMPT_RULES:

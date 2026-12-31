@@ -138,6 +138,36 @@ def test_nested_package_that_may_use_the_sdk_still_reports(
     assert apply_ownership([finding], tmp_path) == [finding]
 
 
+@pytest.mark.parametrize("rule_id", sorted(SDK_ONLY_RULES))
+def test_sdk_only_rule_does_not_apply_in_a_databricks_notebook(
+    tmp_path: Path, rule_id: str
+) -> None:
+    _write(tmp_path, "app/nb.py", "# Databricks notebook source\r\nimport logging\n")
+    assert apply_ownership([_finding(rule_id, "app/nb.py")], tmp_path) == []
+
+
+def test_other_rules_still_apply_in_a_databricks_notebook(tmp_path: Path) -> None:
+    _write(tmp_path, "app/nb.py", "# Databricks notebook source\nx = 1\n")
+    finding = _finding("E004", "app/nb.py")
+    assert apply_ownership([finding], tmp_path) == [finding]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "import logging\n# Databricks notebook source\n",
+        '"""Uploads the Databricks notebook source."""\n',
+        "# Databricks notebook source loader\n",
+    ],
+)
+def test_file_that_only_mentions_a_notebook_still_reports(
+    tmp_path: Path, text: str
+) -> None:
+    _write(tmp_path, "app/nb.py", text)
+    finding = _finding("E012", "app/nb.py")
+    assert apply_ownership([finding], tmp_path) == [finding]
+
+
 def test_comment_naming_the_sdk_is_not_a_dependency(tmp_path: Path) -> None:
     _write(
         tmp_path,
