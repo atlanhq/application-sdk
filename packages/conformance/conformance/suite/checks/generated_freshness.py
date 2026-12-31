@@ -181,6 +181,7 @@ _ENTRYPOINTS_RE = re.compile(r"(?m)^\s*entrypoints\b")
 # Matched against ``_top_level_skeleton`` output, so a nested ``type = …`` inside
 # an object body does not count however it is indented.
 _SYSTEM_TYPE_RE = re.compile(r'(?m)^\s*type\s*=\s*"system"')
+_TYPE_KEY_RE = re.compile(r"\s*type\s*=")
 
 # K004 — a top-level ``uiConfig`` declaration other than ``= null``.  App.pkl
 # emits a single-entrypoint ``manifest.json`` only ``when (uiConfig != null)``.
@@ -815,6 +816,19 @@ def _entrypoint_elements(text: str) -> list[_EntrypointElement]:
     return list(elements.values())
 
 
+def _is_system_app(text: str) -> bool:
+    """True when the contract's own ``type`` is ``"system"``.
+
+    The declaration is located with strings blanked, so an example inside a
+    string value can't pass for it, and its value is then read from *text*.
+    """
+    code = _top_level_skeleton(text, keep_strings=False)
+    return any(
+        _TYPE_KEY_RE.match(code, match.start()) is not None
+        for match in _SYSTEM_TYPE_RE.finditer(_top_level_skeleton(text))
+    )
+
+
 def _contractless_entrypoints(text: str) -> dict[str, bool]:
     """``{name: hidden}`` for each bundle entrypoint that sets no ``contract``.
 
@@ -829,9 +843,10 @@ def _contractless_entrypoints(text: str) -> dict[str, bool]:
     show — it amends another object — is left out, so K004 keeps requiring its
     outputs.
     """
-    root = _top_level_skeleton(text)
-    root_card = _MARKETPLACE_CARD_RE.search(root)
-    hidden_by_default = _SYSTEM_TYPE_RE.search(root) is not None or (
+    root_card = _MARKETPLACE_CARD_RE.search(
+        _top_level_skeleton(text, keep_strings=False)
+    )
+    hidden_by_default = _is_system_app(text) or (
         root_card is not None and root_card.group(1) == "false"
     )
     contractless: dict[str, bool] = {}
@@ -900,10 +915,8 @@ def _emits_no_manifest(text: str, entrypoints: tuple[str, ...] | None) -> bool:
     """
     if entrypoints:
         return False
-    skeleton = _top_level_skeleton(text)
     return (
-        _SYSTEM_TYPE_RE.search(skeleton) is not None
-        and _UI_CONFIG_RE.search(skeleton) is None
+        _is_system_app(text) and _UI_CONFIG_RE.search(_top_level_skeleton(text)) is None
     )
 
 
@@ -972,6 +985,15 @@ _NO_CONTRACT_REMEDY = (
 )
 
 
+# K004 — the remedy when neither the contract nor ``atlan.yaml`` names a bundle's
+# entrypoints, so there is no directory to look in.
+_UNNAMED_ENTRYPOINTS_REMEDY = (
+    "The contract builds its entrypoints with an expression, and atlan.yaml names "
+    "none of them. Regenerate with 'pkl eval -m . contract/app.pkl' and commit the "
+    "result, atlan.yaml included."
+)
+
+
 def _required_generated_outputs(
     text: str, entrypoints: tuple[str, ...] | None
 ) -> dict[str, str | None]:
@@ -1003,7 +1025,8 @@ def _generated_entrypoints(root: Path, text: str) -> tuple[str, ...] | None:
     (``csaEntrypoint("export", …)``), which names nothing this scan can read.
     When the ``entrypoints`` block has content but no readable element, the names
     the toolkit rendered into ``atlan.yaml`` are used.  ``None`` means the
-    contract is not a bundle, or neither source names an entrypoint.
+    contract is not a bundle; an empty tuple, that it is one whose entrypoints
+    neither source names.
     """
     declared = _declared_entrypoints(text)
     if declared:
@@ -1014,16 +1037,16 @@ def _generated_entrypoints(root: Path, text: str) -> tuple[str, ...] | None:
         return None
     rendered = safe_read_text(root / "atlan.yaml")
     if rendered is None:
-        return None
+        return ()
     try:
         document = msgspec.yaml.decode(rendered)
     except (msgspec.DecodeError, ValueError):
-        return None
+        return ()
     entries = document.get("entrypoints") if isinstance(document, dict) else None
     if not isinstance(entries, list):
-        return None
+        return ()
     names = [entry.get("name") for entry in entries if isinstance(entry, dict)]
-    return tuple(name for name in names if isinstance(name, str) and name) or None
+    return tuple(name for name in names if isinstance(name, str) and name)
 
 
 def _no_manifest_contracts(root: Path, text: str) -> dict[str, str]:
@@ -1065,6 +1088,13 @@ def _missing_app_outputs(root: Path, text: str) -> list[tuple[str, str | None]]:
     finding names the entrypoint that is missing it.
     """
     entrypoints = _generated_entrypoints(root, text)
+    if entrypoints == ():
+        # Root-level files don't count: a bundle has none, so any that exist are
+        # left over from before the app became one.
+        return [
+            (f"app/generated/<entrypoint>/{filename}", _UNNAMED_ENTRYPOINTS_REMEDY)
+            for filename in _EXPECTED_GENERATED_OUTPUTS
+        ]
     contractless = _contractless_entrypoints(text)
     no_manifest = _no_manifest_contracts(root, text) if entrypoints else {}
     missing: list[tuple[str, str | None]] = []

@@ -61,16 +61,28 @@ def test_function_built_entrypoint_never_generated_still_fires(tmp_path: Path) -
     ]
 
 
-@pytest.mark.parametrize("rendered", ["name: demo\n", "entrypoints: [\n", None])
+@pytest.mark.parametrize("stale_root_outputs", [False, True])
+@pytest.mark.parametrize(
+    "rendered",
+    [
+        "name: demo\n",
+        "entrypoints: []\n",
+        "entrypoints:\n- title: Export\n",
+        "entrypoints: [\n",
+        None,
+    ],
+)
 def test_function_bundle_with_no_rendered_names_still_fires(
-    tmp_path: Path, rendered: str | None
+    tmp_path: Path, rendered: str | None, stale_root_outputs: bool
 ) -> None:
     files = {"contract/app.pkl": _FUNCTION_BUNDLE}
+    if stale_root_outputs:
+        files |= {"app/generated/manifest.json": "{}", "app/generated/_input.py": ""}
     if rendered is not None:
         files["atlan.yaml"] = rendered
     assert _missing(tmp_path, files) == [
-        "app/generated/manifest.json",
-        "app/generated/_input.py",
+        "app/generated/<entrypoint>/manifest.json",
+        "app/generated/<entrypoint>/_input.py",
     ]
 
 
@@ -100,7 +112,17 @@ def test_system_sub_contract_still_needs_its_input_model(tmp_path: Path) -> None
     ("app", "worker"),
     [
         pytest.param(_bundle(), _SYSTEM + "uiConfig = new UIConfig {}\n", id="has-ui"),
+        pytest.param(
+            _bundle(),
+            _SYSTEM + "uiConfig = if (enabled) new UIConfig {} else null\n",
+            id="has-ui-conditionally",
+        ),
         pytest.param(_bundle(), _AMENDS + 'type = "utility"\n', id="not-system"),
+        pytest.param(
+            _bundle(),
+            _AMENDS + 'longDescription = """\n  type = "system"\n  """\n',
+            id="system-only-in-a-string",
+        ),
         pytest.param(
             _bundle(), 'amends "base.pkl"\ntype = "system"\n', id="indirect-amends"
         ),
@@ -120,3 +142,17 @@ def test_entrypoint_that_may_have_a_manifest_still_fires(
         "app/generated/worker/_input.py": "",
     }
     assert _missing(tmp_path, files) == ["app/generated/worker/manifest.json"]
+
+
+@pytest.mark.parametrize("example", ["marketplaceCard = false", 'type = "system"'])
+def test_setting_shown_inside_a_string_does_not_hide_the_tile(
+    tmp_path: Path, example: str
+) -> None:
+    app = (
+        _AMENDS + f'longDescription = """\n  {example}\n  """\n'
+        'entrypoints {\n  new Entrypoint {\n    name = "sync"\n  }\n}\n'
+    )
+    assert _missing(tmp_path, {"contract/app.pkl": app}) == [
+        "app/generated/sync/manifest.json",
+        "app/generated/sync/_input.py",
+    ]
