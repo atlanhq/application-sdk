@@ -1018,35 +1018,54 @@ def _required_generated_outputs(
     return required
 
 
-def _generated_entrypoints(root: Path, text: str) -> tuple[str, ...] | None:
-    """Entrypoint names of the bundle, read from the contract or from ``atlan.yaml``.
+def _generated_entrypoints(root: Path, text: str) -> dict[str, bool] | None:
+    """``{entrypoint: needs a manifest}`` for a bundle, or ``None`` when it is not one.
 
     A contract may build its entrypoints with a function
     (``csaEntrypoint("export", …)``), which names nothing this scan can read.
     When the ``entrypoints`` block has content but no readable element, the names
-    the toolkit rendered into ``atlan.yaml`` are used.  ``None`` means the
-    contract is not a bundle; an empty tuple, that it is one whose entrypoints
-    neither source names.
+    the toolkit rendered into ``atlan.yaml`` are used.  An empty mapping means a
+    bundle whose entrypoints neither source names.
     """
     declared = _declared_entrypoints(text)
     if declared:
-        return declared
+        return dict.fromkeys(declared, True)
     code = _top_level_skeleton(text, keep_strings=False, keep_bodies=True)
     block = _entrypoints_block(code)
     if block is None or not block.strip("{} \t\r\n"):
         return None
+    return _rendered_entrypoints(root, system_app=_is_system_app(text))
+
+
+def _rendered_entrypoints(root: Path, *, system_app: bool) -> dict[str, bool]:
+    """``{entrypoint: needs a manifest}`` as ``atlan.yaml`` names them.
+
+    The ``entrypoints`` list holds every entrypoint of an ordinary app, but only
+    those with a schedule or event of a system app, which may have no such list
+    at all.  ``names.by_entrypoint`` holds them all, and is absent from files an
+    older toolkit wrote.  A system app's entrypoint that only the second names is
+    started by its callers and may have no manifest, so none is required of it.
+    """
     rendered = safe_read_text(root / "atlan.yaml")
-    if rendered is None:
-        return ()
     try:
-        document = msgspec.yaml.decode(rendered)
+        document = msgspec.yaml.decode(rendered or "")
     except (msgspec.DecodeError, ValueError):
-        return ()
-    entries = document.get("entrypoints") if isinstance(document, dict) else None
-    if not isinstance(entries, list):
-        return ()
-    names = [entry.get("name") for entry in entries if isinstance(entry, dict)]
-    return tuple(name for name in names if isinstance(name, str) and name)
+        return {}
+    if not isinstance(document, dict):
+        return {}
+    listed = document.get("entrypoints")
+    names = document.get("names")
+    keyed = names.get("by_entrypoint") if isinstance(names, dict) else None
+    entrypoints = {
+        entry["name"]: True
+        for entry in (listed if isinstance(listed, list) else ())
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+    }
+    for name in keyed if isinstance(keyed, dict) else ():
+        if isinstance(name, str):
+            entrypoints.setdefault(name, not system_app)
+    entrypoints.pop("", None)
+    return entrypoints
 
 
 def _no_manifest_contracts(root: Path, text: str) -> dict[str, str]:
@@ -1087,24 +1106,28 @@ def _missing_app_outputs(root: Path, text: str) -> list[tuple[str, str | None]]:
     The path is the one the declared layout puts the file at, so a bundle's
     finding names the entrypoint that is missing it.
     """
-    entrypoints = _generated_entrypoints(root, text)
-    if entrypoints == ():
+    bundle = _generated_entrypoints(root, text)
+    if bundle == {}:
         # Root-level files don't count: a bundle has none, so any that exist are
         # left over from before the app became one.
         return [
             (f"app/generated/<entrypoint>/{filename}", _UNNAMED_ENTRYPOINTS_REMEDY)
             for filename in _EXPECTED_GENERATED_OUTPUTS
+            if filename != "manifest.json" or not _is_system_app(text)
         ]
+    entrypoints = tuple(bundle) if bundle else None
     contractless = _contractless_entrypoints(text)
     no_manifest = _no_manifest_contracts(root, text) if entrypoints else {}
     missing: list[tuple[str, str | None]] = []
     for filename, remedy in _required_generated_outputs(text, entrypoints).items():
-        if not entrypoints:
+        if not bundle:
             missing += [
                 (p, remedy) for p in _missing_generated_outputs(root, filename, None)
             ]
             continue
-        for name in entrypoints:
+        for name, needs_manifest in bundle.items():
+            if filename == "manifest.json" and not needs_manifest:
+                continue
             hidden = contractless.get(name)
             if hidden:
                 # REST-only: listed in atlan.yaml, nothing else is generated.

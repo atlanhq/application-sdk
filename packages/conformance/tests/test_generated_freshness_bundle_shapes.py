@@ -86,6 +86,67 @@ def test_function_bundle_with_no_rendered_names_still_fires(
     ]
 
 
+def _function_bundle(system_app: bool) -> str:
+    return _FUNCTION_BUNDLE + ('type = "system"\n' if system_app else "")
+
+
+_NAMES_ONLY = (
+    "name: demo\nnames:\n  by_entrypoint:\n    export: {}\n    import-all: {}\n"
+)
+_ONE_TRIGGER = _NAMES_ONLY + "entrypoints:\n- name: export\n"
+
+
+@pytest.mark.parametrize(
+    ("rendered", "system_app", "missing_manifests"),
+    [
+        pytest.param(_NAMES_ONLY, True, [], id="system-no-triggers"),
+        pytest.param(_ONE_TRIGGER, True, ["export"], id="system-one-trigger"),
+        pytest.param(_ONE_TRIGGER, False, ["export", "import-all"], id="ordinary"),
+    ],
+)
+def test_function_bundle_is_named_by_the_names_block(
+    tmp_path: Path, rendered: str, system_app: bool, missing_manifests: list[str]
+) -> None:
+    files = {
+        "contract/app.pkl": _function_bundle(system_app),
+        "atlan.yaml": rendered,
+        "app/generated/export/_input.py": "",
+        "app/generated/import_all/_input.py": "",
+    }
+    assert _missing(tmp_path, files) == [
+        f"app/generated/{name}/manifest.json" for name in missing_manifests
+    ]
+
+
+def test_system_function_bundle_still_needs_every_input_model(tmp_path: Path) -> None:
+    files = {
+        "contract/app.pkl": _function_bundle(system_app=True),
+        "atlan.yaml": _NAMES_ONLY,
+        "app/generated/export/_input.py": "",
+    }
+    assert _missing(tmp_path, files) == ["app/generated/import_all/_input.py"]
+
+
+def test_unnamed_system_bundle_is_not_asked_for_a_manifest(tmp_path: Path) -> None:
+    files = {
+        "contract/app.pkl": _function_bundle(system_app=True),
+        "atlan.yaml": "name: demo\n",
+    }
+    assert _missing(tmp_path, files) == ["app/generated/<entrypoint>/_input.py"]
+
+
+def test_toolkit_system_bundle_example_is_complete(tmp_path: Path) -> None:
+    """The toolkit's own output for a system bundle, entrypoints built by a function."""
+    example = Path(__file__).parents[3] / "contract-toolkit/examples/system-bundle"
+    files = {
+        "contract/app.pkl": _function_bundle(system_app=True),
+        "atlan.yaml": (example / "atlan.yaml").read_text(encoding="utf-8"),
+        "app/generated/usage_analysis/_input.py": "",
+        "app/generated/digest/_input.py": "",
+    }
+    assert _missing(tmp_path, files) == []
+
+
 def test_single_entrypoint_contract_ignores_atlan_yaml_names(tmp_path: Path) -> None:
     files = {
         "contract/app.pkl": _AMENDS + 'name = "demo"\n',
