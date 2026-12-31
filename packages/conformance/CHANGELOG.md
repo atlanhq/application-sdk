@@ -2,6 +2,17 @@
 
 All notable changes to `atlan-application-sdk-conformance` are documented here.
 
+## [0.71.0] - 2026-12-31
+
+### Features
+
+- ship CloudStore in the api distribution's cloudstore extra [CONNECT-5059] (#5855) ([4b67946](https://github.com/atlanhq/application-sdk/commit/4b67946))
+
+### Bug fixes
+
+- K004 no longer requires files the toolkit never generates [FND-6536] [FND-6607] (#5835) ([69cd2e4](https://github.com/atlanhq/application-sdk/commit/69cd2e4))
+- stop reporting vendored source, SDK-free packages and four compliant shapes [FND-6607] (#5860) ([02c512c](https://github.com/atlanhq/application-sdk/commit/02c512c))
+
 ## [0.70.0] - 2026-12-29
 
 ### Features
