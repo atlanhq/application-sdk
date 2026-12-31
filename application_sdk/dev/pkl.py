@@ -17,25 +17,18 @@ Public module, unlike its sibling ``_dapr``: apps invoke it directly.
 
 Use it from an app
 ------------------
-In ``pyproject.toml``, run the generator through the pinned binary::
+In ``pyproject.toml``, make this the whole ``generate`` task::
 
     [tool.poe.tasks]
-    generate.shell = \"\"\"
-      PKL="$(python -m application_sdk.dev.pkl path)"
-      "$PKL" eval --project-dir contract -m . contract/app.pkl
-      uvx ruff check --fix --quiet --force-exclude app/generated/*.py
-      uvx ruff format --force-exclude app/generated/*.py
-    \"\"\"
+    generate = "python -m application_sdk.dev.pkl generate"
 
-The ruff calls must match the freshness gate's exactly (no ``--select``, so
-your own rule set applies; ``--force-exclude``, so an ``exclude`` covering
-``app/generated`` is honoured for these explicit paths). Anything else
-produces output the gate reports as stale.
+It evaluates ``contract/app.pkl`` with the pinned pkl, then runs the pinned ruff
+over ``app/generated``: what the freshness gate does. Both versions come from the
+installed SDK, so an SDK bump moves them and the app's task never changes.
 
-Or, equivalently, without capturing the path::
+To run any other pkl command through the pinned binary::
 
-    python -m application_sdk.dev.pkl run -- \\
-      eval --project-dir contract -m . contract/app.pkl
+    python -m application_sdk.dev.pkl run -- project resolve contract
 
 An app that would rather keep using the pkl on ``PATH`` can at least learn when
 it has drifted from CI::
@@ -61,6 +54,7 @@ from __future__ import annotations
 import argparse
 import platform
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -75,7 +69,7 @@ from application_sdk.dev._pkl_errors import (
     PklDownloadError,
     UnsupportedPklPlatformError,
 )
-from application_sdk.pkl_version import PKL_VERSION
+from application_sdk.pkl_version import GENERATED_RUFF_VERSION, PKL_VERSION
 
 __all__ = [
     "asset_name",
@@ -271,6 +265,50 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return subprocess.run([str(binary), *args.pkl_args]).returncode
 
 
+_CONTRACT = Path("contract/app.pkl")
+_POST_GENERATE_HOOK = Path("contract/post-generate.sh")
+_GENERATED_DIR = Path("app/generated")
+
+
+def _cmd_generate(_args: argparse.Namespace) -> int:
+    """Regenerate everything ``contract/app.pkl`` produces, as CI does.
+
+    Stops at the first step that fails and returns its exit code, so a contract
+    that does not evaluate is never reported as success.
+    """
+    if not _CONTRACT.is_file():
+        _progress(f"{_CONTRACT} not found. Run this from the app's repo root.")
+        return 1
+    if _POST_GENERATE_HOOK.is_file():
+        _progress(
+            f"{_POST_GENERATE_HOOK} exists, and this command does not run it, so "
+            f"its edits would be missing from the output. Move its steps into "
+            f"{_CONTRACT} and delete it."
+        )
+        return 1
+    uvx = shutil.which("uvx")
+    if uvx is None:
+        _progress("uvx not found on PATH. Install uv: https://docs.astral.sh/uv/")
+        return 1
+
+    pkl_eval = ["eval", "--project-dir", "contract", "-m", ".", _CONTRACT.as_posix()]
+    code = subprocess.run([str(ensure_pkl()), *pkl_eval]).returncode
+    files = sorted(p.as_posix() for p in _GENERATED_DIR.rglob("*.py"))
+    if code != 0 or not files:
+        return code
+
+    # The arguments have to match format_generated_python() in
+    # .github/scripts/pkl_contract_layout.py: no --select, so the app's own rules
+    # apply; each file by name, because ruff skips a folder that the app's
+    # `include` leaves out; and --force-exclude, so its excludes still hold.
+    ruff = [uvx, f"ruff=={GENERATED_RUFF_VERSION}"]
+    for step in (["check", "--fix", "--quiet"], ["format"]):
+        code = subprocess.run([*ruff, *step, "--force-exclude", *files]).returncode
+        if code != 0:
+            return code
+    return 0
+
+
 def _cmd_check(args: argparse.Namespace) -> int:
     """Compare the pkl on ``PATH`` against the pin.
 
@@ -321,6 +359,11 @@ def main(argv: list[str] | None = None) -> int:
     p_run = sub.add_parser("run", help="run the pinned pkl with the given arguments")
     p_run.add_argument("pkl_args", nargs=argparse.REMAINDER, metavar="-- ARGS")
     p_run.set_defaults(func=_cmd_run)
+
+    p_generate = sub.add_parser(
+        "generate", help="regenerate all of contract/app.pkl's output, as CI does"
+    )
+    p_generate.set_defaults(func=_cmd_generate)
 
     p_check = sub.add_parser(
         "check", help="compare the pkl on PATH against the SDK pin"

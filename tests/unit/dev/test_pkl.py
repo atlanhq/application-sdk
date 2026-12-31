@@ -9,7 +9,9 @@ from __future__ import annotations
 import os
 import stat
 import urllib.error
+from collections.abc import Iterator
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -19,7 +21,7 @@ from application_sdk.dev._pkl_errors import (
     PklDownloadError,
     UnsupportedPklPlatformError,
 )
-from application_sdk.pkl_version import PKL_VERSION
+from application_sdk.pkl_version import GENERATED_RUFF_VERSION, PKL_VERSION
 from tests.unit.private_stdlib import private_stdlib
 
 
@@ -441,3 +443,122 @@ class TestCli:
         err = capsys.readouterr().err
         assert "not found on PATH" in err
         assert "skew" not in err
+
+
+class TestGenerate:
+    """``generate`` is an app's whole ``poe generate`` task."""
+
+    EVAL: ClassVar[list[str]] = [
+        str(Path("/cache/pkl")),
+        "eval",
+        "--project-dir",
+        "contract",
+        "-m",
+        ".",
+        "contract/app.pkl",
+    ]
+    RUFF: ClassVar[list[str]] = ["/bin/uvx", f"ruff=={GENERATED_RUFF_VERSION}"]
+    # By name: ruff skips a folder that the app's ``include`` leaves out, and CI
+    # passes files, so a folder here would leave output CI reports as stale.
+    FILES: ClassVar[list[str]] = [
+        "app/generated/_e2e_base.py",
+        "app/generated/crawler/_input.py",
+    ]
+    CHECK: ClassVar[list[str]] = [
+        *RUFF,
+        "check",
+        "--fix",
+        "--quiet",
+        "--force-exclude",
+        *FILES,
+    ]
+    FORMAT: ClassVar[list[str]] = [*RUFF, "format", "--force-exclude", *FILES]
+
+    @pytest.fixture
+    def app(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+        """An app repo root with a contract and nested generated Python."""
+        (tmp_path / "contract").mkdir()
+        (tmp_path / "contract" / "app.pkl").write_text("")
+        generated = tmp_path / "app" / "generated" / "crawler"
+        generated.mkdir(parents=True)
+        (generated / "_input.py").write_text("")
+        (generated.parent / "_e2e_base.py").write_text("")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(pkl_mod, "ensure_pkl", lambda: Path("/cache/pkl"))
+        with private_stdlib(pkl_mod, "shutil") as local_shutil:
+            monkeypatch.setattr(local_shutil, "which", lambda name: f"/bin/{name}")
+            yield tmp_path
+
+    @staticmethod
+    def _record(monkeypatch: pytest.MonkeyPatch, *codes: int) -> list[list[str]]:
+        """Stub ``subprocess.run`` to return *codes* in turn; return the calls."""
+        calls: list[list[str]] = []
+        results = iter(codes)
+
+        def fake_run(cmd: list[str]) -> MagicMock:
+            calls.append(cmd)
+            return MagicMock(returncode=next(results))
+
+        monkeypatch.setattr(pkl_mod.subprocess, "run", fake_run)
+        return calls
+
+    @pytest.mark.usefixtures("app")
+    def test_evaluates_then_formats_with_the_pinned_tools(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = self._record(monkeypatch, 0, 0, 0)
+        assert pkl_mod.main(["generate"]) == 0
+        assert calls == [self.EVAL, self.CHECK, self.FORMAT]
+
+    @pytest.mark.usefixtures("app")
+    @pytest.mark.parametrize("codes", [(3,), (0, 3), (0, 0, 3)])
+    def test_stops_at_the_first_failure_and_returns_its_code(
+        self, monkeypatch: pytest.MonkeyPatch, codes: tuple[int, ...]
+    ) -> None:
+        calls = self._record(monkeypatch, *codes)
+        assert pkl_mod.main(["generate"]) == 3
+        assert len(calls) == len(codes)
+
+    def test_skips_ruff_when_no_python_is_generated(
+        self, app: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        for path in self.FILES:
+            (app / path).unlink()
+        calls = self._record(monkeypatch, 0)
+        assert pkl_mod.main(["generate"]) == 0
+        assert calls == [self.EVAL]
+
+    def test_refuses_a_hook_it_would_not_run(
+        self,
+        app: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        (app / "contract" / "post-generate.sh").write_text("")
+        calls = self._record(monkeypatch)
+        assert pkl_mod.main(["generate"]) == 1
+        assert calls == []
+        assert "post-generate.sh" in capsys.readouterr().err
+
+    def test_fails_outside_a_repo_root(
+        self,
+        app: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.chdir(app / "contract")
+        calls = self._record(monkeypatch)
+        assert pkl_mod.main(["generate"]) == 1
+        assert calls == []
+        assert "repo root" in capsys.readouterr().err
+
+    @pytest.mark.usefixtures("app")
+    def test_fails_before_writing_anything_without_uvx(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        calls = self._record(monkeypatch)
+        with private_stdlib(pkl_mod, "shutil") as local_shutil:
+            monkeypatch.setattr(local_shutil, "which", lambda name: None)
+            assert pkl_mod.main(["generate"]) == 1
+        assert calls == []
+        assert "uvx not found" in capsys.readouterr().err
