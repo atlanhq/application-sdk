@@ -477,7 +477,9 @@ RULES: tuple[RuleDefinition, ...] = (
             "uiConfig is set, so the remedy could never produce one.  Nor is a "
             "REST-only bundle entrypoint, one with no contract and its tile off: "
             "the toolkit lists it in atlan.yaml and emits nothing else for it "
-            "(FND-6536)."
+            "(FND-6536).  Nor is a bundle entrypoint whose own contract is a system "
+            "contract with no uiConfig, for the reason a single-entrypoint system "
+            "app is not (FND-6607)."
         ),
         short_description=(
             "contract/app.pkl exists but an expected generated artifact "

@@ -26,6 +26,9 @@ What each rule catches — all **deterministic, no pkl toolchain required**:
   A bundle entrypoint with no ``contract`` and a tile hidden by
   ``marketplaceCard = false`` is REST-only: the toolkit lists it in
   ``atlan.yaml`` and emits nothing else for it, so neither file is required.
+  An entrypoint whose own ``contract`` is a system contract with no ``uiConfig``
+  has no manifest either.  When the contract builds its entrypoints with a
+  function, their names are read from ``atlan.yaml``.
 * **K005 GeneratedArtifactBannerStripped** — a generated text artifact is missing
   its ``… DO NOT EDIT …`` provenance banner — a heuristic hand-edit signal.
 * **K007 ToolkitVersionOutdated** — the app's ``app-contract-toolkit`` dependency
@@ -77,6 +80,7 @@ from conformance.suite.checks._ast_common import (
     _make_pkl_finding_suppressed,
     _parse_pkl_directives,
     make_cli_main,
+    safe_read_text,
     yaml_comment_start,
 )
 from conformance.suite.checks._toolkit_baseline import ToolkitBaseline, load_baseline
@@ -706,6 +710,11 @@ _LITERAL_ENTRYPOINT_RE = re.compile(r'(?:\bnew(?:\s+(?:\w+\.)*\w+)?|\["[^"]+"\])
 # K004 — a ``contract`` assignment or amendment anywhere in an entrypoint's body.
 _CONTRACT_FIELD_RE = re.compile(r"\bcontract\s*(?::[^={\n]*)?[={]")
 
+# K004 — ``contract = Ident`` in an entrypoint's body, and the import it names.
+_CONTRACT_REFERENCE_RE = re.compile(r"\bcontract\s*=\s*(\w+)\s*(?:$|[;}\n])")
+_PKL_IMPORT_RE = re.compile(r'(?m)^\s*import\s+"([^"@:]+\.pkl)"(?:\s+as\s+(\w+))?')
+_AMENDS_APP_PKL_RE = re.compile(r'(?m)^\s*amends\s+"[^"]*/App\.pkl"')
+
 # K004 — a ``marketplaceCard`` assignment, value captured.
 _MARKETPLACE_CARD_RE = re.compile(r"\bmarketplaceCard\s*=\s*(\w+)")
 
@@ -987,6 +996,67 @@ def _required_generated_outputs(
     return required
 
 
+def _generated_entrypoints(root: Path, text: str) -> tuple[str, ...] | None:
+    """Entrypoint names of the bundle, read from the contract or from ``atlan.yaml``.
+
+    A contract may build its entrypoints with a function
+    (``csaEntrypoint("export", …)``), which names nothing this scan can read.
+    When the ``entrypoints`` block has content but no readable element, the names
+    the toolkit rendered into ``atlan.yaml`` are used.  ``None`` means the
+    contract is not a bundle, or neither source names an entrypoint.
+    """
+    declared = _declared_entrypoints(text)
+    if declared:
+        return declared
+    code = _top_level_skeleton(text, keep_strings=False, keep_bodies=True)
+    block = _entrypoints_block(code)
+    if block is None or not block.strip("{} \t\r\n"):
+        return None
+    rendered = safe_read_text(root / "atlan.yaml")
+    if rendered is None:
+        return None
+    try:
+        document = msgspec.yaml.decode(rendered)
+    except (msgspec.DecodeError, ValueError):
+        return None
+    entries = document.get("entrypoints") if isinstance(document, dict) else None
+    if not isinstance(entries, list):
+        return None
+    names = [entry.get("name") for entry in entries if isinstance(entry, dict)]
+    return tuple(name for name in names if isinstance(name, str) and name) or None
+
+
+def _no_manifest_contracts(root: Path, text: str) -> dict[str, str]:
+    """``{entrypoint: contract text}`` for entrypoints whose own contract has no manifest.
+
+    App.pkl renders an entrypoint's ``manifest.json`` from its ``contract``, and
+    only when that contract sets ``uiConfig``.  A system sub-contract with none
+    has no manifest, exactly as a single-entrypoint system app has none (see
+    :func:`_emits_no_manifest`).  Only ``contract = Name`` bound by a relative
+    ``import`` of a file that amends App.pkl directly counts: any other shape may
+    take a ``uiConfig`` from a file this scan does not read.
+    """
+    imports = {
+        alias or Path(target).stem: target
+        for target, alias in _PKL_IMPORT_RE.findall(_top_level_skeleton(text))
+    }
+    contracts: dict[str, str] = {}
+    for element in _entrypoint_elements(text):
+        body = _top_level_skeleton(element.body, keep_strings=False)
+        reference = _CONTRACT_REFERENCE_RE.search(body)
+        target = imports.get(reference.group(1)) if reference else None
+        if target is None:
+            continue
+        contract = safe_read_text(root / "contract" / target)
+        if (
+            contract is not None
+            and _AMENDS_APP_PKL_RE.search(_top_level_skeleton(contract))
+            and _emits_no_manifest(contract, None)
+        ):
+            contracts[element.name] = contract
+    return contracts
+
+
 def _missing_app_outputs(root: Path, text: str) -> list[tuple[str, str | None]]:
     """``(path, remedy)`` for each ``app/generated/`` output this contract
     requires and the repo lacks (remedy ``None``: regenerate and commit).
@@ -994,8 +1064,9 @@ def _missing_app_outputs(root: Path, text: str) -> list[tuple[str, str | None]]:
     The path is the one the declared layout puts the file at, so a bundle's
     finding names the entrypoint that is missing it.
     """
-    entrypoints = _declared_entrypoints(text)
+    entrypoints = _generated_entrypoints(root, text)
     contractless = _contractless_entrypoints(text)
+    no_manifest = _no_manifest_contracts(root, text) if entrypoints else {}
     missing: list[tuple[str, str | None]] = []
     for filename, remedy in _required_generated_outputs(text, entrypoints).items():
         if not entrypoints:
@@ -1008,6 +1079,11 @@ def _missing_app_outputs(root: Path, text: str) -> list[tuple[str, str | None]]:
             if hidden:
                 # REST-only: listed in atlan.yaml, nothing else is generated.
                 continue
+            if name in no_manifest:
+                own = _required_generated_outputs(no_manifest[name], None)
+                if filename not in own:
+                    continue
+                remedy = own[filename]
             fix = remedy if hidden is None else _NO_CONTRACT_REMEDY.format(name=name)
             missing += [
                 (p, fix) for p in _missing_generated_outputs(root, filename, (name,))
