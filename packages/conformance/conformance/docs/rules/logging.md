@@ -120,9 +120,11 @@ logger` bypasses the adapter that:
 Adapter definition files are exempt — the file that defines `AtlanLoggerAdapter` or
 `get_logger` itself is skipped.  Dev harnesses are exempt too: files under `scripts/`
 and `run_dev*.py` never run inside a workflow, so the provenance argument does not apply
-(test files are already excluded by discovery).  Block-tier since CNCT-108 (parent
-CNCT-93): a rolled-own logger loses correlation IDs and source provenance, making its
-records unfindable on the tenant UI.
+(test files are already excluded by discovery).  So is a nested package whose own
+`pyproject.toml` does not depend on `atlan-application-sdk`, and a file that opens with
+`# Databricks notebook source`: neither can import the adapter.  Block-tier since
+CNCT-108 (parent CNCT-93): a rolled-own logger loses correlation IDs and source
+provenance, making its records unfindable on the tenant UI.
 
 The finding is file-level and reported on line 1, or on the first line after a shebang
 and/or PEP 263 coding line (a coding line 2 also skips a plain comment or blank line 1),
@@ -279,17 +281,21 @@ performance.  INFO is for lifecycle milestones, not per-item events.  Use DEBUG 
 and INFO for the loop summary.  The checker should inspect whether the loop is clearly
 bounded (≤10 items) before flagging.  A throttled progress log is a milestone and is not
 flagged: the body of an `if` inside the innermost loop whose test is a modulo counter
-(`n % N == 0`) or an elapsed-time threshold (`time.monotonic() - last >= S`).  Under
-`or`, every other disjunct must be a throttle or a one-shot `==` comparison such as
-`done == total` — not one against a string/`None`/`bool` literal or a field of the loop
-item, which can hold on every iteration.  A time difference read from the loop item
-itself is a per-item filter, not a throttle. A completion summary in the `else` suite of
-the outermost active loop also runs only once on natural exhaustion and is skipped after
-`break`; an inner-loop `else` repeated by an outer loop is still per-item. A terminal
-summary followed by a `return` that exits the function is not flagged either.
-Expressions, assignments, and `if`/`with` blocks containing no `break`, `continue`,
-`return`, `raise`, `try`, nested loop or nested scope may sit between the log and that
-`return`.
+(`n % N == 0`) or an elapsed-time threshold (`time.monotonic() - last >= S`).  A counter
+bumped in batches may use `n % N < step` when `step` is what the loop adds to `n`, or
+when both sides are integer literals or constants of the same module and the window lets
+in at most half of `N`; or `if seen >= EVERY: ...; seen = 0`, with `EVERY` known the
+same way to be at least 2.  Under `or`, every other disjunct must be a throttle or a
+one-shot `==` comparison such as `done == total` — not one against a
+string/`None`/`bool` literal or a field of the loop item, which can hold on every
+iteration.  A time difference read from the loop item itself is a per-item filter, not a
+throttle. A completion summary in the `else` suite of the outermost active loop also
+runs only once on natural exhaustion and is skipped after `break`; an inner-loop `else`
+repeated by an outer loop is still per-item. A terminal summary followed by a `return`
+that exits the function, or by `workflow.continue_as_new(...)` outside a `try` with
+handlers, is not flagged either.  Expressions, assignments, and `if`/`with` blocks
+containing no `break`, `continue`, `return`, `raise`, `try`, nested loop or nested scope
+may sit between the log and that `return`.
 
 ---
 
@@ -798,11 +804,11 @@ handler does none of these:
   `state='failed'`, `status=<Enum>.FAILURE|FAILED|ERROR`,
   `status=PreflightStatus.NOT_READY`, any `status=AuthStatus.<member>` other than
   `SUCCESS` (the SDK contract's `is_success` is False for each), or a `status_code` of
-  500 or more. A call to a module-level helper, bound nowhere else in the module, counts
-  only when its sole normal return is such a failure result; an `async` helper counts
-  only when awaited. A `to_failure_details()` payload also counts, and a returned tuple
-  counts when any of its items is a failure result, such as `return None,
-  err.to_failure_details()`.
+  500 or more, as a number or as `status.HTTP_5xx_...` / `HTTPStatus.<member>`. A call
+  to a module-level helper, bound nowhere else in the module, counts only when its sole
+  normal return is such a failure result; an `async` helper counts only when awaited. A
+  `to_failure_details()` payload also counts, and a returned tuple counts when any of
+  its items is a failure result, such as `return None, err.to_failure_details()`.
 * returns a nonzero integer status from a function whose every call sends its result to
   a process exit, such as `raise SystemExit(asyncio.run(main()))`.
 

@@ -860,6 +860,38 @@ def _enclosing_function(
     return None
 
 
+def collect_int_constants(tree: ast.Module) -> dict[str, int]:
+    """``{name: value}`` for module-level ``NAME = <int literal>`` bindings.
+
+    A name the module binds anywhere else (another assignment, a parameter, an
+    import) is left out: its value at the point of use is then not known.
+    """
+    bindings: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            bindings.append(node.id)
+        elif isinstance(node, ast.arg):
+            bindings.append(node.arg)
+        elif isinstance(node, ast.alias):
+            bindings.append(node.asname or node.name)
+    values: dict[str, int] = {}
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign) and len(statement.targets) == 1:
+            target, value = statement.targets[0], statement.value
+        elif isinstance(statement, ast.AnnAssign):
+            target, value = statement.target, statement.value
+        else:
+            continue
+        if (
+            isinstance(target, ast.Name)
+            and isinstance(value, ast.Constant)
+            and type(value.value) is int
+            and bindings.count(target.id) == 1
+        ):
+            values[target.id] = value.value
+    return values
+
+
 def collect_bounded_loop_caps(tree: ast.Module) -> dict[ast.For | ast.AsyncFor, int]:
     """Prove loop caps for every ``for`` loop in the module before the checker runs.
 

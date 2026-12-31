@@ -366,7 +366,10 @@ for human confirmation):
   not imported anywhere in the scanned Python source.  The finding message names
   the package.  This is intentionally advisory: a dependency can be loaded
   dynamically, via an entry-point/plugin, or invoked as a server binary (e.g.
-  `uvicorn`) without an explicit import.  Draft one of:
+  `uvicorn`) without an explicit import.  Two such loads are recognised and not
+  reported: `tzdata` when the source imports `zoneinfo`, and `pandas` when it
+  imports `duckdb` and calls `fetchdf()`, `fetch_df()` or `fetch_df_chunk()`.
+  Draft one of:
 
   1. **Remove the entry** (preferred if the package is genuinely unused): delete
      the line.  State in the edit description that you verified no dynamic load

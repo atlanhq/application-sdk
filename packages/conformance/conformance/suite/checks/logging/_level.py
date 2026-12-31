@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import ast
+import re
 from collections.abc import Mapping
+from http import HTTPStatus
 from types import MappingProxyType
+
+from conformance.suite.checks._ast_common import dotted_name, leaf_name
 
 from ._base import _MixinBase
 from ._helpers import get_logger_method, loop_is_bounded
+
+_Loop = ast.For | ast.AsyncFor | ast.While
 
 
 def _following_statement(
@@ -138,6 +144,20 @@ def _cannot_redirect_loop(statement: ast.stmt) -> bool:
     return False
 
 
+def _is_continue_as_new(statement: ast.stmt) -> bool:
+    """True for a bare ``workflow.continue_as_new(...)`` statement.
+
+    Temporal ends the run there by raising ``ContinueAsNewError``: nothing
+    after it executes, so the loop never iterates again.
+    """
+    return (
+        isinstance(statement, ast.Expr)
+        and isinstance(statement.value, ast.Call)
+        and dotted_name(statement.value.func)
+        in {"workflow.continue_as_new", "temporalio.workflow.continue_as_new"}
+    )
+
+
 def _following_effective_statement(
     statement: ast.stmt, parents: dict[ast.AST, ast.AST]
 ) -> ast.stmt | None:
@@ -146,7 +166,11 @@ def _following_effective_statement(
     Siblings that :func:`_cannot_redirect_loop` are skipped.
     """
     following = _following_statement(statement, parents)
-    while following is not None and _cannot_redirect_loop(following):
+    while (
+        following is not None
+        and not _is_continue_as_new(following)
+        and _cannot_redirect_loop(following)
+    ):
         following = _following_statement(following, parents)
     return following
 
@@ -155,6 +179,9 @@ def _is_terminal_return_summary(
     node: ast.Call, outermost: ast.For | ast.AsyncFor | ast.While
 ) -> bool:
     """True when a bare log is followed by a return that exits its function.
+
+    ``workflow.continue_as_new(...)`` ends the run just as a return does, unless
+    an enclosing ``except`` could catch the exception it raises.
 
     Statements that cannot leave or re-enter the loop (expressions,
     assignments, and ``if``/``with`` blocks with no break, continue, return,
@@ -183,7 +210,8 @@ def _is_terminal_return_summary(
             return False
         current = parent
         following = _following_effective_statement(current, parents)
-    if not isinstance(following, ast.Return):
+    restarts = _is_continue_as_new(following)
+    if not restarts and not isinstance(following, ast.Return):
         return False
 
     child: ast.AST = following
@@ -200,6 +228,9 @@ def _is_terminal_return_summary(
         if isinstance(ancestor, (ast.Try, ast.TryStar)) and not any(
             child is value for value in ancestor.finalbody
         ):
+            if restarts and ancestor.handlers:
+                # A handler may catch ContinueAsNewError and carry on looping.
+                return False
             if _continues_enclosing_loop(ancestor.finalbody):
                 return False
             if _continues_enclosing_loop(ancestor.finalbody, include_break=True):
@@ -367,6 +398,89 @@ def _is_throttle_compare(node: ast.expr, item_names: frozenset[str]) -> bool:
     return False
 
 
+def _int_value(node: ast.expr, constants: Mapping[str, int]) -> int | None:
+    """The integer *node* stands for: a literal, or a module constant."""
+    if isinstance(node, ast.Constant):
+        return node.value if type(node.value) is int else None
+    return constants.get(node.id) if isinstance(node, ast.Name) else None
+
+
+def _advances_by(loop: _Loop, counter: ast.expr, step: ast.expr | None) -> bool:
+    """True when every ``counter += …`` in *loop* adds *step* (any amount if ``None``)."""
+    name = ast.unparse(counter)
+    updates = [
+        node
+        for node in ast.walk(loop)
+        if isinstance(node, ast.AugAssign) and ast.unparse(node.target) == name
+    ]
+    return bool(updates) and all(
+        isinstance(node.op, ast.Add)
+        and (step is None or ast.unparse(node.value) == ast.unparse(step))
+        for node in updates
+    )
+
+
+def _is_modulo_window(
+    test: ast.Compare, loop: _Loop, constants: Mapping[str, int]
+) -> bool:
+    """True for ``n % N < step``, the modulo throttle of a counter bumped in batches.
+
+    Such a counter skips exact multiples of ``N``, so ``n % N == 0`` may never
+    hold.  The window is accepted on one of two proofs:
+
+    * both sides are known integers, and the window lets in at most half of the
+      period (``n % 10 < 9`` admits nine values in ten and is no throttle);
+    * *step* is what the loop adds to ``n``.  The test then holds at most once
+      per ``N`` counted items, whatever *step* is.
+    """
+    left, op, right = test.left, test.ops[0], test.comparators[0]
+    if isinstance(op, (ast.Gt, ast.GtE)):
+        left, right = right, left
+    elif not isinstance(op, (ast.Lt, ast.LtE)):
+        return False
+    if not (
+        isinstance(left, ast.BinOp)
+        and isinstance(left.op, ast.Mod)
+        and not isinstance(left.left, (ast.Constant, ast.JoinedStr))
+    ):
+        return False
+    inclusive = isinstance(op, (ast.LtE, ast.GtE))
+    period, width = _int_value(left.right, constants), _int_value(right, constants)
+    if period is not None and period < 2:
+        return False
+    if period is not None and width is not None:
+        return 0 < (width + inclusive) * 2 <= period
+    return not inclusive and _advances_by(loop, left.left, right)
+
+
+def _is_reset_counter_throttle(
+    branch: ast.If, loop: _Loop, constants: Mapping[str, int]
+) -> bool:
+    """True for ``if seen >= EVERY: log(...); seen = 0`` where the loop adds to ``seen``.
+
+    The branch resets the counter it tests, so it runs at most once per
+    ``EVERY`` counted items.  ``EVERY`` must be known to be at least 2:
+    ``if seen > 0`` holds on every item.
+    """
+    test = branch.test
+    if not (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], (ast.Gt, ast.GtE))
+        and isinstance(test.left, ast.Name)
+        and (_int_value(test.comparators[0], constants) or 0) >= 2
+    ):
+        return False
+    counter = test.left.id
+    resets = any(
+        isinstance(statement, ast.Assign)
+        and _is_zero(statement.value)
+        and any(isinstance(t, ast.Name) and t.id == counter for t in statement.targets)
+        for statement in branch.body
+    )
+    return resets and _advances_by(loop, test.left, None)
+
+
 def _is_one_shot_equality(node: ast.expr, item_names: frozenset[str]) -> bool:
     """True for an ``==`` that can hold on only one iteration (``done == total``).
 
@@ -388,7 +502,12 @@ def _is_one_shot_equality(node: ast.expr, item_names: frozenset[str]) -> bool:
     return True
 
 
-def _is_throttle_test(test: ast.expr, item_names: frozenset[str]) -> bool:
+def _is_throttle_test(
+    test: ast.expr,
+    item_names: frozenset[str],
+    loop: _Loop,
+    constants: Mapping[str, int],
+) -> bool:
     """True when an ``if`` test only lets a throttled subset of iterations in.
 
     ``and`` narrows, so one throttle conjunct is enough.  ``or`` widens, so
@@ -398,20 +517,26 @@ def _is_throttle_test(test: ast.expr, item_names: frozenset[str]) -> bool:
     """
     if _is_throttle_compare(test, item_names):
         return True
+    if isinstance(test, ast.Compare) and len(test.ops) == 1:
+        return _is_modulo_window(test, loop, constants)
     if isinstance(test, ast.BoolOp):
         if isinstance(test.op, ast.And):
-            return any(_is_throttle_test(value, item_names) for value in test.values)
-        return any(
-            _is_throttle_test(value, item_names) for value in test.values
-        ) and all(
-            _is_throttle_test(value, item_names)
-            or _is_one_shot_equality(value, item_names)
+            return any(
+                _is_throttle_test(value, item_names, loop, constants)
+                for value in test.values
+            )
+        throttles = [
+            _is_throttle_test(value, item_names, loop, constants)
             for value in test.values
+        ]
+        return any(throttles) and all(
+            throttle or _is_one_shot_equality(value, item_names)
+            for throttle, value in zip(throttles, test.values, strict=True)
         )
     return False
 
 
-def _is_throttled(node: ast.Call, loop: ast.For | ast.AsyncFor | ast.While) -> bool:
+def _is_throttled(node: ast.Call, loop: _Loop, constants: Mapping[str, int]) -> bool:
     """True when *node* sits in the body of a throttling ``if`` inside *loop*.
 
     Only ``if`` statements between the call and its innermost loop count: an
@@ -436,7 +561,10 @@ def _is_throttled(node: ast.Call, loop: ast.For | ast.AsyncFor | ast.While) -> b
         if (
             isinstance(ancestor, ast.If)
             and any(child is statement for statement in ancestor.body)
-            and _is_throttle_test(ancestor.test, item_names)
+            and (
+                _is_throttle_test(ancestor.test, item_names, loop, constants)
+                or _is_reset_counter_throttle(ancestor, loop, constants)
+            )
         ):
             return True
         child = ancestor
@@ -613,6 +741,35 @@ def _is_failed_state(value: ast.expr | None) -> bool:
     )
 
 
+# ``HTTP_500_INTERNAL_SERVER_ERROR``, the starlette / FastAPI spelling.
+_HTTP_5XX_CONSTANT_RE = re.compile(r"HTTP_5\d\d(?:_\w+)?")
+
+
+def _is_server_error_code(value: ast.expr | None) -> bool:
+    """True for a 5xx HTTP status: ``500``, ``status.HTTP_500_…``, ``HTTPStatus.BAD_GATEWAY``.
+
+    ``HTTPStatus.<member>`` may also be spelled with a trailing ``.value``.
+    """
+    if isinstance(value, ast.Constant):
+        return type(value.value) is int and 500 <= value.value <= 599
+    if isinstance(value, ast.Name):
+        return _HTTP_5XX_CONSTANT_RE.fullmatch(value.id) is not None
+    if not isinstance(value, ast.Attribute):
+        return False
+    if _HTTP_5XX_CONSTANT_RE.fullmatch(value.attr):
+        return True
+    member = (
+        value.value
+        if value.attr == "value" and isinstance(value.value, ast.Attribute)
+        else value
+    )
+    return (
+        leaf_name(member.value) == "HTTPStatus"
+        and member.attr in HTTPStatus.__members__
+        and HTTPStatus[member.attr] >= 500
+    )
+
+
 def _is_failure_keyword(name: str | None, value: ast.expr | None) -> bool:
     """``success=False``, ``state='failed'``, failure status or ``status_code=<5xx>``."""
     if name == "success":
@@ -622,11 +779,7 @@ def _is_failure_keyword(name: str | None, value: ast.expr | None) -> bool:
     if name == "status":
         return isinstance(value, ast.Attribute) and _is_failure_status(value)
     if name == "status_code":
-        return (
-            isinstance(value, ast.Constant)
-            and type(value.value) is int
-            and value.value >= 500
-        )
+        return _is_server_error_code(value)
     return False
 
 
@@ -842,7 +995,7 @@ class LevelMixin(_MixinBase):
             return
         if enclosing_loops_are_bounded and _is_terminal_break_summary(node, innermost):
             return
-        if _is_throttled(node, innermost):
+        if _is_throttled(node, innermost, self._int_constants):
             return
         self._add(
             "L006",

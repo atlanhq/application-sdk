@@ -263,6 +263,14 @@ residue for a human to apply, not an applied edit:
   make the finding go away — that converts a T005 into a T007
   (`VacuousAssertion`), which is not a fix.
 
+  A test that hands its outcome to a shared helper already asserts when the
+  helper is a plain module-level function whose own body holds a real `assert`,
+  defined in the same file or imported straight from the repo's `tests/` tree.
+  Leave such a test alone.  An async helper has to be awaited: a bare call never
+  runs its body, so add the `await`.  A helper with no `assert`, a fixture, a method, or a
+  helper re-exported through another module is not followed: name it
+  `assert_*`, or assert in the test.
+
   A direct same-name override of the SDK's `BaseE2ETest.test_full_dag_runs_end_to_end`
   is already assertion-bearing: the inherited full-DAG scenario grades the run's
   outcome. Keep that delegation rather than deleting it or adding a redundant

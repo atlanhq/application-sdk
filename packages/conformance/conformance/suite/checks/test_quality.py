@@ -43,7 +43,9 @@ helpers (``.equals``/``.contains``/``.exists``/``.is_dict``/``.is_string``/
 ``.is_true``/``.is_list``); a direct, same-name
 ``super().test_full_dag_runs_end_to_end()`` delegation from a class whose base
 is imported from the SDK e2e harness or the contract-generated ``_e2e_base``
-(the SDK's assertion-bearing full-DAG scenario); or an explicit ``# should not raise`` /
+(the SDK's assertion-bearing full-DAG scenario); a call to a module-level
+helper whose own body holds a real ``assert``, defined in the test file or
+imported from the repo's ``tests/`` tree; or an explicit ``# should not raise`` /
 ``# must not raise`` comment anywhere in the test body (case-insensitive).
 
 The last form covers "the call completing without raising *is* the
@@ -91,6 +93,7 @@ import io
 import re
 import sys
 import tokenize
+from collections.abc import Iterator
 from pathlib import Path
 
 from conformance.suite.checks._ast_common import (
@@ -102,6 +105,8 @@ from conformance.suite.checks._ast_common import (
     make_cli_main,
     make_finding,
     make_scan_path,
+    repo_module_file,
+    safe_read_text,
 )
 from conformance.suite.schema.findings import Finding
 
@@ -437,10 +442,146 @@ def _has_direct_full_dag_scenario_delegation(
     return False
 
 
+def _own_nodes(function: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.AST]:
+    """Nodes that run when *function* is called: nested functions and classes are skipped."""
+    pending: list[ast.AST] = list(function.body)
+    while pending:
+        node = pending.pop()
+        yield node
+        if not isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+        ):
+            pending.extend(ast.iter_child_nodes(node))
+
+
+def _module_bindings(tree: ast.Module) -> list[str]:
+    """Every name *tree* binds at module level, once per binding."""
+    bound: list[str] = []
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bound.append(stmt.name)
+        elif isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            bound.extend(alias.asname or alias.name for alias in stmt.names)
+        else:
+            bound.extend(
+                node.id
+                for node in ast.walk(stmt)
+                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+            )
+    return bound
+
+
+def _asserting_functions(tree: ast.Module) -> dict[str, bool]:
+    """``{name: is async}`` for module-level functions of *tree* that assert when called.
+
+    A plain helper only: a collected ``test_*`` function, a generator, a fixture
+    or any other decorated function is not one, and neither is a name the module
+    binds twice.
+    """
+    bound = _module_bindings(tree)
+    asserting: dict[str, bool] = {}
+    for stmt in tree.body:
+        if (
+            not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+            or stmt.decorator_list
+            or stmt.name.startswith("test")
+            or bound.count(stmt.name) != 1
+        ):
+            continue
+        own = list(_own_nodes(stmt))
+        if any(isinstance(node, (ast.Yield, ast.YieldFrom)) for node in own):
+            continue
+        if any(
+            isinstance(node, ast.Assert) and not _is_vacuous_constant(node.test)
+            for node in own
+        ):
+            asserting[stmt.name] = isinstance(stmt, ast.AsyncFunctionDef)
+    return asserting
+
+
+def _asserting_helper_names(
+    tree: ast.Module, path: Path | None, root: Path | None
+) -> dict[str, bool]:
+    """``{name: is async}`` for the asserting helpers *tree* defines or imports from ``tests/``.
+
+    An imported helper is followed one import deep, and only into the repo's own
+    ``tests/`` tree: product code that happens to contain an ``assert`` is not a
+    test's assertion.  A name this module binds again is not the helper.
+    """
+    names = _asserting_functions(tree)
+    if root is None:
+        return names
+    bound = _module_bindings(tree)
+    tests_dir = (root / "tests").resolve()
+    for stmt in tree.body:
+        if not isinstance(stmt, ast.ImportFrom):
+            continue
+        source = repo_module_file(root, stmt.module, stmt.level, path)
+        if source is None or not source.is_relative_to(tests_dir):
+            continue
+        text = safe_read_text(source)
+        if text is None:
+            continue
+        try:
+            helpers = _asserting_functions(ast.parse(text))
+        except (SyntaxError, ValueError):
+            continue
+        for alias in stmt.names:
+            local = alias.asname or alias.name
+            if alias.name in helpers and bound.count(local) == 1:
+                names[local] = helpers[alias.name]
+    return names
+
+
+#: Calls that run the coroutine they are given, so its body executes.
+_COROUTINE_RUNNERS = frozenset({"run", "run_until_complete"})
+
+
+def _calls_asserting_helper(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, helpers: dict[str, bool]
+) -> bool:
+    """True when *node* itself runs one of *helpers* and does not rebind the name.
+
+    An async helper has to be awaited, or handed to ``asyncio.run`` or
+    ``loop.run_until_complete``: a bare call only creates the coroutine.
+    """
+    if not helpers:
+        return False
+    arguments = node.args
+    shadowed = {
+        arg.arg
+        for arg in (
+            *arguments.posonlyargs,
+            *arguments.args,
+            *arguments.kwonlyargs,
+        )
+    }
+    called: set[str] = set()
+    driven: set[int] = set()
+    own = list(_own_nodes(node))
+    for sub in own:
+        if isinstance(sub, ast.Await) or (
+            isinstance(sub, ast.Call)
+            and isinstance(sub.func, ast.Attribute)
+            and sub.func.attr in _COROUTINE_RUNNERS
+        ):
+            driven.update(id(inner) for inner in ast.walk(sub))
+    for sub in own:
+        if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Store):
+            shadowed.add(sub.id)
+        elif isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            shadowed.add(sub.name)
+        elif isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name):
+            if not helpers.get(sub.func.id, False) or id(sub) in driven:
+                called.add(sub.func.id)
+    return bool((called & helpers.keys()) - shadowed)
+
+
 def _assertion_signals(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
     lines: list[str],
     inherits_sdk_scenario: bool = False,
+    asserting_helpers: dict[str, bool] | None = None,
 ) -> tuple[bool, bool]:
     """Return ``(has_any_assertion, only_vacuous_plain_asserts)`` for *node*.
 
@@ -452,8 +593,10 @@ def _assertion_signals(
     """
     has_assert_stmt = False
     has_nonvacuous_assert_stmt = False
-    has_other_assertion = _has_no_raise_marker(lines, node) or (
-        _has_direct_full_dag_scenario_delegation(node, inherits_sdk_scenario)
+    has_other_assertion = (
+        _has_no_raise_marker(lines, node)
+        or _has_direct_full_dag_scenario_delegation(node, inherits_sdk_scenario)
+        or _calls_asserting_helper(node, asserting_helpers or {})
     )
     for sub in ast.walk(node):
         if isinstance(sub, ast.Assert):
@@ -557,8 +700,14 @@ def _t009_message() -> str:
 # ---------------------------------------------------------------------------
 
 
-def scan_text(text: str, file: str) -> list[Finding]:
-    """Scan a single test file *text* and return all T005–T009 findings."""
+def scan_text(
+    text: str, file: str, *, path: Path | None = None, root: Path | None = None
+) -> list[Finding]:
+    """Scan a single test file *text* and return all T005–T009 findings.
+
+    *path* and *root* let T005 follow an assertion helper imported from another
+    module under ``tests/``; without them only same-file helpers are known.
+    """
     try:
         tree = ast.parse(text, filename=file)
     except SyntaxError:
@@ -567,6 +716,7 @@ def scan_text(text: str, file: str) -> list[Finding]:
     lines = text.splitlines()
     collected = _collect_tests(tree)
     sdk_base_names = _sdk_e2e_base_names(tree)
+    asserting_helpers = _asserting_helper_names(tree, path, root)
     enclosing_class = {
         id(sub): cls
         for cls in tree.body
@@ -606,6 +756,7 @@ def scan_text(text: str, file: str) -> list[Finding]:
             _inherits_sdk_full_dag_scenario(
                 enclosing_class.get(id(node)), sdk_base_names
             ),
+            asserting_helpers,
         )
         if not has_any:
             findings.append(
@@ -643,7 +794,9 @@ def scan_text(text: str, file: str) -> list[Finding]:
     return findings
 
 
-scan_path = make_scan_path(scan_text)
+scan_path = make_scan_path(
+    scan_text, context=lambda path, root: {"path": path, "root": root}
+)
 
 
 # ---------------------------------------------------------------------------

@@ -136,3 +136,42 @@ def test_l022_still_fires_for_non_failure_outcome_and_status_near_misses(
         f"        return {result}\n"
     )
     assert _l022(handler) == ["L022"]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "500",
+        "status.HTTP_500_INTERNAL_SERVER_ERROR",
+        "HTTP_503_SERVICE_UNAVAILABLE",
+        "HTTPStatus.BAD_GATEWAY",
+        "http.HTTPStatus.INTERNAL_SERVER_ERROR.value",
+    ],
+)
+def test_l022_silent_when_a_5xx_status_is_returned(code: str) -> None:
+    handler = (
+        "    except Exception:\n"
+        "        logger.error('operation failed', exc_info=True)\n"
+        f"        return JSONResponse(body, status_code={code})\n"
+    )
+    assert _l022(handler) == []
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "200",
+        "status.HTTP_404_NOT_FOUND",
+        "HTTPStatus.OK",
+        "HTTPStatus.NOT_FOUND.value",
+        "codes.BAD_GATEWAY",
+        "code",
+    ],
+)
+def test_l022_fires_when_the_status_is_not_a_proven_5xx(code: str) -> None:
+    handler = (
+        "    except Exception:\n"
+        "        logger.error('operation failed', exc_info=True)\n"
+        f"        return JSONResponse(body, status_code={code})\n"
+    )
+    assert _l022(handler) == ["L022"]

@@ -542,6 +542,11 @@ outcome mirroring the error-handling shape in the reference app named by
     `IndexError`, `AttributeError` or `StopIteration`.
   - Files under the repo-root `tools/` or `contract/` directories (build
     and dev tooling).  `app/tools/` is app code and still reports.
+  - A nested package whose own `pyproject.toml` does not depend on
+    `atlan-application-sdk`.  It cannot import the typed leaves, and adding the
+    SDK to it is not the fix: convert the error where the app calls the package.
+  - A Databricks notebook (first line `# Databricks notebook source`).  It runs
+    on the Databricks cluster, where the SDK is not installed.
 
 - **E014 ExceptLoopControlSwallow** — an `except` block inside a loop whose
   body is only `continue` / `break` / `pass`, with no logging, so a shrinking
