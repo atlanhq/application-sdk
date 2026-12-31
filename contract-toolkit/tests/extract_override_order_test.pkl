@@ -1,0 +1,59 @@
+// FND-6508: `extraNodes["extract"]` replaces the typed extract node in place.
+// Local Marketplace resolves a saved workflow's placeholders from the first DAG
+// node that carries them, so an app-defined extract must stay before `publish`.
+
+amends "pkl:test"
+
+import "pkl:json"
+import "../examples/publish-controls/app.pkl" as baseApp
+import "../src/App.pkl" as App
+
+local function dagOf(m: Module) =
+  new json.Parser { useMapping = true }.parse(m.output.files["app/generated/manifest.json"].text)["dag"]
+
+local function keysOf(m: Module): List<String> = dagOf(m).toMap().keys.toList()
+
+local ownExtract = new App.ActivityNode {
+  displayName = "Own extract"
+  appName = "automation-engine"
+  activityName = "own_extract"
+  inputs { ["connection"] = "{{connection}}" }
+}
+
+local typed = baseApp
+
+local overridden = (baseApp) {
+  pipeline { extract = null }
+  extraNodes { ["extract"] = ownExtract }
+}
+
+local overriddenBoth = (baseApp) {
+  extraNodes { ["extract"] = ownExtract }
+}
+
+local withOther = (baseApp) {
+  extraNodes {
+    ["cleanup"] = (ownExtract) { displayName = "Cleanup" }
+    ["extract"] = ownExtract
+  }
+}
+
+facts {
+  ["the typed DAG starts extract, publish (control)"] {
+    keysOf(typed).take(2) == List("extract", "publish")
+  }
+
+  ["an app-defined extract keeps the typed node's position"] {
+    keysOf(overridden) == keysOf(typed)
+    dagOf(overridden)["extract"]["activity_name"] == "own_extract"
+  }
+
+  ["an app-defined extract replaces the typed node without setting pipeline.extract to null"] {
+    keysOf(overriddenBoth) == keysOf(typed)
+    dagOf(overriddenBoth)["extract"]["activity_name"] == "own_extract"
+  }
+
+  ["other extra nodes stay last, in declaration order"] {
+    keysOf(withOther).last == "cleanup" && keysOf(withOther).dropLast(1) == keysOf(typed)
+  }
+}

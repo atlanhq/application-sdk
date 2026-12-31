@@ -966,6 +966,8 @@ local _inputsCheck: Any =
 // ── MANIFEST CONFIG ───────────────────────────────────────────────────────────
 
 /// Additional DAG nodes beyond the pipeline.
+/// If key "extract" is defined here, it replaces the auto-generated extract
+/// node and keeps its position, first in the DAG.
 /// If key "publish" is defined here, it replaces the auto-generated publish node.
 /// If key "notifications" is defined here, it replaces the auto-generated
 /// completion notification node.
@@ -5082,8 +5084,17 @@ local _workflowTypeAliasesRemovalVersion: String =
   else legacyWorkflowTypesRemovalVersion
 
 local function generateDAG(): Mapping<String, Any> = new Mapping {
-  when (pipeline.extract != null) {
-    ["extract"] = generateExtractNode()
+  when (pipeline.extract != null || extraNodes.toMap().containsKey("extract")) {
+    // An app-defined `extraNodes["extract"]` keeps the typed extract node's
+    // position, first in the DAG. Order is not cosmetic here: when an app
+    // upgrade rewrites a saved workflow's manifest, Local Marketplace resolves
+    // each placeholder from the first node that carries it, so `extract` must
+    // come before `publish` or a stale `publish` copy of an input wins.
+    ["extract"] =
+      if (extraNodes.toMap().containsKey("extract"))
+        renderExtraNode("extract", extraNodes["extract"])
+      else
+        generateExtractNode()
   }
   when (pipeline.parseQueries != null) {
     ["qi"] = renderNode("qi", pipeline.parseQueries!!)
@@ -5124,10 +5135,10 @@ local function generateDAG(): Mapping<String, Any> = new Mapping {
     ["lineage-publish"] = renderNode("lineage-publish", pipeline.publish!!.lineagePublish!!)
   }
   for (nodeId, node in extraNodes) {
-    // `publish` is already emitted above (at its in-pipeline position) when
-    // overridden via `extraNodes["publish"]`; skip it here to avoid emitting
-    // a duplicate trailing entry.
-    when (nodeId != "publish") {
+    // `extract` and `publish` are already emitted above, at their in-pipeline
+    // positions, when overridden via `extraNodes`; skip them here to avoid
+    // emitting a duplicate trailing entry.
+    when (nodeId != "extract" && nodeId != "publish") {
       [nodeId] = renderExtraNode(nodeId, node)
     }
   }
