@@ -13,6 +13,8 @@ from conformance.suite.checks._ast_common import dotted_name, leaf_name
 from ._base import _MixinBase
 from ._helpers import get_logger_method, loop_is_bounded
 
+_Loop = ast.For | ast.AsyncFor | ast.While
+
 
 def _following_statement(
     statement: ast.stmt, parents: dict[ast.AST, ast.AST]
@@ -390,46 +392,75 @@ def _is_throttle_compare(node: ast.expr, item_names: frozenset[str]) -> bool:
                 return True
         return False
     if isinstance(op, (ast.Gt, ast.GtE)):
-        return _is_elapsed(left, item_names) or _is_modulo_window(right, left)
+        return _is_elapsed(left, item_names)
     if isinstance(op, (ast.Lt, ast.LtE)):
-        return _is_elapsed(right, item_names) or _is_modulo_window(left, right)
+        return _is_elapsed(right, item_names)
     return False
 
 
-def _is_modulo_window(left: ast.expr, bound: ast.expr) -> bool:
-    """True for ``n % N < step``, the modulo throttle of a counter that advances by *step*.
+def _int_value(node: ast.expr, constants: Mapping[str, int]) -> int | None:
+    """The integer *node* stands for: a literal, or a module constant."""
+    if isinstance(node, ast.Constant):
+        return node.value if type(node.value) is int else None
+    return constants.get(node.id) if isinstance(node, ast.Name) else None
 
-    A counter bumped by a batch size skips exact multiples of ``N``, so
-    ``n % N == 0`` would never hold; the window form holds once per ``N``
-    items.  Two different integer literals must leave most of the period out
-    (``n % 10 < 9`` admits nine items in ten and is no throttle).
+
+def _advances_by(loop: _Loop, counter: ast.expr, step: ast.expr | None) -> bool:
+    """True when every ``counter += …`` in *loop* adds *step* (any amount if ``None``)."""
+    name = ast.unparse(counter)
+    updates = [
+        node
+        for node in ast.walk(loop)
+        if isinstance(node, ast.AugAssign) and ast.unparse(node.target) == name
+    ]
+    return bool(updates) and all(
+        isinstance(node.op, ast.Add)
+        and (step is None or ast.unparse(node.value) == ast.unparse(step))
+        for node in updates
+    )
+
+
+def _is_modulo_window(
+    test: ast.Compare, loop: _Loop, constants: Mapping[str, int]
+) -> bool:
+    """True for ``n % N < step``, the modulo throttle of a counter bumped in batches.
+
+    Such a counter skips exact multiples of ``N``, so ``n % N == 0`` may never
+    hold.  The window is accepted on one of two proofs:
+
+    * both sides are known integers, and the window lets in at most half of the
+      period (``n % 10 < 9`` admits nine values in ten and is no throttle);
+    * *step* is what the loop adds to ``n``.  The test then holds at most once
+      per ``N`` counted items, whatever *step* is.
     """
+    left, op, right = test.left, test.ops[0], test.comparators[0]
+    if isinstance(op, (ast.Gt, ast.GtE)):
+        left, right = right, left
+    elif not isinstance(op, (ast.Lt, ast.LtE)):
+        return False
     if not (
         isinstance(left, ast.BinOp)
         and isinstance(left.op, ast.Mod)
         and not isinstance(left.left, (ast.Constant, ast.JoinedStr))
     ):
         return False
-    period = left.right
-    if isinstance(period, ast.Constant) and isinstance(bound, ast.Constant):
-        return (
-            type(period.value) is int
-            and type(bound.value) is int
-            and 0 < bound.value * 2 <= period.value
-        )
-    return isinstance(period, (ast.Constant, ast.Name, ast.Attribute)) and isinstance(
-        bound, (ast.Constant, ast.Name, ast.Attribute)
-    )
+    inclusive = isinstance(op, (ast.LtE, ast.GtE))
+    period, width = _int_value(left.right, constants), _int_value(right, constants)
+    if period is not None and period < 2:
+        return False
+    if period is not None and width is not None:
+        return 0 < (width + inclusive) * 2 <= period
+    return not inclusive and _advances_by(loop, left.left, right)
 
 
 def _is_reset_counter_throttle(
-    branch: ast.If, loop: ast.For | ast.AsyncFor | ast.While
+    branch: ast.If, loop: _Loop, constants: Mapping[str, int]
 ) -> bool:
     """True for ``if seen >= EVERY: log(...); seen = 0`` where the loop adds to ``seen``.
 
-    The branch resets the counter it tests, so it runs once per ``EVERY``
-    items.  The threshold must be a literal of at least 2, or an ALL_CAPS
-    module constant; ``if seen > 0`` holds on every item.
+    The branch resets the counter it tests, so it runs at most once per
+    ``EVERY`` counted items.  ``EVERY`` must be known to be at least 2:
+    ``if seen > 0`` holds on every item.
     """
     test = branch.test
     if not (
@@ -437,7 +468,7 @@ def _is_reset_counter_throttle(
         and len(test.ops) == 1
         and isinstance(test.ops[0], (ast.Gt, ast.GtE))
         and isinstance(test.left, ast.Name)
-        and _is_batch_threshold(test.comparators[0])
+        and (_int_value(test.comparators[0], constants) or 0) >= 2
     ):
         return False
     counter = test.left.id
@@ -447,21 +478,7 @@ def _is_reset_counter_throttle(
         and any(isinstance(t, ast.Name) and t.id == counter for t in statement.targets)
         for statement in branch.body
     )
-    advances = any(
-        isinstance(node, ast.AugAssign)
-        and isinstance(node.op, ast.Add)
-        and isinstance(node.target, ast.Name)
-        and node.target.id == counter
-        for node in ast.walk(loop)
-    )
-    return resets and advances
-
-
-def _is_batch_threshold(node: ast.expr) -> bool:
-    if isinstance(node, ast.Constant):
-        return type(node.value) is int and node.value >= 2
-    name = leaf_name(node)
-    return name is not None and name.isupper()
+    return resets and _advances_by(loop, test.left, None)
 
 
 def _is_one_shot_equality(node: ast.expr, item_names: frozenset[str]) -> bool:
@@ -485,7 +502,12 @@ def _is_one_shot_equality(node: ast.expr, item_names: frozenset[str]) -> bool:
     return True
 
 
-def _is_throttle_test(test: ast.expr, item_names: frozenset[str]) -> bool:
+def _is_throttle_test(
+    test: ast.expr,
+    item_names: frozenset[str],
+    loop: _Loop,
+    constants: Mapping[str, int],
+) -> bool:
     """True when an ``if`` test only lets a throttled subset of iterations in.
 
     ``and`` narrows, so one throttle conjunct is enough.  ``or`` widens, so
@@ -495,20 +517,26 @@ def _is_throttle_test(test: ast.expr, item_names: frozenset[str]) -> bool:
     """
     if _is_throttle_compare(test, item_names):
         return True
+    if isinstance(test, ast.Compare) and len(test.ops) == 1:
+        return _is_modulo_window(test, loop, constants)
     if isinstance(test, ast.BoolOp):
         if isinstance(test.op, ast.And):
-            return any(_is_throttle_test(value, item_names) for value in test.values)
-        return any(
-            _is_throttle_test(value, item_names) for value in test.values
-        ) and all(
-            _is_throttle_test(value, item_names)
-            or _is_one_shot_equality(value, item_names)
+            return any(
+                _is_throttle_test(value, item_names, loop, constants)
+                for value in test.values
+            )
+        throttles = [
+            _is_throttle_test(value, item_names, loop, constants)
             for value in test.values
+        ]
+        return any(throttles) and all(
+            throttle or _is_one_shot_equality(value, item_names)
+            for throttle, value in zip(throttles, test.values, strict=True)
         )
     return False
 
 
-def _is_throttled(node: ast.Call, loop: ast.For | ast.AsyncFor | ast.While) -> bool:
+def _is_throttled(node: ast.Call, loop: _Loop, constants: Mapping[str, int]) -> bool:
     """True when *node* sits in the body of a throttling ``if`` inside *loop*.
 
     Only ``if`` statements between the call and its innermost loop count: an
@@ -534,8 +562,8 @@ def _is_throttled(node: ast.Call, loop: ast.For | ast.AsyncFor | ast.While) -> b
             isinstance(ancestor, ast.If)
             and any(child is statement for statement in ancestor.body)
             and (
-                _is_throttle_test(ancestor.test, item_names)
-                or _is_reset_counter_throttle(ancestor, loop)
+                _is_throttle_test(ancestor.test, item_names, loop, constants)
+                or _is_reset_counter_throttle(ancestor, loop, constants)
             )
         ):
             return True
@@ -967,7 +995,7 @@ class LevelMixin(_MixinBase):
             return
         if enclosing_loops_are_bounded and _is_terminal_break_summary(node, innermost):
             return
-        if _is_throttled(node, innermost):
+        if _is_throttled(node, innermost, self._int_constants):
             return
         self._add(
             "L006",

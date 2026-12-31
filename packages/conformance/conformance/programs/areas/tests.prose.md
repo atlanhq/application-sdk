@@ -266,7 +266,8 @@ residue for a human to apply, not an applied edit:
   A test that hands its outcome to a shared helper already asserts when the
   helper is a plain module-level function whose own body holds a real `assert`,
   defined in the same file or imported straight from the repo's `tests/` tree.
-  Leave such a test alone.  A helper with no `assert`, a fixture, a method, or a
+  Leave such a test alone.  An async helper has to be awaited: a bare call never
+  runs its body, so add the `await`.  A helper with no `assert`, a fixture, a method, or a
   helper re-exported through another module is not followed: name it
   `assert_*`, or assert in the test.
 

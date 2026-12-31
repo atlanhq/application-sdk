@@ -454,27 +454,11 @@ def _own_nodes(function: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast
             pending.extend(ast.iter_child_nodes(node))
 
 
-def _asserting_functions(tree: ast.Module) -> frozenset[str]:
-    """Module-level functions of *tree* that assert something when called.
-
-    A plain helper only: a collected ``test_*`` function, a fixture or any other
-    decorated function is not one, and neither is a name the module binds twice.
-    """
+def _module_bindings(tree: ast.Module) -> list[str]:
+    """Every name *tree* binds at module level, once per binding."""
     bound: list[str] = []
-    asserting: set[str] = set()
     for stmt in tree.body:
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            bound.append(stmt.name)
-            if (
-                not stmt.decorator_list
-                and not stmt.name.startswith("test")
-                and any(
-                    isinstance(node, ast.Assert) and not _is_vacuous_constant(node.test)
-                    for node in _own_nodes(stmt)
-                )
-            ):
-                asserting.add(stmt.name)
-        elif isinstance(stmt, ast.ClassDef):
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             bound.append(stmt.name)
         elif isinstance(stmt, (ast.Import, ast.ImportFrom)):
             bound.extend(alias.asname or alias.name for alias in stmt.names)
@@ -484,21 +468,50 @@ def _asserting_functions(tree: ast.Module) -> frozenset[str]:
                 for node in ast.walk(stmt)
                 if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
             )
-    return frozenset(name for name in asserting if bound.count(name) == 1)
+    return bound
+
+
+def _asserting_functions(tree: ast.Module) -> dict[str, bool]:
+    """``{name: is async}`` for module-level functions of *tree* that assert when called.
+
+    A plain helper only: a collected ``test_*`` function, a generator, a fixture
+    or any other decorated function is not one, and neither is a name the module
+    binds twice.
+    """
+    bound = _module_bindings(tree)
+    asserting: dict[str, bool] = {}
+    for stmt in tree.body:
+        if (
+            not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+            or stmt.decorator_list
+            or stmt.name.startswith("test")
+            or bound.count(stmt.name) != 1
+        ):
+            continue
+        own = list(_own_nodes(stmt))
+        if any(isinstance(node, (ast.Yield, ast.YieldFrom)) for node in own):
+            continue
+        if any(
+            isinstance(node, ast.Assert) and not _is_vacuous_constant(node.test)
+            for node in own
+        ):
+            asserting[stmt.name] = isinstance(stmt, ast.AsyncFunctionDef)
+    return asserting
 
 
 def _asserting_helper_names(
     tree: ast.Module, path: Path | None, root: Path | None
-) -> frozenset[str]:
-    """Names in *tree* that call an asserting helper, defined here or in ``tests/``.
+) -> dict[str, bool]:
+    """``{name: is async}`` for the asserting helpers *tree* defines or imports from ``tests/``.
 
     An imported helper is followed one import deep, and only into the repo's own
     ``tests/`` tree: product code that happens to contain an ``assert`` is not a
-    test's assertion.
+    test's assertion.  A name this module binds again is not the helper.
     """
-    names = set(_asserting_functions(tree))
+    names = _asserting_functions(tree)
     if root is None:
-        return frozenset(names)
+        return names
+    bound = _module_bindings(tree)
     tests_dir = (root / "tests").resolve()
     for stmt in tree.body:
         if not isinstance(stmt, ast.ImportFrom):
@@ -513,16 +526,25 @@ def _asserting_helper_names(
             helpers = _asserting_functions(ast.parse(text))
         except (SyntaxError, ValueError):
             continue
-        names.update(
-            alias.asname or alias.name for alias in stmt.names if alias.name in helpers
-        )
-    return frozenset(names)
+        for alias in stmt.names:
+            local = alias.asname or alias.name
+            if alias.name in helpers and bound.count(local) == 1:
+                names[local] = helpers[alias.name]
+    return names
+
+
+#: Calls that run the coroutine they are given, so its body executes.
+_COROUTINE_RUNNERS = frozenset({"run", "run_until_complete"})
 
 
 def _calls_asserting_helper(
-    node: ast.FunctionDef | ast.AsyncFunctionDef, helpers: frozenset[str]
+    node: ast.FunctionDef | ast.AsyncFunctionDef, helpers: dict[str, bool]
 ) -> bool:
-    """True when *node* itself calls one of *helpers* and does not rebind the name."""
+    """True when *node* itself runs one of *helpers* and does not rebind the name.
+
+    An async helper has to be awaited, or handed to ``asyncio.run`` or
+    ``loop.run_until_complete``: a bare call only creates the coroutine.
+    """
     if not helpers:
         return False
     arguments = node.args
@@ -535,21 +557,31 @@ def _calls_asserting_helper(
         )
     }
     called: set[str] = set()
-    for sub in _own_nodes(node):
+    driven: set[int] = set()
+    own = list(_own_nodes(node))
+    for sub in own:
+        if isinstance(sub, ast.Await) or (
+            isinstance(sub, ast.Call)
+            and isinstance(sub.func, ast.Attribute)
+            and sub.func.attr in _COROUTINE_RUNNERS
+        ):
+            driven.update(id(inner) for inner in ast.walk(sub))
+    for sub in own:
         if isinstance(sub, ast.Name) and isinstance(sub.ctx, ast.Store):
             shadowed.add(sub.id)
         elif isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             shadowed.add(sub.name)
         elif isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name):
-            called.add(sub.func.id)
-    return bool((called & helpers) - shadowed)
+            if not helpers.get(sub.func.id, False) or id(sub) in driven:
+                called.add(sub.func.id)
+    return bool((called & helpers.keys()) - shadowed)
 
 
 def _assertion_signals(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
     lines: list[str],
     inherits_sdk_scenario: bool = False,
-    asserting_helpers: frozenset[str] = frozenset(),
+    asserting_helpers: dict[str, bool] | None = None,
 ) -> tuple[bool, bool]:
     """Return ``(has_any_assertion, only_vacuous_plain_asserts)`` for *node*.
 
@@ -564,7 +596,7 @@ def _assertion_signals(
     has_other_assertion = (
         _has_no_raise_marker(lines, node)
         or _has_direct_full_dag_scenario_delegation(node, inherits_sdk_scenario)
-        or _calls_asserting_helper(node, asserting_helpers)
+        or _calls_asserting_helper(node, asserting_helpers or {})
     )
     for sub in ast.walk(node):
         if isinstance(sub, ast.Assert):

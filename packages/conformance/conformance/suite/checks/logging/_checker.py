@@ -14,6 +14,7 @@ from ._format import FormatMixin
 from ._helpers import (
     Framework,
     collect_bounded_loop_caps,
+    collect_int_constants,
     collect_logging_aliases,
     collect_path_segment_names,
     collect_redacted_names,
@@ -80,6 +81,7 @@ class Checker(
         # Context stacks — managed by visit_* methods
         self._loop_stack: list[ast.For | ast.AsyncFor | ast.While] = []
         self._bounded_loop_caps: dict[ast.For | ast.AsyncFor, int] = {}
+        self._int_constants: dict[str, int] = {}
         self._except_stack: list[ast.ExceptHandler] = []
         self._function_stack: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
         self._l022_failure_helpers: Mapping[str, bool] = MappingProxyType({})
@@ -108,6 +110,7 @@ class Checker(
 
     def visit_Module(self, node: ast.Module) -> None:
         self._bounded_loop_caps = collect_bounded_loop_caps(node)
+        self._int_constants = collect_int_constants(node)
         self._l022_failure_helpers, self._l022_exit_status_functions = (
             _collect_l022_module_context(node)
         )

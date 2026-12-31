@@ -341,6 +341,7 @@ a direct, same-name `super().test_full_dag_runs_end_to_end()` delegation
     intermediate base is not trusted)
 a call to a module-level helper whose own body holds a real `assert`,
     defined in the test file or imported straight from the repo's `tests/`
+    (an async helper must be awaited or passed to `asyncio.run`)
 a `# should not raise` / `# must not raise` comment anywhere in the body
     (case-insensitive): the call completing *is* the assertion
 ```

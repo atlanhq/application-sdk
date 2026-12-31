@@ -29,6 +29,7 @@ class _MixinBase:
     _findings: list[Finding]
     _loop_stack: list[ast.For | ast.AsyncFor | ast.While]
     _bounded_loop_caps: dict[ast.For | ast.AsyncFor, int]
+    _int_constants: dict[str, int]
     _except_stack: list[ast.ExceptHandler]
     _function_stack: list[ast.FunctionDef | ast.AsyncFunctionDef]
     _l022_failure_helpers: Mapping[str, bool]

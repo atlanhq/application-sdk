@@ -245,6 +245,8 @@ configure (`suite/ownership.py`):
 * **SDK-free packages.** A nested package whose own `pyproject.toml` does not depend on
   `atlan-application-sdk` cannot satisfy a rule whose only fix is an SDK import
   (`SDK_ONLY_RULES`: E012, L002), so those rules do not apply there and emit nothing.
+  A package with dynamic dependencies or extras proves nothing and is still checked, and
+  a vendored copy inside such a package stays **SUPPRESSED** as above.
 * **Databricks notebooks.** The same rules do not apply to a file whose first line is
   `# Databricks notebook source`: it runs on the Databricks cluster, without the SDK.
 

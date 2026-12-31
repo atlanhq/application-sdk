@@ -375,9 +375,10 @@ report that site the same way.
   loop is already an at-most-once terminal summary; keep it there rather than
   moving or demoting it.  So is one followed by `workflow.continue_as_new(...)`,
   which ends the run, unless an enclosing `except` could catch it.  A throttled
-  progress INFO stays too: `n % N == 0`, `n % N < step` for a counter that
-  advances by a batch, an elapsed-time test, or `if seen >= EVERY:` whose body
-  resets `seen` to 0.  An INFO at the end of a conditional branch immediately
+  progress INFO stays too: `n % N == 0`, `n % N < step` where the loop does
+  `n += step`, an elapsed-time test, or `if seen >= EVERY:` whose body resets
+  `seen` to 0.  Define `EVERY` in the same module: the check has to read its value,
+  and an imported one still fires.  An INFO at the end of a conditional branch immediately
   followed by an unconditional `return` from the same function is also terminal;
   this does not apply when a `finally: continue` overrides the return.  Plain
   expressions, assignments, and `if`/`with` blocks that contain no `break`,

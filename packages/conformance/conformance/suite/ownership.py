@@ -106,7 +106,10 @@ def _is_sdk_free_package(pyproject: Path) -> bool:
         return False
     if not isinstance(project, dict) or not isinstance(project.get("name"), str):
         return False
-    if "dependencies" in (project.get("dynamic") or []):
+    dynamic = project.get("dynamic")
+    if isinstance(dynamic, list) and (
+        {"dependencies", "optional-dependencies"} & {str(name) for name in dynamic}
+    ):
         return False
     names = (
         match.group(1)
@@ -153,11 +156,8 @@ def apply_ownership(findings: list[Finding], root: Path) -> list[Finding]:
     """Suppress or drop the findings *root* cannot act on (see the module docstring)."""
     kept: list[Finding] = []
     for finding in findings:
-        if finding.rule_id in SDK_ONLY_RULES and (
-            _in_sdk_free_package(root, finding.file)
-            or _is_databricks_notebook(root, finding.file)
-        ):
-            continue
+        # Vendored first: E012 and L002 are in both sets, and a copy's findings
+        # stay visible as suppressed even inside a package without the SDK.
         if not finding.suppressed and finding.rule_id in VENDORED_EXEMPT_RULES:
             vendor = _vendor_dir(root, finding.file)
             if vendor is not None:
@@ -169,5 +169,12 @@ def apply_ownership(findings: list[Finding], root: Path) -> list[Finding]:
                         "(provenance file in that directory); fix it upstream"
                     ),
                 )
+                kept.append(finding)
+                continue
+        if finding.rule_id in SDK_ONLY_RULES and (
+            _in_sdk_free_package(root, finding.file)
+            or _is_databricks_notebook(root, finding.file)
+        ):
+            continue
         kept.append(finding)
     return kept

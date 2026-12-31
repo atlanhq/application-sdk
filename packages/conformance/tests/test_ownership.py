@@ -126,6 +126,10 @@ def test_other_rules_still_apply_in_an_sdk_free_package(tmp_path: Path) -> None:
         pytest.param(
             '[project]\nname = "e"\ndynamic = ["dependencies"]\n', id="dynamic"
         ),
+        pytest.param(
+            '[project]\nname = "e"\ndynamic = ["optional-dependencies"]\n',
+            id="dynamic-extras",
+        ),
         pytest.param("[tool.ruff]\nline-length = 100\n", id="no-project-table"),
         pytest.param("[project\n", id="unparseable"),
     ],
@@ -166,6 +170,16 @@ def test_file_that_only_mentions_a_notebook_still_reports(
     _write(tmp_path, "app/nb.py", text)
     finding = _finding("E012", "app/nb.py")
     assert apply_ownership([finding], tmp_path) == [finding]
+
+
+@pytest.mark.parametrize("rule_id", sorted(SDK_ONLY_RULES))
+def test_vendored_copy_in_an_sdk_free_package_stays_visible(
+    tmp_path: Path, rule_id: str
+) -> None:
+    _write(tmp_path, "packages/e/pyproject.toml", '[project]\nname = "e"\n')
+    _write(tmp_path, "packages/e/vendor/README.md")
+    [result] = apply_ownership([_finding(rule_id, "packages/e/vendor/a.py")], tmp_path)
+    assert result.suppressed
 
 
 def test_comment_naming_the_sdk_is_not_a_dependency(tmp_path: Path) -> None:

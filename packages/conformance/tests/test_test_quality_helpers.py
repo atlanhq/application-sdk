@@ -11,6 +11,7 @@ from tests._helpers import ids
 
 _HELPER = "def check(actual, expected):\n    assert actual == expected\n"
 _TEST = "def test_x():\n    check(work(), 1)\n"
+_ASYNC_HELPER = "async " + _HELPER
 
 
 def _scan(root: Path, test: str, helper: str = _HELPER, at: str = "tests/unit/kit.py"):
@@ -52,6 +53,7 @@ def test_asserting_helper_counts(tmp_path: Path, test: str) -> None:
             id="fixture",
         ),
         pytest.param(_HELPER + "check = print\n", id="rebound"),
+        pytest.param(_HELPER + "    yield\n", id="generator"),
     ],
 )
 def test_helper_that_does_not_assert_still_fires(tmp_path: Path, helper: str) -> None:
@@ -76,3 +78,30 @@ def test_same_name_that_is_not_the_helper_still_fires(
     tmp_path: Path, test: str
 ) -> None:
     assert _scan(tmp_path, "from tests.unit.kit import check\n" + test) == ["T005"]
+
+
+@pytest.mark.parametrize("rebind", ["check = print\n", "def check(a, b): ...\n"])
+def test_imported_helper_the_test_module_rebinds_still_fires(
+    tmp_path: Path, rebind: str
+) -> None:
+    test = "from tests.unit.kit import check\n" + rebind + _TEST
+    assert _scan(tmp_path, test) == ["T005"]
+
+
+@pytest.mark.parametrize(
+    ("test", "expected"),
+    [
+        ("async def test_x():\n    await check(work(), 1)\n", []),
+        ("def test_x():\n    asyncio.run(check(work(), 1))\n", []),
+        ("def test_x():\n    loop.run_until_complete(check(work(), 1))\n", []),
+        ("async def test_x():\n    await gather(check(a, 1), check(b, 1))\n", []),
+        ("def test_x():\n    check(work(), 1)\n", ["T005"]),
+        ("async def test_x():\n    await work()\n    check(1, 1)\n", ["T005"]),
+    ],
+)
+@pytest.mark.parametrize("imported", [True, False])
+def test_async_helper_counts_only_when_it_runs(
+    tmp_path: Path, test: str, expected: list[str], imported: bool
+) -> None:
+    prefix = "from tests.unit.kit import check\n" if imported else _ASYNC_HELPER
+    assert _scan(tmp_path, prefix + test, _ASYNC_HELPER) == expected
