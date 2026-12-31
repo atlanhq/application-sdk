@@ -1,8 +1,9 @@
-"""obstore credential-provider factories for Dapr binding auth modes that
-obstore doesn't natively handle via static config keys.
+"""The obstore credential provider for S3 ``AssumeRole``, which obstore doesn't
+natively handle via static config keys.
 
-``boto3`` and ``azure-identity`` are core SDK dependencies, so these factories
-are always available regardless of which extras a connector installs.
+Ships in the api distribution (the ``cloudstore`` extra), so it needs only
+``boto3`` and ``obstore``. The Azure certificate and Google ADC providers, which
+only the worker uses, are in ``_worker_credential_providers``.
 """
 
 from __future__ import annotations
@@ -12,12 +13,12 @@ from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
 import boto3
-from azure.identity import CertificateCredential
 from botocore.exceptions import ClientError
-from obstore.auth.azure import AzureCredentialProvider
 from obstore.auth.boto3 import StsCredentialProvider
 
+from application_sdk import _deprecation
 from application_sdk.common.aws_utils import _normalize_external_id
+from application_sdk.common.logger import lazy_logger
 
 if TYPE_CHECKING:
     from typing import Unpack
@@ -25,20 +26,22 @@ if TYPE_CHECKING:
     from obstore.auth.boto3 import AssumeRoleRequestRequestTypeDef
     from obstore.store import S3Credential
 
-# Lazy import: a module-level get_logger() would create a circular import
-# (observability -> storage -> observability), as in cloud.py.
-_logger = None
+_log = lazy_logger(__name__)
 
+_DEPRECATED_CONSTANTS: dict[str, tuple[str, str]] = {
+    "make_azure_certificate_provider": (
+        "application_sdk.storage._worker_credential_providers.make_azure_certificate_provider",
+        "azure-identity is not in the api distribution",
+    ),
+    "make_gcs_adc_provider": (
+        "application_sdk.storage._worker_credential_providers.make_gcs_adc_provider",
+        "google-auth is not in the api distribution",
+    ),
+}
 
-def _log():
-    global _logger
-    if _logger is None:
-        from application_sdk.observability.logger_adaptor import (  # noqa: PLC0415 — deferred to break circular import (observability ↔ storage)
-            get_logger,
-        )
-
-        _logger = get_logger(__name__)
-    return _logger
+__getattr__ = _deprecation.deprecated_module_getattr(
+    __name__, _DEPRECATED_CONSTANTS, remove_in="4.0.0"
+)
 
 
 class _UtcExpiryStsCredentialProvider(StsCredentialProvider):
@@ -233,63 +236,3 @@ def make_s3_assume_role_provider(
     if len(sessions) == 1:
         return _UtcExpiryStsCredentialProvider(sessions[0], **sts_kwargs)
     return _RegionFallbackStsCredentialProvider(sessions, **sts_kwargs)
-
-
-def make_azure_certificate_provider(
-    *,
-    tenant_id: str,
-    client_id: str,
-    certificate_path: str | None = None,
-    certificate_data: bytes | None = None,
-    certificate_password: str | None = None,
-    authority_host: str | None = None,
-) -> Any:
-    """Return an obstore AzureCredentialProvider backed by a certificate credential.
-
-    Wraps ``azure.identity.CertificateCredential`` in
-    ``obstore.auth.azure.AzureCredentialProvider``.
-
-    Supply exactly one of *certificate_path* (path to a PFX/PEM file) or
-    *certificate_data* (PEM bytes — see ``azureCertificate`` in the Dapr component
-    YAML; for binary PFX use ``azureCertificateFile`` instead).
-    """
-    cred_kwargs: dict[str, Any] = {
-        "tenant_id": tenant_id,
-        "client_id": client_id,
-    }
-    if certificate_path:
-        cred_kwargs["certificate_path"] = certificate_path
-    if certificate_data:
-        cred_kwargs["certificate_data"] = certificate_data
-    if certificate_password:
-        cred_kwargs["password"] = certificate_password
-    if authority_host:
-        cred_kwargs["authority"] = authority_host
-
-    credential = CertificateCredential(**cred_kwargs)
-    return AzureCredentialProvider(credential=credential)
-
-
-def make_gcs_adc_provider() -> Any:
-    """Return an obstore GCS credential provider backed by google-auth (ADC).
-
-    Wraps ``obstore.auth.google.GoogleCredentialProvider``, which resolves
-    Application Default Credentials via ``google.auth.default()`` and mints a
-    short-lived OAuth token. This is the GCS ADC / Workload-Identity path —
-    notably it handles Workload Identity Federation ``external_account`` files
-    (e.g. GitHub OIDC → GCP, GKE WI), which obstore's built-in GCS
-    credential-file decoder cannot. Imported lazily so google-auth is only
-    needed when the GCS ADC path is actually exercised.
-
-    Credentials are scoped to ``cloud-platform``: ``google.auth.default()`` yields
-    unscoped credentials, but the WIF ``external_account`` → service-account
-    impersonation ``generateAccessToken`` call requires a non-empty scope (an
-    unscoped request fails with HTTP 400 INVALID_ARGUMENT).
-    """
-    import google.auth  # noqa: PLC0415
-    from obstore.auth.google import GoogleCredentialProvider  # noqa: PLC0415
-
-    credentials, _ = google.auth.default(
-        scopes=["https://www.googleapis.com/auth/cloud-platform"]
-    )
-    return GoogleCredentialProvider(credentials=credentials)

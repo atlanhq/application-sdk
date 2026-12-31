@@ -538,7 +538,7 @@ class TestSharedStoreSettings:
         with (
             patch("obstore.store.GCSStore") as mock_gcs_cls,
             patch(
-                "application_sdk.storage._credential_providers.make_gcs_adc_provider"
+                "application_sdk.storage._worker_credential_providers.make_gcs_adc_provider"
             ) as mock_adc,
         ):
             mock_gcs_cls.return_value = MemoryStore()

@@ -90,6 +90,7 @@ application_sdk/storage/__init__.py
 application_sdk/storage/_budget.py
 application_sdk/storage/_classify.py
 application_sdk/storage/_concurrency.py
+application_sdk/storage/_credential_providers.py
 application_sdk/storage/_locks.py
 application_sdk/storage/_ops_errors.py
 application_sdk/storage/_ops_listing.py
@@ -98,7 +99,9 @@ application_sdk/storage/_ops_stream.py
 application_sdk/storage/_positional.py
 application_sdk/storage/_settings.py
 application_sdk/storage/_telemetry.py
+application_sdk/storage/batch.py
 application_sdk/storage/chunked.py
+application_sdk/storage/cloud.py
 application_sdk/storage/errors.py
 application_sdk/storage/factory.py
 application_sdk/storage/integrity.py

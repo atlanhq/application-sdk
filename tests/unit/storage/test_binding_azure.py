@@ -375,8 +375,10 @@ class TestAzureEndpointAndEmulator:
 
 
 class TestAzureCertificateProvider:
-    @patch("application_sdk.storage._credential_providers.AzureCredentialProvider")
-    @patch("application_sdk.storage._credential_providers.CertificateCredential")
+    @patch(
+        "application_sdk.storage._worker_credential_providers.AzureCredentialProvider"
+    )
+    @patch("application_sdk.storage._worker_credential_providers.CertificateCredential")
     @patch("obstore.store.AzureStore")
     def test_cert_file_creates_provider(
         self,
@@ -462,8 +464,10 @@ class TestAzureCertificateProvider:
         config = mock_az_cls.call_args.kwargs.get("config") or {}
         assert config.get("azure_storage_account_key") == "key123"
 
-    @patch("application_sdk.storage._credential_providers.AzureCredentialProvider")
-    @patch("application_sdk.storage._credential_providers.CertificateCredential")
+    @patch(
+        "application_sdk.storage._worker_credential_providers.AzureCredentialProvider"
+    )
+    @patch("application_sdk.storage._worker_credential_providers.CertificateCredential")
     @patch("obstore.store.AzureStore")
     def test_cert_only_does_not_trigger_multiple_modes_warning(
         self,

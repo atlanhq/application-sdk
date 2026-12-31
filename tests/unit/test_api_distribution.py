@@ -507,3 +507,57 @@ def test_the_storage_settings_readers_agree_with_constants(overridden: bool) -> 
     assert out.returncode == 0, out.stderr[-2000:]
     pairs = msgspec.json.decode(out.stdout.strip().splitlines()[-1])
     assert {n: a for n, (a, b) in pairs.items() if a != b} == {}
+
+
+#: Runs as the API host would with only the ``cloudstore`` extra: the worker's
+#: modules and the SDKs that extra does not bring are not importable. Builds a
+#: customer store for every credential shape an app's handler gets.
+_CLOUD_STORE_ON_THE_HOST = r"""
+import importlib.abc, sys
+_ABSENT = (
+    "application_sdk.observability", "application_sdk.infrastructure",
+    "application_sdk.storage.binding", "loguru", "azure", "google.auth",
+    "temporalio", "opentelemetry.sdk",
+)
+class _Absent(importlib.abc.MetaPathFinder):
+    def find_spec(self, name, path=None, target=None):
+        if name in _ABSENT or name.startswith(tuple(a + "." for a in _ABSENT)):
+            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+        return None
+sys.meta_path.insert(0, _Absent())
+import application_sdk._install as install
+install.api_only_install = lambda: True
+from application_sdk.storage import CloudStore
+s3 = {"s3_bucket": "example-bucket", "region": "us-east-1"}
+keys = {"username": "example-id", "password": "example-value"}
+for want, creds in (
+    ("s3", {"authType": "s3", **keys, "extra": s3}),
+    ("s3", {"authType": "s3", **keys, "extra": {
+        **s3, "aws_role_arn": "arn:aws:iam::000000000000:role/example",
+        "aws_external_id": "example-external-id"}}),
+    ("gcs", {"authType": "gcs", "extra": {"gcs_bucket": "example-bucket"}}),
+    ("adls", {"authType": "adls", **keys, "extra": {
+        "azure_tenant_id": "example-tenant", "storage_account_name": "exampleaccount",
+        "adls_container": "example-container"}}),
+):
+    assert CloudStore.from_credentials(creds).provider == want
+"""
+
+
+def test_a_customer_bucket_opens_on_the_host() -> None:
+    """A hosted handler's credential check opens the customer's bucket with
+    ``CloudStore``, as the run does, without any worker module."""
+    import subprocess
+    import sys
+
+    out = subprocess.run(
+        [sys.executable, "-c", _CLOUD_STORE_ON_THE_HOST],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+        check=False,
+    )
+    assert out.returncode == 0, out.stderr[-2000:]
+    listed = (ROOT / "packages/api/api-files.txt").read_text().splitlines()
+    assert "application_sdk/storage/cloud.py" in listed

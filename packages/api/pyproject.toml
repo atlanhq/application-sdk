@@ -64,6 +64,13 @@ aws = [
 # through application_sdk/_obstore_config.py, as the worker does). Same pin as
 # the SDK; without it those routes answer 503.
 obstore = ["obstore>=0.12.0,<0.13.0"]
+# storage.CloudStore, for a handler that opens a customer's bucket with the
+# customer's credential. boto3 is for an S3 role (sts:AssumeRole).
+cloudstore = [
+    "obstore>=0.12.0,<0.13.0",
+    "boto3>=1.38.6,<2.0.0",
+    "python-dotenv>=1.2.5,<2.0.0",  # CVE-2026-28684
+]
 # Never needed to serve a handler: the input-contract models import pyatlan_v9
 # only inside ConnectionRef's Atlas conversion helpers, which the host never
 # calls. Declared so those function-level imports are an extra's, as on the worker.
@@ -143,4 +150,9 @@ aws = [
 obstore = [
     "application_sdk._obstore_config",
     "application_sdk.storage.ops",
+]
+# A customer's bucket, opened as the run opens it. Loaded on first use through
+# application_sdk/storage/__init__.py, so a host without the extra never pays.
+cloudstore = [
+    "application_sdk.storage.cloud",
 ]

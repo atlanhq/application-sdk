@@ -32,8 +32,10 @@ from obstore.auth.boto3 import StsCredentialProvider
 
 from application_sdk.storage._credential_providers import (
     _RegionFallbackStsCredentialProvider,
-    make_azure_certificate_provider,
     make_s3_assume_role_provider,
+)
+from application_sdk.storage._worker_credential_providers import (
+    make_azure_certificate_provider,
 )
 
 ROLE_ARN = "arn:aws:iam::123456789012:role/MyRole"
