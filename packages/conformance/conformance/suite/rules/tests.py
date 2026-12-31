@@ -585,6 +585,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "        or the contract-generated `app/generated/_e2e_base.py` (the SDK full-DAG\n"
             "        scenario grades outcomes through its assertion ladder; an app-local\n"
             "        intermediate base is not trusted)\n"
+            "    a call to a module-level helper whose own body holds a real `assert`,\n"
+            "        defined in the test file or imported straight from the repo's `tests/`\n"
             "    a `# should not raise` / `# must not raise` comment anywhere in the body\n"
             "        (case-insensitive): the call completing *is* the assertion\n"
             "\n"

@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import ast
+import re
 from collections.abc import Mapping
+from http import HTTPStatus
 from types import MappingProxyType
+
+from conformance.suite.checks._ast_common import dotted_name, leaf_name
 
 from ._base import _MixinBase
 from ._helpers import get_logger_method, loop_is_bounded
@@ -138,6 +142,20 @@ def _cannot_redirect_loop(statement: ast.stmt) -> bool:
     return False
 
 
+def _is_continue_as_new(statement: ast.stmt) -> bool:
+    """True for a bare ``workflow.continue_as_new(...)`` statement.
+
+    Temporal ends the run there by raising ``ContinueAsNewError``: nothing
+    after it executes, so the loop never iterates again.
+    """
+    return (
+        isinstance(statement, ast.Expr)
+        and isinstance(statement.value, ast.Call)
+        and dotted_name(statement.value.func)
+        in {"workflow.continue_as_new", "temporalio.workflow.continue_as_new"}
+    )
+
+
 def _following_effective_statement(
     statement: ast.stmt, parents: dict[ast.AST, ast.AST]
 ) -> ast.stmt | None:
@@ -146,7 +164,11 @@ def _following_effective_statement(
     Siblings that :func:`_cannot_redirect_loop` are skipped.
     """
     following = _following_statement(statement, parents)
-    while following is not None and _cannot_redirect_loop(following):
+    while (
+        following is not None
+        and not _is_continue_as_new(following)
+        and _cannot_redirect_loop(following)
+    ):
         following = _following_statement(following, parents)
     return following
 
@@ -155,6 +177,9 @@ def _is_terminal_return_summary(
     node: ast.Call, outermost: ast.For | ast.AsyncFor | ast.While
 ) -> bool:
     """True when a bare log is followed by a return that exits its function.
+
+    ``workflow.continue_as_new(...)`` ends the run just as a return does, unless
+    an enclosing ``except`` could catch the exception it raises.
 
     Statements that cannot leave or re-enter the loop (expressions,
     assignments, and ``if``/``with`` blocks with no break, continue, return,
@@ -183,7 +208,8 @@ def _is_terminal_return_summary(
             return False
         current = parent
         following = _following_effective_statement(current, parents)
-    if not isinstance(following, ast.Return):
+    restarts = _is_continue_as_new(following)
+    if not restarts and not isinstance(following, ast.Return):
         return False
 
     child: ast.AST = following
@@ -200,6 +226,9 @@ def _is_terminal_return_summary(
         if isinstance(ancestor, (ast.Try, ast.TryStar)) and not any(
             child is value for value in ancestor.finalbody
         ):
+            if restarts and ancestor.handlers:
+                # A handler may catch ContinueAsNewError and carry on looping.
+                return False
             if _continues_enclosing_loop(ancestor.finalbody):
                 return False
             if _continues_enclosing_loop(ancestor.finalbody, include_break=True):
@@ -361,10 +390,78 @@ def _is_throttle_compare(node: ast.expr, item_names: frozenset[str]) -> bool:
                 return True
         return False
     if isinstance(op, (ast.Gt, ast.GtE)):
-        return _is_elapsed(left, item_names)
+        return _is_elapsed(left, item_names) or _is_modulo_window(right, left)
     if isinstance(op, (ast.Lt, ast.LtE)):
-        return _is_elapsed(right, item_names)
+        return _is_elapsed(right, item_names) or _is_modulo_window(left, right)
     return False
+
+
+def _is_modulo_window(left: ast.expr, bound: ast.expr) -> bool:
+    """True for ``n % N < step``, the modulo throttle of a counter that advances by *step*.
+
+    A counter bumped by a batch size skips exact multiples of ``N``, so
+    ``n % N == 0`` would never hold; the window form holds once per ``N``
+    items.  Two different integer literals must leave most of the period out
+    (``n % 10 < 9`` admits nine items in ten and is no throttle).
+    """
+    if not (
+        isinstance(left, ast.BinOp)
+        and isinstance(left.op, ast.Mod)
+        and not isinstance(left.left, (ast.Constant, ast.JoinedStr))
+    ):
+        return False
+    period = left.right
+    if isinstance(period, ast.Constant) and isinstance(bound, ast.Constant):
+        return (
+            type(period.value) is int
+            and type(bound.value) is int
+            and 0 < bound.value * 2 <= period.value
+        )
+    return isinstance(period, (ast.Constant, ast.Name, ast.Attribute)) and isinstance(
+        bound, (ast.Constant, ast.Name, ast.Attribute)
+    )
+
+
+def _is_reset_counter_throttle(
+    branch: ast.If, loop: ast.For | ast.AsyncFor | ast.While
+) -> bool:
+    """True for ``if seen >= EVERY: log(...); seen = 0`` where the loop adds to ``seen``.
+
+    The branch resets the counter it tests, so it runs once per ``EVERY``
+    items.  The threshold must be a literal of at least 2, or an ALL_CAPS
+    module constant; ``if seen > 0`` holds on every item.
+    """
+    test = branch.test
+    if not (
+        isinstance(test, ast.Compare)
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], (ast.Gt, ast.GtE))
+        and isinstance(test.left, ast.Name)
+        and _is_batch_threshold(test.comparators[0])
+    ):
+        return False
+    counter = test.left.id
+    resets = any(
+        isinstance(statement, ast.Assign)
+        and _is_zero(statement.value)
+        and any(isinstance(t, ast.Name) and t.id == counter for t in statement.targets)
+        for statement in branch.body
+    )
+    advances = any(
+        isinstance(node, ast.AugAssign)
+        and isinstance(node.op, ast.Add)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == counter
+        for node in ast.walk(loop)
+    )
+    return resets and advances
+
+
+def _is_batch_threshold(node: ast.expr) -> bool:
+    if isinstance(node, ast.Constant):
+        return type(node.value) is int and node.value >= 2
+    name = leaf_name(node)
+    return name is not None and name.isupper()
 
 
 def _is_one_shot_equality(node: ast.expr, item_names: frozenset[str]) -> bool:
@@ -436,7 +533,10 @@ def _is_throttled(node: ast.Call, loop: ast.For | ast.AsyncFor | ast.While) -> b
         if (
             isinstance(ancestor, ast.If)
             and any(child is statement for statement in ancestor.body)
-            and _is_throttle_test(ancestor.test, item_names)
+            and (
+                _is_throttle_test(ancestor.test, item_names)
+                or _is_reset_counter_throttle(ancestor, loop)
+            )
         ):
             return True
         child = ancestor
@@ -613,6 +713,35 @@ def _is_failed_state(value: ast.expr | None) -> bool:
     )
 
 
+# ``HTTP_500_INTERNAL_SERVER_ERROR``, the starlette / FastAPI spelling.
+_HTTP_5XX_CONSTANT_RE = re.compile(r"HTTP_5\d\d(?:_\w+)?")
+
+
+def _is_server_error_code(value: ast.expr | None) -> bool:
+    """True for a 5xx HTTP status: ``500``, ``status.HTTP_500_…``, ``HTTPStatus.BAD_GATEWAY``.
+
+    ``HTTPStatus.<member>`` may also be spelled with a trailing ``.value``.
+    """
+    if isinstance(value, ast.Constant):
+        return type(value.value) is int and 500 <= value.value <= 599
+    if isinstance(value, ast.Name):
+        return _HTTP_5XX_CONSTANT_RE.fullmatch(value.id) is not None
+    if not isinstance(value, ast.Attribute):
+        return False
+    if _HTTP_5XX_CONSTANT_RE.fullmatch(value.attr):
+        return True
+    member = (
+        value.value
+        if value.attr == "value" and isinstance(value.value, ast.Attribute)
+        else value
+    )
+    return (
+        leaf_name(member.value) == "HTTPStatus"
+        and member.attr in HTTPStatus.__members__
+        and HTTPStatus[member.attr] >= 500
+    )
+
+
 def _is_failure_keyword(name: str | None, value: ast.expr | None) -> bool:
     """``success=False``, ``state='failed'``, failure status or ``status_code=<5xx>``."""
     if name == "success":
@@ -622,11 +751,7 @@ def _is_failure_keyword(name: str | None, value: ast.expr | None) -> bool:
     if name == "status":
         return isinstance(value, ast.Attribute) and _is_failure_status(value)
     if name == "status_code":
-        return (
-            isinstance(value, ast.Constant)
-            and type(value.value) is int
-            and value.value >= 500
-        )
+        return _is_server_error_code(value)
     return False
 
 

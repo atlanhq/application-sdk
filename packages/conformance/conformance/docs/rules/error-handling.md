@@ -684,7 +684,9 @@ in those methods still reports, as does a same-named module class or a module-le
 function.  `IndexError`, `AttributeError` and `StopIteration` are not reported by this
 rule. Files under the repo-root `tools/` and `contract/` directories are build and dev
 tooling that never reaches the error envelope and are not checked; an app package with
-the same name (`app/tools/`) still is.
+the same name (`app/tools/`) still is. Nor is a nested package whose own
+`pyproject.toml` does not depend on `atlan-application-sdk`: it cannot import the typed
+leaves.
 
 ---
 

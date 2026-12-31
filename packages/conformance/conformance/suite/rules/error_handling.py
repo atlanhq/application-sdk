@@ -797,6 +797,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "Files under the repo-root ``tools/`` and ``contract/`` directories are\n"
             "build and dev tooling that never reaches the error envelope and are not\n"
             "checked; an app package with the same name (``app/tools/``) still is.\n"
+            "Nor is a nested package whose own ``pyproject.toml`` does not depend on\n"
+            "``atlan-application-sdk``: it cannot import the typed leaves.\n"
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.PRESCRIPTION,

@@ -270,7 +270,9 @@ report that site the same way.
   are still in use.  The finding is file-level: it sits on line 1, or on the
   first line after a shebang and/or coding line (a coding line 2 also skips a
   plain comment or blank line 1), and a suppression directive
-  belongs on that same line.
+  belongs on that same line.  The rule does not report a nested package whose own
+  `pyproject.toml` does not depend on `atlan-application-sdk`; do not add the SDK
+  to one to reach the adapter.
 
 - **L005 PrintInProductionCode** — replace `print(...)` with a logger call.
   Choose level from context:
@@ -370,7 +372,11 @@ report that site the same way.
   one summary after the loop (`logger.info("processed %d assets, %d skipped", total, skipped)`).
   A standalone INFO immediately followed by an unconditional `break` from the
   loop is already an at-most-once terminal summary; keep it there rather than
-  moving or demoting it.  An INFO at the end of a conditional branch immediately
+  moving or demoting it.  So is one followed by `workflow.continue_as_new(...)`,
+  which ends the run, unless an enclosing `except` could catch it.  A throttled
+  progress INFO stays too: `n % N == 0`, `n % N < step` for a counter that
+  advances by a batch, an elapsed-time test, or `if seen >= EVERY:` whose body
+  resets `seen` to 0.  An INFO at the end of a conditional branch immediately
   followed by an unconditional `return` from the same function is also terminal;
   this does not apply when a `finally: continue` overrides the return.  Plain
   expressions, assignments, and `if`/`with` blocks that contain no `break`,
@@ -538,7 +544,8 @@ report that site the same way.
   a failure result (a call or dict carrying `success=False`,
   `status=<Enum>.FAILURE|FAILED|ERROR`, any `status=AuthStatus.<member>` other
   than `SUCCESS` (the SDK contract's `is_success` is False for each), or a 5xx
-  `status_code`). A
+  `status_code`, written `500`, `status.HTTP_500_INTERNAL_SERVER_ERROR` or
+  `HTTPStatus.INTERNAL_SERVER_ERROR`). A
   call to a module-level helper, bound nowhere else in the module, counts only when its
   sole normal return is such a failure result; an `async` helper counts only
   when awaited. A nonzero integer status counts only when every call of the

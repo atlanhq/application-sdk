@@ -230,6 +230,22 @@ that module's own docstring (see `suite/checks/test_structure.py`) and in its
 `docs/rules/*.md` entry; this section is the cross-rule convention reference, not a key
 inventory.
 
+### 6.5 Vendored source and SDK-free packages
+
+Two exemptions follow from what a repo declares about a directory, with nothing to
+configure (`suite/ownership.py`):
+
+* **Vendored source.** A finding under a directory named `vendor`, `_vendor`, `vendored`
+  or `third_party` that itself holds a non-empty provenance file (`README`, `LICENSE`,
+  `NOTICE`, `VENDOR`, `VENDORED` or `UPSTREAM`) is emitted as **SUPPRESSED**, with a
+  justification naming the directory.  A fix made in the copy is lost at the next
+  re-vendor.  Only rules whose fix rewrites the flagged line are covered
+  (`VENDORED_EXEMPT_RULES`); security, runtime-breakage and architecture rules still
+  report, and so does a `vendor/` directory with no provenance file.
+* **SDK-free packages.** A nested package whose own `pyproject.toml` does not depend on
+  `atlan-application-sdk` cannot satisfy a rule whose only fix is an SDK import
+  (`SDK_ONLY_RULES`: E012, L002), so those rules do not apply there and emit nothing.
+
 ---
 
 ## 7. Evolution rules

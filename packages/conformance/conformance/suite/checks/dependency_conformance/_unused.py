@@ -45,6 +45,30 @@ def _collect_top_level_imports(py_files: Iterable[Path]) -> set[str]:
 _SQLALCHEMY_DIALECT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+([A-Za-z_][A-Za-z0-9_]+)")
 
 
+# DuckDB result methods that build a pandas object, importing pandas at call
+# time. ``.df()`` is left out: the name is too common to prove DuckDB made it.
+_DUCKDB_PANDAS_METHODS = frozenset({"fetchdf", "fetch_df", "fetch_df_chunk"})
+
+
+def _runtime_companions(modules: set[str], methods: set[str]) -> set[str]:
+    """Modules the repo needs at run time through a library that imports them itself.
+
+    * ``zoneinfo`` reads its database from ``tzdata`` when the image ships no
+      system time zones, which a slim or distroless image does not.
+    * ``duckdb`` imports ``pandas`` inside ``fetchdf()`` and its siblings.
+
+    *modules* are the repo's top-level imports, *methods* the attribute names it
+    calls. Both are repo-wide: a DuckDB connection is often opened in one module
+    and queried in another.
+    """
+    companions: set[str] = set()
+    if "zoneinfo" in modules:
+        companions.add("tzdata")
+    if "duckdb" in modules and methods & _DUCKDB_PANDAS_METHODS:
+        companions.add("pandas")
+    return companions
+
+
 def _collect_dialect_drivers(py_files: Iterable[Path]) -> set[str]:
     """Return DBAPI driver names referenced in SQLAlchemy ``dialect+driver`` strings.
 
@@ -146,7 +170,8 @@ def _collect_source_usage(
 ) -> tuple[set[str], set[str], set[str]]:
     """Return ``(top-level imports, dialect drivers, dialect entry-point names)``.
 
-    Each source file is read and parsed once.
+    Each source file is read and parsed once. The imports include the modules
+    a library imports on the file's behalf (see :func:`_runtime_companions`).
 
     Dialect entry-point names come from ``scheme://`` in any string literal
     (f-string literal parts and config-mapping values included) and from a
@@ -164,6 +189,7 @@ def _collect_source_usage(
     modules: set[str] = set()
     drivers: set[str] = set()
     dialect_names: set[str] = set()
+    methods: set[str] = set()
     loads_sqlalchemy = False
     for path in py_files:
         try:
@@ -186,6 +212,8 @@ def _collect_source_usage(
                 if node.level == 0 and node.module:
                     modules.add(node.module.split(".", 1)[0])
             elif isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Attribute):
+                    methods.add(node.func.attr)
                 drivername = _url_create_drivername(node)
                 match = (
                     _SQLALCHEMY_DRIVERNAME_RE.fullmatch(drivername)
@@ -204,6 +232,7 @@ def _collect_source_usage(
         loads_sqlalchemy = loads_sqlalchemy or _references_sdk_sql_client(tree)
     if "sqlalchemy" not in modules and not loads_sqlalchemy:
         dialect_names = set()
+    modules |= _runtime_companions(modules, methods)
     return modules, drivers, dialect_names
 
 

@@ -93,6 +93,7 @@ from conformance.suite.checks._ast_common import (
     source_cache,
 )
 from conformance.suite.introduced import BaseUnavailable, introduced_since
+from conformance.suite.ownership import apply_ownership
 from conformance.suite.rules import CATALOG, assert_registry_consistent, get_rule
 from conformance.suite.rules.preflight import RULES as PREFLIGHT_RULES
 from conformance.suite.schema.disposition import EnforcementTier, RuleScope
@@ -601,6 +602,9 @@ def _collect(
         for f in all_findings
         if _rule_in_scope(get_rule(f.rule_id).scope, active_scope)
     ]
+
+    # Vendored source and nested packages that cannot import the SDK.
+    all_findings = apply_ownership(all_findings, root)
 
     # --rule: keep exactly the requested rules. The series module may have
     # scanned siblings in the same pass; they are out of this run's contract.
