@@ -109,7 +109,9 @@ async def test_persistent_listing_gateway_error_remains_retryable():
 
     sleep = AsyncMock()
     with (
-        patch.object(ops.obstore, "head_async", side_effect=RuntimeError(HEAD_404)),
+        patch.object(
+            ops.obstore, "head_async", side_effect=FileNotFoundError(HEAD_404)
+        ),
         patch.object(ops.obstore, "list", side_effect=listing) as lists,
         patch.object(_ops_seam, "_retry_sleep", sleep),
         pytest.raises(StorageGatewayNoRouteError) as exc,

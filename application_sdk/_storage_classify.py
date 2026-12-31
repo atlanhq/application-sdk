@@ -84,7 +84,7 @@ def is_internal_key(key: str) -> bool:
 # Two shapes reach here: the backend-response form above ("non-2xx status
 # code: 403 ...") and the retry layer's "Client error with status 403
 # Forbidden: ...", which is how GCS client errors arrive.
-_HTTP_STATUS_RE = re.compile(r"status(?: code:)?\s*(\d{3})\b")
+_HTTP_STATUS_RE = re.compile(r"status(?: code:)?\s+(\d{3})\b")
 _PROVIDER_CODE_RE = re.compile(r"<Code>([^<>]{1,64})</Code>")
 # Atlan's ``/api/blobstorage`` proxy is a Kong plugin that rejects before the
 # request reaches a bucket, in its own JSON shape
@@ -163,11 +163,14 @@ def _is_obstore_not_found_class(exc: BaseException) -> bool:
 def is_not_found(exc: BaseException) -> bool:
     """True when *exc* says the requested object is missing.
 
-    Recognises the built-in :class:`FileNotFoundError` (what current obstore
-    raises), ``obstore.exceptions.NotFoundError`` (older obstore), and a
-    substring fallback for a generic error that carries only the status in its
-    text. The gateway's "no Route matched" 404 is excluded first: the key is
-    not missing, the serving gateway instance has not loaded its routes.
+    The error class decides: the built-in :class:`FileNotFoundError` (what
+    current obstore raises) or ``obstore.exceptions.NotFoundError`` (older
+    obstore). The one text it reads is S3's per-key ``NoSuchKey`` code, which a
+    bulk delete reports at the end of the first line of a generic error. Nothing
+    else in the text counts: it quotes the object key, the request id and
+    credential failures. The gateway's "no Route matched" 404 is excluded first:
+    the key is not missing, the serving gateway instance has not loaded its
+    routes.
 
     A missing bucket or container also answers 404, which this cannot tell
     apart from a missing object. A caller that must (the host's config read)
@@ -178,14 +181,7 @@ def is_not_found(exc: BaseException) -> bool:
         return False
     if isinstance(exc, FileNotFoundError) or _is_obstore_not_found_class(exc):
         return True
-    msg = str(exc).lower()
-    return (
-        "not found" in msg
-        or "no such file" in msg
-        or "does not exist" in msg
-        or "404" in msg
-        or "key not found" in msg
-    )
+    return str(exc).partition("\n")[0].endswith("(code: NoSuchKey)")
 
 
 # --- the table --------------------------------------------------------------------
@@ -217,7 +213,7 @@ class StorageFailure:
 
 # Order is load-bearing: each rule is exact, so a broader one reaching a
 # failure first could only lose information. The container rule precedes
-# NOT_FOUND because its text ("does not exist") also matches that fallback.
+# NOT_FOUND because obstore types a missing container as not-found too.
 _RULES: tuple[tuple[StorageFailureKind, Callable[[BaseException], bool]], ...] = (
     (StorageFailureKind.AZURE_CONTAINER_MISSING, is_azure_container_missing),
     (StorageFailureKind.GATEWAY_AUTH_UNAVAILABLE, is_gateway_auth_unavailable),

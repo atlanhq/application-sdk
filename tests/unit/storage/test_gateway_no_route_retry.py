@@ -181,7 +181,7 @@ def test_storage_error_for_leaves_plain_404_generic() -> None:
 
 def test_gateway_no_route_is_not_a_missing_key() -> None:
     assert ops._is_not_found(RuntimeError(_GATEWAY_NO_ROUTE)) is False
-    assert ops._is_not_found(RuntimeError(_PLAIN_NOT_FOUND)) is True
+    assert ops._is_not_found(FileNotFoundError(_PLAIN_NOT_FOUND)) is True
 
 
 _READ_PATHS = pytest.mark.parametrize(
