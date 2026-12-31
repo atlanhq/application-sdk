@@ -322,7 +322,8 @@ is absent.  `classification = "mechanical"`; **requires `pkl`**.
 A single-entrypoint system app (`type = "system"`) with no `uiConfig` is not
 expected to carry `manifest.json` — the toolkit never emits one for it, so the
 rule does not ask for it.  Nor is a REST-only entrypoint of a bundle: one that
-sets no `contract` and has its tile off (`marketplaceCard = false`).  Never
+sets no `contract` and has its tile off (`marketplaceCard = false`).  Nor is an
+entrypoint whose `contract` is a system contract with no `uiConfig`.  Never
 hand-write a `manifest.json` to clear K004.
 
 When the finding says the entrypoint "sets no `contract`", regenerating cannot
