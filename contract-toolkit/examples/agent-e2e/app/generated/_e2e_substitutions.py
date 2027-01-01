@@ -14,3 +14,4 @@ class AgentE2eMustacheSubstitutions(MustacheSubstitutions):
         alias="{{extraction-method}}",
     )
     agent_json: dict[str, Any] | None = Field(default=None, alias="{{agent-json}}")
+    preflight_check: str = Field(default="", alias="{{preflight-check}}")

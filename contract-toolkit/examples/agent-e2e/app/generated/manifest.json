@@ -17,7 +17,8 @@
           "credential_guid": "{{credential-guid}}",
           "connection": "{{connection}}",
           "extraction_method": "{{extraction-method}}",
-          "agent_json": "{{agent-json}}"
+          "agent_json": "{{agent-json}}",
+          "preflight_check": "{{preflight-check}}"
         }
       },
       "error_handling": {

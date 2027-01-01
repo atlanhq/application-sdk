@@ -58,7 +58,8 @@
           "hidden": false,
           "help": "",
           "placeholder": "Agent JSON",
-          "grid": 8
+          "grid": 8,
+          "showTestAuthentication": true
         }
       },
       "connection": {
@@ -72,6 +73,17 @@
           "grid": 8,
           "connector": "api"
         }
+      },
+      "preflight-check": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "sageV2",
+          "label": "",
+          "hidden": false,
+          "help": "",
+          "grid": 8
+        }
       }
     },
     "anyOf": [
@@ -82,7 +94,8 @@
           }
         },
         "required": [
-          "credential-guid"
+          "credential-guid",
+          "preflight-check"
         ]
       },
       {
@@ -92,7 +105,8 @@
           }
         },
         "required": [
-          "agent-json"
+          "agent-json",
+          "preflight-check"
         ]
       }
     ],
@@ -112,7 +126,8 @@
         "description": "Connection Details",
         "id": "connection",
         "properties": [
-          "connection"
+          "connection",
+          "preflight-check"
         ]
       }
     ]
