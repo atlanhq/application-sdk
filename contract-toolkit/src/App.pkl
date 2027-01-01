@@ -111,6 +111,13 @@ typealias AssetSelectionSlot = Widgets.AssetSelectionSlot
 typealias CriteriaBuilder = Widgets.CriteriaBuilder
 typealias CriteriaGroup = Widgets.CriteriaGroup
 typealias CriteriaOption = Widgets.CriteriaOption
+typealias Banner = Widgets.Banner
+typealias BannerCategory = Widgets.BannerCategory
+typealias InstructionList = Widgets.InstructionList
+typealias InstructionStep = Widgets.InstructionStep
+typealias InstructionItem = Widgets.InstructionItem
+typealias CodeSnippet = Widgets.CodeSnippet
+typealias CodeLanguage = Widgets.CodeLanguage
 
 // ── DEPLOYMENT TYPE RE-EXPORTS ────────────────────────────────────────────────
 // Typealiases so amending contracts write `new DeployConfig { }`, `new KedaConfig { }`, etc.
@@ -678,10 +685,45 @@ credentialRules: Listing<UIRule> = new Listing {}
 ///
 /// Only the key order of `config.properties` changes; the section, its fields,
 /// the stored `extra.*` paths and the generated `_e2e_credential.py` do not.
-/// Refused when `credentialSharedExtraFields` is empty (nothing to place), with
+/// Refused when the form has no shared `extra` section to place (no
+/// `credentialSharedExtraFields` and no `credentialEventRouting`), with
 /// `credentialUrlGroup` (the JDBC form renders its own `extra` section), and
 /// when no primary credential config is emitted.
 credentialSharedExtraPosition: SharedExtraPosition = "afterAuthOptions"
+
+/// Route events posted to a tenant URL to a Kafka topic, for a connection whose
+/// source pushes events to Atlan (OpenLineage producers, for example) instead of
+/// being crawled. Default `null`: nothing is added and output is unchanged.
+///
+/// ```pkl
+/// credentialConnectorType = "event"
+/// credentialConnectorTypeDefault = "event"
+/// credentialEventRouting = new EventRouting {
+///   urlPath = "/events/openlineage/spark/api/v1/lineage"
+///   topic = "openlineage_spark"
+/// }
+/// ```
+///
+/// Adds one hidden `events` group to the credential form's shared `extra`
+/// section, after `credentialSharedExtraFields` (and creates that section when
+/// there are none). Its four fields only have defaults, so every credential the
+/// form creates stores `events.enabled`, `events.enable-partial-assets`,
+/// `events.topic` and `events.urlPath` in its `extra`, which the tenant's event
+/// proxy reads to build its URL-to-topic routes.
+///
+/// Refused unless `credentialConnectorTypeDefault` is `"event"`: the proxy
+/// ignores other credentials, and that default is what the form stores
+/// (`credentialConnectorType` alone sets only the envelope). Also refused
+/// with a `credentialSharedExtraFields` field named `events`, with
+/// `credentialUrlGroup`, and when no primary credential config is emitted.
+///
+/// What does not change: the visible form, `_input.py`, the manifest, and the
+/// generated `_e2e_credential.py`, which has no event fields. This does not
+/// create the topic or subscribe the app to it; see `events` for that.
+///
+/// Caveat: a credential created before a change of `topic` or `urlPath` keeps
+/// the values it was created with.
+credentialEventRouting: EventRouting?
 
 /// Auth type options. Each key becomes a radio option.
 credentialAuthOptions: Mapping<String, AuthOption>?
@@ -2069,6 +2111,23 @@ typealias CredentialFieldEntry = FieldSpec|ConditionalFieldSpec|NamedWidget|Name
 /// `credentialSharedExtraPosition`.
 typealias SharedExtraPosition = "afterAuthOptions"|"beforeCommonFields"
 
+/// Where the tenant's event proxy sends the events of one connection type. See
+/// `credentialEventRouting`.
+class EventRouting {
+  /// Path the source posts events to, on the tenant's host. The proxy matches it
+  /// exactly, so it must equal the path the source is configured with.
+  urlPath: String(matches(Regex(#"/[^\s?#]+"#)))
+
+  /// Kafka topic the proxy writes the events to. Must be a valid topic name: up
+  /// to 249 letters, digits, `.`, `_` and `-`, and not `.` or `..`.
+  topic: String(matches(Regex(#"[A-Za-z0-9._-]{1,249}"#)), this != ".", this != "..")
+
+  /// Whether lineage may point at assets Atlan has not cataloged, shown as
+  /// partial assets. Default `true`, which is also what the event processors
+  /// assume when a credential does not say.
+  enablePartialAssets: Boolean = true
+}
+
 /// An auth type option for the credential form.
 open class AuthOption {
   label: String
@@ -2165,6 +2224,10 @@ class CredentialConfig {
   /// Position of the shared `extra` section. See the top-level
   /// `credentialSharedExtraPosition`. Default `"afterAuthOptions"`.
   sharedExtraPosition: SharedExtraPosition = "afterAuthOptions"
+
+  /// Event routing stored in the credential's `extra`. See the top-level
+  /// `credentialEventRouting`. Default: none.
+  eventRouting: EventRouting?
 
   /// Label of the auth-type radio.
   authTitle: String = "Authentication"
@@ -4368,6 +4431,7 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   authDefault = credentialAuthDefault
   rules = credentialRules
   sharedExtraPosition = credentialSharedExtraPosition
+  eventRouting = credentialEventRouting
   authRules = credentialAuthRules
   authPlaceholder = credentialAuthPlaceholder
   authWidth = credentialAuthWidth
@@ -4445,7 +4509,7 @@ local function credentialRulesCheck(c: CredentialConfig, urlGroup: AdvancedJDBCU
     throw("\(label): credentialSharedExtraPosition cannot be combined with credentialUrlGroup. "
       + "The JDBC Host/URL form renders its `extra` section inside `jdbcUrl` "
       + "(AdvancedJDBCUrlGroup.extraFields), so there is no shared section to place.")
-  else if (c.sharedExtraPosition != "afterAuthOptions" && c.sharedExtraFields.isEmpty)
+  else if (c.sharedExtraPosition != "afterAuthOptions" && !hasSharedExtra(c))
     throw("\(label): the shared extra position is \"\(c.sharedExtraPosition)\" but the config has "
       + "no shared extra fields, so there is no `extra` section to place. Remove the position or "
       + "declare the shared extra fields.")
@@ -4471,6 +4535,59 @@ local function credentialRulesCheck(c: CredentialConfig, urlGroup: AdvancedJDBCU
       + "`ui.hidden` on every name a rule shows, which fails on such a property. Use a FieldSpec.")
   else null
 
+/// Name of the event routing group inside the shared `extra` section.
+local eventsGroupName: String = "events"
+
+/// Whether the credential form has a shared `extra` section.
+local function hasSharedExtra(c: CredentialConfig): Boolean =
+  !c.sharedExtraFields.isEmpty || c.eventRouting != null
+
+/// Refuse event routing the event proxy would never read, or that another part
+/// of the form would overwrite.
+local function eventRoutingCheck(c: CredentialConfig, urlGroup: AdvancedJDBCUrlGroup?, label: String): Any =
+  if (c.eventRouting == null) null
+  else if (urlGroup != null)
+    throw("\(label): credentialEventRouting cannot be combined with credentialUrlGroup. The JDBC "
+      + "Host/URL form renders its `extra` section inside `jdbcUrl`, so there is no shared section "
+      + "to hold the event routing.")
+  else if (c.sharedExtraFields.toList().any((f) -> f.name == eventsGroupName))
+    throw("\(label): the event routing and the shared extra field `\(eventsGroupName)` both write "
+      + "`extra.\(eventsGroupName)`. Remove the field; the routing renders all of it.")
+  // Only the hidden `connectorType` property's default reaches the stored
+  // credential; the envelope's `defaultConnectorType` does not.
+  else if (c.connectorTypeDefault != "event")
+    throw("\(label): event routing needs the form to store the credential with connector type \"event\", "
+      + "but the default of its hidden `connectorType` property is "
+      + (if (c.connectorTypeDefault == null) "not set" else "\"\(c.connectorTypeDefault)\"")
+      + ". The event proxy ignores other credentials. Set credentialConnectorTypeDefault = \"event\" "
+      + "(CredentialConfig.connectorTypeDefault on an additional config).")
+  else null
+
+/// The hidden `extra.events` group. The frontend stores each field as
+/// `extra["events.<field>"]`. The group itself is not hidden: the frontend does
+/// not mount a hidden section, and an unmounted one submits no defaults.
+local function renderEventRouting(e: EventRouting): Mapping<String, Any> =
+  let (hiddenField = (t: String, value: Any) -> new Mapping {
+    ["type"] = t
+    ["default"] = value
+    ["ui"] = new Mapping { ["hidden"] = true }
+  })
+  new Mapping {
+    ["type"] = "object"
+    ["ui"] = new Mapping {
+      ["widget"] = "nested"
+      ["label"] = ""
+      ["header"] = "Advanced"
+      ["hidden"] = false
+    }
+    ["properties"] = new Mapping {
+      ["enabled"] = hiddenField.apply("boolean", true)
+      ["enable-partial-assets"] = hiddenField.apply("boolean", e.enablePartialAssets)
+      ["topic"] = hiddenField.apply("string", e.topic)
+      ["urlPath"] = hiddenField.apply("string", e.urlPath)
+    }
+  }
+
 /// Render one credential configmap. `urlGroup` is the primary's JDBC Host↔URL
 /// form (`credentialUrlGroup`); additional configs pass null.
 local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDBCUrlGroup?): Mapping<String, Any> =
@@ -4478,6 +4595,7 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
   // unless the config forces it.
   let (authHidden = c.authHidden ?? (c.authOptions.length == 1))
   let (_rulesCheck = credentialRulesCheck(c, urlGroup, c.name))
+  let (_routingCheck = eventRoutingCheck(c, urlGroup, c.name))
   let (sectionRules = c.rules.toList().filter((r) -> isSectionRule(c, r)))
   let (rootRules = c.rules.toList().filter((r) -> !isSectionRule(c, r)))
   let (sharedExtra = new Mapping {
@@ -4492,6 +4610,9 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
       for (f in c.sharedExtraFields) {
         [f.name] = renderAnyField(f)
       }
+      when (c.eventRouting != null) {
+        [eventsGroupName] = renderEventRouting(c.eventRouting!!)
+      }
     }
     when (!sectionRules.isEmpty) {
       ["anyOf"] = new Listing {
@@ -4499,7 +4620,7 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
       }
     }
   })
-  let (extraFirst = !c.sharedExtraFields.isEmpty && urlGroup == null
+  let (extraFirst = hasSharedExtra(c) && urlGroup == null
     && c.sharedExtraPosition == "beforeCommonFields")
   new Mapping {
   when (c.wrapper) {
@@ -4571,7 +4692,7 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
           [k] = renderAuthOption(opt)
         }
       }
-      when (!c.sharedExtraFields.isEmpty && urlGroup == null && !extraFirst) {
+      when (hasSharedExtra(c) && urlGroup == null && !extraFirst) {
         ["extra"] = sharedExtra
       }
     }
@@ -7778,19 +7899,20 @@ local _additionalCredentialConfigsCheck: Any =
       + "`connectorDefault`, `connectorTypeDefault` or `namePlaceholder`, which only the hidden identity properties carry. Remove them.")
   else null
 
-/// Refuse primary-form rules or a shared extra position that no primary
+/// Refuse primary-form rules, a shared extra position or event routing that no primary
 /// credential config would carry: a contract with no `uiConfig` /
 /// `credentialAuthOptions` renders none, and a bundle root only re-exports the
 /// credential configs its entrypoint contracts render, so they would vanish.
 local _credentialRulesPlacementCheck: Any =
   let (set = (if (credentialRules.isEmpty) List() else List("credentialRules"))
-    + (if (credentialSharedExtraPosition == "afterAuthOptions") List() else List("credentialSharedExtraPosition")))
+    + (if (credentialSharedExtraPosition == "afterAuthOptions") List() else List("credentialSharedExtraPosition"))
+    + (if (credentialEventRouting == null) List() else List("credentialEventRouting")))
   if (set.isEmpty || (entrypoints.isEmpty && primaryConfigmapWritten)) null
   else throw("\(set.join(" and ")) set on a contract that emits no primary credential config "
     + "(it needs a uiConfig, hasCredentialConfig = true and credentialAuthOptions), so "
     + (if (set.length == 1) "it" else "they") + " would be dropped. On a bundle, set "
     + (if (set.length == 1) "it" else "them") + " on each entrypoint contract that renders the "
-    + "credential config; for an additional config use CredentialConfig.rules / sharedExtraPosition.")
+    + "credential config; for an additional config use CredentialConfig.rules / sharedExtraPosition / eventRouting.")
 
 hidden _credentialConflictCheck: Any =
   if (!credentialConflictNames.isEmpty)

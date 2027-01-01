@@ -106,6 +106,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/minimal/`](examples/minimal/) — smallest possible contract; uses all defaults. Start here.
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
 - [`examples/setup-form-widgets/`](examples/setup-form-widgets/) — the nested-input widgets `AssetSelection` (per-branch inputs, `fieldMappings`) and `CriteriaBuilder` with a `Header`, plus `SqlTree.keepSelectionOnExtraChange`, `APITree.stringDefault`, `SageV2.cred`, `TagsInput.acceptString` and `TextBoxInput.autoSize` / `defaultValue`. See [Nested-input widgets](docs/reference.md#nested-input-widgets-assetselection-and-criteriabuilder).
+- [`examples/event-tile/`](examples/event-tile/) — setup tile for a source that pushes events instead of being crawled: `credentialEventRouting`, `Banner`, `InstructionList` (one list per source version, picked by a radio), `CodeSnippet`, and an empty DAG. See [Instruction widgets](docs/reference.md#instruction-widgets-banner-instructionlist-and-codesnippet).
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. The `export` entrypoint also shows `credentialLogo` (its setup form's `logo` differs from its credential config's), `credentialAuthHelp` / `authHelp` (auth-radio tooltip) and `credentialConnectorTypeDefault` / `connectorTypeDefault` (the hidden `connectorType` default). See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
@@ -206,6 +207,14 @@ three default to today's output; the `bundle` example's crawler uses the first
 two and the `full` example the third. See
 [Credential show-when rules](docs/reference.md#credential-show-when-rules-and-shared-extra-position).
 
+`credentialEventRouting` (and `CredentialConfig.eventRouting`) is for a source
+that pushes events to Atlan, such as an OpenLineage producer. It stores the URL
+path the source posts to (`urlPath`) and the Kafka topic its events go to
+(`topic`) as a hidden `extra.events` group, which the tenant's event proxy reads.
+It needs `credentialConnectorTypeDefault = "event"`, or evaluation fails. Default: unset, and
+output is unchanged. See
+[Event routing](docs/reference.md#credentialeventrouting--credentialconfigeventrouting).
+
 ### Manifest (`app/generated/manifest.json`)
 
 Automation Engine DAG template. Auto-derived from the declared workflow params and the typed `pipeline` block. Heracles substitutes `{{param}}` placeholders with form values before sending to AE.
@@ -278,7 +287,7 @@ The single entry point for all new native app contracts. Amend this module and d
 
 - App metadata: `name`, `displayName`, `connector`, `icon`
 - Marketplace metadata: `shortDescription`, `longDescription`, `tags` (emitted top-level into `atlan.yaml`; Build & Publish syncs `tags` to the Global Marketplace App row after each publish, where marketplace search reads them as keywords; `atlan app register` sends all three when it creates the app); `docsUrl` (emitted top-level into `atlan.yaml`)
-- Credential config: `credentialCommonFields`, `credentialAuthOptions`, `credentialConnectorType`, `credentialConnectorTypeDefault`, `credentialAuthHelp`, `credentialLogo`; extra or bare (wrapper-less) credential configmaps via `additionalCredentialConfigs`
+- Credential config: `credentialCommonFields`, `credentialAuthOptions`, `credentialConnectorType`, `credentialConnectorTypeDefault`, `credentialAuthHelp`, `credentialLogo`, `credentialEventRouting`; extra or bare (wrapper-less) credential configmaps via `additionalCredentialConfigs`
 - Workflow config: `uiConfig` (form steps and fields using `Widgets.*` types)
 - Pipeline: typed `pipeline` block (extract → parseQueries → popularity → lineage → publish)
 - Deployment: `deploy` (typed `DeployConfig?` — app-level `dapr` / `overrides` plus a named `pools` map; pool keys must match `@task(pool="…")` strings) — see `Deployment.pkl`. `dapr.objectstore` defaults to `true` and must stay on: the SDK requires the deployment object store and fails at startup without it (conformance rule K029 flags `false`)
@@ -907,6 +916,9 @@ For an object-valued `ConditionalInput` whose widget stores a flat string map �
 | `Widgets.AssetSelection` | `AssetSelection` | omitted |
 | `Widgets.CriteriaBuilder` | `CriteriaBuilder` | omitted |
 | `Widgets.Header` | `header` | omitted |
+| `Widgets.Banner` | `Banner` | omitted |
+| `Widgets.InstructionList` | `nestedList` | omitted |
+| `Widgets.CodeSnippet` | `CodeBlock` | omitted |
 
 `SageV2.warmup` (default `false`) declares that the app's handler overrides
 `Handler.warmup`, so the setup UI runs the warmup flow (poll `/warmup`, then
@@ -937,6 +949,13 @@ and `Header` (a section heading), hold no value: they add no manifest arg or
 `_input.py` field. See
 [Nested-input widgets](docs/reference.md#nested-input-widgets-assetselection-and-criteriabuilder)
 and the [`setup-form-widgets`](examples/setup-form-widgets/) example.
+
+`Banner` (a notice with a docs link), `InstructionList` (numbered steps with
+bullets and code to copy) and `CodeSnippet` (one code box) tell the user what to
+change in the source system. They hold no value, so they add no manifest arg or
+`_input.py` field. See
+[Instruction widgets](docs/reference.md#instruction-widgets-banner-instructionlist-and-codesnippet)
+and the [`event-tile`](examples/event-tile/) example.
 
 `ConditionalInput` with `baseWidgetType = "apitree"` takes the apitree props
 `metadataTemplateKey`, `metadataTransformerTemplateKey`, `flatten`, `strict`,

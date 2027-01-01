@@ -68,6 +68,8 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
   (every nested key also declared hidden at the top level), `Header`, and the widget
   settings `SqlTree.keepSelectionOnExtraChange`, `APITree.stringDefault`, `SageV2.cred`,
   `TagsInput.acceptString`, `TextBoxInput.autoSize` / `defaultValue`.
+- `event-tile`: setup tile for a source that pushes events: `credentialEventRouting`,
+  `Banner`, `InstructionList` panes picked by a radio value, `CodeSnippet`, empty DAG.
 - `full`: shows every overridable feature: JDBC URL auth, all pipeline steps,
   diverse widgets, UIRules, extraNodes, and a `legacy` workflow type.
 - `bundle`: multi-entrypoint app (crawler + miner); tile contracts set no names and

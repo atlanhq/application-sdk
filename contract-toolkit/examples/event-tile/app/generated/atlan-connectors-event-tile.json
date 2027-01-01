@@ -1,0 +1,147 @@
+{
+  "icon": "https://assets.atlan.com/assets/airflow.svg",
+  "helpdeskLink": "",
+  "logo": "https://assets.atlan.com/assets/airflow.svg",
+  "connector": "airflow",
+  "defaultConnectorType": "event",
+  "config": {
+    "properties": {
+      "name": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "label": "Name",
+          "hidden": true,
+          "placeholder": "Host Name"
+        }
+      },
+      "connector": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "label": "Connector",
+          "hidden": true,
+          "placeholder": "Connector"
+        }
+      },
+      "connectorType": {
+        "type": "string",
+        "default": "event",
+        "required": false,
+        "ui": {
+          "key": "_host",
+          "label": "connectorType",
+          "placeholder": "connectorType",
+          "hidden": true
+        }
+      },
+      "host": {
+        "type": "string",
+        "ui": {
+          "widget": "input",
+          "label": "Host",
+          "hidden": false,
+          "placeholder": "https://airflow.example.com",
+          "grid": 6
+        }
+      },
+      "port": {
+        "type": "number",
+        "default": 443,
+        "ui": {
+          "widget": "inputNumber",
+          "label": "Port",
+          "hidden": false,
+          "grid": 2
+        }
+      },
+      "auth-type": {
+        "type": "string",
+        "enum": [
+          "atlan_api_key"
+        ],
+        "default": "atlan_api_key",
+        "required": true,
+        "enumNames": [
+          "API token"
+        ],
+        "ui": {
+          "widget": "radio",
+          "hidden": true,
+          "label": "Authentication"
+        }
+      },
+      "atlan_api_key": {
+        "type": "object",
+        "ui": {
+          "widget": "nested",
+          "label": "",
+          "hidden": true,
+          "nestedValue": false
+        }
+      },
+      "extra": {
+        "type": "object",
+        "ui": {
+          "widget": "nested",
+          "label": "",
+          "header": "Advanced",
+          "hidden": false
+        },
+        "properties": {
+          "events": {
+            "type": "object",
+            "ui": {
+              "widget": "nested",
+              "label": "",
+              "header": "Advanced",
+              "hidden": false
+            },
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "default": true,
+                "ui": {
+                  "hidden": true
+                }
+              },
+              "enable-partial-assets": {
+                "type": "boolean",
+                "default": true,
+                "ui": {
+                  "hidden": true
+                }
+              },
+              "topic": {
+                "type": "string",
+                "default": "openlineage_airflow",
+                "ui": {
+                  "hidden": true
+                }
+              },
+              "urlPath": {
+                "type": "string",
+                "default": "/events/openlineage/airflow/api/v1/lineage",
+                "ui": {
+                  "hidden": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "anyOf": [
+      {
+        "properties": {
+          "auth-type": {
+            "const": "atlan_api_key"
+          }
+        },
+        "required": [
+          "atlan_api_key"
+        ]
+      }
+    ]
+  }
+}

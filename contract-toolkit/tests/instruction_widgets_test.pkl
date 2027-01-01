@@ -1,0 +1,138 @@
+// Tests for the setup-form widgets that show instructions: Banner,
+// InstructionList and CodeSnippet. The frontend tests for a key's presence
+// (`'link' in item`, `'code' in item`, `'unorderedList' in item`), so an unset
+// property must be absent from the JSON, never null.
+
+amends "pkl:test"
+
+import "pkl:json"
+import "../src/App.pkl" as App
+import "../examples/event-tile/app.pkl" as example
+
+local parser = new json.Parser { useMapping = true }
+
+local exampleJson: String = example.output.files["app/generated/event-tile.json"].text
+local config = parser.parse(exampleJson)["config"]
+local props = config["properties"]
+local stepsBefore = props["steps-before-2-7"]["properties"]["steps"]["ui"]
+local stepsFrom = props["steps-from-2-7"]["properties"]["steps"]["ui"]
+
+local function forceAll(m: Module): Map<String, String> =
+  m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local function appWith(extra: Mapping<String, App.UIElement>): App = (App) {
+  name = "instruction-widgets-test"
+  displayName = "Instruction Widgets Test"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  pipeline { extract = null; publish = null }
+  uiConfig = new App.UIConfig {
+    tasks { ["Configure"] { inputs = extra } }
+  }
+}
+
+local function uiOf(u: App.UIElement): Mapping =
+  let (m = appWith(new Mapping { ["w"] = u }))
+  parser.parse(m.output.files["app/generated/instruction-widgets-test.json"].text)["config"]["properties"]["w"]["ui"] as Mapping
+
+local function refusal(u: App.UIElement): String =
+  module.catch(() -> forceAll(appWith(new Mapping { ["w"] = u })))
+
+facts {
+  ["Banner renders its text, icon category and link"] {
+    local b = props["docs-info"]
+    b["type"] == "banner"
+    b["ui"]["widget"] == "Banner"
+    b["ui"]["prefixText"] == "You need permission to change the Airflow configuration."
+    b["ui"]["category"] == "info"
+    b["ui"]["link"] == new Mapping { ["label"] = "View docs"; ["url"] = "https://docs.atlan.com" }
+  }
+
+  ["Banner without a category emits no key, so the default icon is drawn"] {
+    !props["trouble"]["ui"].containsKey("category")
+  }
+
+  ["Banner refuses a missing link and an unknown category"] {
+    refusal(new App.Banner { text = "x" }).contains("Tried to read property `label`")
+    refusal(new App.Banner { text = "x"; category = "warn"; link { label = "l"; url = "u" } })
+      .contains("Expected value of type")
+    // control
+    uiOf(new App.Banner { text = "x"; category = "warning"; link { label = "l"; url = "u" } })["category"] == "warning"
+  }
+
+  ["InstructionList renders ordered steps under a heading, not a label"] {
+    stepsBefore["widget"] == "nestedList"
+    stepsBefore["title"] == "Configure Airflow 2.5.0 to 2.6.x"
+    !stepsBefore.containsKey("label")
+    stepsBefore["orderedList"].toList().length == 2
+    props["steps-before-2-7"]["properties"]["steps"]["type"] == "list"
+  }
+
+  ["An unset step or item property is absent, not null"] {
+    stepsBefore["orderedList"][0].keys == Set("text", "code", "language")
+    stepsBefore["orderedList"][1].keys == Set("text", "unorderedList")
+    stepsBefore["orderedList"][1]["unorderedList"][0].keys == Set("text", "copyText", "code", "language")
+    stepsFrom["orderedList"][0].keys == Set("text", "link", "code", "language")
+    !exampleJson.contains("null")
+  }
+
+  ["InstructionList refuses no steps, an empty text, an unknown language and two code sources"] {
+    refusal(new App.InstructionList { title = "t" }).contains("!isEmpty")
+    refusal(new App.InstructionList { title = "t"; steps { new { text = "" } } }).contains("!isEmpty")
+    refusal(new App.InstructionList { title = "t"; steps { new { text = "x"; code = "y"; language = "pyton" } } })
+      .contains("Expected value of type")
+    refusal(new App.InstructionList { title = "t"; steps { new { text = "x"; code = "y"; showTestConnectionCode = true } } })
+      .contains("!this || code == null")
+    // control: either source alone
+    local builtIn = uiOf(new App.InstructionList { title = "t"; steps { new { text = "x"; showTestConnectionCode = true } } })
+    builtIn["orderedList"][0]["showTestConnectionCode"] == true
+    local own = uiOf(new App.InstructionList { title = "t"; steps { new { text = "x"; code = "y" } } })
+    own["orderedList"][0]["code"] == "y"
+  }
+
+  ["CodeSnippet shows the built-in connection-test DAG by omitting code"] {
+    local c = props["test-dag"]
+    c["type"] == "code"
+    c["ui"]["widget"] == "CodeBlock"
+    c["ui"]["title"] == "Run this DAG in Airflow"
+    c["ui"]["desc"] == "It sends one event to the connection you created."
+    !c["ui"].containsKey("code")
+    !c["ui"].containsKey("link")
+    !c["ui"].containsKey("label")
+  }
+
+  ["CodeSnippet renders every property it is given"] {
+    local ui = uiOf(new App.CodeSnippet {
+      title = "Config"
+      code = "host = <host>"
+      language = "ini"
+      connectorType = "spark"
+      footer = "Restart after saving."
+      link { label = "Docs"; url = "https://example.com" }
+    })
+    ui["code"] == "host = <host>"
+    ui["language"] == "ini"
+    ui["connectorType"] == "spark"
+    ui["footer"] == "Restart after saving."
+    ui["link"]["url"] == "https://example.com"
+  }
+
+  ["CodeSnippet refuses no code source and two code sources"] {
+    refusal(new App.CodeSnippet { title = "Config" }).contains("CodeSnippet \"Config\" has no code.")
+    refusal(new App.CodeSnippet { title = "Config"; code = "x"; showTestConnectionCode = true })
+      .contains("sets both `code` and `showTestConnectionCode`")
+  }
+
+  ["The instruction widgets add no _input.py field"] {
+    local py = example.output.files["app/generated/_input.py"].text
+    !py.contains("docs_info")
+    !py.contains("steps_")
+    !py.contains("test_dag")
+    py.contains("airflow_version")
+  }
+
+  ["A rule shows a pane by a radio value that is not a valid pane key"] {
+    config["anyOf"][1]["properties"]["airflow-version"]["const"] == ">=2.7.0"
+    config["anyOf"][1]["required"].toList() == List("steps-from-2-7")
+  }
+}

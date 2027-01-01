@@ -1,0 +1,25 @@
+# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
+# To regenerate: pkl eval -m . contract/app.pkl
+name: event-tile
+display_name: Event Tile Example
+type: connector
+execution_mode: native
+icon_url: https://assets.atlan.com/assets/airflow.svg
+visibility: public
+build_tag: v1
+self_deployed_runtime: true
+names:
+  app: event-tile
+  registered_app_name: event-tile
+  step_name: event-tile
+  workflow_type: event-tile
+  task_queue_prefix: atlan-event-tile
+  connector_config_name: atlan-connectors-event-tile
+  persistent_name: event-tile
+entrypoints:
+- name: event-tile
+  display_name: Event Tile Example
+  icon_url: https://assets.atlan.com/assets/airflow.svg
+  type: connector
+  package_id: '@atlan/event-tile'
+  marketplace_card: true

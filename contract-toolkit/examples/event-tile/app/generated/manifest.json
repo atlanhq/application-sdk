@@ -1,0 +1,13 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {},
+  "names": {
+    "app": "event-tile",
+    "registered_app_name": "event-tile",
+    "step_name": "event-tile",
+    "workflow_type": "event-tile",
+    "task_queue_prefix": "atlan-event-tile",
+    "connector_config_name": "atlan-connectors-event-tile",
+    "persistent_name": "event-tile"
+  }
+}

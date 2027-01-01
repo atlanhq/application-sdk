@@ -1075,6 +1075,7 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialSharedExtraFields` | Listing<CredentialFieldEntry> | `[]` | Fields under shared top-level `extra`. |
 | `credentialRules` | Listing<UIRule> | `[]` | Show-when rules: show the `required` names only while every `whenInputs` field has its value. Rendered as `anyOf` branches on the level that holds the shown fields. See [Credential show-when rules](#credential-show-when-rules-and-shared-extra-position). |
 | `credentialSharedExtraPosition` | `"afterAuthOptions"`\|`"beforeCommonFields"` | `"afterAuthOptions"` | Where the shared `extra` section sits in `config.properties`. See [Credential show-when rules](#credential-show-when-rules-and-shared-extra-position). |
+| `credentialEventRouting` | EventRouting? | null | Hidden `extra.events` group that routes events posted to a tenant URL to a Kafka topic. See [Event routing](#credentialeventrouting--credentialconfigeventrouting). |
 | `credentialAuthOptions` | Mapping<String, AuthOption>? | null | Auth type options. |
 | `credentialAuthTitle` | String | `"Authentication"` | Auth radio label. |
 | `credentialAuthDefault` | String? | null | Default auth type (defaults to first key). |
@@ -2042,12 +2043,49 @@ radio and its panes. `"beforeCommonFields"` places it right after the hidden
 `name` / `connector` / `connectorType` properties, before the common fields, so
 a shared extra toggle sits above the common field a rule reveals. Only the key
 order changes: the section, its stored `extra.*` paths and `_e2e_credential.py`
-are unchanged. Refused with no shared extra fields, with `credentialUrlGroup`
+are unchanged. Refused with no shared `extra` section to place, with `credentialUrlGroup`
 (whose `extra` section lives inside `jdbcUrl`), and on a contract that emits no
 primary credential config.
 
 The shared section's `ui.label`, `ui.header` and `ui.nestedValue` have no knob:
 the frontend's `nested` widget renders a bare form block and reads none of them.
+
+### `credentialEventRouting` / `CredentialConfig.eventRouting`
+
+For a connection whose source pushes events to Atlan (an OpenLineage producer, for
+example) instead of being crawled. The tenant's event proxy builds its
+URL-to-topic routes from credentials whose connector type is `event`, reading
+`events.enabled`, `events.urlPath` and `events.topic` from the credential's
+`extra`; the event processors read `events.enable-partial-assets`.
+
+```pkl
+credentialConnectorType = "event"
+credentialConnectorTypeDefault = "event"
+credentialEventRouting = new EventRouting {
+  urlPath = "/events/openlineage/spark/api/v1/lineage"
+  topic = "openlineage_spark"
+}
+```
+
+| `EventRouting` property | Type | Default | Description |
+|---|---|---|---|
+| `urlPath` | String | required | Path the source posts to, starting with `/`. The proxy matches it exactly. |
+| `topic` | String | required | Kafka topic the proxy writes the events to. |
+| `enablePartialAssets` | Boolean | `true` | Whether lineage may point at assets Atlan has not cataloged. |
+
+- **Default:** `null`. Nothing is added and output is unchanged.
+- **Output:** a hidden `events` group with four defaulted fields (`enabled`, always
+  `true`; `enable-partial-assets`; `topic`; `urlPath`) at the end of the shared
+  `extra` section, which is created if there are no `credentialSharedExtraFields`.
+- **Unchanged:** the visible form, `_input.py`, the manifest and
+  `_e2e_credential.py`, whose body has no event fields.
+- **Refused:** `credentialConnectorTypeDefault` other than `"event"`, because that
+  default is what the form stores (`credentialConnectorType` alone sets only the
+  envelope); a shared extra field named `events`; `credentialUrlGroup`; a contract
+  that emits no primary credential config.
+- **Caveats:** a credential keeps the values it was created with, so changing
+  `topic` or `urlPath` does not move existing connections. This neither creates the
+  topic nor subscribes the app to it; that is `events`.
 
 ### `AdvancedJDBCUrlGroup.urlAddonBeforeInValue`
 
@@ -2085,6 +2123,7 @@ class CredentialConfig {
   sharedExtraFields: Listing<CredentialFieldEntry> = []
   rules: Listing<UIRule> = []                   // Show-when rules; see credentialRules
   sharedExtraPosition: "afterAuthOptions"|"beforeCommonFields" = "afterAuthOptions"
+  eventRouting: EventRouting?
   authTitle: String = "Authentication"
   authDefault: String?                          // Defaults to the first authOptions key
   authRules: Listing<Dynamic>?; authPlaceholder: String?; authWidth: Int?
@@ -2673,6 +2712,9 @@ form looks the same:
 | `AssetSelection` | `AssetSelection` | omitted | Include/exclude criteria builder drawing nested `inputs`, or per-branch `conditions` (`AssetSelectionCondition`), with optional `fieldMappings`. See [Nested-input widgets](#nested-input-widgets-assetselection-and-criteriabuilder). |
 | `CriteriaBuilder` | `CriteriaBuilder` | omitted | Filter rows: nested `inputs` plus `criteria` (`CriteriaGroup { label; options }`, `CriteriaOption { label; field }`). See [Nested-input widgets](#nested-input-widgets-assetselection-and-criteriabuilder). |
 | `Header` | `header` | omitted | Section heading: the form draws `title` as an `<h5>` styled by `uiClass`. `includeInManifest` / `includeInInput` default to `false`. |
+| `Banner` | `Banner` | omitted | Notice with a docs link: `text` (HTML), required `link`, optional `category`. See [Instruction widgets](#instruction-widgets-banner-instructionlist-and-codesnippet). |
+| `InstructionList` | `nestedList` | omitted | Numbered `steps` (`InstructionStep`), each with optional link, code box and bullets (`InstructionItem`). See [Instruction widgets](#instruction-widgets-banner-instructionlist-and-codesnippet). |
+| `CodeSnippet` | `CodeBlock` | omitted | One code box with a copy button. See [Instruction widgets](#instruction-widgets-banner-instructionlist-and-codesnippet). |
 
 ##### SageV2 warmup
 
@@ -2849,6 +2891,74 @@ top-level copy alike, so the two still match); `_e2e_substitutions.py` keeps
 `list[str]`. See the [`setup-form-widgets`](../examples/setup-form-widgets/)
 example.
 
+#### Instruction widgets: Banner, InstructionList and CodeSnippet
+
+For a form that has to tell the user what to change in the source system (install a
+package, set environment variables) because the app cannot do it. All three only
+display something: `includeInManifest` and `includeInInput` default to `false`, so
+they add no manifest arg and no `_input.py` field. A `NestedInput` that holds nothing
+else should set both to `false` too.
+
+```pkl
+["airflow-version"] = new Radio {
+  title = "Airflow version"
+  possibleValues { [">=2.5.0 and <2.7.0"] = "2.5.0 to 2.6.x"; [">=2.7.0"] = "2.7.0 or later" }
+  default = ">=2.7.0"
+}
+["steps-from-2-7"] = new NestedInput {
+  title = ""
+  includeInManifest = false
+  includeInInput = false
+  inputs {
+    ["steps"] = new InstructionList {
+      title = "Configure Airflow"
+      steps {
+        new { text = "Install the provider"; code = "apache-airflow-providers-openlineage"; language = "plaintext" }
+        new { text = "Set the tenant URL"; items { new { text = "Variable"; copyText = "OPENLINEAGE_URL" } } }
+      }
+    }
+  }
+}
+// in uiConfig.rules
+new UIRule { whenInputs { ["airflow-version"] = ">=2.7.0" }; required { "steps-from-2-7" } }
+```
+
+A pane's key does not have to repeat the radio value that shows it: the rule matches
+the value, which may be any string, while the key is only a name and stays
+lowercase with digits, `-` and `_`.
+
+| Class | Property | Renders | Notes |
+|---|---|---|---|
+| `Banner` | `text` | `ui.prefixText` | Required. |
+| | `link` | `ui.link` | Required `WidgetLink`: the frontend always draws the link row. |
+| | `category` | `ui.category` | `"info"`, `"warning"` or `"error"`: the icon. Unset: the announcement icon. |
+| | `title` | `ui.label` | Default empty: no label. |
+| `InstructionList` | `title` | `ui.title` | Heading over the list. |
+| | `steps` | `ui.orderedList` | Required, at least one `InstructionStep`. |
+| `InstructionStep`, `InstructionItem` | `text` | `text` | Required. |
+| | `link`, `code`, `language` | same name | Optional link and code box. |
+| | `showTestConnectionCode` | same name | Shows the built-in DAG (below) instead of `code`. |
+| `InstructionStep` | `items` | `unorderedList` | Bullets (`InstructionItem`). |
+| `InstructionItem` | `copyText` | `copyText` | Short value with its own copy button. |
+| `CodeSnippet` | `title`, `description` | `ui.title`, `ui.desc` | Heading and text over the box. |
+| | `code`, `language` | same name | The code and its highlighting. |
+| | `showTestConnectionCode` | no `ui.code` key | Shows the built-in DAG (below). |
+| | `link`, `footer`, `connectorType` | same name | Link beside the text, text under the box, and the `<connector_type>` fallback. |
+
+- `text` and `footer` are sanitized HTML, not Markdown. For Markdown and coloured
+  styles use `InfoBanner`.
+- In `code`, the frontend replaces `<host>` (the tenant's hostname),
+  `<connection-name>` and `<connector_type>` (the connection the form is creating).
+- `language` is one of a closed set of highlight.js names (`CodeLanguage`), because
+  the frontend fails on a name highlight.js does not know. Unset means `python`.
+- **Built-in DAG:** with no code, the frontend's code box shows its own Airflow DAG
+  that sends an OpenLineage test event. The app neither ships nor versions it. Setting
+  neither `code` nor `showTestConnectionCode` on a `CodeSnippet`, or both, is refused.
+- `helpText` is not shown on `InstructionList` and `CodeSnippet`: the tooltip hangs off
+  a field label, which they do not have. `WidgetLink.icon` is not read by any of them.
+
+See the [`event-tile`](../examples/event-tile/) example.
+
 #### Computed
 
 | Function | Widget | Python Type | Notes |
@@ -2857,8 +2967,8 @@ example.
 
 `InfoBannerType` is the banner style union accepted by `InfoBanner.bannerType`:
 `"info"`, `"warning"`, `"error"`, `"prerequisites"`, or `"side-note"`.
-`WidgetLink` is the reusable link object for banner links: `label`, `url`, and
-optional `icon`.
+`WidgetLink` is the reusable link object for banner and instruction links: `label`,
+`url`, and optional `icon` (read by `InfoBanner` only).
 
 When adding workflows-v2 widgets, add a focused example or Pkl test that pins
 the frontend renderer shape.
