@@ -95,6 +95,7 @@ from pkl_contract_layout import (  # noqa: E402
     GENERATED_DIR,
     ROOT_FILES,
     format_generated_python,
+    leftover_generated_files,
     root_files_not_emitted,
     run_post_generate,
     swap_outputs,
@@ -220,12 +221,15 @@ class Regeneration:
     ``placed`` is True only when fresh artifacts are in the working tree.
     ``missing_root_files`` lists the root YAMLs the tree carries but this eval
     did not emit (see ``pkl_contract_layout.root_files_not_emitted``).
+    ``leftover`` lists the committed generated files that made ``swap_outputs``
+    refuse a contract which emits only root files; empty otherwise.
     ``formatted`` is False when no ruff was available, so the generated Python
     is raw pkl output."""
 
     status: RegenerationStatus
     missing_root_files: tuple[str, ...] = ()
     formatted: bool = True
+    leftover: tuple[str, ...] = ()
 
     @property
     def placed(self) -> bool:
@@ -309,7 +313,9 @@ def regenerate_tree(
         snapshot = dirty_tree()
         if not swap_outputs(tmp):
             # swap_outputs already warned with the specific reason.
-            return Regeneration("swap-refused")
+            return Regeneration(
+                "swap-refused", leftover=tuple(leftover_generated_files(tmp))
+            )
         missing = tuple(root_files_not_emitted(tmp))
         if not run_post_generate(contract_dir):
             # Fail closed: raw output without the app's step is not its real

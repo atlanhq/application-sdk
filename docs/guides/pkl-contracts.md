@@ -334,7 +334,23 @@ Changes per version are in the toolkit
 
 ## Verification
 
-Before pushing, reproduce what the freshness gate checks:
+Stale generated files block the merge. On a pull request that touches
+`contract/**`, `atlan.yaml`, `app.yaml` or `app/generated/**`, on every push to
+`main` and on the scheduled run, the required `suite / Conformance Gate`
+regenerates the contract and fails when:
+
+- a committed file differs from what the contract generates, or a generated file
+  is not committed;
+- a committed file is one the contract no longer generates, such as the folder of
+  an entry point you removed. Delete it yourself: `poe generate` only writes
+  files, it never removes one;
+- the contract does not evaluate.
+
+`exit-zero` does not soften it. `app/generated/frontend/` is ignored. The separate
+`Generated Artifact Freshness` check runs the same comparison and posts the pull
+request comment that explains a failure.
+
+Before pushing, reproduce what the gate checks:
 
 ```bash
 python -m application_sdk.dev.pkl check   # local pkl matches CI's pin

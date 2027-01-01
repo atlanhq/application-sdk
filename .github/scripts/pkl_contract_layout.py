@@ -282,6 +282,19 @@ def _unemitted_generated_files(target: Path) -> list[str]:
     )
 
 
+def leftover_generated_files(
+    out_dir: Path, generated_dir: str = GENERATED_DIR
+) -> list[str]:
+    """Repo-relative generated files a ``root-only`` eval left without a source:
+    what makes ``swap_outputs`` refuse it. ``[]`` for any other layout, where the
+    generated dir is replaced wholesale and git shows what went away."""
+    if detect_layout(out_dir) != "root-only":
+        return []
+    return [
+        f"{generated_dir}/{p}" for p in _unemitted_generated_files(Path(generated_dir))
+    ]
+
+
 def detect_layout(out_dir: Path) -> str:
     """Classify what ``pkl eval -m <out_dir>`` produced.
 
