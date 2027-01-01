@@ -1,0 +1,540 @@
+schema: lineage-capabilities/v0
+app: atlan-tableau-app
+commit: 9ed62d4
+source_hash: 0434a2cf2d77e5dcb30b88ab3c3c1a161ff56633ee57cda3cd0757f754a46c9e
+watched_paths:
+- app/lineage/**/*.py
+- app/extracts/database_server.py
+- app/generated/manifest.json
+- app/generated/tableau.json
+- contract/app.pkl
+- app/contracts.py
+workflow:
+  crawler:
+    nodes:
+      extract:
+        workflow_type: tableau:extract-metadata
+        app_name: tableau
+        depends_on: []
+        is_lineage_node: false
+        cache_namespace: null
+        notable_args: {}
+        by: script
+        cite: atlan-tableau-app@9ed62d4 app/generated/manifest.json:4
+      lineage:
+        workflow_type: tableau:generate-lineage
+        app_name: tableau
+        depends_on:
+        - qi
+        is_lineage_node: true
+        cache_namespace: null
+        notable_args: {}
+        by: script
+        cite: atlan-tableau-app@9ed62d4 app/generated/manifest.json:102
+      post-publish:
+        workflow_type: tableau:post-publish
+        app_name: tableau
+        depends_on:
+        - publish-lineage
+        is_lineage_node: false
+        cache_namespace: null
+        notable_args: {}
+        by: script
+        cite: atlan-tableau-app@9ed62d4 app/generated/manifest.json:138
+      process:
+        workflow_type: tableau:process-metadata
+        app_name: tableau
+        depends_on:
+        - extract
+        is_lineage_node: false
+        cache_namespace: null
+        notable_args: {}
+        by: script
+        cite: atlan-tableau-app@9ed62d4 app/generated/manifest.json:40
+      publish-lineage:
+        workflow_type: PublishWorkflow
+        app_name: publish
+        depends_on:
+        - lineage
+        is_lineage_node: true
+        cache_namespace: lineage
+        notable_args:
+          enable_ars: true
+        by: script
+        cite: atlan-tableau-app@9ed62d4 app/generated/manifest.json:159
+      qi:
+        workflow_type: QueryIntelligenceWorkflow
+        app_name: query-intelligence
+        depends_on:
+        - process
+        is_lineage_node: false
+        cache_namespace: null
+        notable_args:
+          parsing_mode: competitive
+          vendor_name: snowflake
+          vendor_key: custom_sql_table_dialect
+        by: script
+        cite: atlan-tableau-app@9ed62d4 app/generated/manifest.json:72
+  miner:
+    by: script
+    value: null
+    why: no miner entrypoint in atlan.yaml/manifest
+    cite: atlan-tableau-app@9ed62d4 app/generated/manifest.json:1
+ars:
+  no_match_action:
+    by: script
+    value: drop
+    cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1494
+  lookup_result_handling:
+    by: script
+    value: pick_first
+    cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1494
+  min_populated_components:
+    by: script
+    value:
+      column: 3
+      table: 2
+    cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:224
+  default_match_types:
+    by: script
+    value:
+    - Table
+    - View
+    - MaterialisedView
+    cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:281
+  connector_subtype_match_types:
+    by: script
+    value:
+      snowflake:
+      - SnowflakeDynamicTable
+      databricks:
+      - DatabricksMetricView
+    cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:277-280
+connection_type_handling:
+  renames:
+    by: script
+    value:
+      aurora: mysql
+      trino_jdbc: trino
+      googlebigquery: bigquery
+      sqlserver: mssql
+      azure_sqldb: mssql
+      hortonworkshadoophive: hive
+    cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:2017-2024
+  special_cased_in_bi_sql:
+    by: script
+    value:
+      athena:
+      - 2343
+      - 3041
+      aurora:
+      - 2092
+      - 2280
+      - 2992
+      bigquery:
+      - 2608
+      databricks:
+      - 2312
+      - 3016
+      googlebigquery:
+      - 2608
+      hortonworkshadoophive:
+      - 2367
+      - 3060
+      mysql:
+      - 2092
+      - 2280
+      - 2992
+      oracle:
+      - 2321
+      - 3025
+      redshift:
+      - 2353
+      - 3051
+      snowflake:
+      - 2327
+      - 3031
+      spark:
+      - 2312
+      - 3016
+      teradata:
+      - 2297
+      - 3005
+      trino_jdbc:
+      - 2284
+      - 2996
+    cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:2092-3060
+  generic_connection_types:
+    by: script
+    value:
+    - genericjdbc
+    - genericodbc
+    cite: atlan-tableau-app@9ed62d4 app/lineage/_helpers/generic_connection.py:46
+  generic_detect_by_database_name:
+    by: script
+    value:
+      awsdatacatalog: athena
+      hive: hortonworkshadoophive
+    cite: atlan-tableau-app@9ed62d4 app/lineage/_helpers/generic_connection.py:55-58
+  generic_detect_by_host_suffix:
+    by: script
+    value:
+      .snowflakecomputing.com: snowflake
+      .azuredatabricks.net: databricks
+      .cloud.databricks.com: databricks
+      .gcp.databricks.com: databricks
+      .redshift.amazonaws.com: redshift
+      .redshift-serverless.amazonaws.com: redshift
+    cite: atlan-tableau-app@9ed62d4 app/extracts/database_server.py:43-50
+points_to_explicit:
+  athena:
+    generic_jdbc_detect_by_database_name:
+      by: script
+      value:
+      - awsdatacatalog
+      cite: atlan-tableau-app@9ed62d4 app/lineage/_helpers/generic_connection.py:55-58
+    via:
+      by: script
+      value: ARS
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1443-1526
+    match_types:
+      by: script
+      value:
+      - Table
+      - View
+      - MaterialisedView
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:281
+    needs_crawled:
+      by: script
+      value: true
+      why: noMatchAction is drop
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1494
+  bigquery:
+    renamed_from_connection_type:
+      by: script
+      value:
+      - googlebigquery
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:2017-2024
+    via:
+      by: script
+      value: ARS
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1443-1526
+    match_types:
+      by: script
+      value:
+      - Table
+      - View
+      - MaterialisedView
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:281
+    needs_crawled:
+      by: script
+      value: true
+      why: noMatchAction is drop
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1494
+  databricks:
+    generic_jdbc_detect_by_host_suffix:
+      by: script
+      value:
+      - .azuredatabricks.net
+      - .cloud.databricks.com
+      - .gcp.databricks.com
+      cite: atlan-tableau-app@9ed62d4 app/extracts/database_server.py:43-50
+    via:
+      by: script
+      value: ARS
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1443-1526
+    match_types:
+      by: script
+      value:
+      - Table
+      - View
+      - MaterialisedView
+      - DatabricksMetricView
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:281
+    needs_crawled:
+      by: script
+      value: true
+      why: noMatchAction is drop
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1494
+  hive:
+    generic_jdbc_detect_by_database_name:
+      by: script
+      value:
+      - hive
+      cite: atlan-tableau-app@9ed62d4 app/lineage/_helpers/generic_connection.py:55-58
+    renamed_from_connection_type:
+      by: script
+      value:
+      - hortonworkshadoophive
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:2017-2024
+    via:
+      by: script
+      value: ARS
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1443-1526
+    match_types:
+      by: script
+      value:
+      - Table
+      - View
+      - MaterialisedView
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:281
+    needs_crawled:
+      by: script
+      value: true
+      why: noMatchAction is drop
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1494
+  mssql:
+    renamed_from_connection_type:
+      by: script
+      value:
+      - azure_sqldb
+      - sqlserver
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:2017-2024
+    via:
+      by: script
+      value: ARS
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1443-1526
+    match_types:
+      by: script
+      value:
+      - Table
+      - View
+      - MaterialisedView
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:281
+    needs_crawled:
+      by: script
+      value: true
+      why: noMatchAction is drop
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1494
+  mysql:
+    renamed_from_connection_type:
+      by: script
+      value:
+      - aurora
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:2017-2024
+    via:
+      by: script
+      value: ARS
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1443-1526
+    match_types:
+      by: script
+      value:
+      - Table
+      - View
+      - MaterialisedView
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:281
+    needs_crawled:
+      by: script
+      value: true
+      why: noMatchAction is drop
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1494
+  redshift:
+    generic_jdbc_detect_by_host_suffix:
+      by: script
+      value:
+      - .redshift-serverless.amazonaws.com
+      - .redshift.amazonaws.com
+      cite: atlan-tableau-app@9ed62d4 app/extracts/database_server.py:43-50
+    via:
+      by: script
+      value: ARS
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1443-1526
+    match_types:
+      by: script
+      value:
+      - Table
+      - View
+      - MaterialisedView
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:281
+    needs_crawled:
+      by: script
+      value: true
+      why: noMatchAction is drop
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1494
+  snowflake:
+    generic_jdbc_detect_by_host_suffix:
+      by: script
+      value:
+      - .snowflakecomputing.com
+      cite: atlan-tableau-app@9ed62d4 app/extracts/database_server.py:43-50
+    via:
+      by: script
+      value: ARS
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1443-1526
+    match_types:
+      by: script
+      value:
+      - Table
+      - View
+      - MaterialisedView
+      - SnowflakeDynamicTable
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:281
+    needs_crawled:
+      by: script
+      value: true
+      why: noMatchAction is drop
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1494
+  trino:
+    renamed_from_connection_type:
+      by: script
+      value:
+      - trino_jdbc
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:2017-2024
+    via:
+      by: script
+      value: ARS
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1443-1526
+    match_types:
+      by: script
+      value:
+      - Table
+      - View
+      - MaterialisedView
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:281
+    needs_crawled:
+      by: script
+      value: true
+      why: noMatchAction is drop
+      cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1494
+within_system:
+- from:
+  - TableauWorksheet
+  to:
+  - TableauDashboard
+  level: null
+  via: crawler
+  gate: null
+  kind: downstream_dashboards
+  by: script
+  cite: atlan-tableau-app@9ed62d4 app/lineage/bi_bi.py:125-134
+- from:
+  - TableauDatasource
+  to:
+  - TableauWorkbook
+  level: null
+  via: crawler
+  gate: include_workbook_lineage
+  kind: upstream_datasources
+  by: script
+  cite: atlan-tableau-app@9ed62d4 app/lineage/bi_bi.py:86-94
+- from:
+  - TableauWorkbook
+  to:
+  - TableauWorksheet
+  level: null
+  via: crawler
+  gate: include_workbook_lineage
+  kind: downstream_worksheets
+  by: script
+  cite: atlan-tableau-app@9ed62d4 app/lineage/bi_bi.py:95-103
+- from:
+  - TableauWorkbook
+  to:
+  - TableauDashboard
+  level: null
+  via: crawler
+  gate: include_workbook_lineage
+  kind: downstream_dashboards
+  by: script
+  cite: atlan-tableau-app@9ed62d4 app/lineage/bi_bi.py:104-112
+switches:
+- name: crawl-embedded-dashboards
+  default: false
+  wired_to_lineage_nodes:
+  - lineage
+  referenced_in: []
+  by: script
+  cite: atlan-tableau-app@9ed62d4 app/generated/tableau.json:363
+  input_contract_default: false
+  input_contract_cite: atlan-tableau-app@9ed62d4 app/contracts.py:278
+  default_drift: false
+- name: crawl-hidden-datasource-fields
+  default: true
+  wired_to_lineage_nodes:
+  - lineage
+  referenced_in: []
+  by: script
+  cite: atlan-tableau-app@9ed62d4 app/generated/tableau.json:351
+  input_contract_default: 'true'
+  input_contract_cite: atlan-tableau-app@9ed62d4 app/contracts.py:280
+  default_drift: true
+- name: crawl-unpublished-worksheets-dashboards
+  default: true
+  wired_to_lineage_nodes:
+  - lineage
+  referenced_in: []
+  by: script
+  cite: atlan-tableau-app@9ed62d4 app/generated/tableau.json:339
+  input_contract_default: true
+  input_contract_cite: atlan-tableau-app@9ed62d4 app/contracts.py:279
+  default_drift: false
+- name: exclude-filter
+  default: {}
+  wired_to_lineage_nodes:
+  - lineage
+  referenced_in: []
+  by: script
+  cite: atlan-tableau-app@9ed62d4 app/generated/tableau.json:247
+  input_contract_default: '{}'
+  input_contract_cite: atlan-tableau-app@9ed62d4 app/contracts.py:270
+  default_drift: true
+- name: exclude-projects-regex
+  default: null
+  wired_to_lineage_nodes:
+  - lineage
+  referenced_in: []
+  by: script
+  cite: atlan-tableau-app@9ed62d4 app/generated/tableau.json:278
+  input_contract_default: ''
+  input_contract_cite: atlan-tableau-app@9ed62d4 app/contracts.py:271
+  default_drift: true
+- name: include-filter
+  default: {}
+  wired_to_lineage_nodes:
+  - lineage
+  referenced_in: []
+  by: script
+  cite: atlan-tableau-app@9ed62d4 app/generated/tableau.json:216
+  input_contract_default: '{}'
+  input_contract_cite: atlan-tableau-app@9ed62d4 app/contracts.py:269
+  default_drift: true
+- name: include-workbook-lineage
+  default: false
+  wired_to_lineage_nodes:
+  - lineage
+  referenced_in:
+  - app/lineage/bi_bi.py
+  by: script
+  cite: atlan-tableau-app@9ed62d4 app/generated/tableau.json:399
+  input_contract_default: false
+  input_contract_cite: atlan-tableau-app@9ed62d4 app/contracts.py:514
+  default_drift: false
+- name: incremental-enabled
+  default: false
+  wired_to_lineage_nodes:
+  - lineage
+  referenced_in: []
+  by: script
+  cite: atlan-tableau-app@9ed62d4 app/generated/tableau.json:411
+  input_contract_default: false
+  input_contract_cite: atlan-tableau-app@9ed62d4 app/contracts.py:288
+  default_drift: false
+- name: tableau-alternate-host
+  default: null
+  wired_to_lineage_nodes:
+  - lineage
+  referenced_in: []
+  by: script
+  cite: atlan-tableau-app@9ed62d4 app/generated/tableau.json:327
+  input_contract_default: null
+  input_contract_cite: atlan-tableau-app@9ed62d4 app/contracts.py:303
+  default_drift: false
+env_switches:
+- name: TABLEAU_ARS_ENABLED
+  default: 'true'
+  by: script
+  cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:4703
+- name: TABLEAU_LINEAGE_SKIP_UNRESOLVED_UPSTREAM
+  default: 'false'
+  by: script
+  cite: atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1471-1473

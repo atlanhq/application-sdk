@@ -1,0 +1,67 @@
+schema: lineage-capabilities/v0
+app: atlan-dbt-app
+generated_by: ai
+commit: 7e587f8
+note: AI half only. Script half (materialisation sets, adapter maps, keifu args, DAG nodes, switches, hash) is sheets/dbt.script.yaml; merge by key.
+
+raw_material:
+  - kind: definitions
+    what: "dbt artifacts: Cloud Discovery API (models/sources/seeds/semantic models/metrics + dependsOn, compiledCode, materializedType, language) or Core manifest.json/catalog.json/run_results.json from object storage (Atlan store, external bucket, or Snowflake dbt-projects copied by a Snowflake crawler)"
+    by: ai
+    cite: "atlan-dbt-app@7e587f8 contract/app.pkl:62-105"
+    more: "atlan-dbt-app@7e587f8 app/dbt_logic/extraction/core.py:155"
+    needs:
+      - {text: "Column lineage needs compiledCode (compiled SQL) on the model. Cloud: Discovery API field. Core: only populated by invocations whose --select scope covered the model (compile/run, not parse alone)", by: ai, cite: "atlan-dbt-app@7e587f8 app/dbt_logic/extraction/core.py:880-883"}
+      - {text: "Model must not be ephemeral and not language python for column lineage; python models get no SQL indexed", by: ai, cite: "atlan-dbt-app@7e587f8 app/etl_records/adapter.py:209"}
+      - {text: "Warehouse tables crawled in Atlan BEFORE the dbt run: keifu resolves declared db.schema.table against the warehouse connection cache; a source database not cataloged drops the edge (no placeholder created)", by: ai, cite: "atlan-dbt-app@7e587f8 app/etl_records/adapter.py:197-205"}
+      - {text: "dbt publish node must run first: it publishes DbtModel/DbtSeed and builds the dbt connection cache keifu resolves published dbt assets from; keifu runs with use-cache true", by: ai, cite: "atlan-dbt-app@7e587f8 contract/app.pkl:304-332"}
+      - {text: "Optional enrichment of materialised SQL assets (materializesAs) needs a non-empty warehouse connection cache (warns when empty and flag enabled)", default: "true", by: ai, cite: "atlan-dbt-app@7e587f8 app/dbt.py:742-756"}
+
+within_system:
+  - {from: [DbtModel, DbtSeed], to: [DbtModel], level: table, via: keifu, by: ai, cite: "atlan-dbt-app@7e587f8 app/etl_records/adapter.py:380-415", note: "one synthetic EtlRecord per dependsOn edge, source resolved by full qualifiedName (matchFullQualifiedName); all records of a model share one target so keifu merges them into one DbtProcess"}
+  - {from: [DbtModelColumn], to: [DbtModelColumn], level: column, via: keifu, by: ai, cite: "atlan-dbt-app@7e587f8 app/etl_records/adapter.py:352-353", note: "no fieldMappings sent; keifu derives column lineage from compiled SQL wrapped as CREATE TABLE <relation_name> AS <sql> (Gudusoft needs a write target)"}
+  - {from: [DbtModel, DbtSemanticModel, DbtMeasure, DbtMetric], to: [DbtSemanticModel, DbtMetric], level: table, via: own, by: ai, cite: "atlan-dbt-app@7e587f8 app/dbt_logic/lineage/lineage.py:68-226", more: "atlan-dbt-app@7e587f8 app/dbt_logic/dbt_asset_processors/metrics/processor.py:151-169", note: "semantic-model and metric lineage still built in-app (LineageAdapter), not by keifu; metric upstreamContext is built only for measure and metric types (lineage.py docstring also lists entities but the processor never creates them); only resolves when refs resolve in same project+environment"}
+  - {from: [DbtSource], to: [DbtModel], level: table, via: keifu, by: ai, cite: "atlan-dbt-app@7e587f8 app/etl_records/adapter.py:383-388", note: "a source dependency has no sourceName: the edge starts at the warehouse Table, not at DbtSource"}
+  - {from: [DbtModel], to: [DbtModel], level: table, via: keifu, by: ai, cite: "atlan-dbt-app@7e587f8 app/etl_records/adapter.py:230-247", note: "dbt Mesh cross-project refs resolved via environments (prod reads upstream prod; else staging then prod); counted as cross_project_edges / unresolved"}
+
+points_to:
+  warehouse_table_hop:
+    what: "Second record per edge in the warehouse namespace: upstream warehouse relation -> this model's warehouse relation, typed from dbt materializedType (exact when table/incremental/view/materialized_view, seeds Table, sources tolerant set). Emits DbtProcess/DbtColumnProcess between warehouse assets"
+    via: keifu
+    needs_crawled: true
+    by: ai
+    cite: "atlan-dbt-app@7e587f8 app/etl_records/adapter.py:370-436"
+  materializes_as:
+    what: "DbtModel/DbtSource -> warehouse Table/View/MaterialisedView/TablePartition/SnowflakeSemanticView by lookup in the connection cache (enrichment path, own resolution with joestar snapshot)"
+    via: own
+    needs_crawled: true
+    by: ai
+    cite: "atlan-dbt-app@7e587f8 app/dbt_logic/dbt_asset_processors/dbt_utils.py:166-193"
+    quirks:
+      - {text: "databricks: falls back to hive_metastore database when the asset is not found under the declared database", by: ai, cite: "atlan-dbt-app@7e587f8 app/dbt_logic/dbt_asset_processors/dbt_utils.py:155-162"}
+      - {text: "spark adapter: retried as glue when nothing found; then retried with custom-schema pattern %_<schema>", by: ai, cite: "atlan-dbt-app@7e587f8 app/dbt_logic/dbt_asset_processors/dbt_utils.py:181-193"}
+  warehouses:
+    what: "Any warehouse whose adapter name arrives in model 'source' is passed as keifu vendor/dialect; app itself types only databricks/bigquery/snowflake/redshift from project connection details (else adapter_type/type raw). Actual dialect support is decided in keifu (query-intelligence), not in this repo"
+    by: ai
+    cite: "atlan-dbt-app@7e587f8 app/dbt_logic/extraction/cloud.py:591-614"
+    more: "atlan-dbt-app@7e587f8 app/etl_records/records.py:141-145"
+
+excluded_from_lineage:
+  - {what: "ephemeral models: no warehouse record, no CREATE TABLE wrapper; still a DbtModel target in the dbt namespace", by: ai, cite: "atlan-dbt-app@7e587f8 app/etl_records/adapter.py:355-373"}
+  - {what: "dynamic_table (e.g. Snowflake) and other adapter-specific materialisations fall to the tolerant candidate set which lacks SnowflakeDynamicTable, so the warehouse hop does not resolve", by: ai, cite: "atlan-dbt-app@7e587f8 app/etl_records/records.py:22-44"}
+  - {what: "python models: no compiled SQL indexed, therefore no column lineage; table lineage still from dependsOn", by: ai, cite: "atlan-dbt-app@7e587f8 app/etl_records/adapter.py:209"}
+  - {what: "a record needs sql or a dependency table name, else skipped", by: ai, cite: "atlan-dbt-app@7e587f8 app/etl_records/adapter.py:394-396"}
+  - {what: "source dependencies not declared in the consuming model's own environment are dropped (never falls back to another environment)", by: ai, cite: "atlan-dbt-app@7e587f8 app/etl_records/adapter.py:263-295"}
+
+catalogued_not_in_lineage:
+  - {type: DbtSource, by: ai, cite: "atlan-dbt-app@7e587f8 app/etl_records/adapter.py:383-388", note: "catalogued; lineage runs through the warehouse Table it points at"}
+  - {type: DbtTest, by: ai, cite: "atlan-dbt-app@7e587f8 app/dbt_logic/constants.py:54", note: "transformed/published, no lineage code references it"}
+  - {type: DbtEntity, by: ai, cite: "atlan-dbt-app@7e587f8 app/dbt_logic/dbt_asset_processors/metrics/processor.py:151-169", note: "catalogued; metric upstream contexts are only measure/metric, so no entity->metric edge despite lineage.py docstring"}
+  - {type: DbtDimension, by: ai, cite: "atlan-dbt-app@7e587f8 app/dbt_logic/lineage/lineage.py:152-159", note: "catalogued; metric lineage inputs come from upstreamContext (measures/entities/metrics) with the semantic parent added"}
+  - {type: exposures, by: ai, cite: "atlan-dbt-app@7e587f8 app/dbt_logic/extraction/coverage.py:100-101", note: "exposure.* dependencies are counted as unsupported_exposure edges, not drawn; DbtAssetType.EXPOSURE absent from TRANSFORMABLE_TYPES (constants.py:44-56)"}
+
+unknowns:
+  - "Whether Snowflake-native dbt projects export manifest.json to the Atlan store: the Snowflake manifest-source option exists (contract/app.pkl:92-105) but what the Snowflake crawler writes is in atlan-snowflake-app."
+  - "Which warehouse dialects keifu can parse for column lineage (vendor passed through verbatim): decided in query-intelligence, not here."
+  - "Whether a missing warehouse asset drops the edge or leaves a placeholder in the keifu emitter: the adapter comment says dropped (adapter.py:197-205); keifu behaviour not verified in this repo."
+  - "Whether the ephemeral/dynamic_table gaps still hold at keifu runtime (records.py comment is the only evidence)."

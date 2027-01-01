@@ -1,0 +1,47 @@
+name: Lineage capability sheet — fleet refresh
+# Draft (channel 3). Generates or refreshes every connector app's lineage-capabilities.yaml and
+# joins all sheets into one graph that Lineage Atlas reads.
+#   per app: clone at main → run extractor (script half) → refresh.py decides:
+#     no change            → nothing, no model call
+#     script facts changed → deterministic patch
+#     cited lines changed  → re-read ONLY those AI facts with the model
+#   then: upload the refreshed sheets; join.py builds the cross-app graph.
+# Manual dispatch only while in draft; add `schedule:` (weekly) once the schema is v1.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: Apps to refresh (space separated)
+        required: false
+        default: powerbi tableau databricks snowflake fivetran dbt
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml
+      - name: Refresh each app's sheet
+        env:
+          GH_TOKEN: ${{ secrets.FLEET_READ_TOKEN }}   # read access to atlanhq/atlan-*-app
+        run: |
+          mkdir -p "$RUNNER_TEMP/apps"
+          for app in ${{ inputs.apps }}; do
+            gh repo clone "atlanhq/atlan-${app}-app" "$RUNNER_TEMP/apps/$app" -- --depth 50 --quiet
+            python3 tools/lineage_capability/pipeline/refresh.py "$app" "$RUNNER_TEMP/apps/$app" | tee -a "$RUNNER_TEMP/refresh.txt"
+          done
+      - name: Join sheets into a graph
+        run: python3 tools/lineage_capability/pipeline/join.py ${{ inputs.apps }} | tee "$RUNNER_TEMP/join.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lineage-sheet-refresh
+          path: |
+            ${{ runner.temp }}/refresh.txt
+            ${{ runner.temp }}/join.txt

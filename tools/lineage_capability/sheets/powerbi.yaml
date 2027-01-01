@@ -1,0 +1,937 @@
+schema: lineage-capabilities/v0
+app: atlan-powerbi-app
+commit: 20cf3ce
+source_hash: a5a04e9dd170b675a64a4880c1ef302a516c04c28cee8fae379abdca6dd22bf0
+watched_paths:
+- app/lineage/**/*.py
+- app/lineage_workflow.py
+- contract/generated/crawler/manifest.json
+- contract/generated/miner/manifest.json
+- contract/generated/crawler/powerbi-crawler.json
+- contract/app.pkl
+workflow:
+  crawler:
+    nodes:
+      extract:
+        workflow_type: power-bi-app:extract
+        app_name: powerbi-crawler
+        depends_on: []
+        is_lineage_node: false
+        cache_namespace: null
+        notable_args: {}
+        by: script
+        cite: atlan-powerbi-app@20cf3ce contract/generated/crawler/manifest.json:4
+      lineage-publish-bi-bi:
+        workflow_type: PublishWorkflow
+        app_name: publish
+        depends_on:
+        - publish
+        is_lineage_node: true
+        cache_namespace: crawler-lineage-bi
+        notable_args: {}
+        by: script
+        cite: atlan-powerbi-app@20cf3ce contract/generated/crawler/manifest.json:191
+      lineage-publish-sql-bi:
+        workflow_type: PublishWorkflow
+        app_name: publish
+        depends_on:
+        - publish
+        is_lineage_node: true
+        cache_namespace: crawler-lineage-sql
+        notable_args: {}
+        by: script
+        cite: atlan-powerbi-app@20cf3ce contract/generated/crawler/manifest.json:156
+      parse-power-queries:
+        workflow_type: PowerQueryParserApp
+        app_name: power-query-parser
+        depends_on:
+        - extract
+        is_lineage_node: false
+        cache_namespace: null
+        notable_args: {}
+        by: script
+        cite: atlan-powerbi-app@20cf3ce contract/generated/crawler/manifest.json:89
+      process-lineage:
+        workflow_type: PowerBILineageProcessingWorkflow
+        app_name: power-bi-app
+        depends_on:
+        - parse-power-queries
+        is_lineage_node: true
+        cache_namespace: null
+        notable_args: {}
+        by: script
+        cite: atlan-powerbi-app@20cf3ce contract/generated/crawler/manifest.json:115
+      publish:
+        workflow_type: PublishWorkflow
+        app_name: publish
+        depends_on:
+        - extract
+        - process-lineage
+        is_lineage_node: false
+        cache_namespace: null
+        notable_args: {}
+        by: script
+        cite: atlan-powerbi-app@20cf3ce contract/generated/crawler/manifest.json:49
+  miner:
+    nodes:
+      extract:
+        workflow_type: power-bi-app:miner
+        app_name: powerbi-miner
+        depends_on: []
+        is_lineage_node: false
+        cache_namespace: null
+        notable_args: {}
+        by: script
+        cite: atlan-powerbi-app@20cf3ce contract/generated/miner/manifest.json:4
+      publish:
+        workflow_type: PublishWorkflow
+        app_name: publish
+        depends_on:
+        - extract
+        is_lineage_node: false
+        cache_namespace: miner-popularity
+        notable_args: {}
+        by: script
+        cite: atlan-powerbi-app@20cf3ce contract/generated/miner/manifest.json:30
+    has_lineage_node:
+      by: script
+      value: false
+      cite: atlan-powerbi-app@20cf3ce contract/generated/miner/manifest.json:1
+ars:
+  builders:
+    by: script
+    value:
+    - column
+    - database
+    - table
+    cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:99
+  no_match_action:
+    by: script
+    value:
+    - drop
+    cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+  table_shaped_match_types:
+    by: script
+    value:
+    - Table
+    - View
+    - MaterialisedView
+    - TablePartition
+    - SnowflakeStream
+    - SnowflakeDynamicTable
+    - SnowflakeStage
+    - DatabricksMetricView
+    cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:74-83
+  identity_type_names_chosen_by_builder:
+    by: script
+    value:
+    - CalculationView
+    - Procedure
+    - SalesforceField
+    - SalesforceObject
+    cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:1289-1365
+points_to:
+  athena:
+    m_functions:
+      by: script
+      value:
+      - AmazonAthena.Database
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    datasource_types:
+      by: script
+      value: []
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:508-525
+    in_supported_sql_sources:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:71-87
+    via:
+      by: script
+      value: ARS
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    levels_emitted:
+      by: script
+      value:
+      - column
+      - table
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:99-224
+    needs_crawled:
+      by: script
+      value: true
+      why: 'noMatchAction is drop: unresolved refs are discarded'
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    note:
+      value: Reachable only through the M function AmazonAthena.Database; no datasourceType or dataflow-kind mapping
+      by: ai
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:99,508-526
+  bigquery:
+    m_functions:
+      by: script
+      value:
+      - GoogleBigQuery.Database
+      - GoogleBigQuery.Query
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    datasource_types:
+      by: script
+      value:
+      - googlebigquery
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:508-525
+    in_supported_sql_sources:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:71-87
+    via:
+      by: script
+      value: ARS
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    levels_emitted:
+      by: script
+      value:
+      - column
+      - table
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:99-224
+    needs_crawled:
+      by: script
+      value: true
+      why: 'noMatchAction is drop: unresolved refs are discarded'
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+  databricks:
+    m_functions:
+      by: script
+      value:
+      - Databricks.Catalogs
+      - Databricks.Contents
+      - Databricks.Query
+      - DatabricksMultiCloud.Catalogs
+      - DatabricksMultiCloud.Query
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    datasource_types:
+      by: script
+      value:
+      - databricks
+      - databricksmulticloud
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:508-525
+    in_supported_sql_sources:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:71-87
+    via:
+      by: script
+      value: ARS
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    levels_emitted:
+      by: script
+      value:
+      - column
+      - table
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:99-224
+    needs_crawled:
+      by: script
+      value: true
+      why: 'noMatchAction is drop: unresolved refs are discarded'
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+  mssql:
+    m_functions:
+      by: script
+      value:
+      - Sql.Database
+      - Sql.Databases
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    datasource_types:
+      by: script
+      value:
+      - azuresqldatabase
+      - azuresqldatawarehouse
+      - sql
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:508-525
+    in_supported_sql_sources:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:71-87
+    via:
+      by: script
+      value: ARS
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    levels_emitted:
+      by: script
+      value:
+      - column
+      - table
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:99-224
+    needs_crawled:
+      by: script
+      value: true
+      why: 'noMatchAction is drop: unresolved refs are discarded'
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+  mysql:
+    m_functions:
+      by: script
+      value:
+      - MySQL.Database
+      - MySql.Database
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    datasource_types:
+      by: script
+      value:
+      - mysql
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:508-525
+    in_supported_sql_sources:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:71-87
+    via:
+      by: script
+      value: ARS
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    levels_emitted:
+      by: script
+      value:
+      - column
+      - table
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:99-224
+    needs_crawled:
+      by: script
+      value: true
+      why: 'noMatchAction is drop: unresolved refs are discarded'
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    database_edge_type:
+      value: Datasource edge input is Schema, not Database (MySQL has no Database level)
+      by: ai
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:158
+  oracle:
+    m_functions:
+      by: script
+      value:
+      - Oracle.Database
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    datasource_types:
+      by: script
+      value:
+      - oracle
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:508-525
+    in_supported_sql_sources:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:71-87
+    via:
+      by: script
+      value: ARS
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    levels_emitted:
+      by: script
+      value:
+      - column
+      - table
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:99-224
+    needs_crawled:
+      by: script
+      value: true
+      why: 'noMatchAction is drop: unresolved refs are discarded'
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    no_database_level:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:90
+    ars_match_types_actual:
+      value: 'Oracle has no database level: database is blanked, schema alone scopes the match'
+      by: ai
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:1343-1353
+  postgres:
+    m_functions:
+      by: script
+      value:
+      - PostgreSQL.Database
+      - PostgreSql.Database
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    datasource_types:
+      by: script
+      value:
+      - postgresql
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:508-525
+    in_supported_sql_sources:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:71-87
+    via:
+      by: script
+      value: ARS
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    levels_emitted:
+      by: script
+      value:
+      - column
+      - table
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:99-224
+    needs_crawled:
+      by: script
+      value: true
+      why: 'noMatchAction is drop: unresolved refs are discarded'
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+  presto:
+    m_functions:
+      by: script
+      value: []
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    datasource_types:
+      by: script
+      value:
+      - presto
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:508-525
+    in_supported_sql_sources:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:71-87
+    m_function_allowlist:
+      by: script
+      value: false
+      why: no M function maps to this connector in _M_FUNCTION_TO_CONNECTOR
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    table_level_via_m:
+      value: 'Same as trino: no M function; only dataflow kind, datasourceType Database edge, or connection-string path scan'
+      by: ai
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:2598-2606,508-526,745-759
+  redshift:
+    m_functions:
+      by: script
+      value:
+      - AmazonRedshift.Database
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    datasource_types:
+      by: script
+      value:
+      - amazonredshift
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:508-525
+    in_supported_sql_sources:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:71-87
+    via:
+      by: script
+      value: ARS
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    levels_emitted:
+      by: script
+      value:
+      - column
+      - table
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:99-224
+    needs_crawled:
+      by: script
+      value: true
+      why: 'noMatchAction is drop: unresolved refs are discarded'
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+  salesforce:
+    m_functions:
+      by: script
+      value:
+      - Salesforce.Data
+      - Salesforce.Reports
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    datasource_types:
+      by: script
+      value:
+      - salesforce
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:508-525
+    in_supported_sql_sources:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:71-87
+    via:
+      by: script
+      value: ARS
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    levels_emitted:
+      by: script
+      value:
+      - column
+      - table
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:99-224
+    needs_crawled:
+      by: script
+      value: true
+      why: 'noMatchAction is drop: unresolved refs are discarded'
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    ars_match_types_actual:
+      value: SalesforceObject/SalesforceField when the parse supplies salesforce_object_name; otherwise the generic Table-shaped list
+      by: ai
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:1311-1321
+  sap-hana:
+    m_functions:
+      by: script
+      value:
+      - Sap.Tables
+      - SapHana.Database
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    datasource_types:
+      by: script
+      value:
+      - saphana
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:508-525
+    in_supported_sql_sources:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:71-87
+    via:
+      by: script
+      value: ARS
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    levels_emitted:
+      by: script
+      value:
+      - column
+      - table
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:99-224
+    needs_crawled:
+      by: script
+      value: true
+      why: 'noMatchAction is drop: unresolved refs are discarded'
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    ars_match_types_actual:
+      value: CalculationView (matched on name + calculationViewPackageId; columns on calculationViewName) when the parse supplies calc_view_package_id; otherwise generic Table-shaped
+      by: ai
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:1322-1330; app/lineage/process_utils.py:117-125,196-200
+  snowflake:
+    m_functions:
+      by: script
+      value:
+      - Snowflake.Databases
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    datasource_types:
+      by: script
+      value:
+      - snowflake
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:508-525
+    in_supported_sql_sources:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:71-87
+    via:
+      by: script
+      value: ARS
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    levels_emitted:
+      by: script
+      value:
+      - column
+      - table
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:99-224
+    needs_crawled:
+      by: script
+      value: true
+      why: 'noMatchAction is drop: unresolved refs are discarded'
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    connstring_db_unsafe:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:96
+    ars_match_types_actual:
+      value: Procedure (name only, no arg signature) for CALL statements; generic Table-shaped otherwise. Snowflake database from connection string is never back-filled (warehouse sits there)
+      by: ai
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:1331-1342,92-96
+  synapse:
+    m_functions:
+      by: script
+      value:
+      - AzureSynapse.Database
+      - Synapse.Contents
+      - Synapse.Database
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    datasource_types:
+      by: script
+      value: []
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:508-525
+    in_supported_sql_sources:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:71-87
+    via:
+      by: script
+      value: ARS
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    levels_emitted:
+      by: script
+      value:
+      - column
+      - table
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:99-224
+    needs_crawled:
+      by: script
+      value: true
+      why: 'noMatchAction is drop: unresolved refs are discarded'
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    resolver_connector_cascade:
+      by: script
+      value: synapse|mssql
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:88
+    note:
+      value: Synapse refs resolve with connector 'synapse|mssql' (cascade); dataflow path with 'synapse' in connection path overrides kind. No scanner datasourceType maps to synapse, so no Database->Datasource
+        edge
+      by: ai
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:90-92; app/lineage/main.py:745-756
+  teradata:
+    m_functions:
+      by: script
+      value:
+      - Teradata.Database
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    datasource_types:
+      by: script
+      value:
+      - teradata
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:508-525
+    in_supported_sql_sources:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:71-87
+    via:
+      by: script
+      value: ARS
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+    levels_emitted:
+      by: script
+      value:
+      - column
+      - table
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:99-224
+    needs_crawled:
+      by: script
+      value: true
+      why: 'noMatchAction is drop: unresolved refs are discarded'
+      cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+  trino:
+    m_functions:
+      by: script
+      value: []
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    datasource_types:
+      by: script
+      value:
+      - trino
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:508-525
+    in_supported_sql_sources:
+      by: script
+      value: true
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:71-87
+    m_function_allowlist:
+      by: script
+      value: false
+      why: no M function maps to this connector in _M_FUNCTION_TO_CONNECTOR
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+    table_level_via_m:
+      value: No M function maps to trino, so the M table path never selects it. Reachable only through (a) dataflow connection kind=trino, (b) datasourceType=trino Database edge, (c) a connection-string
+        path containing 'trino' scanned against _ATLAN_SUPPORTED_SQL_SOURCES; whether the external M parser emits such a connection-string row is not decidable from this repo
+      by: ai
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:2598-2606,508-526,745-759
+  odbc:
+    supported:
+      value: conditional
+      why: No M function for ODBC; an 'ODBC Native Query' resolves to a source connector only when enable-odbc-connectivity-mapping=true and the DSN/server matches an odbc-dsn-config-mapping entry (value
+        is a connector-qualified database name); otherwise degraded (LIN_E404) and falls to the generic SQL parse
+      by: ai
+      cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:2050-2085; app/lineage/odbc_search.py:13-49; app/lineage_workflow.py:327-345
+switches:
+- name: dashboard-report-exclude-regex
+  default: ''
+  referenced_in:
+  - app/lineage_workflow.py
+  wired_to_lineage_nodes:
+  - process-lineage
+  by: script
+  cite: atlan-powerbi-app@20cf3ce contract/generated/crawler/powerbi-crawler.json:221
+  lineage_input_default: ''
+  lineage_input_cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:143
+  default_drift: false
+  gates:
+    gates: limits which reports are processed
+    by: ai
+    cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:143
+- name: dashboard-report-include-regex
+  default: ''
+  referenced_in:
+  - app/lineage_workflow.py
+  wired_to_lineage_nodes:
+  - process-lineage
+  by: script
+  cite: atlan-powerbi-app@20cf3ce contract/generated/crawler/powerbi-crawler.json:208
+  lineage_input_default: ''
+  lineage_input_cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:142
+  default_drift: false
+  gates:
+    gates: limits which reports are processed (hence their dataset/page/tile edges)
+    by: ai
+    cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:142
+- name: enable-odbc-connectivity-mapping
+  default: 'false'
+  referenced_in:
+  - app/lineage_workflow.py
+  wired_to_lineage_nodes:
+  - process-lineage
+  by: script
+  cite: atlan-powerbi-app@20cf3ce contract/generated/crawler/powerbi-crawler.json:313
+  lineage_input_default: 'false'
+  lineage_input_cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:146
+  default_drift: false
+  gates:
+    gates: ODBC Native Query -> source database resolution; off => ODBC tables get no edge via DSN
+    by: ai
+    cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:327-345
+- name: endorsement-attach-mode
+  default: metastore
+  referenced_in:
+  - app/lineage_workflow.py
+  wired_to_lineage_nodes:
+  - process-lineage
+  by: script
+  cite: atlan-powerbi-app@20cf3ce contract/generated/crawler/powerbi-crawler.json:258
+  lineage_input_default: metastore
+  lineage_input_cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:145
+  default_drift: false
+  gates:
+    gates: 'NOT a lineage switch: wired into process-lineage node but only affects endorsement/certification attach'
+    by: ai
+    cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:145
+- name: fetch-report-definition-extracts
+  default: true
+  referenced_in:
+  - app/lineage_workflow.py
+  wired_to_lineage_nodes:
+  - process-lineage
+  by: script
+  cite: atlan-powerbi-app@20cf3ce contract/generated/crawler/powerbi-crawler.json:234
+  lineage_input_default: true
+  lineage_input_cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:144
+  default_drift: false
+  gates:
+    gates: column/measure -> page lineage (only with delegated credentials)
+    by: ai
+    cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:527-533
+- name: odbc-dsn-config-mapping
+  default: '{}'
+  referenced_in:
+  - app/lineage_workflow.py
+  wired_to_lineage_nodes:
+  - process-lineage
+  by: script
+  cite: atlan-powerbi-app@20cf3ce contract/generated/crawler/powerbi-crawler.json:333
+  lineage_input_default: {}
+  lineage_input_cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:147
+  default_drift: false
+  gates:
+    gates: DSN -> connector-qualified database map consumed when ODBC mapping is on
+    by: ai
+    cite: atlan-powerbi-app@20cf3ce app/lineage/odbc_search.py:13-49
+- name: sql-connection-qualified-names
+  default: null
+  referenced_in:
+  - app/lineage_workflow.py
+  wired_to_lineage_nodes:
+  - process-lineage
+  by: script
+  cite: atlan-powerbi-app@20cf3ce contract/generated/crawler/powerbi-crawler.json:298
+  lineage_input_default: ''
+  lineage_input_cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:148
+  default_drift: false
+  gates:
+    gates: Scopes ARS lookup connections (ars_lookup_connection_qns) and derives fallback connector types; blank = all connections
+    by: ai
+    cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:362-372,1125-1144
+env_switches:
+- name: ATLAN_HERACLES_API_BASE_URL
+  default: http://heracles-service.heracles.svc.cluster.local
+  by: script
+  cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:928-931
+- name: ATLAN_TENANT_ID
+  default: ''
+  by: script
+  cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:325
+- name: DOMAIN_NAME
+  default: ''
+  by: script
+  cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:325
+- name: POWERBI_LINEAGE_SQL_WORKERS
+  default: ''
+  by: script
+  cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:109
+- name: POWERBI_PARITY_MODE
+  default: null
+  by: script
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:1581
+raw_material:
+- kind: definitions
+  what: Power Query (M) expressions of dataset tables from the scanner API, pre-parsed by the power-query-parser app into parsed_table_info (queryType Regular/Native/ODBC Native, connection-string rows,
+    SQL text); the lineage step turns them into SQL-table -> PowerBITable Process + ColumnProcess with ARS input identities
+  needs:
+  - text: 'The source database must be crawled in Atlan first: every ARS input uses noMatchAction=drop, so an uncatalogued source yields no edge'
+    default: n/a
+    by: ai
+    cite: atlan-powerbi-app@20cf3ce app/lineage/process_utils.py:139
+  - text: The M function must be in _M_FUNCTION_TO_CONNECTOR (25 entries / 13 connectors); other sources (Odbc without DSN map, OData, files, Extension) produce no edge
+    default: n/a
+    by: ai
+    cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:98-124
+  - text: 'Optional scope: ''Source Connections'' (sql-connection-qualified-names) limits the ARS lookup to the listed connections; blank means all connections'
+    default: blank = all
+    by: ai
+    cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:1125-1144
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:1865-2258
+- kind: native
+  what: 'Scanner datasource entries (datasourceType + connectionDetails.database): one Database -> PowerBIDatasource Process per (datasource, database), mapped through _POWERBI_SOURCE_TO_CONNECTOR'
+  needs:
+  - text: datasourceType must be in _POWERBI_SOURCE_TO_CONNECTOR (this map, unlike the M map, includes trino and presto) and connectionDetails.database must be non-empty; Extension/File sources skipped
+    default: n/a
+    by: ai
+    cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:3576-3594
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:3572-3626
+- kind: definitions
+  what: 'Dataflow definitions (pbi:mashup connectionOverrides + parsed entities): SQL table -> PowerBIDataflow (+ PowerBIDataflowEntityColumn) via ARS, dataflow -> dataflow, dataflow -> table/dataset'
+  needs:
+  - text: Dataflow connection `kind` must map through _POWERBI_SOURCE_TO_CONNECTOR (+ synapse path override, + snowflakecomputing.com path inference); SAP HANA defaults when kind is Unknown
+    default: n/a
+    by: ai
+    cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:745-759,534-546,3378-3386
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:2915-2995,3215-3570
+- kind: definitions
+  what: 'PBIR report definitions (Fabric getDefinition): which columns/measures each report page uses -> PowerBIColumn|PowerBIMeasure -> PowerBIPage column-level Process'
+  needs:
+  - text: 'Delegated credentials (service principal / user), not the admin scanner API: with admin_api=True the fetch is a no-op'
+    default: n/a
+    by: ai
+    cite: atlan-powerbi-app@20cf3ce app/extracts/report_definitions.py:171-176
+  - text: fetch-report-definition-extracts must stay on
+    default: 'true'
+    by: ai
+    cite: atlan-powerbi-app@20cf3ce app/lineage_workflow.py:527-533
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/report_definitions.py:611-720
+- kind: native
+  what: 'Scanner relationships (dataset->report, report->tile, tile->dashboard, report->page, upstreamDatasets/upstreamDataflows): BI-to-BI Processes, no source-system lookup'
+  needs: []
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:3628-3817
+catalogued_not_in_lineage:
+- type: PowerBIWorkspace
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/transformers_runner.py:289
+- type: PowerBIApp
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/transformers_runner.py:435
+unknowns:
+- Whether the external power-query-parser app emits 'connection string' rows for Trino/Presto M sources (decides if _source_from_connection_path can pick trino/presto for dataset tables); parser code is
+  not in this repo
+- Per-connector effective min component counts (min_table_components/min_column_components 1..3 depend on parsed scope); only the branch constants are in the sheet
+- default drift flagged for no switch; odbc-dsn-config-mapping configmap default is the string '{}' vs dict default in input model (normalised, treated as equal)
+- Fabric / Dataflow Gen2 sources and Power BI -> Power BI cross-connection lineage not examined
+within_system:
+- from:
+  - PowerBIDataset
+  to:
+  - PowerBIReport
+  level: table
+  via: crawler
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:3680-3705
+- from:
+  - PowerBIReport
+  to:
+  - PowerBITile
+  level: table
+  via: crawler
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:3736-3745
+- from:
+  - PowerBITile
+  to:
+  - PowerBIDashboard
+  level: table
+  via: crawler
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:3768-3778
+- from:
+  - PowerBIReport
+  to:
+  - PowerBIPage
+  level: table
+  via: crawler
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:3795-3815
+- from:
+  - PowerBIColumn
+  - PowerBIMeasure
+  to:
+  - PowerBIPage
+  level: column
+  via: crawler
+  needs: report definitions (delegated creds)
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/report_definitions.py:640-705
+- from:
+  - PowerBIDataset
+  to:
+  - PowerBIDataset
+  level: table
+  via: crawler
+  note: upstreamDatasets (composite models)
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:2288-2312
+- from:
+  - PowerBIDataflow
+  to:
+  - PowerBIDataset
+  level: table
+  via: crawler
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:2556-2582
+- from:
+  - PowerBITable
+  to:
+  - PowerBIDataset
+  level: table
+  via: crawler
+  note: table membership process anchored on the dataset
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:2584-2596
+- from:
+  - PowerBITable
+  to:
+  - PowerBITable
+  level: table
+  via: crawler
+  note: sibling refs in one dataset + composite passthrough
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:1696-1756,1766-1814
+- from:
+  - PowerBIDataflow
+  to:
+  - PowerBITable
+  level: table
+  via: crawler
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:2744-2861
+- from:
+  - PowerBIDataflowEntityColumn
+  to:
+  - PowerBIColumn
+  level: column
+  via: crawler
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:2836-2858
+- from:
+  - PowerBIDataflow
+  to:
+  - PowerBIDataflow
+  level: table
+  via: crawler
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:2956-2995
+- from:
+  - PowerBIDataflowEntityColumn
+  to:
+  - PowerBIDataflowEntityColumn
+  level: column
+  via: crawler
+  note: dataflow -> upstream dataflow chain
+  by: ai
+  cite: atlan-powerbi-app@20cf3ce app/lineage/main.py:3023-3121

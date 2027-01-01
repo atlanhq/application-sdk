@@ -1,0 +1,250 @@
+adapters:
+  custom_adapter_mapping:
+    by: script
+    cite: atlan-dbt-app@7e587f8 app/dbt_logic/models.py:5-10
+    value:
+      glue:
+        adapter_type: glue
+        database: AwsDataCatalog
+      mysql:
+        adapter_type: mysql
+        database: def
+      spark:
+        adapter_type: databricks
+        database: hive_metastore
+      sqlserver:
+        adapter_type: mssql
+  resolver:
+    by: script
+    cite: atlan-dbt-app@7e587f8 app/dbt.py:50
+    note: from joestar import CatalogScope (resolver_snapshot activity)
+    value: joestar
+  typed_warehouse_adapters:
+    by: script
+    cite: atlan-dbt-app@7e587f8 app/dbt_logic/extraction/cloud.py:608
+    value:
+    - databricks
+    - bigquery
+    - snowflake
+    - redshift
+app: atlan-dbt-app
+commit: 7e587f8
+dag:
+- app: query-intelligence
+  by: script
+  cite: atlan-dbt-app@7e587f8 contract/app.pkl:345-379
+  node: keifu
+  workflow: KeifuWorkflow
+- by: script
+  cite: atlan-dbt-app@7e587f8 contract/app.pkl:304-332
+  node: publish
+  note: publishes dbt entities + builds connection cache for keifu
+- by: script
+  cite: atlan-dbt-app@7e587f8 contract/app.pkl:391-405
+  node: publish-lineage
+  note: publishes DbtProcess/DbtColumnProcess from keifu
+etl_records:
+  asset_match_rule:
+    by: script
+    cite: atlan-dbt-app@7e587f8 app/etl_records/records.py:20
+    value: matchFullQualifiedName
+  dependency_prefixes:
+    by: script
+    cite: atlan-dbt-app@7e587f8 app/dbt_logic/constants.py:37
+    value:
+      MODEL: model.
+      SEED: seed.
+      SOURCE: source.
+      TEST: test.
+  etl_process_block:
+    by: script
+    cite: atlan-dbt-app@7e587f8 app/etl_records/records.py:63-66
+    value:
+      columnProcessTypeName: DbtColumnProcess
+      typeName: DbtProcess
+  metadata_patterns:
+    by: script
+    cite: atlan-dbt-app@7e587f8 app/dbt_logic/constants.py:25
+    value:
+      ENVIRONMENTS: environments/*.json
+      JOBS: jobs/*.json
+      METRICS: metrics/*.json
+      MODELS: models*/*.json
+      SEEDS: seeds*/*.json
+      SEMANTIC_MODELS: semantic_models/*.json
+      SOURCES: sources*/*.json
+      TESTS: tests/*.json
+  pass_through_keys:
+    by: script
+    cite: atlan-dbt-app@7e587f8 app/etl_records/records.py:72-76
+    value:
+    - - assetDbtAccountName
+      - accountName
+    - - assetDbtProjectName
+      - projectName
+    - - assetDbtPackageName
+      - packageName
+  published_dbt_types:
+  - by: script
+    cite: atlan-dbt-app@7e587f8 app/etl_records/adapter.py:87
+    name: DBT_MODEL_TYPE
+    value: DbtModel
+  - by: script
+    cite: atlan-dbt-app@7e587f8 app/etl_records/adapter.py:88
+    name: DBT_SEED_TYPE
+    value: DbtSeed
+  - by: script
+    cite: atlan-dbt-app@7e587f8 app/etl_records/adapter.py:89
+    name: DBT_SOURCE_TYPE
+    value: DbtSource
+  record_fields:
+    by: script
+    cite: atlan-dbt-app@7e587f8 app/etl_records/adapter.py:94-110
+    value:
+    - accountId
+    - projectId
+    - environmentId
+    - uniqueId
+    - database
+    - schema
+    - alias
+    - identifier
+    - relationName
+    - source
+    - accountName
+    - projectName
+    - packageName
+    - dependsOn
+    - materializedType
+generated_by: script
+keifu_args:
+  coverage-scope-target-asset-types:
+    by: script
+    cite: atlan-dbt-app@7e587f8 contract/app.pkl:376
+    value:
+    - DbtModel
+  parsing-mode:
+    by: script
+    cite: atlan-dbt-app@7e587f8 contract/app.pkl:362
+    value: competitive
+  qn-strategy:
+    by: script
+    cite: atlan-dbt-app@7e587f8 contract/app.pkl:372
+    value: perEdge
+  use-cache:
+    by: script
+    cite: atlan-dbt-app@7e587f8 contract/app.pkl:359
+    value: true
+materialisation:
+  exact_type_map:
+    by: script
+    cite: atlan-dbt-app@7e587f8 app/etl_records/records.py:31-36
+    value:
+      incremental: Table
+      materialized_view: MaterialisedView
+      table: Table
+      view: View
+  excluded_languages_for_column_lineage:
+  - by: script
+    cite: atlan-dbt-app@7e587f8 app/etl_records/adapter.py:209
+    op: NotEq
+    rule: compiled SQL not indexed => no sql sent => no column lineage
+    value: python
+  excluded_materialisations:
+  - by: script
+    cite: atlan-dbt-app@7e587f8 app/etl_records/records.py:139
+    op: NotEq
+    rule: no warehouse record emitted (has_physical_form)
+    value: ephemeral
+  seed_warehouse_hint:
+    by: script
+    cite: atlan-dbt-app@7e587f8 app/etl_records/adapter.py:417-418
+    value:
+    - Table
+  snowflake_dynamic_table_hinted:
+    by: script
+    cite: atlan-dbt-app@7e587f8 app/etl_records/records.py:44
+    note: False => dynamic_table models fall in neither the exact map nor the tolerant set
+    value: false
+  tolerant_candidate_types:
+    by: script
+    cite: atlan-dbt-app@7e587f8 app/etl_records/records.py:44
+    value:
+    - Table
+    - View
+    - MaterialisedView
+    - TablePartition
+schema: lineage-capabilities/v0
+source_hash: c34bc4398f65f2cf09d141837506280af5a7a9df49dd8b6a1f6a7b76372a7a50
+switches:
+- by: script
+  cite: atlan-dbt-app@7e587f8 app/dbt_logic/constants.py:21
+  default: 1024 * 1024 * 1024
+  kind: env
+  name: ETL_RECORDS_MAX_CHUNK_BYTES
+- by: script
+  cite: atlan-dbt-app@7e587f8 contract/app.pkl:193-198
+  default: false
+  kind: ui-boolean
+  name: advanced-options-config
+- by: script
+  cite: atlan-dbt-app@7e587f8 contract/app.pkl:186-192
+  default: false
+  kind: ui-boolean
+  name: enable-dbt-tagsync
+- by: script
+  cite: atlan-dbt-app@7e587f8 contract/app.pkl:199-204
+  default: true
+  kind: ui-boolean
+  name: enrich-materialised-sql-assets
+- by: script
+  cite: atlan-dbt-app@7e587f8 contract/app.pkl:62-68
+  default: direct
+  kind: ui-radio
+  name: extraction-method
+  values: []
+- by: script
+  cite: atlan-dbt-app@7e587f8 contract/app.pkl:73-85
+  default: api
+  kind: ui-radio
+  name: extraction-type
+  values:
+  - api
+  - objectstore
+- by: script
+  cite: atlan-dbt-app@7e587f8 contract/app.pkl:92-105
+  default: atlan
+  kind: ui-radio
+  name: manifest-source
+  values:
+  - atlan
+  - external
+  - snowflake
+- by: script
+  cite: atlan-dbt-app@7e587f8 contract/app.pkl:494-501
+  default: aws_role
+  kind: ui-radio
+  name: object_store_access_type
+  values: []
+- by: script
+  cite: atlan-dbt-app@7e587f8 contract/app.pkl:556-563
+  default: service_account
+  kind: ui-radio
+  name: object_store_access_type
+  values: []
+- by: script
+  cite: atlan-dbt-app@7e587f8 contract/app.pkl:608-615
+  default: service_principal
+  kind: ui-radio
+  name: object_store_access_type
+  values: []
+watched_paths:
+- app/etl_records
+- app/dbt_logic/lineage
+- app/dbt_logic/constants.py
+- app/dbt_logic/models.py
+- app/dbt_logic/dbt_asset_processors/dbt_utils.py
+- app/dbt_logic/extraction/cloud.py
+- app/dbt.py
+- app/resolver_snapshot.py
+- contract/app.pkl
