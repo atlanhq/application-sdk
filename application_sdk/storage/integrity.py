@@ -323,6 +323,55 @@ async def write_digest_sidecar(
         )
 
 
+async def _discard_digest_sidecar(
+    store: BoundStore | ObjectStore | None,
+    key: str,
+) -> None:
+    """Remove ``{key}.sha256`` before *key* is overwritten.
+
+    An upload writes the object first and its sidecar last, so a process
+    killed between the two PUTs used to leave the new bytes paired with the
+    digest of the bytes they replaced, and every later verified read reported
+    a healthy object as corrupt (non-retryable). With the old sidecar removed
+    first, an interrupted overwrite leaves no sidecar at all: the object reads
+    back unverified rather than failing as corrupt.
+
+    Best-effort, like :func:`write_digest_sidecar`: a missing sidecar (the
+    first write of *key*) is the normal case, and a failed delete is logged
+    at WARNING and the upload goes on, since the object write itself is not
+    affected by it.
+    """
+    if _is_internal_key(key):
+        return
+    from application_sdk.storage.ops import (  # noqa: PLC0415 — circular: ops imports this module at top level
+        _delete_key,
+        _resolve_store,
+    )
+
+    try:
+        # Returns False for a key that is not there: nothing to do.
+        await _delete_key(sidecar_key(key), _resolve_store(store))
+    # conformance: ignore[E002] best-effort pre-overwrite cleanup; the failure is logged with its classified cause and the upload proceeds
+    except Exception as exc:  # noqa: BLE001 — best-effort cleanup; logged at WARNING with the classified cause
+        cause = exc.__cause__ if isinstance(exc.__cause__, Exception) else exc
+        failure = _storage_classify.classify_storage_failure(cause)
+        # Same evidence-only shape as write_digest_sidecar: the store's message
+        # can quote a signed URL or a credential.
+        # conformance: ignore[L004] exc_info would log that message, and the credential with it.
+        logger.warning(
+            "Could not remove the integrity sidecar of key '%s' before "
+            "overwriting it (%s from %s: %s, http_status=%s, provider_code=%s): "
+            "if this upload is interrupted before its new sidecar is written, "
+            "the old digest will not match the new object",
+            key,
+            type(exc).__name__,
+            type(cause).__name__,
+            failure.kind.value,
+            failure.http_status,
+            failure.provider_code,
+        )
+
+
 def check_transfer_size(
     op: str,
     key: str,
