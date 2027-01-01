@@ -544,6 +544,11 @@ required check.
     compose-overlay:    # OPTIONAL. App-level docker-compose overlay. Defaults to
                         # $SDR_CONFIG_DIR/docker-compose.ci.yml. Override per-
                         # pipeline same as components-dir.
+    serve-handler-routes:  # OPTIONAL. Default "false": the worker serves only
+                        # health, /metrics and loopback Dapr callbacks, as on a
+                        # customer's machine. "true" serves the handler routes
+                        # over HTTP through a CI-only launcher; the SDK has no
+                        # setting for it. Connectors pass it in tests.yaml.
 ```
 
 ## `$SDR_CONFIG_DIR` resolution

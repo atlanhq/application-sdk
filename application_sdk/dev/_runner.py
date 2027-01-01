@@ -14,17 +14,19 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 import msgspec
 
+from application_sdk import _env
 from application_sdk._env import DEV_LOCAL_VAULT_ENV as _DEV_LOCAL_VAULT_ENV
 from application_sdk.common._env import env_str as _env_str
 from application_sdk.infrastructure._bootstrap import _create_infrastructure
 from application_sdk.observability.logger_adaptor import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping
 
     from application_sdk.app.base import App
     from application_sdk.infrastructure.secrets import SecretStore
@@ -123,6 +125,22 @@ def _opt_in_to_local_vault() -> None:
     """
     if not os.environ.get(_DEV_LOCAL_VAULT_ENV, "").strip():
         os.environ[_DEV_LOCAL_VAULT_ENV] = "true"
+
+
+@contextmanager
+def _sdr_handler_routes_on() -> Iterator[None]:
+    """Serve the handler routes even when the dev run sets ``ENABLE_ATLAN_UPLOAD``.
+
+    A Self-Deployed Runtime worker serves none, and has no setting for it. The
+    dev server binds loopback and is driven over HTTP, so it replaces the check
+    for its own run.
+    """
+    original = _env.sdr_handler_routes_enabled
+    _env.sdr_handler_routes_enabled = lambda: True
+    try:
+        yield
+    finally:
+        _env.sdr_handler_routes_enabled = original
 
 
 #: Default for ``run_dev_combined(credential_stores=...)``. A sentinel rather
@@ -460,4 +478,5 @@ async def _run_dev_combined_inner(
         run_combined_mode,
     )
 
-    await run_combined_mode(config)
+    with _sdr_handler_routes_on():
+        await run_combined_mode(config)

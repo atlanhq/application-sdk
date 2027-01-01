@@ -15,6 +15,7 @@ and how to reach Temporal, so the routes can be built and tested on their own.
 
 from __future__ import annotations
 
+import ipaddress
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
@@ -309,10 +310,42 @@ async def _handle_event(
         return JSONResponse(content={"status": "RETRY"}, status_code=500)
 
 
-def register_event_routes(app: FastAPI, source: EventRoutesSource) -> None:
-    """Register the Dapr subscription, event and subscription-handler routes on *app*."""
+def _is_loopback_peer(request: Request) -> bool:
+    """Whether *request* came from this host's loopback interface.
 
-    @app.get("/dapr/subscribe")
+    Reads the ASGI peer address. The caller must not let a proxy-headers
+    middleware rewrite it from ``X-Forwarded-For`` (combined mode turns
+    Uvicorn's off whenever it asks for loopback-only routes).
+    """
+    client = request.client
+    if client is None:
+        return False
+    try:
+        return ipaddress.ip_address(client.host).is_loopback
+    except ValueError:
+        return False
+
+
+async def _require_loopback(request: Request) -> None:
+    """Answer 404, as for an unregistered path, unless the peer is loopback."""
+    if not _is_loopback_peer(request):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+def register_event_routes(
+    app: FastAPI, source: EventRoutesSource, *, loopback_only: bool = False
+) -> None:
+    """Register the Dapr subscription, event and subscription-handler routes on *app*.
+
+    Every one of these routes is a Dapr app-channel callback. With
+    *loopback_only* they answer only a loopback peer (404 to anyone else):
+    the embedded ``daprd`` calls them over ``127.0.0.1``, so a worker whose
+    port is reachable from the network (a Self-Deployed Runtime) still gets
+    its pub/sub deliveries without letting the network start event runs.
+    """
+    guard = [Depends(_require_loopback)] if loopback_only else []
+
+    @app.get("/dapr/subscribe", dependencies=guard)
     async def get_dapr_subscriptions() -> JSONResponse:
         return JSONResponse(
             content=[_subscription_entry(sub) for sub in source.subscriptions]
@@ -321,16 +354,19 @@ def register_event_routes(app: FastAPI, source: EventRoutesSource) -> None:
 
     @app.post(
         "/events/v1/event/{event_id}",
-        dependencies=[Depends(_require_configured(source.workflow_config))],
+        dependencies=[*guard, Depends(_require_configured(source.workflow_config))],
     )
     async def handle_event(event_id: str, request: Request) -> JSONResponse:
         return await _handle_event(source, event_id, request)
 
-    @app.post("/events/v1/drop")
+    @app.post("/events/v1/drop", dependencies=guard)
     async def drop_event() -> JSONResponse:
         return JSONResponse(content={"success": False, "status": "DROP"})
 
     for sub in source.subscriptions:
         app.add_api_route(
-            f"/subscriptions/v1/{sub.route}", sub.handler, methods=["POST"]
+            f"/subscriptions/v1/{sub.route}",
+            sub.handler,
+            methods=["POST"],
+            dependencies=guard,
         )

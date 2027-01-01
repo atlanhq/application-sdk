@@ -151,6 +151,34 @@ class TestRunCombinedMode:
         combined_patches["uvicorn_server"].serve.assert_awaited()
         combined_patches["close_infra"].assert_awaited_once()
 
+    @pytest.mark.parametrize(
+        ("upload", "served"),
+        [("false", True), ("true", False)],
+        ids=["non-sdr", "sdr"],
+    )
+    async def test_sdr_worker_serves_no_handler_route(
+        self,
+        combined_patches,
+        monkeypatch: pytest.MonkeyPatch,
+        upload: str,
+        served: bool,
+    ) -> None:
+        """An SDR worker serves health, readiness and loopback Dapr callbacks only.
+
+        Its Uvicorn then reads the peer from the socket, never X-Forwarded-For,
+        since the Dapr callbacks trust a loopback peer.
+        """
+        monkeypatch.setenv("ENABLE_ATLAN_UPLOAD", upload)
+
+        with patch("uvicorn.Config") as uvicorn_config:
+            await run_combined_mode(
+                AppConfig(mode="combined", app_module="pkg:FakeApp")
+            )
+
+        kwargs = combined_patches["create_svc"].call_args.kwargs
+        assert kwargs["serve_handler_routes"] is served
+        assert uvicorn_config.call_args.kwargs["proxy_headers"] is served
+
     async def test_restarted_pod_holds_the_worker_and_clears_on_drain(
         self, combined_patches
     ) -> None:

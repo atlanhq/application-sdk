@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from application_sdk import _env
 from application_sdk.dev import _runner
 from application_sdk.main import run_dev_combined
 from tests.unit.private_stdlib import private_stdlib
@@ -676,3 +677,45 @@ class TestRunDevCombinedLocalVaultOptIn:
     ) -> None:
         monkeypatch.setenv("ATLAN_ENABLE_DEV_LOCAL_VAULT", "false")
         assert await self._run(monkeypatch) == "false"
+
+
+class TestRunDevCombinedSdrHandlerRoutes:
+    """run_dev_combined keeps the handler routes on when the run sets ENABLE_ATLAN_UPLOAD."""
+
+    @pytest.fixture(autouse=True)
+    def _stub_daemons(self, _stub_embedded_daemons):
+        """Stub the embedded daprd + Temporal context managers for every test in this class."""
+
+    @pytest.mark.parametrize("error", [None, RuntimeError("boom")], ids=["ok", "fails"])
+    async def test_routes_are_on_only_for_the_dev_run(
+        self, monkeypatch: pytest.MonkeyPatch, error: Exception | None
+    ) -> None:
+        monkeypatch.setenv("DAPR_HTTP_PORT", "3500")
+        monkeypatch.setenv("ENABLE_ATLAN_UPLOAD", "true")
+        seen: list[bool] = []
+
+        async def _record(_config: object) -> None:
+            seen.append(_env.sdr_handler_routes_enabled())
+            if error is not None:
+                raise error
+
+        with (
+            patch(
+                "application_sdk.dev._runner._create_infrastructure",
+                new_callable=AsyncMock,
+                return_value=MagicMock(),
+            ),
+            patch("application_sdk.infrastructure.context.set_infrastructure"),
+            patch(
+                "application_sdk.storage.preflight.verify_object_store_access",
+                new_callable=AsyncMock,
+            ),
+            patch("application_sdk.main.run_combined_mode", side_effect=_record),
+            pytest.raises(RuntimeError)
+            if error is not None
+            else contextlib.nullcontext(),
+        ):
+            await run_dev_combined(_fake_app_class(), host="127.0.0.1", port=8000)
+
+        assert seen == [True]
+        assert _env.sdr_handler_routes_enabled() is False

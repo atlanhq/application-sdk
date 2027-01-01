@@ -1345,10 +1345,7 @@ _FND1143_VALUES: dict[str, tuple[str, str]] = {
         '      source-available-overrides: "db2zos-e2e=false"',
         "db2zos-e2e=false",
     ),
-    "dataforge_datasource": (
-        '      dataforge-datasource: "cosmosnosql"',
-        "cosmosnosql",
-    ),
+    "dataforge_datasource": ('      dataforge-datasource: "cosmos"', "cosmos"),
     "dataforge_mode": ('      dataforge-mode: "managed"', "managed"),
     "dataforge_env_tier": ('      dataforge-env-tier: "dev"', "dev"),
     "dataforge_output_prefix": (
@@ -1360,6 +1357,7 @@ _FND1143_VALUES: dict[str, tuple[str, str]] = {
         "false",
     ),
     "dataforge_lifecycle": ("      dataforge-lifecycle: true", "true"),
+    "serve_handler_routes": ("      serve-handler-routes: true", "true"),
     # FND-3656: the opt-out is the value worth pinning — `true` is the default.
     "two_store": ("      two-store: false", "false"),
 }

@@ -456,6 +456,17 @@ def dev_local_vault_enabled() -> bool:
     return env_bool(DEV_LOCAL_VAULT_ENV, False)
 
 
+def sdr_handler_routes_enabled() -> bool:
+    """Whether a combined-mode worker serves its handler routes over HTTP.
+
+    False on a Self-Deployed Runtime worker (``ENABLE_ATLAN_UPLOAD``): no route
+    has auth, and production reaches that worker only through Temporal. No
+    setting turns them back on, because a deployment could then set it.
+    Read when the handler service is built, not at import.
+    """
+    return not env_bool("ENABLE_ATLAN_UPLOAD", False)
+
+
 def dapr_components_path() -> str:
     """The directory of Dapr component YAMLs (``DAPR_COMPONENTS_PATH``, default ``./components``).
 

@@ -107,6 +107,10 @@ on:
         type: string
         required: true
         description: "Forwarded by tests-reusable.yaml; see the input of the same name there."
+      serve-handler-routes:
+        type: boolean
+        required: true
+        description: "Forwarded by tests-reusable.yaml; see the input of the same name there."
       two-store:
         type: boolean
         required: true
@@ -1850,6 +1854,7 @@ jobs:
           harness-sdk-ref: ${{ inputs.harness-sdk-ref }}
           base-image-ref: ${{ inputs.base-image-ref }}
           enable-two-store: ${{ inputs.two-store }}
+          serve-handler-routes: ${{ inputs.serve-handler-routes }}
           # Per-suite (FND-1865): the repo-wide input narrowed by
           # `source-available-overrides` for this leg's suite, resolved in
           # discovery. Reaches the harness as E2E_SOURCE_AVAILABLE, which is
