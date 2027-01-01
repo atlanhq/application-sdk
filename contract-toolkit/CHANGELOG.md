@@ -6,6 +6,16 @@ Release notes are generated from [conventional commit](https://www.conventionalc
 messages. Every merge to `main` that touches `contract-toolkit/` files auto-creates or
 updates a release PR — see `.github/workflows/contract-toolkit-release.yml`.
 
+## [1.5.0] - 2026-12-31
+
+### Features
+
+- run the whole contract generate step from the SDK [FND-6590] (#5844) ([00e2f95](https://github.com/atlanhq/application-sdk/commit/00e2f95))
+
+### Bug fixes
+
+- keep an app-defined extract node first in the DAG [FND-6508] (#5841) ([7beff7a](https://github.com/atlanhq/application-sdk/commit/7beff7a))
+
 ## [1.4.0] - 2026-12-24
 
 ### Features
