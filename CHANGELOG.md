@@ -2,6 +2,36 @@
 
 Releases from earlier major versions are archived in [docs/changelog/](https://github.com/atlanhq/application-sdk/tree/main/docs/changelog), one file per major.
 
+## v3.69.0 (January 01, 2027)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.68.1...v3.69.0
+
+### Features
+
+- run the whole contract generate step from the SDK [FND-6590] (#5844) (by @vaibhavatlan in [00e2f95](https://github.com/atlanhq/application-sdk/commit/00e2f95))
+- ship CloudStore in the api distribution's cloudstore extra [CONNECT-5059] (#5855) (by @fyzanshaik-atlan in [4b67946](https://github.com/atlanhq/application-sdk/commit/4b67946))
+
+### Bug Fixes
+
+- keep full values in OTEL_RESOURCE_ATTRIBUTES (#5842) (by @KDholakiya in [2011e37](https://github.com/atlanhq/application-sdk/commit/2011e37))
+- stop reading a refused or failed request as a missing object (#5854) (by @fyzanshaik-atlan in [7e4a1d1](https://github.com/atlanhq/application-sdk/commit/7e4a1d1))
+
+### Chores
+
+- update dependency pyatlan to >=11.13.0,<12 (#5847) (by @renovate[bot] in [87672a5](https://github.com/atlanhq/application-sdk/commit/87672a5))
+- lock file maintenance (#5848) (by @renovate[bot] in [b3e418f](https://github.com/atlanhq/application-sdk/commit/b3e418f))
+- clear 2 vulnerabilities (anyio, httpx2) (#5849) (by @connectivity-ai[bot] in [1e712b3](https://github.com/atlanhq/application-sdk/commit/1e712b3))
+- bound error-flush coalescing by batches, not uploads [FND-6555] (#5852) (by @cmgrote in [95625bf](https://github.com/atlanhq/application-sdk/commit/95625bf))
+- give the GCS large round trip its own 300s timeout [FND-6556] (#5853) (by @cmgrote in [c53c23d](https://github.com/atlanhq/application-sdk/commit/c53c23d))
+- update dependency fastapi to >=0.169.1,<0.170.0 (#5856) (by @renovate[bot] in [d997d17](https://github.com/atlanhq/application-sdk/commit/d997d17))
+- update dependency pyarrow to v27 (#5822) (by @renovate[bot] in [9df234d](https://github.com/atlanhq/application-sdk/commit/9df234d))
+- update softprops/action-gh-release action to v3.1.1 (#5863) (by @renovate[bot] in [30c9d9b](https://github.com/atlanhq/application-sdk/commit/30c9d9b))
+
+### Other Changes
+
+- revert(clients): leave Oracle error codes to the connector (#5843) (by @vaibhavatlan in [b31e4e8](https://github.com/atlanhq/application-sdk/commit/b31e4e8))
+
+
 ## v3.68.1 (December 29, 2026)
 
 Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.68.0...v3.68.1
